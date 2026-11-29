@@ -1,0 +1,81 @@
+{
+  "$schema": "https://repomix.com/schemas/latest/schema.json",
+  "input": {
+    "maxFileSize": 52428800
+  },
+  "output": {
+    "filePath": "_repomix-full.md",
+    "style": "markdown",
+    "filePathStyle": "target-relative",
+    "parsableStyle": false,
+    "fileSummary": true,
+    "directoryStructure": true,
+    "files": true,
+    "removeComments": false,
+    "removeEmptyLines": false,
+    "compress": false,
+    "topFilesLength": 10,
+    "showLineNumbers": false,
+    "truncateBase64": true,
+    "copyToClipboard": false,
+    "includeFullDirectoryStructure": true,
+    "tokenCountTree": true,
+    "git": {
+      "sortByChanges": false,
+      "sortByChangesMaxCommits": 100,
+      "includeDiffs": false,
+      "includeLogs": false,
+      "includeLogsCount": 50
+    }
+  },
+  "include": [
+    "**/*.java",
+    "**/*.kt",
+    "**/*.sql",
+    "**/pom.xml",
+    "**/build.gradle*",
+    "**/settings.gradle*",
+    "**/application*.yml",
+    "**/application*.yaml",
+    "**/application*.properties",
+    "**/bootstrap*.yml",
+    "**/bootstrap*.properties",
+    "**/logback*.xml",
+    "**/Dockerfile*"
+  ],
+  "ignore": {
+    "useGitignore": true,
+    "useDotIgnore": true,
+    "useDefaultPatterns": true,
+    "customPatterns": [
+      ".codegraph/**",
+      ".codegraphrc.json",
+      "repomix.config.json",
+      "_repomix-full.md",
+      "*-graph.txt",
+      "*-graph-*.txt",
+      "*-codegraph-part*.txt",
+      "**/target/**",
+      "**/build/**",
+      "**/.gradle/**",
+      "**/.mvn/**",
+      "**/src/test/**",
+      "**/*Test.java",
+      "**/*Tests.java",
+      "**/*IT.java",
+      "**/*.db",
+      "**/*.db-shm",
+      "**/*.db-wal",
+      "**/*.sqlite*",
+      "**/*.xsd",
+      "**/*.md",
+      "**/*.txt"
+    ]
+  },
+  "security": {
+    "enableSecurityCheck": true
+  },
+  "tokenCount": {
+    "encoding": "o200k_base"
+  }
+}

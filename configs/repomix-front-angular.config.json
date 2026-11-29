@@ -1,0 +1,76 @@
+{
+  "$schema": "https://repomix.com/schemas/latest/schema.json",
+  "input": {
+    "maxFileSize": 52428800
+  },
+  "output": {
+    "filePath": "_repomix-full.md",
+    "style": "markdown",
+    "filePathStyle": "target-relative",
+    "parsableStyle": false,
+    "fileSummary": true,
+    "directoryStructure": true,
+    "files": true,
+    "removeComments": false,
+    "removeEmptyLines": false,
+    "compress": false,
+    "topFilesLength": 10,
+    "showLineNumbers": false,
+    "truncateBase64": true,
+    "copyToClipboard": false,
+    "includeFullDirectoryStructure": true,
+    "tokenCountTree": true,
+    "git": {
+      "sortByChanges": false,
+      "sortByChangesMaxCommits": 100,
+      "includeDiffs": false,
+      "includeLogs": false,
+      "includeLogsCount": 50
+    }
+  },
+  "include": [
+    "src/**/*",
+    "angular.json",
+    "package.json",
+    "tsconfig*.json",
+    "README.md"
+  ],
+  "ignore": {
+    "useGitignore": true,
+    "useDotIgnore": true,
+    "useDefaultPatterns": true,
+    "customPatterns": [
+      "**/*.spec.ts",
+      "**/croqui/*.model.ts",
+      "**/*.svg",
+      "src/assets/**",
+      "public/**",
+      ".codegraph/**",
+      ".codegraphrc.json",
+      "repomix.config.json",
+      "_repomix-full.md",
+      "*-graph.txt",
+      "*-graph-*.txt",
+      "*-codegraph-part*.txt",
+      ".angular/**",
+      "dist/**",
+      "coverage/**",
+      "node_modules/**",
+      "package-lock.json",
+      "yarn.lock",
+      "pnpm-lock.yaml",
+      "**/*.db",
+      "**/*.db-shm",
+      "**/*.db-wal",
+      "**/*.xml",
+      "**/*.xsd",
+      "**/*.txt"
+    ]
+  },
+  "security": {
+    "enableSecurityCheck": true
+  },
+  "tokenCount": {
+    "encoding": "o200k_base"
+  }
+}

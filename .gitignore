@@ -1,0 +1,16 @@
+# Configurações locais da IDE (JetBrains / IntelliJ)
+.idea/
+notebooklm-codebase-sync.iml
+
+configs/*custom*
+
+.env
+.env.local
+pipeline.config.ts
+*.local.ts
+.pipeline-state.json
+pipeline.lock
+logs/
+repos/
+node_modules/
+*.log

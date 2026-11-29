@@ -1,0 +1,17 @@
+{
+  "name": "notebooklm-codebase-sync",
+  "version": "2.1.0",
+  "description": "Pipeline para sincronizacao de repositorios Git, Codegraph, Repomix e upload no Gemini NotebookLM",
+  "main": "pipeline.js",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "start": "node pipeline.js",
+    "dry-run": "node pipeline.js --dry-run",
+    "force": "node pipeline.js --force",
+    "validate": "node pipeline.js --validate-only",
+    "typecheck": "tsc --noEmit",
+    "help": "node pipeline.js --help"
+  }
+}

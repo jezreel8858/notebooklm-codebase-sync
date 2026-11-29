@@ -1,0 +1,37 @@
+{
+  "exclude": [
+    "dist/**",
+    ".angular/**",
+    "coverage/**",
+    "android/**",
+    "ios/**",
+    "**/*.spec.ts",
+    "**/*.stories.ts",
+    "**/*.d.ts",
+    "polyfills.ts",
+    "**/*.html",
+    "**/*.scss",
+    "**/*.css",
+    "*.iml"
+  ],
+  "ignoreDirs": [
+    "node_modules",
+    "dist",
+    ".angular",
+    "coverage",
+    "android",
+    "ios",
+    ".git",
+    ".idea",
+    ".codegraph"
+  ],
+  "ignoreAdditionalDirs": [
+    "tmp",
+    ".firebase"
+  ],
+  "extensions": [
+    ".ts",
+    ".tsx",
+    ".js"
+  ]
+}

@@ -1,0 +1,51 @@
+{
+  "excludeTests": true,
+  "exclude": [
+    "**/src/test/**",
+    "**/*Test.java",
+    "**/*Tests.java",
+    "**/*IT.java",
+    "**/*.spec.ts",
+    "target/**",
+    "build/**",
+    "dist/**",
+    ".angular/**",
+    "node_modules/**",
+    "**/view-web/**",
+    "**/webapp/**",
+    "**/target/generated-sources/**",
+    "**/build/generated/**",
+    "*.jar",
+    "*.war",
+    "*.ear",
+    "*.class",
+    "*.iml",
+    ".factorypath"
+  ],
+  "ignoreDirs": [
+    "target",
+    "build",
+    "dist",
+    ".angular",
+    "node_modules",
+    ".gradle",
+    ".mvn",
+    ".git",
+    ".idea",
+    ".codegraph"
+  ],
+  "ignoreAdditionalDirs": [
+    "logs",
+    "assets",
+    "vendor",
+    "vendors"
+  ],
+  "extensions": [
+    ".java",
+    ".sql",
+    ".xml",
+    ".properties",
+    ".yml",
+    ".yaml"
+  ]
+}
