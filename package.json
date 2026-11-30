@@ -12,6 +12,7 @@
     "force": "node pipeline.js --force",
     "validate": "node pipeline.js --validate-only",
     "typecheck": "tsc --noEmit",
+    "test": "node --test",
     "help": "node pipeline.js --help"
   }
 }

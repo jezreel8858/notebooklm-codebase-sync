@@ -3,9 +3,12 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
+const { createHash, randomUUID } = require('node:crypto');
+const { finished } = require('node:stream/promises');
 const { loadEnvFile, maskSecrets, parseBool } = require('./src/_lib_env');
-const { loadPipelineConfig } = require('./src/_lib_config');
+const { loadPipelineConfig, hashIdentity } = require('./src/_lib_config');
 const { formatMB, validateFileForNotebookLM } = require('./src/_lib_limits');
+const { acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment, resolveExecutable, writeJsonAtomic } = require('./src/_lib_runtime');
 
 // ===================== PARSER DE ARGUMENTOS CLI =====================
 function parseCliArgs(argv) {
@@ -81,6 +84,9 @@ function parseCliArgs(argv) {
                 break;
             case '--verbose':
                 opts.verbose = true;
+                break;
+            case '--no-pause':
+                // The Windows launcher handles this option.
                 break;
             case '--validate-only':
                 opts.validateOnly = true;
@@ -179,13 +185,14 @@ function createKeyedMutex() {
         const next = new Promise((resolve) => {
             release = resolve;
         });
-        chains.set(key, prev.then(() => next));
+        const tail = prev.then(() => next);
+        chains.set(key, tail);
         await prev;
         try {
             return await fn();
         } finally {
             release();
-            if (chains.get(key) === next) {
+            if (chains.get(key) === tail) {
                 chains.delete(key);
             }
         }
@@ -201,18 +208,20 @@ function createSemaphore(maxConcurrency) {
     const queue = [];
 
     const release = () => {
-        active--;
         if (queue.length > 0) {
             const next = queue.shift();
             next();
+        } else {
+            active--;
         }
     };
 
     return async function runLimited(fn) {
         if (active >= limit) {
             await new Promise((resolve) => queue.push(resolve));
+        } else {
+            active++;
         }
-        active++;
         try {
             return await fn();
         } finally {
@@ -243,7 +252,7 @@ async function main() {
     }
 
     // 2. Carrega e valida pipeline.config.ts
-    const { config, tasks, warnings } = await loadPipelineConfig(cli.configPath, cli);
+    const { config, tasks, allTasks, warnings } = await loadPipelineConfig(cli.configPath, cli);
 
     const reposDir = path.join(config.baseDir, 'repos');
     const configsDir = path.join(config.baseDir, 'configs');
@@ -261,6 +270,28 @@ async function main() {
         return path.join(__dirname, 'configs', filename);
     };
 
+    function readProfile(task) {
+        const profile = config.profiles[task.profile] || {};
+        const data = {};
+        for (const [tool, enabled] of [['codegraph', task.enableCodegraph], ['repomix', task.enableRepomix]]) {
+            if (!enabled) continue;
+            const filename = typeof profile[tool] === 'string' && profile[tool].trim()
+                ? resolveProfileFile(profile[tool])
+                : null;
+            try {
+                if (!filename || !fs.statSync(filename).isFile()) throw new Error('arquivo ausente');
+                const contents = JSON.parse(fs.readFileSync(filename, 'utf8').replace(/^\uFEFF/, ''));
+                if (!contents || typeof contents !== 'object' || Array.isArray(contents)) {
+                    throw new Error('esperado um objeto JSON');
+                }
+                data[tool] = contents;
+            } catch (err) {
+                throw new Error(`Perfil ${task.profile} (${tool}, ${filename || 'caminho ausente'}): ${err.message}`);
+            }
+        }
+        return data;
+    }
+
     // Modo --validate-only: imprime plano e encerra sem tocar em git/logs/lock
     if (cli.validateOnly) {
         console.log(`[VALIDACAO] Projeto: ${config.projectName}`);
@@ -270,36 +301,44 @@ async function main() {
         console.log(`[VALIDACAO] Concorrencia Repos: ${config.runtime.concurrency} | Concorrencia Uploads: ${config.runtime.uploadConcurrency}`);
         for (const w of warnings) console.warn(`[AVISO] ${w}`);
         console.log(`[VALIDACAO] Tasks planejadas (${tasks.length}):`);
+        if (tasks.length === 0) {
+            console.error('[ERRO] Nenhum repositorio habilitado corresponde aos filtros informados.');
+            process.exitCode = 1;
+        }
         for (const t of tasks) {
-            const prof = config.profiles[t.profile];
-            const cgOk = !t.enableCodegraph || (prof?.codegraph && fs.existsSync(resolveProfileFile(prof.codegraph)));
-            const rmOk = !t.enableRepomix || (prof?.repomix && fs.existsSync(resolveProfileFile(prof.repomix)));
+            let profileStatus = 'OK';
+            try {
+                readProfile(t);
+            } catch (err) {
+                profileStatus = 'INVALIDO';
+                console.error(`[ERRO] [${t.groupId}/${t.repoSlug}] ${err.message}`);
+                process.exitCode = 1;
+            }
             console.log(
-                `  - [${t.groupId}] ${t.repoSlug} | branch=${t.branch} | profile=${t.profile} | source=${t.sourceName} | nb=${t.notebookId || '-'} | cfg=${cgOk && rmOk ? 'OK' : 'AUSENTE'}`
+                `  - [${t.groupId}] ${t.repoSlug} | branch=${t.branch} | profile=${t.profile} | source=${t.sourceName} | nb=${t.notebookId || '-'} | cfg=${profileStatus}`
             );
         }
         return;
     }
 
+    const executables = Object.fromEntries(Object.entries(config.runtime.binaries).map(([tool, bin]) =>
+        [tool, resolveExecutable(bin, config.baseDir)]
+    ));
     fs.mkdirSync(reposDir, { recursive: true });
     fs.mkdirSync(logsDir, { recursive: true });
-
-    // Rotacao de logs antigos
-    try {
-        const existingLogs = fs
-            .readdirSync(logsDir)
-            .filter((f) => /^pipeline_\d{8}_\d{6}\.log$/.test(f))
-            .sort();
-        const excess = existingLogs.length - (config.runtime.maxLogFiles - 1);
-        for (let i = 0; i < excess; i++) {
-            fs.rmSync(path.join(logsDir, existingLogs[i]), { force: true });
-        }
-    } catch (_) {}
-
     const logFile = path.join(logsDir, `pipeline_${nowFileStamp()}.log`);
-    const logStream = fs.createWriteStream(logFile, { flags: 'a', encoding: 'utf8' });
+    let logStream;
+    let logDone;
+    let releaseLock;
+    let interrupted = false;
+    const onSignal = () => { interrupted = true; };
 
-    const sanitizeLog = (text) => maskSecrets(text, envInfo.secrets);
+    const logSecrets = [
+        ...envInfo.secrets,
+        process.env.GIT_TOKEN,
+        ...Object.entries(process.env).filter(([key]) => /^(?:NLM|NOTEBOOKLM)_.*(?:TOKEN|SECRET|PASSWORD|COOKIE|KEY)/i.test(key)).map(([, value]) => value),
+    ];
+    const sanitizeLog = (text) => maskSecrets(text, logSecrets);
 
     function log(msg, level = 'INFO') {
         const safeMsg = sanitizeLog(msg);
@@ -314,16 +353,21 @@ async function main() {
         logStream.write(sanitizeLog(chunk));
     }
 
-    function runCmd(cmd, cmdArgs, { cwd = config.baseDir, env = {}, echoToConsole = false } = {}) {
+    function runCmd(tool, cmdArgs, { cwd = config.baseDir, env = {}, echoToConsole = false } = {}) {
+        if (interrupted) return Promise.resolve({ code: 130, stdout: '', stderr: 'Execucao interrompida.', ms: 0 });
+        const cmd = tool === 'node' ? process.execPath : executables[tool];
+        if (!cmd) return Promise.resolve({ code: 1, stdout: '', stderr: 'Executavel nao encontrado.', ms: 0 });
+        const invocation = commandInvocation(cmd, cmdArgs);
         return new Promise((resolve) => {
             const start = Date.now();
             logRawToFile(`\n>>> CMD (${cwd}): ${cmd} ${cmdArgs.join(' ')}\n`);
 
-            const child = spawn(cmd, cmdArgs, {
+            const child = spawn(invocation.executable, invocation.args, {
                 cwd,
-                shell: process.platform === 'win32',
-                env: { ...process.env, ...env },
+                shell: false,
+                env: { ...commandEnvironment(tool), ...env },
                 windowsHide: true,
+                ...invocation.options,
             });
 
             let stdoutBuf = '';
@@ -354,27 +398,13 @@ async function main() {
         });
     }
 
-    async function commandExists(bin) {
-        const checker = process.platform === 'win32' ? 'where' : 'which';
-        const res = await runCmd(checker, [bin]);
-        return res.code === 0;
-    }
-
-    function buildGitAuthArgs(task) {
-        if (!task.gitAuthFromEnv) return [];
-        if (!/^https?:\/\//i.test(task.url)) return [];
-        const token = process.env.GIT_TOKEN;
-        if (!token) return [];
-        const user = process.env.GIT_USERNAME || 'oauth2';
-        const b64 = Buffer.from(`${user}:${token}`, 'utf8').toString('base64');
-        return ['-c', `http.extraHeader=Authorization: Basic ${b64}`];
-    }
-
     // Estado persistente (.pipeline-state.json)
     function loadState() {
         try {
             if (fs.existsSync(config.runtime.stateFile)) {
-                return JSON.parse(fs.readFileSync(config.runtime.stateFile, 'utf8'));
+                const state = JSON.parse(fs.readFileSync(config.runtime.stateFile, 'utf8'));
+                if (!state || typeof state !== 'object' || Array.isArray(state)) throw new Error('estado invalido');
+                return state;
             }
         } catch (err) {
             log(`Falha ao ler state file (${err.message}); iniciando estado limpo.`, 'AVISO');
@@ -383,42 +413,16 @@ async function main() {
     }
 
     const stateMutex = createKeyedMutex();
-    const stateData = loadState();
+    const stateData = Object.create(null);
 
     async function saveTaskState(stateKey, record) {
         await stateMutex('state-file', async () => {
+            const updated = { ...stateData, [stateKey]: record };
+            fs.mkdirSync(path.dirname(config.runtime.stateFile), { recursive: true });
+            writeJsonAtomic(config.runtime.stateFile, updated);
             stateData[stateKey] = record;
-            fs.writeFileSync(config.runtime.stateFile, JSON.stringify(stateData, null, 2), 'utf8');
         });
     }
-
-    // Lock com verificacao de PID ativo
-    if (fs.existsSync(lockFile)) {
-        const rawLock = fs.readFileSync(lockFile, 'utf8');
-        const pidMatch = rawLock.match(/PID=(\d+)/);
-        const existingPid = pidMatch ? Number(pidMatch[1]) : null;
-        if (existingPid && isProcessAlive(existingPid)) {
-            log(`Outra instancia da pipeline ja esta em execucao (PID=${existingPid}). Abortando.`, 'ERRO');
-            logStream.end();
-            process.exit(1);
-        }
-        log('Removendo pipeline.lock residual de execucao encerrada.', 'AVISO');
-        fs.rmSync(lockFile, { force: true });
-    }
-    fs.writeFileSync(lockFile, `${nowLogStamp()} PID=${process.pid}\n`);
-
-    const cleanupLock = () => {
-        try { fs.rmSync(lockFile, { force: true }); } catch (_) {}
-    };
-
-    const onSignal = (sig) => {
-        log(`Execucao interrompida (${sig}).`, 'AVISO');
-        cleanupLock();
-        logStream.end();
-        process.exit(130);
-    };
-    process.on('SIGINT', () => onSignal('SIGINT'));
-    process.on('SIGTERM', () => onSignal('SIGTERM'));
 
     // ===================== HELPERS DE ARTEFATOS E NOTEBOOKLM =====================
     function cleanupOldArtifacts(repoPath, sourceName) {
@@ -469,7 +473,7 @@ async function main() {
 
     function parseSourcesJson(rawOutput) {
         const trimmed = (rawOutput || '').trim();
-        if (!trimmed) return [];
+        if (!trimmed) throw new Error('resposta vazia');
 
         let parsed = null;
         try {
@@ -497,18 +501,20 @@ async function main() {
                 ? parsed.sources
                 : Array.isArray(parsed?.data)
                     ? parsed.data
-                    : [];
-
-        return list
-            .map((item) => ({
-                id: item.id || item.source_id || item.sourceId || '',
-                title: item.title || item.name || item.display_name || item.displayName || '',
-            }))
-            .filter((s) => s.id);
+                    : null;
+        if (!list) throw new Error('formato de lista desconhecido');
+        return list.map((item) => {
+            const id = item?.id || item?.source_id || item?.sourceId;
+            const title = item?.title || item?.name || item?.display_name || item?.displayName;
+            if (typeof id !== 'string' || !id || typeof title !== 'string' || !title.trim()) {
+                throw new Error('fonte sem ID ou titulo valido');
+            }
+            return { id, title: title.trim() };
+        });
     }
 
     async function listNotebookSources(notebookId, tag) {
-        const res = await runCmd(config.runtime.binaries.nlm, ['source', 'list', notebookId, '--json']);
+        const res = await runCmd('nlm', ['source', 'list', notebookId, '--json']);
         if (res.code !== 0) {
             log(`${tag} [6/6 UPLOAD] Falha ao listar fontes do NotebookLM (exit ${res.code}).`, 'AVISO');
             return null;
@@ -521,74 +527,38 @@ async function main() {
         }
     }
 
-    async function removeOldRepoSources(notebookId, sourceName, tag) {
-        log(`${tag} [6/6 UPLOAD] Buscando fontes antigas de "${sourceName}" em ${notebookId}...`);
-        const allSources = await listNotebookSources(notebookId, tag);
-        if (!allSources) {
-            return { removed: 0, deleteErrors: 0 };
-        }
-
-        const oldSources = allSources.filter((s) => isSourceFromRepo(s.title, sourceName));
-        if (oldSources.length === 0) {
-            log(`${tag} [6/6 UPLOAD] Nenhuma fonte antiga encontrada para "${sourceName}".`);
-            return { removed: 0, deleteErrors: 0 };
-        }
-
-        log(`${tag} [6/6 UPLOAD] Encontrada(s) ${oldSources.length} fonte(s) antiga(s) para remover.`);
-        let removed = 0;
-        let deleteErrors = 0;
-
-        for (const src of oldSources) {
-            if (cli.dryRun) {
-                log(`${tag} [6/6 UPLOAD] [DRY-RUN] Removeria fonte antiga: "${src.title}" (${src.id})`);
-                removed++;
-                continue;
-            }
-
-            const delRes = await runCmd(config.runtime.binaries.nlm, ['source', 'delete', src.id, '--confirm']);
-            if (delRes.code === 0) {
-                log(`${tag} [6/6 UPLOAD] [REMOVIDO] "${src.title}" (${src.id}) em ${fmtDuration(delRes.ms)}`);
-                removed++;
-            } else {
-                log(
-                    `${tag} [6/6 UPLOAD] [AVISO] Falha ao remover "${src.title}" (${src.id}) - exit ${delRes.code}.`,
-                    'AVISO'
-                );
-                deleteErrors++;
-            }
-        }
-
-        return { removed, deleteErrors };
-    }
-
-    const notebookCleanupMutex = createKeyedMutex();
+    const notebookPublishMutex = createKeyedMutex();
     const globalUploadSemaphore = createSemaphore(config.runtime.uploadConcurrency);
 
-    async function uploadSingleFile(task, filePath, tag) {
-        const fileName = path.basename(filePath);
+    function matchingReceipt(source, receipt) {
+        if (!receipt) return false;
+        const title = source.title.toLowerCase();
+        return title === receipt.toLowerCase() || title === receipt.slice(0, -path.extname(receipt).length).toLowerCase();
+    }
 
-        if (cli.dryRun) {
-            log(`${tag} [6/6 UPLOAD] [DRY-RUN] Upload simulado com sucesso: ${fileName}`);
-            return true;
-        }
-
+    async function uploadSingleFile(task, filePath, stagingDir, owner, tag) {
+        const file = path.parse(filePath);
         for (let attempt = 1; attempt <= task.uploadRetries + 1; attempt++) {
-            const upRes = await runCmd(config.runtime.binaries.nlm, [
+            if (interrupted) break;
+            const receipt = `${file.name}--sync-${owner}-${randomUUID().replaceAll('-', '')}${file.ext}`;
+            const stagedFile = path.join(stagingDir, receipt);
+            fs.copyFileSync(filePath, stagedFile);
+            const upRes = await runCmd('nlm', [
                 'source',
                 'add',
                 task.notebookId,
                 '--file',
-                filePath,
+                stagedFile,
                 '--wait',
             ]);
 
             if (upRes.code === 0) {
-                log(`${tag} [6/6 UPLOAD] [OK] Enviado: ${fileName} (${fmtDuration(upRes.ms)})`);
-                return true;
+                log(`${tag} [6/6 UPLOAD] [OK] Enviado: ${file.base} (${fmtDuration(upRes.ms)})`);
+                return receipt;
             }
 
             log(
-                `${tag} [6/6 UPLOAD] [AVISO] Tentativa ${attempt} falhou para ${fileName} (exit ${upRes.code}).`,
+                `${tag} [6/6 UPLOAD] [AVISO] Tentativa ${attempt} falhou para ${file.base} (exit ${upRes.code}).`,
                 'AVISO'
             );
             if (attempt <= task.uploadRetries) {
@@ -596,17 +566,112 @@ async function main() {
             }
         }
 
-        log(`${tag} [6/6 UPLOAD] [ERRO] Falha definitiva ao enviar ${fileName}.`, 'ERRO');
-        return false;
+        log(`${tag} [6/6 UPLOAD] [ERRO] Falha definitiva ao enviar ${file.base}.`, 'ERRO');
+        return null;
+    }
+
+    async function publish(task, files, record, tag, summary) {
+        const owner = hashIdentity(task.stateKey).slice(0, 16);
+        const ownedTitle = new RegExp(`--sync-${owner}-[a-f0-9]{32}(?:\\.(?:md|txt))?$`, 'i');
+        const previous = stateData[task.stateKey];
+        const canResume = previous?.status === 'PARCIAL' &&
+            previous.fingerprint === record.fingerprint && previous.manifest === record.manifest;
+        let legacyIds = previous?.legacyIds;
+        const receipts = new Map();
+        const savePending = () => saveTaskState(task.stateKey, {
+            ...record, status: 'PARCIAL', legacyIds, receipts: Object.fromEntries(receipts),
+        });
+        const before = await listNotebookSources(task.notebookId, tag);
+        if (!before) {
+            summary.errors++;
+            await saveTaskState(task.stateKey, {
+                ...record, status: 'PARCIAL', legacyIds, receipts: canResume ? previous.receipts : {},
+            });
+            return;
+        }
+
+        if (!Array.isArray(legacyIds)) {
+            legacyIds = before.filter(({ title }) =>
+                isSourceFromRepo(title, task.sourceName) &&
+                !allTasks.some((other) => other !== task && other.enableUpload &&
+                    other.notebookId === task.notebookId && isSourceFromRepo(title, other.sourceName))
+            ).map(({ id }) => id);
+        }
+        if (canResume) {
+            for (const [name, receipt] of Object.entries(previous.receipts || {})) {
+                if (typeof receipt === 'string' && ownedTitle.test(receipt) &&
+                    before.filter((source) => matchingReceipt(source, receipt)).length === 1) {
+                    receipts.set(name, receipt);
+                }
+            }
+        }
+        await savePending();
+
+        const pendingFiles = files.filter((file) => !receipts.has(path.basename(file)));
+        if (pendingFiles.length > 0) {
+            const stagingDir = fs.mkdtempSync(path.join(reposDir, '.upload-'));
+            try {
+                const results = await Promise.allSettled(pendingFiles.map((file) =>
+                    globalUploadSemaphore(() => uploadSingleFile(task, file, stagingDir, owner, tag))
+                ));
+                for (const [index, result] of results.entries()) {
+                    if (result.status === 'fulfilled' && result.value) {
+                        receipts.set(path.basename(pendingFiles[index]), result.value);
+                    } else {
+                        summary.errors++;
+                        if (result.status === 'rejected') log(`${tag} Falha ao preparar upload: ${result.reason.message}`, 'ERRO');
+                    }
+                }
+                await savePending();
+            } finally {
+                for (const name of fs.readdirSync(stagingDir)) fs.unlinkSync(path.join(stagingDir, name));
+                fs.rmdirSync(stagingDir);
+            }
+        }
+        if (summary.errors || interrupted) return;
+
+        const after = pendingFiles.length ? await listNotebookSources(task.notebookId, tag) : before;
+        if (!after) {
+            summary.errors++;
+            return;
+        }
+        const confirmedIds = new Set();
+        for (const file of files) {
+            const name = path.basename(file);
+            const matches = after.filter((source) => matchingReceipt(source, receipts.get(name)));
+            if (matches.length !== 1 || confirmedIds.has(matches[0].id)) {
+                log(`${tag} [6/6 UPLOAD] Nao foi possivel confirmar a fonte ${name}. Fontes anteriores preservadas.`, 'ERRO');
+                summary.errors++;
+                continue;
+            }
+            confirmedIds.add(matches[0].id);
+        }
+        summary.uploaded = confirmedIds.size;
+        if (summary.errors || interrupted) return;
+
+        const previousIds = new Set(legacyIds);
+        for (const source of after.filter((item) => !confirmedIds.has(item.id) &&
+            (previousIds.has(item.id) || ownedTitle.test(item.title)))) {
+            const result = await runCmd('nlm', ['source', 'delete', source.id, '--confirm']);
+            if (result.code === 0) {
+                summary.removed++;
+                log(`${tag} [6/6 UPLOAD] Removida fonte anterior: ${source.title}`);
+            } else {
+                summary.errors++;
+                log(`${tag} [6/6 UPLOAD] Falha ao remover ${source.title} (exit ${result.code}).`, 'ERRO');
+            }
+        }
+        if (!summary.errors && !interrupted) {
+            await saveTaskState(task.stateKey, { ...record, status: 'OK', legacyIds: [] });
+        }
     }
 
     // ===================== PROCESSAMENTO POR TASK =====================
     async function processTask(task, index, total) {
         const tag = `[${index}/${total} ${task.groupId}/${task.repoSlug}]`;
-        const repoPath = path.join(reposDir, task.localDirName);
+        let repoPath = path.join(reposDir, task.localDirName);
         const startTime = Date.now();
-        const gitBin = config.runtime.binaries.git;
-        const gitAuthArgs = buildGitAuthArgs(task);
+        const gitAuthEnv = gitAuthEnvironment(task.url, task.gitAuthFromEnv);
 
         const summary = {
             group: task.groupId,
@@ -623,109 +688,136 @@ async function main() {
 
         log('========================================================');
         log(`${tag} Iniciando | branch=${task.branch} | profile=${task.profile} | source=${task.sourceName}`);
+        const finish = (status) => {
+            summary.status = status;
+            summary.duration = fmtDuration(Date.now() - startTime);
+            return summary;
+        };
+        let profiles;
+        try {
+            profiles = readProfile(task);
+        } catch (err) {
+            log(`${tag} [2/6 CONFIG] ${err.message}`, 'ERRO');
+            return finish('ERRO_CONFIG');
+        }
+
+        const readOrigin = (directory) => runCmd('git', ['-C', directory, 'config', '--local', '--get', 'remote.origin.url']);
+        const readCommit = () => runCmd('git', ['-C', repoPath, 'rev-parse', '--verify', 'HEAD']);
+        const sameOrigin = (configured, actual) => {
+            const normalize = (url) => {
+                if (/^(?:[a-z][a-z0-9+.-]*:\/\/|[^/\\]+@[^/\\]+:)/i.test(url)) return url;
+                const absolute = path.resolve(config.baseDir, url);
+                return process.platform === 'win32' ? absolute.toLowerCase() : absolute;
+            };
+            return normalize(configured) === normalize(actual);
+        };
+
+        if (!fs.existsSync(repoPath) && task.legacyDirName) {
+            const legacy = path.join(reposDir, task.legacyDirName);
+            if (fs.existsSync(path.join(legacy, '.git')) && fs.lstatSync(legacy).isDirectory()) {
+                const origin = await readOrigin(legacy);
+                if (origin.code === 0 && sameOrigin(task.url, origin.stdout.trim())) {
+                    if (cli.skipGit) {
+                        repoPath = legacy;
+                    } else {
+                        const resolvedRepos = fs.realpathSync(reposDir);
+                        if (path.dirname(fs.realpathSync(legacy)) !== resolvedRepos ||
+                            path.dirname(repoPath) !== reposDir) {
+                            throw new Error('Pasta de migracao fora do diretorio de repositorios.');
+                        }
+                        fs.renameSync(legacy, repoPath);
+                        log(`${tag} Clone local migrado para ${task.localDirName}.`);
+                    }
+                }
+            } else if (cli.skipGit && fs.existsSync(legacy) && fs.lstatSync(legacy).isDirectory()) {
+                repoPath = legacy;
+            }
+        }
+        if (fs.existsSync(repoPath) && !fs.lstatSync(repoPath).isDirectory()) {
+            log(`${tag} [1/6 GIT] Esperado um diretorio local regular: ${repoPath}`, 'ERRO');
+            return finish('ERRO_GIT');
+        }
 
         // ETAPA 1/6: GIT
-        let currentCommit = 'local';
-        const prevState = stateData[task.stateKey];
-
         if (cli.skipGit) {
             if (!fs.existsSync(repoPath)) {
                 log(`${tag} [1/6 GIT] --skip-git ativo, mas pasta nao existe: ${repoPath}`, 'ERRO');
-                summary.status = 'ERRO_GIT';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
+                return finish('ERRO_GIT');
             }
-            const rev = await runCmd(gitBin, ['-C', repoPath, 'rev-parse', 'HEAD']);
-            if (rev.code === 0) currentCommit = rev.stdout.trim();
-            log(`${tag} [1/6 GIT] --skip-git ativo. Usando estado local (${currentCommit.slice(0, 7)}).`);
+            log(`${tag} [1/6 GIT] --skip-git ativo. Usando a copia local.`);
         } else if (!fs.existsSync(path.join(repoPath, '.git'))) {
-            log(`${tag} [1/6 GIT] Clonando ${task.url} (branch ${task.branch})...`);
-            const cloneArgs = [...gitAuthArgs, 'clone', '-q', '-b', task.branch];
+            log(`${tag} [1/6 GIT] Clonando o repositorio configurado (branch ${task.branch})...`);
+            const cloneArgs = ['clone', '-q', '-b', task.branch];
             if (task.gitShallowClone) cloneArgs.push('--depth', '1');
-            cloneArgs.push(task.url, repoPath);
+            cloneArgs.push('--', task.url, repoPath);
 
-            const res = await runCmd(gitBin, cloneArgs);
+            const res = await runCmd('git', cloneArgs, { env: gitAuthEnv });
             if (res.code !== 0) {
                 log(`${tag} [1/6 GIT] Falha ao clonar (exit ${res.code}). Pulando.`, 'ERRO');
-                summary.status = 'ERRO_GIT';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
+                return finish('ERRO_GIT');
             }
-            currentCommit = (await runCmd(gitBin, ['-C', repoPath, 'rev-parse', 'HEAD'])).stdout.trim();
         } else {
+            const origin = await readOrigin(repoPath);
+            if (origin.code !== 0 || !sameOrigin(task.url, origin.stdout.trim())) {
+                log(`${tag} [1/6 GIT] O origin da copia local difere do repositorio configurado: ${repoPath}`, 'ERRO');
+                return finish('ERRO_GIT');
+            }
             log(`${tag} [1/6 GIT] Atualizando branch ${task.branch}...`);
-            const oldHash = (await runCmd(gitBin, ['-C', repoPath, 'rev-parse', 'HEAD'])).stdout.trim();
-
-            const fetchArgs = [...gitAuthArgs, '-C', repoPath, 'fetch', '-q', 'origin', task.branch];
-            const fetchRes = await runCmd(gitBin, fetchArgs);
+            const trackingRef = `refs/remotes/origin/${task.branch}`;
+            const fetchArgs = ['-C', repoPath, 'fetch', '-q', '--', 'origin', `+refs/heads/${task.branch}:${trackingRef}`];
+            const fetchRes = await runCmd('git', fetchArgs, { env: gitAuthEnv });
             if (fetchRes.code !== 0) {
                 log(`${tag} [1/6 GIT] Falha no git fetch (exit ${fetchRes.code}). Pulando.`, 'ERRO');
-                summary.status = 'ERRO_GIT';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
+                return finish('ERRO_GIT');
             }
 
-            // Garante checkout local acompanhando a branch configurada
-            const checkoutRes = await runCmd(gitBin, ['-C', repoPath, 'checkout', '-q', '-B', task.branch, `origin/${task.branch}`]);
+            const checkoutRes = await runCmd('git', ['-C', repoPath, 'checkout', '-q', '-B', task.branch, trackingRef]);
             if (checkoutRes.code !== 0) {
                 log(`${tag} [1/6 GIT] Falha no git checkout -B ${task.branch} (exit ${checkoutRes.code}).`, 'ERRO');
-                summary.status = 'ERRO_GIT';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
+                return finish('ERRO_GIT');
             }
 
-            await runCmd(gitBin, ['-C', repoPath, 'reset', '-q', '--hard', `origin/${task.branch}`]);
-            currentCommit = (await runCmd(gitBin, ['-C', repoPath, 'rev-parse', 'HEAD'])).stdout.trim();
-
-            const sameCommitAsPrevRun =
-                prevState &&
-                prevState.status === 'OK' &&
-                prevState.commit === currentCommit &&
-                prevState.branch === task.branch &&
-                prevState.profile === task.profile &&
-                prevState.notebookId === (task.enableUpload ? task.notebookId : '');
-
-            if (oldHash !== currentCommit) {
-                log(`${tag} [1/6 GIT] Novos commits detectados: ${oldHash.slice(0, 7)} -> ${currentCommit.slice(0, 7)}`);
-            } else if (cli.force) {
-                log(`${tag} [1/6 GIT] Sem novos commits, mas --force ativo.`);
-            } else if (!sameCommitAsPrevRun) {
-                log(`${tag} [1/6 GIT] Commit igual ao local, mas estado anterior divergente/pendente. Reprocessando.`);
-            } else {
-                log(`${tag} [1/6 GIT] Sem alteracoes desde o ultimo envio OK (${currentCommit.slice(0, 7)}). Pulando.`);
-                summary.status = 'PULADO';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
+            const resetRes = await runCmd('git', ['-C', repoPath, 'reset', '-q', '--hard', trackingRef]);
+            if (resetRes.code !== 0) {
+                log(`${tag} [1/6 GIT] Falha no git reset (exit ${resetRes.code}).`, 'ERRO');
+                return finish('ERRO_GIT');
             }
+        }
+
+        const revision = await readCommit();
+        const validRevision = revision.code === 0 && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(revision.stdout.trim());
+        if (!cli.skipGit && !validRevision) {
+            log(`${tag} [1/6 GIT] Nao foi possivel identificar o commit local.`, 'ERRO');
+            return finish('ERRO_GIT');
+        }
+        const currentCommit = validRevision ? revision.stdout.trim() : 'local';
+        const record = {
+            commit: currentCommit,
+            branch: task.branch,
+            profile: task.profile,
+            notebookId: task.notebookId,
+            fingerprint: hashIdentity([
+                currentCommit, task.sourceName, task.branch, task.profile, task.notebookId, profiles,
+                task.enableCodegraph, task.enableRepomix, task.enableUpload, task.limits, task.repomixMaxOldSpaceMb,
+            ]),
+        };
+        const prevState = stateData[task.stateKey];
+        if (!cli.skipGit && !cli.force && !cli.dryRun && task.enableUpload &&
+            prevState?.status === 'OK' && prevState.fingerprint === record.fingerprint) {
+            log(`${tag} [1/6 GIT] Commit e configuracao iguais aos do ultimo envio concluido.`);
+            return finish('PULADO');
         }
 
         // ETAPA 2/6: PERFIL E LIMPEZA
-        const profile = config.profiles[task.profile] || {};
-        const cgFile = task.enableCodegraph && profile.codegraph ? resolveProfileFile(profile.codegraph) : null;
-        const rmFile = task.enableRepomix && profile.repomix ? resolveProfileFile(profile.repomix) : null;
-
-        if (task.enableCodegraph && (!cgFile || !fs.existsSync(cgFile))) {
-            log(`${tag} [2/6 CONFIG] Config do Codegraph ausente: ${cgFile}`, 'ERRO');
-            summary.status = 'ERRO_CONFIG';
-            summary.duration = fmtDuration(Date.now() - startTime);
-            return summary;
-        }
-        if (task.enableRepomix && (!rmFile || !fs.existsSync(rmFile))) {
-            log(`${tag} [2/6 CONFIG] Config do Repomix ausente: ${rmFile}`, 'ERRO');
-            summary.status = 'ERRO_CONFIG';
-            summary.duration = fmtDuration(Date.now() - startTime);
-            return summary;
-        }
-
         log(`${tag} [2/6 CONFIG] Aplicando perfil "${task.profile}" e limpando artefatos antigos...`);
         cleanupOldArtifacts(repoPath, task.sourceName);
 
         if (task.enableCodegraph) {
-            fs.copyFileSync(cgFile, path.join(repoPath, '.codegraphrc.json'));
+            fs.writeFileSync(path.join(repoPath, '.codegraphrc.json'), JSON.stringify(profiles.codegraph, null, 2));
         }
 
         if (task.enableRepomix) {
-            const rmConfig = JSON.parse(fs.readFileSync(rmFile, 'utf8'));
+            const rmConfig = profiles.repomix;
             rmConfig.output = rmConfig.output || {};
             rmConfig.output.filePath = '_repomix-full.md';
             delete rmConfig.output.splitOutput;
@@ -750,7 +842,7 @@ async function main() {
         // ETAPA 3/6 & 4/6: CODEGRAPH + DB DUMP
         if (task.enableCodegraph) {
             log(`${tag} [3/6 CODEGRAPH] Executando codegraph build...`);
-            const cgRes = await runCmd(config.runtime.binaries.codegraph, ['build', '.'], { cwd: repoPath });
+            const cgRes = await runCmd('codegraph', ['build', '.'], { cwd: repoPath });
             if (cgRes.code !== 0) {
                 log(`${tag} [3/6 CODEGRAPH] Falha no codegraph build (exit ${cgRes.code}, ${fmtDuration(cgRes.ms)}).`, 'ERRO');
                 summary.status = 'ERRO_CODEGRAPH';
@@ -763,7 +855,7 @@ async function main() {
             if (fs.existsSync(graphDbPath)) {
                 log(`${tag} [4/6 DBDUMP] Exportando graph.db...`);
                 const dumpRes = await runCmd(
-                    process.execPath,
+                     'node',
                     [
                         jsDumpScript,
                         path.join('.codegraph', 'graph.db'),
@@ -776,10 +868,12 @@ async function main() {
                     { cwd: repoPath, echoToConsole: true }
                 );
                 if (dumpRes.code !== 0) {
-                    log(`${tag} [4/6 DBDUMP] Falha no dump do graph.db (exit ${dumpRes.code}).`, 'AVISO');
+                    log(`${tag} [4/6 DBDUMP] Falha no dump do graph.db (exit ${dumpRes.code}).`, 'ERRO');
+                    return finish('ERRO_DBDUMP');
                 }
             } else {
-                log(`${tag} [4/6 DBDUMP] Arquivo .codegraph/graph.db nao encontrado; seguindo sem grafo.`, 'AVISO');
+                log(`${tag} [4/6 DBDUMP] Arquivo .codegraph/graph.db nao encontrado.`, 'ERRO');
+                return finish('ERRO_DBDUMP');
             }
         } else {
             log(`${tag} [3-4/6 CODEGRAPH] Desabilitado para este repositorio.`);
@@ -788,7 +882,7 @@ async function main() {
         // ETAPA 5/6: REPOMIX + SPLIT
         if (task.enableRepomix) {
             log(`${tag} [5/6 REPOMIX] Gerando _repomix-full.md...`);
-            const rmRes = await runCmd(config.runtime.binaries.repomix, [], {
+            const rmRes = await runCmd('repomix', [], {
                 cwd: repoPath,
                 env: { NODE_OPTIONS: `--max-old-space-size=${task.repomixMaxOldSpaceMb}` },
             });
@@ -802,7 +896,7 @@ async function main() {
             log(`${tag} [5/6 REPOMIX] Concluido em ${fmtDuration(rmRes.ms)}. Iniciando split...`);
 
             const splitRes = await runCmd(
-                process.execPath,
+                'node',
                 [
                     jsSplitScript,
                     '_repomix-full.md',
@@ -832,15 +926,18 @@ async function main() {
 
         if (uploadFiles.length === 0) {
             log(`${tag} [6/6 UPLOAD] Nenhum artefato gerado.`, 'AVISO');
-            summary.status = 'SEM_ARQUIVOS';
-            summary.duration = fmtDuration(Date.now() - startTime);
-            return summary;
+            return finish(task.enableRepomix || task.enableCodegraph ? 'ERRO_ARTEFATOS' : 'SEM_ARQUIVOS');
         }
 
-        const validFiles = [];
+        const checksums = [];
         for (const filePath of uploadFiles) {
             const fileName = path.basename(filePath);
-            const check = validateFileForNotebookLM(filePath);
+            const isDump = path.extname(filePath).toLowerCase() === '.txt';
+            const check = await validateFileForNotebookLM(filePath, {
+                maxBytes: isDump ? task.limits.dbMaxBytes : task.limits.rmMaxBytes,
+                maxWords: isDump ? task.limits.dbMaxWords : task.limits.rmMaxWords,
+                checksum: task.enableUpload && !cli.dryRun,
+            });
             if (!check.ok) {
                 log(`${tag} [6/6 UPLOAD] [BLOQUEADO] ${fileName}: ${check.reason}`, 'ERRO');
                 summary.errors++;
@@ -848,66 +945,54 @@ async function main() {
                 log(
                     `${tag} [6/6 UPLOAD] Validado: ${fileName} (${formatMB(check.bytes)} MB | ${check.words.toLocaleString('pt-BR')} palavras)`
                 );
-                validFiles.push(filePath);
+                checksums.push([fileName, check.checksum]);
             }
         }
 
-        if (validFiles.length === 0) {
-            log(`${tag} [6/6 UPLOAD] Nenhum arquivo valido para envio. Fontes antigas preservadas.`, 'ERRO');
-            summary.status = 'ERRO_VALIDACAO';
-            summary.duration = fmtDuration(Date.now() - startTime);
-            return summary;
+        if (summary.errors > 0) {
+            log(`${tag} [6/6 UPLOAD] Lote invalido. Fontes antigas preservadas.`, 'ERRO');
+            return finish('ERRO_VALIDACAO');
         }
 
         if (!task.enableUpload) {
             log(`${tag} [6/6 UPLOAD] Upload desabilitado (--skip-upload ou configuracao). Artefatos mantidos em ${repoPath}.`);
-            summary.status = summary.errors > 0 ? 'PARCIAL' : 'LOCAL_OK';
-            summary.duration = fmtDuration(Date.now() - startTime);
-            return summary;
+            return finish('LOCAL_OK');
         }
 
-        // 6.2 Limpeza de fontes antigas serializada por notebookId para evitar race condition na listagem
-        const { removed } = await notebookCleanupMutex(task.notebookId || 'dry-run', () =>
-            removeOldRepoSources(task.notebookId, task.sourceName, tag)
-        );
-        summary.removed = removed;
-
-        // 6.3 Uploads em paralelo controlados pelo semaforo global (uploadConcurrency)
-        log(
-            `${tag} [6/6 UPLOAD] Enviando ${validFiles.length} arquivo(s) para ${task.notebookId} (concorrencia global de upload: ${config.runtime.uploadConcurrency})...`
-        );
-
-        const uploadResults = await Promise.all(
-            validFiles.map((filePath) =>
-                globalUploadSemaphore(() => uploadSingleFile(task, filePath, tag))
-            )
-        );
-
-        for (const ok of uploadResults) {
-            if (ok) summary.uploaded++;
-            else summary.errors++;
+        if (cli.dryRun) {
+            for (const file of uploadFiles) log(`${tag} [6/6 UPLOAD] [DRY-RUN] Enviaria ${path.basename(file)} antes de remover fontes antigas.`);
+            return finish('SIMULADO');
         }
 
-        summary.status = summary.errors > 0 ? 'PARCIAL' : 'OK';
-        summary.duration = fmtDuration(Date.now() - startTime);
-
-        if (!cli.dryRun) {
-            await saveTaskState(task.stateKey, {
-                commit: currentCommit,
-                branch: task.branch,
-                profile: task.profile,
-                notebookId: task.notebookId,
-                status: summary.status,
-                updatedAt: new Date().toISOString(),
-            });
-        }
-
-        return summary;
+        record.manifest = hashIdentity(checksums);
+        record.updatedAt = new Date().toISOString();
+        await notebookPublishMutex(task.notebookId, () => publish(task, uploadFiles, record, tag, summary));
+        return finish(summary.errors || interrupted ? 'PARCIAL' : 'OK');
     }
 
     // ===================== EXECUCAO COM POOL DE CONCORRENCIA =====================
     const globalStart = Date.now();
     try {
+        releaseLock = acquireLock(lockFile, isProcessAlive);
+        process.on('SIGINT', onSignal);
+        process.on('SIGTERM', onSignal);
+        logStream = fs.createWriteStream(logFile, { fd: fs.openSync(logFile, 'a'), encoding: 'utf8' });
+        logDone = finished(logStream).catch((err) => {
+            console.error(`[ERRO] Falha ao gravar log: ${err.message}`);
+            process.exitCode = 1;
+        });
+        Object.assign(stateData, loadState());
+
+        try {
+            const otherLogs = fs.readdirSync(logsDir)
+                .filter((name) => /^pipeline_\d{8}_\d{6}\.log$/.test(name) && name !== path.basename(logFile))
+                .sort();
+            const excess = Math.max(0, otherLogs.length - config.runtime.maxLogFiles + 1);
+            for (const name of otherLogs.slice(0, excess)) fs.rmSync(path.join(logsDir, name), { force: true });
+        } catch (err) {
+            log(`Falha na rotacao dos logs: ${err.message}`, 'AVISO');
+        }
+
         log(`=== INICIO DA PIPELINE: ${config.projectName} ===`);
         log(`.env: ${envInfo.loadedPath || '(nao encontrado, usando variaveis de ambiente)'}`);
         log(`Config: ${config.configPath}`);
@@ -937,20 +1022,15 @@ async function main() {
             throw new Error(`Script obrigatorio nao encontrado: ${jsSplitScript}`);
         }
 
-        const requiredBins = [];
-        if (!cli.skipGit) requiredBins.push(config.runtime.binaries.git);
-        if (needsCodegraph) requiredBins.push(config.runtime.binaries.codegraph);
-        if (needsRepomix) requiredBins.push(config.runtime.binaries.repomix);
-        if (needsUpload) requiredBins.push(config.runtime.binaries.nlm);
+        const requiredTools = [];
+        if (!cli.skipGit) requiredTools.push('git');
+        if (needsCodegraph) requiredTools.push('codegraph');
+        if (needsRepomix) requiredTools.push('repomix');
+        if (needsUpload && !cli.dryRun) requiredTools.push('nlm');
 
-        for (const bin of requiredBins) {
-            const exists = await commandExists(bin);
-            if (!exists) {
-                if (bin === config.runtime.binaries.nlm && cli.dryRun) {
-                    log(`Comando '${bin}' nao encontrado no PATH (prosseguindo por ser --dry-run).`, 'AVISO');
-                } else {
-                    throw new Error(`Comando obrigatorio '${bin}' nao encontrado no PATH.`);
-                }
+        for (const tool of requiredTools) {
+            if (!executables[tool]) {
+                throw new Error(`Comando obrigatorio '${config.runtime.binaries[tool]}' nao encontrado.`);
             }
         }
 
@@ -959,18 +1039,31 @@ async function main() {
         const workerCount = Math.min(config.runtime.concurrency, tasks.length);
 
         const workers = Array.from({ length: workerCount }, async () => {
-            while (true) {
+            while (!interrupted) {
                 const idx = cursor++;
                 if (idx >= tasks.length) break;
-                results[idx] = await processTask(tasks[idx], idx + 1, tasks.length);
+                const task = tasks[idx];
+                const start = Date.now();
+                try {
+                    results[idx] = await processTask(task, idx + 1, tasks.length);
+                } catch (err) {
+                    log(`[${idx + 1}/${tasks.length} ${task.groupId}/${task.repoSlug}] ${err.message}`, 'ERRO');
+                    results[idx] = {
+                        group: task.groupId, repo: task.sourceName, branch: task.branch, status: 'ERRO_TAREFA',
+                        removed: 0, uploaded: 0, files: 0, errors: 1, duration: fmtDuration(Date.now() - start),
+                    };
+                }
             }
         });
 
-        await Promise.all(workers);
+        const workerResults = await Promise.allSettled(workers);
+        for (const result of workerResults) {
+            if (result.status === 'rejected') throw result.reason;
+        }
 
         log('========================================================');
         log(`=== RESUMO FINAL (Tempo total: ${fmtDuration(Date.now() - globalStart)}) ===`);
-        for (const r of results) {
+        for (const r of results.filter(Boolean)) {
             log(
                 `  - [${r.group.padEnd(20)}] ${r.repo.padEnd(36)} | ${r.branch.padEnd(14)} | ${r.status.padEnd(14)} | rem: ${String(r.removed).padStart(2)} | env: ${r.uploaded}/${r.files} | err: ${r.errors} | ${r.duration}`
             );
@@ -978,16 +1071,31 @@ async function main() {
         log(`Log salvo em: ${logFile}`);
 
         const hasHardFailure = results.some((r) => r.status.startsWith('ERRO_') || r.status === 'PARCIAL');
-        if (hasHardFailure) {
+        if (interrupted) {
+            log('Execucao interrompida. Workers encerrados.', 'AVISO');
+            process.exitCode = 130;
+        } else if (hasHardFailure) {
             process.exitCode = 1;
         }
     } catch (err) {
+        if (!logStream) throw err;
         log(`Erro fatal na pipeline: ${err.message}`, 'ERRO');
         process.exitCode = 1;
     } finally {
-        cleanupLock();
-        logStream.end();
+        try {
+            if (logStream) {
+                logStream.end();
+                await logDone;
+            }
+        } finally {
+            process.removeListener('SIGINT', onSignal);
+            process.removeListener('SIGTERM', onSignal);
+            releaseLock?.();
+        }
     }
 }
 
-main();
+main().catch((err) => {
+    console.error(`[ERRO] ${maskSecrets(err.message, [process.env.GIT_TOKEN])}`);
+    process.exitCode = 1;
+});
