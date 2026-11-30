@@ -151,7 +151,7 @@ function maskSecrets(text, extraSecrets = []) {
 
     // Mascara Basic Auth em headers ou URLs http(s)://user:pass@host
     out = out.replace(/(Authorization:\s*Basic\s+)[A-Za-z0-9+/=]+/gi, '$1***');
-    out = out.replace(/(https?:\/\/)([^:@/\s]+):([^@/\s]+)@/gi, '$1$2:***@');
+    out = out.replace(/(https?:\/\/)[^/@\s]+@/gi, '$1***@');
 
     for (const secret of extraSecrets) {
         if (typeof secret === 'string' && secret.length >= 4) {
