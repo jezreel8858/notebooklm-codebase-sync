@@ -23,7 +23,7 @@ Pipeline automatizada, multiplataforma e **zero-dependency** (Node.js nativo) pa
 
 ## Visão Geral e Arquitetura
 
-A pipeline executa um fluxo de **6 etapas** por repositório habilitado, processando múltiplos repositórios em paralelo, serializando apenas a limpeza de fontes antigas por `notebookId` e disparando uploads em paralelo controlados por um semáforo global:
+A pipeline executa **6 etapas** por repositório habilitado. Os repositórios são processados em paralelo, com uma publicação por vez em cada `notebookId` e um limite global de uploads simultâneos.
 
 ```text
 ┌───────────────────┐     ┌────────────────────┐     ┌────────────────────┐
@@ -34,18 +34,18 @@ A pipeline executa um fluxo de **6 etapas** por repositório habilitado, process
                                                                │
 ┌───────────────────┐     ┌────────────────────┐     ┌─────────▼──────────┐
 │  6. NotebookLM    │◀────│  5. Repomix +      │◀────│  3-4. Codegraph +  │
-│  (Gatekeeper,     │     │     Split Markdown │     │       Dump SQLite  │
-│   Clean & Parallel│     │     (Bytes/Words)  │     │       (graph.db)   │
+│  (Validar, enviar │     │     Split Markdown │     │       Dump SQLite  │
+│   e limpar)       │     │     (Bytes/Words)  │     │       (graph.db)   │
 │   Upload)         │     └────────────────────┘     └────────────────────┘
 └───────────────────┘
 ```
 
-1. **Git Sync**: Clona ou atualiza (`fetch` + `reset --hard`) a branch configurada. Compara o commit atual com o `.pipeline-state.json` para pular repositórios sem alterações.
+1. **Git Sync**. Clona ou atualiza a branch configurada após conferir o `origin` de clones existentes. O commit e a configuração efetiva determinam se a publicação anterior pode ser reutilizada.
 2. **Perfis e Limpeza**: Aplica as regras de inclusão/exclusão do perfil técnico (`springboot`, `angular`, `ejb` ou customizado) e remove artefatos antigos.
 3. **Codegraph Build**: Gera o índice estrutural do código (`.codegraph/graph.db`).
 4. **DB Dump**: Exporta as tabelas do `graph.db` em arquivos `.txt` compactos e paginados.
 5. **Repomix + Split**: Gera o dump Markdown do repositório e divide em partes menores caso ultrapasse o limite seguro de bytes ou palavras, preservando blocos de código (` ``` `).
-6. **Validação e Upload Paralelo**: Verifica tamanho/palavras antes do envio, remove apenas as fontes antigas daquele repositório/branch no NotebookLM (com mutex por `notebookId`) e envia os novos arquivos em paralelo respeitando o teto global (`uploadConcurrency`) com *retry* automático.
+6. **Publicação**. Valida o lote inteiro, envia as partes em paralelo até o teto de `uploadConcurrency` e confirma as novas fontes antes de excluir as anteriores por ID. Pendências de upload ou limpeza ficam no estado para a próxima execução.
 
 ---
 
@@ -57,7 +57,7 @@ A pipeline executa um fluxo de **6 etapas** por repositório habilitado, process
 - **Suporte multi-branch sem colisão**: Permite indexar o mesmo repositório em branches diferentes simultaneamente (ex.: `develop` e `release/2.1`), isolando diretórios locais e nomes de fontes no NotebookLM.
 - **Configuração orientada a `.env`**: Interpolação nativa de `${VAR}` e `${VAR:-padrao}` (além de acesso direto a `process.env`), com mascaramento automático de tokens e senhas nos logs.
 - **Proteção contra rejeição no NotebookLM**: Garante que nenhum arquivo ultrapasse os limites rígidos de **200 MB** e **500.000 palavras** (usando margem segura padrão de 190 MB / 490.000 palavras).
-- **Concorrência em dois níveis**: Worker pool configurável para processamento paralelo de repositórios (`concurrency`) combinado a um semáforo global de uploads simultâneos (`uploadConcurrency`) e mutex por `notebookId` durante a remoção de fontes antigas.
+- **Concorrência em dois níveis**. O pool processa até `concurrency` repositórios em paralelo, enquanto `uploadConcurrency` limita os envios simultâneos. As etapas remotas de cada publicação são serializadas por notebook.
 
 ---
 
@@ -267,6 +267,7 @@ npm run validate   # Valida .env, pipeline.config.ts e arquivos de perfil sem al
 npm run dry-run    # Executa extração local e simula ações no NotebookLM
 npm run force      # Ignora cache de commits e reprocessa tudo
 npm run typecheck  # Executa checagem estática TypeScript (caso tsc esteja instalado)
+npm test           # Executa testes locais com Git e uma CLI NotebookLM simulada
 ```
 
 ### Flags da CLI (`node pipeline.js [opcoes]`)
@@ -281,8 +282,8 @@ npm run typecheck  # Executa checagem estática TypeScript (caso tsc esteja inst
 | `--concurrency <n>` | Define quantos repositórios serão processados em paralelo. |
 | `--upload-concurrency <n>` | Define o limite máximo global de uploads simultâneos no NotebookLM. |
 | `--force` | Força o rebuild e upload mesmo sem novos commits. |
-| `--dry-run` | Gera os arquivos localmente, mas apenas simula remoção e upload no NotebookLM. |
-| `--validate-only` | Verifica configurações e exibe o plano de execução sem executar comandos. |
+| `--dry-run` | Gera e valida os arquivos localmente e descreve a publicação, sem acessar o NotebookLM nem gravar o estado incremental. |
+| `--validate-only` | Verifica o plano e o JSON dos perfis habilitados sem executar as ferramentas externas. Retorna código de erro se um perfil for inválido ou se a seleção estiver vazia. |
 | `--include-disabled` | Inclui grupos e repositórios marcados com `"enabled": false`. |
 | `--skip-git` | Não executa `git fetch/reset`; processa o código já presente em `repos/`. |
 | `--skip-codegraph` | Pula a geração e exportação do grafo de dependências. |
@@ -319,6 +320,12 @@ Para cada repositório processado, os seguintes arquivos são gerados dentro de 
   - `<sourceName>-graph-1.txt`, `<sourceName>-graph-2.txt`, ... (quando dividido)
 
 > **Nota:** Quando o mesmo repositório é configurado em múltiplas branches, `<sourceName>` passa a incluir o sufixo da branch (ex.: `servico-pagamentos-release-2.0.md`), garantindo que as fontes não se sobrescrevam no NotebookLM.
+
+Os clones gerenciados usam uma pasta derivada da identidade do repositório e da branch. A primeira execução migra a pasta antiga se ela pertencer a uma única tarefa e tiver o `origin` esperado.
+
+Os títulos publicados recebem um sufixo `--sync-…` para identificar cada envio e retomar falhas sem reenviar partes já confirmadas. No primeiro envio, as fontes com nomes legados que correspondam a uma única tarefa podem ser substituídas. O notebook precisa ter espaço para receber o novo lote enquanto as fontes anteriores ainda estão presentes.
+
+O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e o cabeçalho é restrito à origem configurada. Redirecionamentos HTTP são desabilitados quando esse token é usado. As credenciais do NotebookLM fornecidas em variáveis `NLM_*` ou `NOTEBOOKLM_*` são encaminhadas à CLI `nlm`.
 
 ---
 

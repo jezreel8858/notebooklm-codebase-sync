@@ -3,6 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { pathToFileURL } = require('url');
+const { createHash } = require('node:crypto');
 const { interpolateDeep, parseBool, parseIntSafe } = require('./_lib_env');
 const { getSafeLimits, HARD_MAX_BYTES, HARD_MAX_WORDS } = require('./_lib_limits');
 
@@ -10,7 +11,11 @@ function sanitizeSegment(str) {
     return String(str || '')
         .trim()
         .replace(/[^A-Za-z0-9._-]+/g, '-')
-        .replace(/^-+|-+$/g, '') || 'default';
+        .replace(/^[.-]+|[.-]+$/g, '') || 'default';
+}
+
+function hashIdentity(value) {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
 }
 
 function isFullGitUrl(url) {
@@ -38,22 +43,22 @@ function extractRepoSlug(repoUrl) {
 function normalizeLimits(rawLimits, fallbackLimits) {
     const base = fallbackLimits || getSafeLimits();
     return {
-        dbMaxBytes: Math.min(
+        dbMaxBytes: Math.max(1, Math.min(
             parseIntSafe(rawLimits?.dbMaxBytes, base.dbMaxBytes ?? base.maxBytes),
             HARD_MAX_BYTES
-        ),
-        dbMaxWords: Math.min(
+        )),
+        dbMaxWords: Math.max(1, Math.min(
             parseIntSafe(rawLimits?.dbMaxWords, base.dbMaxWords ?? base.maxWords),
             HARD_MAX_WORDS
-        ),
-        rmMaxBytes: Math.min(
+        )),
+        rmMaxBytes: Math.max(1, Math.min(
             parseIntSafe(rawLimits?.rmMaxBytes, base.rmMaxBytes ?? base.maxBytes),
             HARD_MAX_BYTES
-        ),
-        rmMaxWords: Math.min(
+        )),
+        rmMaxWords: Math.max(1, Math.min(
             parseIntSafe(rawLimits?.rmMaxWords, base.rmMaxWords ?? base.maxWords),
             HARD_MAX_WORDS
-        ),
+        )),
     };
 }
 
@@ -109,6 +114,9 @@ async function loadPipelineConfig(configPath, cli = {}) {
     }
 
     const rawConfig = await readRawConfigModule(resolvedConfigPath);
+    if (!rawConfig || typeof rawConfig !== 'object' || Array.isArray(rawConfig)) {
+        throw new Error('A configuracao deve ser um objeto.');
+    }
     const cfg = interpolateDeep(rawConfig, process.env);
 
     const configDir = path.dirname(resolvedConfigPath);
@@ -257,22 +265,36 @@ async function loadPipelineConfig(configPath, cli = {}) {
         slugCount.set(task.repoSlug.toLowerCase(), (slugCount.get(task.repoSlug.toLowerCase()) || 0) + 1);
     }
 
-    // Define localDirName e sourceName unicos sem quebrar compatibilidade para repos unicos
+    // Mantém a pasta estável, independentemente de quais outras tarefas estejam habilitadas.
     const notebookSourceCollision = new Map();
+    const localDirectories = new Set();
+    const legacyDirectories = new Map();
     for (const task of expanded) {
         const isRepeatedSlug = slugCount.get(task.repoSlug.toLowerCase()) > 1;
         const safeBranch = sanitizeSegment(task.branch);
 
-        task.localDirName = isRepeatedSlug
+        task.legacyDirName = isRepeatedSlug
             ? `${task.repoSlug}__${safeBranch}__${task.groupId}`
             : task.repoSlug;
+        const legacyKey = task.legacyDirName.toLowerCase();
+        legacyDirectories.set(legacyKey, (legacyDirectories.get(legacyKey) || 0) + 1);
+        const identity = hashIdentity([task.groupId.toLowerCase(), task.repoSlug.toLowerCase(), task.url, task.branch]);
+        task.localDirName = `repo-${task.repoSlug.slice(0, 60)}__${identity.slice(0, 20)}`;
+        if (localDirectories.has(task.localDirName.toLowerCase())) {
+            throw new Error(`Repositorio duplicado: ${task.groupId}/${task.repoSlug} (${task.branch}). Configure um nome distinto.`);
+        }
+        localDirectories.add(task.localDirName.toLowerCase());
 
         const shouldAppendBranch = task.includeBranchInSourceName || isRepeatedSlug;
         task.sourceName = shouldAppendBranch
             ? `${task.sourcePrefix}${task.repoSlug}-${safeBranch}`
             : `${task.sourcePrefix}${task.repoSlug}`;
 
-        task.stateKey = `${task.groupId}::${task.sourceName}`;
+        if (Buffer.byteLength(task.sourceName, 'utf8') > 180 || /[<>:"/\\|?*\x00-\x1F]|[. ]$/.test(task.sourceName) ||
+            /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(task.sourceName)) {
+            throw new Error(`Nome de fonte invalido para ${task.groupId}/${task.repoSlug}: ${task.sourceName}`);
+        }
+        task.stateKey = `task:${identity}:${hashIdentity(task.notebookId).slice(0, 16)}`;
 
         if (task.enableUpload && task.notebookId) {
             const nbKey = `${task.notebookId}::${task.sourceName.toLowerCase()}`;
@@ -283,6 +305,13 @@ async function loadPipelineConfig(configPath, cli = {}) {
                 );
             }
             notebookSourceCollision.set(nbKey, task.stateKey);
+        }
+    }
+    for (const task of expanded) {
+        if (legacyDirectories.get(task.legacyDirName.toLowerCase()) !== 1 ||
+            localDirectories.has(task.legacyDirName.toLowerCase()) ||
+            /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i.test(task.legacyDirName)) {
+            task.legacyDirName = null;
         }
     }
 
@@ -328,6 +357,7 @@ async function loadPipelineConfig(configPath, cli = {}) {
             profiles,
         },
         tasks,
+        allTasks: expanded,
         warnings,
     };
 }
@@ -335,4 +365,5 @@ async function loadPipelineConfig(configPath, cli = {}) {
 module.exports = {
     loadPipelineConfig,
     sanitizeSegment,
+    hashIdentity,
 };

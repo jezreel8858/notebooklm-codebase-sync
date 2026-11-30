@@ -10,6 +10,9 @@ pipeline.config.ts
 *.local.ts
 .pipeline-state.json
 pipeline.lock
+pipeline.lock.recover/
+pipeline.lock.*.tmp
+.pipeline-state.json.*.tmp
 logs/
 repos/
 node_modules/

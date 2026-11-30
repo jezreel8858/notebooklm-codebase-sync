@@ -7,6 +7,7 @@ const {
   HARD_MAX_WORDS,
   getSafeLimits,
   countWords,
+  takeTextPrefix,
   formatMB,
 } = require('./_lib_limits');
 
@@ -53,9 +54,13 @@ function closeCurrentFd() {
 
 function writeRaw(text) {
   const buf = Buffer.from(text, 'utf8');
+  const words = countWords(text);
+  if (curBytes + buf.length > MAX_BYTES || curWords + words > MAX_WORDS) {
+    throw new Error('Os limites da parte não comportam o registro e os cabeçalhos do Codegraph.');
+  }
   fs.writeSync(fd, buf);
   curBytes += buf.length;
-  curWords += countWords(text);
+  curWords += words;
 }
 
 function rotateFile(continuationHeader) {
@@ -73,29 +78,19 @@ function rotateFile(continuationHeader) {
 }
 
 function writeOversizedRecord(text, continuationHeader) {
-  console.warn('[DBDUMP] [AVISO] Registro individual excede limite da parte; dividindo sem perda.');
-  let pos = 0;
+  console.warn('[DBDUMP] [AVISO] Registro individual excede limite da parte; dividindo.');
+  let remaining = text.replace(/\n$/, '');
   let chunkIdx = 1;
 
-  while (pos < text.length) {
-    if (chunkIdx > 1 || curBytes > 512) {
-      rotateFile(continuationHeader);
-    }
-    const availBytes = Math.max(4096, MAX_BYTES - curBytes - 256);
-    const availWords = Math.max(1000, MAX_WORDS - curWords - 64);
+  while (remaining) {
+    if (chunkIdx > 1) rotateFile(continuationHeader);
+    const prefix = `# REGISTRO_LONGO_PARTE_${chunkIdx}: `;
+    const availBytes = MAX_BYTES - curBytes - Buffer.byteLength(prefix, 'utf8') - 1;
+    const availWords = MAX_WORDS - curWords - countWords(prefix);
 
-    let step = Math.min(text.length - pos, availBytes);
-    let slice = text.slice(pos, pos + step);
-    while (
-        step > 1 &&
-        (Buffer.byteLength(slice, 'utf8') > availBytes || countWords(slice) > availWords)
-        ) {
-      step = Math.floor(step * 0.75);
-      slice = text.slice(pos, pos + step);
-    }
-
-    writeRaw(`# REGISTRO_LONGO_PARTE_${chunkIdx}: ${slice.replace(/\n$/, '')}\n`);
-    pos += step;
+    const piece = takeTextPrefix(remaining, availBytes, availWords);
+    writeRaw(`${prefix}${piece}\n`);
+    remaining = remaining.slice(piece.length);
     chunkIdx++;
   }
 }
@@ -157,7 +152,7 @@ try {
     if (
         typeof fd === 'number' &&
         curBytes > 0 &&
-        (curBytes + headerBytes + 512 > MAX_BYTES || curWords + headerWords + 50 > MAX_WORDS)
+        (curBytes + headerBytes > MAX_BYTES || curWords + headerWords > MAX_WORDS)
     ) {
       rotateFile('');
     }
