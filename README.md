@@ -1,6 +1,6 @@
 # NotebookLM Codebase RAG Pipeline
 
-Pipeline automatizada, multiplataforma e **zero-dependency** (Node.js nativo) para sincronizar repositórios Git, extrair grafos de dependências (`codegraph`), empacotar código-fonte (`repomix`), segmentar artefatos respeitando os limites do **Gemini NotebookLM** e publicar as fontes atualizadas de forma incremental e paralela.
+Pipeline multiplataforma em Node.js para sincronizar repositórios Git, extrair grafos de dependências com Codegraph, empacotar código-fonte com Repomix e publicar os artefatos de forma incremental no Gemini NotebookLM.
 
 ---
 
@@ -11,6 +11,7 @@ Pipeline automatizada, multiplataforma e **zero-dependency** (Node.js nativo) pa
 - [Pré-requisitos](#pré-requisitos)
 - [Estrutura do Projeto](#estrutura-do-projeto)
 - [Instalação e Configuração Inicial](#instalação-e-configuração-inicial)
+- [Integração com o NotebookLM](#integração-com-o-notebooklm)
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)
 - [Configuração Tipada (`pipeline.config.ts`)](#configuração-tipada-pipelineconfigts)
 - [Uso e Opções de Linha de Comando (CLI)](#uso-e-opções-de-linha-de-comando-cli)
@@ -51,7 +52,7 @@ A pipeline executa **6 etapas** por repositório habilitado. Os repositórios s�
 
 ## Principais Recursos
 
-- **Zero dependências externas**: Utiliza apenas módulos nativos do Node.js (`fs`, `path`, `child_process`, `node:sqlite`) e suporte nativo do Node.js a TypeScript.
+- **Orquestração em Node.js nativo**. A pipeline usa módulos nativos, incluindo `node:sqlite`, e invoca os executáveis externos listados nos pré-requisitos.
 - **Configuração fortemente tipada (`pipeline.config.ts`)**: Implementa `PipelineConfig<TProfile>` com autocomplete na IDE e validação de tipos em tempo de edição, mantendo o arquivo local ignorado pelo Git.
 - **Agrupamento flexível de repositórios**: Organize repositórios por squad, domínio ou stack, compartilhando `branch`, `baseUrl`, `notebookId` e `profile`, com suporte a *override* individual.
 - **Suporte multi-branch sem colisão**: Permite indexar o mesmo repositório em branches diferentes simultaneamente (ex.: `develop` e `release/2.1`), isolando diretórios locais e nomes de fontes no NotebookLM.
@@ -63,15 +64,14 @@ A pipeline executa **6 etapas** por repositório habilitado. Os repositórios s�
 
 ## Pré-requisitos
 
-Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no `PATH` do sistema:
-
-| Ferramenta | Versão / Observação | Finalidade |
+| Ferramenta | Disponibilidade | Finalidade |
 | :--- | :--- | :--- |
-| **Node.js** | `>= 22.18.0` (testado até v26) | Execução nativa de `.ts`, pipeline e dump do `graph.db` (`node:sqlite`) |
-| **Git** | `>= 2.30` | Clone e sincronização das branches |
-| **Codegraph CLI** | `codegraph` | Geração do grafo de dependências |
-| **Repomix CLI** | `repomix` | Empacotamento do código-fonte em Markdown |
-| **NotebookLM CLI** | `nlm` (autenticado previamente) | Listagem, remoção e upload de fontes no Gemini NotebookLM |
+| [Node.js](https://nodejs.org/) e npm | Node.js `>= 22.18.0`. O CI roda nas versões 22.18.0 e 24 em Windows e Linux. | Executam a pipeline e o instalador. |
+| [Git](https://git-scm.com/downloads) | Disponível no `PATH` ou configurado em `runtime.binaries.git`. | Sincroniza os repositórios. |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Necessário quando o setup precisa instalar o `nlm`. O pacote requer Python `>= 3.11`, que o uv pode providenciar. | Instala o `notebooklm-mcp-cli` em um ambiente isolado. |
+| [`@optave/codegraph`](https://github.com/optave/ops-codegraph-tool) | O setup instala a versão 3.17.0 quando a etapa está habilitada e precisa do executável. | Gera `.codegraph/graph.db`. |
+| [`repomix`](https://repomix.com/guide/installation) | O setup instala a versão 1.19.0 quando a etapa está habilitada e precisa do executável. | Empacota o código-fonte em Markdown. |
+| [`notebooklm-mcp-cli`](https://pypi.org/project/notebooklm-mcp-cli/) | O setup instala a versão 0.16.9 quando o upload está habilitado e precisa do executável. | Fornece o comando `nlm`. A publicação exige uma sessão Google com acesso ao notebook. |
 
 ---
 
@@ -87,6 +87,7 @@ Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no 
 ├── pipeline.config.example.ts             # Modelo tipado de configuração (versionado)
 ├── pipeline.config.ts                     # Configuração local do ambiente (ignorado no Git)
 ├── pipeline.js                            # Orquestrador principal da pipeline
+├── setup.js                               # Instalação inicial e diagnóstico
 ├── run-pipeline.bat                       # Wrapper para execução manual ou agendada no Windows
 ├── src/                                   # Módulos internos e scripts auxiliares
 │   ├── _lib_env.js                        # Parser de .env, interpolação ${VAR} e mascaramento de segredos
@@ -107,24 +108,41 @@ Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no 
 
 ## Instalação e Configuração Inicial
 
-1. **Crie o `.env` e o `pipeline.config.ts` a partir dos modelos versionados:**
-   ```bash
-   cp .env.example .env
-   cp pipeline.config.example.ts pipeline.config.ts
-   ```
-2. **Preencha as variáveis essenciais no `.env`:**
-   - `NOTEBOOK_ID`: ID do notebook de destino no Gemini NotebookLM.
-   - `GIT_BASE_URL`: URL base da sua organização/projeto Git.
-   - `GIT_USERNAME` e `GIT_TOKEN`: *(Opcional)* Credenciais para repositórios privados via HTTPS.
-3. **Configure seus grupos, perfis e repositórios em `pipeline.config.ts`** (com autocomplete completo pela interface `PipelineConfig`).
-4. **Valide toda a configuração sem alterar arquivos ou fazer chamadas remotas:**
-   ```bash
-   node pipeline.js --validate-only
-   ```
-5. **Execute uma simulação (`--dry-run`) antes do primeiro envio real:**
-   ```bash
-   node pipeline.js --dry-run
-   ```
+Na raiz do repositório, prepare as ferramentas e autentique a conta Google.
+
+```bash
+npm run setup -- --login
+```
+
+Use `npm run setup` para instalar sem abrir o navegador. O setup copia `.env.example` e `pipeline.config.example.ts` quando os arquivos locais ainda não existem. Ele reaproveita executáveis compatíveis e instala em `.pipeline-tools/` os que estiverem faltando ou forem incompatíveis. A pipeline usa caminhos personalizados de `runtime.binaries` e, para os nomes padrão, procura primeiro na instalação local e depois no `PATH`.
+
+1. Em `.env`, substitua `NOTEBOOK_ID` pelo ID que aparece na URL do notebook de destino e preencha `GIT_BASE_URL` se a configuração usar URLs relativas. Para Git privado via HTTPS, você pode definir `GIT_USERNAME` e `GIT_TOKEN`.
+2. Edite `pipeline.config.ts` e substitua os grupos e repositórios de exemplo pelos seus.
+3. Verifique os executáveis e valide a configuração. Depois, use o modo de simulação, que ainda sincroniza o Git e gera artefatos localmente.
+
+```bash
+npm run doctor
+npm run validate
+npm run dry-run
+```
+
+O `doctor` verifica as versões e a interface dos comandos usados pela pipeline. `validate` verifica a configuração e os arquivos de perfil. A sessão Google e o acesso ao notebook podem ser confirmados conforme a seção abaixo. Depois de revisar o resultado da simulação, use `npm start` para publicar.
+
+Para trabalhar apenas com os artefatos locais, use `npm run setup -- --local-only`, `npm run doctor -- --local-only` e `npm run dry-run`. Use `npm start -- --skip-upload` para uma execução local que grava o estado incremental.
+
+## Integração com o NotebookLM
+
+A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. O servidor MCP incluído no pacote é opcional e a pipeline funciona com a CLI. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
+
+Use `npm run setup -- --login` para autenticar com o executável selecionado pela pipeline, ou `nlm login` se ele estiver no `PATH`. Para confirmar o acesso ao destino sem publicar, execute `nlm source list ID_DO_NOTEBOOK --json` com a mesma conta. Para a instalação gerenciada pelo projeto, use `./.pipeline-tools/bin/nlm` no Linux/macOS ou `.\.pipeline-tools\bin\nlm.exe` no PowerShell no lugar de `nlm`. [Guia de autenticação](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/docs/AUTHENTICATION.md)
+
+| Comando da integração | Uso na pipeline |
+| :--- | :--- |
+| `nlm source list <notebook-id> --json` | Lê IDs e títulos das fontes para confirmar a publicação e identificar as versões anteriores. |
+| `nlm source add <notebook-id> --file <arquivo> --wait` | Envia cada parte e aguarda o processamento. |
+| `nlm source delete <source-id> --confirm` | Remove fontes anteriores após confirmar o lote novo. |
+
+O pacote usa interfaces internas do NotebookLM. Ao atualizar o `nlm`, rode `npm run doctor` e confirme a listagem no notebook de destino antes de publicar. [Referência de comandos](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/src/notebooklm_tools/data/references/command_reference.md)
 
 ---
 
@@ -134,15 +152,15 @@ Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no 
 | :--- | :--- | :--- |
 | `PROJECT_NAME` | `generic-rag-pipeline` | Nome exibido nos cabeçalhos de log e relatórios. |
 | `PIPELINE_BASE_DIR` | `.` | Diretório raiz onde serão criados `repos/`, `logs/` e `.pipeline-state.json`. |
-| `NOTEBOOK_ID` | *(obrigatório)* | UUID do NotebookLM padrão. |
+| `NOTEBOOK_ID` | *(vazio)* | ID padrão do notebook. Cada tarefa com upload precisa de um ID, que também pode vir do grupo ou repositório. |
 | `GIT_BASE_URL` | `""` | Prefixo de URL usado quando o repositório na configuração é informado de forma relativa. |
 | `GIT_USERNAME` | `oauth2` | Usuário usado na autenticação HTTP Basic do Git (quando `GIT_TOKEN` está definido). |
 | `GIT_TOKEN` | `""` | Token de acesso pessoal/CI para repositórios Git privados. |
 | `DEFAULT_BRANCH` | `develop` | Branch padrão aplicada aos grupos que não especificarem uma própria. |
 | `SAFE_MAX_BYTES` | `190000000` | Tamanho máximo por arquivo gerado em bytes (teto máximo: `200000000`). |
 | `SAFE_MAX_WORDS` | `490000` | Quantidade máxima de palavras por arquivo gerado (teto máximo: `500000`). |
-| `PIPELINE_CONCURRENCY` | `1` | Quantidade de repositórios processados simultaneamente. |
-| `UPLOAD_CONCURRENCY` | `3` | Quantidade máxima global de uploads simultâneos no NotebookLM. |
+| `PIPELINE_CONCURRENCY` | `2` no modelo | Quantidade de repositórios processados simultaneamente. |
+| `UPLOAD_CONCURRENCY` | `4` em `.env.example`, `3` sem a variável | Quantidade máxima global de uploads simultâneos no NotebookLM. |
 | `PIPELINE_MAX_LOGS` | `30` | Número máximo de arquivos `.log` mantidos em `logs/` (rotação automática). |
 | `UPLOAD_RETRIES` | `2` | Número de retentativas em caso de falha no upload via `nlm`. |
 | `UPLOAD_RETRY_DELAY_MS` | `3000` | Tempo de espera (ms) entre tentativas de upload. |
@@ -263,6 +281,8 @@ export default config;
 
 ```bash
 npm start          # Executa a pipeline completa
+npm run setup      # Prepara a configuração local e instala as ferramentas
+npm run doctor     # Diagnostica os executáveis das etapas habilitadas
 npm run validate   # Valida .env, pipeline.config.ts e arquivos de perfil sem alterar nada
 npm run dry-run    # Executa extração local e simula ações no NotebookLM
 npm run force      # Ignora cache de commits e reprocessa tudo
@@ -345,8 +365,8 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 
 - **Erro `Arquivo de configuracao nao encontrado: .../pipeline.config.ts`**:
   - Copie `pipeline.config.example.ts` para `pipeline.config.ts` (o arquivo é ignorado pelo Git para manter suas configurações locais isoladas).
-- **Erro `Comando 'nlm' nao encontrado no PATH`**:
-  - Certifique-se de que a CLI do NotebookLM está instalada globalmente e autenticada, ou informe o caminho absoluto na variável `NLM_BIN` do `.env`.
+- **Executável `nlm` ausente ou incompatível**. Execute `npm run setup` ou aponte `NLM_BIN` para um executável já instalado. Rode `npm run doctor` para conferir a interface selecionada.
+- **Sessão expirada ou notebook inacessível**. Execute `npm run setup -- --login` e confira se a conta autenticada tem acesso ao ID configurado.
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.
 - **Falhas intermitentes no upload em paralelo (`exit 1` no `nlm`)**:

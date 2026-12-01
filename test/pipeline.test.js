@@ -71,19 +71,75 @@ function fakeTool() {
     }
 }
 
-function launcher(dir, tool) {
-    const script = path.join(dir, 'fake tool.js');
-    fs.writeFileSync(script, '(' + fakeTool.toString() + ')();');
+function writeLauncher(dir, name, script, tool) {
     if (process.platform === 'win32') {
-        const file = path.join(dir, tool + ' launcher.cmd');
+        const file = path.join(dir, name + '.cmd');
         fs.writeFileSync(file, '@echo off\r\n"' + process.execPath + '" "' + script + '" ' + tool + ' %*\r\n');
         return file;
     }
     const quote = (value) => "'" + value.replaceAll("'", "'\\''") + "'";
-    const file = path.join(dir, tool + ' launcher');
+    const file = path.join(dir, name);
     fs.writeFileSync(file, '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(script) + ' ' + tool + ' "$@"\n', { mode: 0o700 });
     return file;
 }
+
+function launcher(dir, tool) {
+    const script = path.join(dir, 'fake tool.js');
+    fs.writeFileSync(script, '(' + fakeTool.toString() + ')();');
+    return writeLauncher(dir, tool + ' launcher', script, tool);
+}
+
+test('setup installs missing tools locally, preserves configuration and makes login explicit', (t) => {
+    const directory = temporary(t);
+    for (const name of ['setup.js', 'package.json', '.env.example', 'pipeline.config.example.ts', 'pipeline.types.ts', 'src']) {
+        fs.cpSync(path.join(root, name), path.join(directory, name), { recursive: true });
+    }
+    const bin = path.join(directory, 'path');
+    const eventsFile = path.join(directory, 'setup-events');
+    const script = path.join(directory, 'setup fixture.js');
+    fs.mkdirSync(bin);
+    function setupTool() {
+        const assert = require('node:assert/strict');
+        const fs = require('node:fs');
+        const path = require('node:path');
+        const [tool, ...args] = process.argv.slice(2);
+        const record = (event) => fs.appendFileSync(path.join(__dirname, 'setup-events'), event + '\n');
+        if (tool === 'npm' || tool === 'uv') {
+            assert.notEqual(process.env.GIT_TOKEN, 'fixture-only');
+            const prefix = args[args.indexOf('--prefix') + 1];
+            const destination = tool === 'npm' ? path.join(prefix, 'node_modules', '.bin') : process.env.UV_TOOL_BIN_DIR;
+            const name = tool === 'uv' ? 'nlm' : path.basename(prefix);
+            record(name);
+            fs.mkdirSync(destination, { recursive: true });
+            const suffix = process.platform === 'win32' ? '.cmd' : '';
+            fs.copyFileSync(path.join(__dirname, 'path', 'good-' + name + suffix), path.join(destination, name + suffix));
+        } else if (tool.startsWith('good-')) {
+            if (args.includes('login')) record('login');
+            else console.log('fixture version graph.db --json --file --wait --confirm');
+        } else {
+            process.exitCode = 1;
+        }
+    }
+    fs.writeFileSync(script, '(' + setupTool.toString() + ')();');
+    for (const tool of ['npm', 'uv', 'codegraph', 'repomix', 'nlm', 'good-codegraph', 'good-repomix', 'good-nlm']) {
+        writeLauncher(bin, tool, script, tool);
+    }
+    const env = { ...process.env, PATH: bin + path.delimiter + process.env.PATH };
+    delete env.GIT_TOKEN;
+    const invoke = (...args) => run(process.execPath, [path.join(directory, 'setup.js'), ...args], { env });
+    expectExit(invoke('doctor'), 1);
+    assert.equal(fs.existsSync(path.join(directory, 'pipeline.config.ts')), false);
+    const envContents = 'GIT_TOKEN=fixture-only\nNOTEBOOK_ID=fixture\n';
+    fs.writeFileSync(path.join(directory, '.env'), envContents);
+    expectExit(invoke('install', '--local-only'), 0);
+    assert.equal(fs.readFileSync(path.join(directory, '.env'), 'utf8'), envContents);
+    assert.equal(fs.readFileSync(eventsFile, 'utf8'), 'codegraph\nrepomix\n');
+    expectExit(invoke('doctor'), 1);
+    expectExit(invoke('install'), 0);
+    expectExit(invoke('doctor'), 0);
+    expectExit(invoke('install', '--login'), 0);
+    assert.equal(fs.readFileSync(eventsFile, 'utf8'), 'codegraph\nrepomix\nnlm\nlogin\n');
+});
 
 function git(directory, ...args) {
     const result = run('git', ['-C', directory, ...args]);
