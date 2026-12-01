@@ -57,6 +57,22 @@ function resolveExecutable(bin, baseDir) {
     return null;
 }
 
+const projectToolsDir = path.resolve(__dirname, '..', '.pipeline-tools');
+const managedToolPaths = {
+    codegraph: ['codegraph', 'node_modules', '.bin', 'codegraph'],
+    repomix: ['repomix', 'node_modules', '.bin', 'repomix'],
+    nlm: ['bin', 'nlm'],
+};
+
+function resolvePipelineExecutable(tool, bin, baseDir) {
+    const managed = managedToolPaths[tool];
+    if (bin === tool && managed) {
+        const executable = resolveExecutable(path.join(projectToolsDir, ...managed), baseDir);
+        if (executable) return executable;
+    }
+    return resolveExecutable(bin, baseDir);
+}
+
 function commandInvocation(executable, args) {
     if (!windows || !/\.(cmd|bat)$/i.test(executable)) {
         return { executable, args, options: {} };
@@ -132,4 +148,7 @@ function acquireLock(file, isProcessAlive) {
     }
 }
 
-module.exports = { acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment, resolveExecutable, writeJsonAtomic };
+module.exports = {
+    acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment,
+    projectToolsDir, resolveExecutable, resolvePipelineExecutable, writeJsonAtomic,
+};

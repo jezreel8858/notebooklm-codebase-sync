@@ -9,6 +9,7 @@ configs/*custom*
 pipeline.config.ts
 *.local.ts
 .pipeline-state.json
+.pipeline-tools/
 pipeline.lock
 pipeline.lock.recover/
 pipeline.lock.*.tmp

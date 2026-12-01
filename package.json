@@ -7,6 +7,8 @@
     "node": ">=22.18.0"
   },
   "scripts": {
+    "setup": "node setup.js install",
+    "doctor": "node setup.js doctor",
     "start": "node pipeline.js",
     "dry-run": "node pipeline.js --dry-run",
     "force": "node pipeline.js --force",

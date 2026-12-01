@@ -8,7 +8,7 @@ const { finished } = require('node:stream/promises');
 const { loadEnvFile, maskSecrets, parseBool } = require('./src/_lib_env');
 const { loadPipelineConfig, hashIdentity } = require('./src/_lib_config');
 const { formatMB, validateFileForNotebookLM } = require('./src/_lib_limits');
-const { acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment, resolveExecutable, writeJsonAtomic } = require('./src/_lib_runtime');
+const { acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment, resolvePipelineExecutable, writeJsonAtomic } = require('./src/_lib_runtime');
 
 // ===================== PARSER DE ARGUMENTOS CLI =====================
 function parseCliArgs(argv) {
@@ -322,7 +322,7 @@ async function main() {
     }
 
     const executables = Object.fromEntries(Object.entries(config.runtime.binaries).map(([tool, bin]) =>
-        [tool, resolveExecutable(bin, config.baseDir)]
+        [tool, resolvePipelineExecutable(tool, bin, config.baseDir)]
     ));
     fs.mkdirSync(reposDir, { recursive: true });
     fs.mkdirSync(logsDir, { recursive: true });
