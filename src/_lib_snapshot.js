@@ -194,4 +194,16 @@ async function captureSnapshot({ task, baseDir, repoPath, root, local, git, run,
     return { meta, root, inventory: new Map(entries.map((entry) => [entry.path, entry])) };
 }
 
-module.exports = { captureSnapshot, compare, relativePath, repoIdentity, permalink, resolveGitSnapshot, sha256 };
+async function withRepomixBoundary(root, operation) {
+    // globby stops looking for ancestor ignores at .git. This empty directory
+    // is neither a Git repository nor evidence of a commit.
+    const boundary = path.join(root, '.git');
+    fs.mkdirSync(boundary, { mode: 0o700 });
+    try {
+        return await operation();
+    } finally {
+        fs.rmdirSync(boundary);
+    }
+}
+
+module.exports = { captureSnapshot, compare, relativePath, repoIdentity, permalink, resolveGitSnapshot, sha256, withRepomixBoundary };

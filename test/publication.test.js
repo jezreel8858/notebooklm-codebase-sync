@@ -16,11 +16,17 @@ function setup(t, { count = 1, limit = 50, state, remote = [] } = {}) {
     const task = { notebookId: 'notebook', notebookSourceLimit: limit, sourceName: 'repo2', stateKey: 'owner fixture', uploadRetries: 0 };
     const artifacts = ['codigo', 'grafo', 'indice'].slice(0, count).map((kind) => {
         const localPath = `repo2-${kind}.md`;
-        const payload = `# ${kind}\n\nCanonical payload\n`;
+        const payload = kind === 'codigo' ? '# Código\n\nL000001 | const fixture = true;\n' : `# ${kind}\n\nCanonical payload\n`;
         fs.writeFileSync(path.join(directory, localPath), payload);
-        return { artifactKey: hashIdentity(kind), displayTitle: localPath, localPath, digest: sha256(payload) };
+        return { artifactKey: hashIdentity(kind), displayTitle: localPath, localPath, digest: sha256(payload), kind };
     });
-    const manifest = { snapshot_id: 'a'.repeat(64), generation_id: 'b'.repeat(64), artifacts };
+    const graphEnabled = artifacts.some(({ kind }) => kind === 'grafo');
+    const manifest = {
+        snapshot_id: 'a'.repeat(64), generation_id: 'b'.repeat(64), artifacts,
+        coverage_mode: graphEnabled ? 'code_and_graph' : 'code_only',
+        coverage: { code: { enabled: true, included: 1, not_exported: 0 }, graph: { enabled: graphEnabled } },
+        inventory: [{ path: 'fixture.js', inclusion: 'included' }],
+    };
     const record = { fingerprint: 'fp', notebookId: task.notebookId, generationId: manifest.generation_id };
     const log = [];
     const events = [];
@@ -80,6 +86,19 @@ function setup(t, { count = 1, limit = 50, state, remote = [] } = {}) {
 
 const commands = (f, name) => f.events.filter(([, command]) => command === name);
 const owned = (task, tail = '') => `repo2${tail}--sync-${hashIdentity(task.stateKey).slice(0, 16)}-${'a'.repeat(32)}`;
+
+test('rejects empty code coverage before remote publication', async (t) => {
+    const previous = { state_version: STATE_VERSION, status: 'OK', active: { prior: { sourceId: 'old', phase: 'confirmed' } } };
+    const f = setup(t, { state: previous });
+    f.manifest.coverage.code = { enabled: true, included: 0, not_exported: 1 };
+    f.manifest.inventory[0].inclusion = 'not_exported';
+    let saved = false;
+    assert.deepEqual(await f.send({ save: async () => { saved = true; } }), { status: 'PARCIAL', uploaded: 0, removed: 0 });
+    assert.deepEqual(f.events, []);
+    assert.equal(saved, false);
+    assert.equal(f.state(), previous);
+    assert.match(f.log.join('\n'), /EMPTY_CODE_COVERAGE/);
+});
 
 test('clean basename, persist ID before polling, batch readiness 1/5/2 then rename and confirm by ID', async (t) => {
     const f = setup(t, { count: 3 });

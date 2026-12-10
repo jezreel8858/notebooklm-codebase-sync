@@ -70,13 +70,19 @@ function decodeFile(snapshot, entry) {
         terminal_newline, line_count: lines.length, repomixText: text.trim() };
 }
 
+function emptyCodeCoverage(detail) {
+    return Object.assign(new Error(`EMPTY_CODE_COVERAGE: ${detail}`), { code: 'EMPTY_CODE_COVERAGE' });
+}
+
 function selectCode(snapshot, result) {
     const files = result?.files;
     if (files === null || typeof files !== 'object' || Array.isArray(files)) {
         throw new Error('O JSON do Repomix deve conter files como objeto de caminho para string.');
     }
+    const paths = Object.keys(files).sort(compare);
+    if (!paths.length) throw emptyCodeCoverage('A seleção do Repomix está vazia.');
     const selected = new Map();
-    for (const file of Object.keys(files).sort(compare)) {
+    for (const file of paths) {
         const entry = snapshot.inventory.get(relativePath(file));
         if (!entry || entry.reason || typeof files[file] !== 'string') {
             throw new Error(`Arquivo do Repomix fora do snapshot materializado: ${file}`);
@@ -206,6 +212,7 @@ function* codeBlocks(file, meta, symbols, fits) {
 }
 
 function generateArtifacts({ task, directory, meta, snapshot, selected, graph }) {
+    if (task.enableRepomix && selected.size === 0) throw emptyCodeCoverage('A seleção do Repomix está vazia.');
     const artifacts = [];
     const evidence = [];
     const seen = new Set();
@@ -281,9 +288,6 @@ function generateArtifacts({ task, directory, meta, snapshot, selected, graph })
             }
         });
     }
-    if (task.enableRepomix && selected.size === 0) {
-        pack('codigo', '', () => [{ text: 'Nenhum corpo de arquivo autorizado pelo Repomix.\n\n' }]);
-    }
     if (graph) {
         const entries = [
             ...graph.symbols.map((symbol) => ({ file: symbol.file, text: `Símbolo ${JSON.stringify(symbol)}\n\n` })),
@@ -335,6 +339,20 @@ function generateArtifacts({ task, directory, meta, snapshot, selected, graph })
     return manifest;
 }
 
+function validateCodeCoverage(manifest) {
+    const mode = manifest?.coverage_mode;
+    if (mode === 'graph_only') return;
+    if (mode !== 'code_only' && mode !== 'code_and_graph') throw new Error('Modo de cobertura inválido no manifesto.');
+    const code = manifest.coverage?.code;
+    const inventory = manifest.inventory;
+    if (code?.enabled !== true || !Number.isInteger(code.included) || code.included <= 0 ||
+        !Array.isArray(inventory) || code.included !== inventory.filter((entry) => entry?.inclusion === 'included').length ||
+        code.not_exported !== inventory.length - code.included ||
+        !Array.isArray(manifest.artifacts) || !manifest.artifacts.some((artifact) => artifact?.kind === 'codigo')) {
+        throw emptyCodeCoverage('Cobertura de código ausente ou inconsistente no manifesto.');
+    }
+}
+
 function readManifest(directory) {
     const file = path.join(directory, MANIFEST);
     if (!fs.lstatSync(directory).isDirectory() || !fs.lstatSync(file).isFile()) throw new Error('Manifesto fora do diretório gerenciado.');
@@ -344,6 +362,7 @@ function readManifest(directory) {
     if (manifest.generation_id !== path.basename(directory) || !/^[a-f0-9]{64}$/.test(manifest.snapshot_id)) {
         throw new Error('Identidade do manifesto inválida.');
     }
+    validateCodeCoverage(manifest);
     if (!Array.isArray(manifest.artifacts) || !manifest.artifacts.length) throw new Error('Manifesto sem artefatos.');
     const keys = new Set();
     const titles = new Set();
@@ -379,5 +398,5 @@ function cleanupArtifacts(territory, keep, warn) {
 
 module.exports = {
     artifactTitle, cleanupArtifacts, codeBlocks, decodeFile, evidenceProfile, generateArtifacts, generationMetadata, graphLimitations,
-    lineLabel, readManifest, selectCode, transportMarker,
+    lineLabel, readManifest, selectCode, transportMarker, validateCodeCoverage,
 };

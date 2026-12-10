@@ -42,11 +42,13 @@ function fakeTool() {
     }
     if (tool === 'repomix') {
         if (process.env.GIT_TOKEN) throw new Error('Git credentials inherited by Repomix');
+        if (!fs.lstatSync(path.join(args[0], '.git')).isDirectory()) throw new Error('Missing Repomix boundary');
         const profile = JSON.parse(fs.readFileSync(args[args.indexOf('--config') + 1], 'utf8'));
         if (profile.ignore?.customPatterns && !Array.isArray(profile.ignore.customPatterns)) throw new Error('Invalid ignore');
         if (profile.output.style !== 'json' || !profile.security.enableSecurityCheck) throw new Error('Invalid evidence profile');
+        const empty = fs.existsSync(path.join(__dirname, 'empty-repomix-selection'));
         fs.writeFileSync(profile.output.filePath, JSON.stringify({
-            files: profile.include ? {} : { 'index.js': fs.readFileSync(path.join(args[0], 'index.js'), 'utf8').trim() },
+            files: empty ? {} : { 'index.js': fs.readFileSync(path.join(args[0], 'index.js'), 'utf8').trim() },
             directoryStructure: 'index.js\nsecret.js',
         }));
         return;
@@ -55,7 +57,8 @@ function fakeTool() {
         const { DatabaseSync } = require('node:sqlite');
         const configPath = args[args.indexOf('--user-config') + 1];
         const snapshot = args[args.indexOf('build') + 1];
-        if (path.dirname(configPath) === snapshot || fs.existsSync(path.join(snapshot, '.codegraphrc.json'))) {
+        if (path.dirname(configPath) === snapshot || fs.existsSync(path.join(snapshot, '.codegraphrc.json')) ||
+            fs.existsSync(path.join(snapshot, '.git'))) {
             throw new Error('Graph config isolation');
         }
         const profile = JSON.parse(fs.readFileSync(configPath, 'utf8'));
@@ -89,6 +92,7 @@ function fakeTool() {
         else console.log(JSON.stringify({ source_type: 'file', source_id: source.id, title: source.title }));
     } else if (command === 'rename') {
         const source = remote.sources.find(({ id }) => id === args[2]);
+        remote.events.push(['rename', source.id]);
         source.title = args[3];
         write();
     } else if (command === 'get') {
@@ -265,8 +269,9 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert(!published.sources.some(({ id }) => id === 'old'));
     assert(published.sources.some(({ id }) => id === 'other'));
     assert(published.sources.some(({ id }) => id === 'manual'));
-    assert.equal(f.readState()[0].status, 'OK');
-    assert.equal(Object.keys(f.readState()[0].active).length, 2);
+    const [publishedState] = f.readState();
+    assert.equal(publishedState.status, 'OK');
+    assert.equal(Object.keys(publishedState.active).length, 2);
     assert.equal(published.events.filter(([action]) => action === 'add').length,
         cleanupPending.events.filter(([action]) => action === 'add').length);
     const skipped = f.pipeline();
@@ -275,11 +280,76 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert.deepEqual(f.readRemote(), published);
 
     f.saveRemote({ sources: [...published.sources, { id: 'new-manual', title: 'sample.md' }] });
-    writeJson(f.profile, { include: ['src/**'] });
+    writeJson(f.profile, { output: { topFilesLength: 12 } });
     expectExit(f.pipeline(), 0);
-    assert(f.readRemote().events.length > published.events.length);
-    assert.equal(f.readRemote().sources.length, published.sources.length + 1);
-    assert(f.readRemote().sources.some(({ id }) => id === 'new-manual'));
+    const updated = f.readRemote();
+    assert.notEqual(f.readState()[0].fingerprint, publishedState.fingerprint);
+    assert(updated.events.length > published.events.length);
+    assert.equal(updated.sources.length, published.sources.length + 1);
+    assert(updated.sources.some(({ id }) => id === 'new-manual'));
+    const previousIds = new Set(published.sources.map(({ id }) => id));
+    const replacement = updated.sources.find(({ id, title }) => !previousIds.has(id) && title === 'sample-codigo.md');
+    assert(replacement);
+    assert.match(replacement.content, /L000003 \| const fixture = true;/);
+});
+
+test('empty Repomix selection fails before publication and preserves active sources', (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    const remote = f.readRemote();
+    const stateFile = path.join(f.dir, '.pipeline-state.json');
+    const state = fs.readFileSync(stateFile);
+    fs.writeFileSync(path.join(f.dir, 'empty-repomix-selection'), '');
+    const failed = f.pipeline('--force');
+    expectExit(failed, 1);
+    const output = failed.stdout + failed.stderr;
+    assert.match(output, /EMPTY_CODE_COVERAGE/);
+    assert.match(output, /0 arquivo\(s\) selecionado\(s\).*Fontes anteriores preservadas/);
+    assert.deepEqual(f.readRemote(), remote);
+    assert.deepEqual(fs.readFileSync(stateFile), state);
+});
+
+test('empty pending generation is rejected without remote mutations', async (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    f.saveRemote({ failDelete: true });
+    writeJson(f.profile, { output: { topFilesLength: 12 } });
+    expectExit(f.pipeline(), 1);
+    const { tasks: [task] } = await loadPipelineConfig(f.configPath);
+    const [partial] = f.readState();
+    assert.equal(partial.status, 'PARCIAL');
+    assert.equal(Object.values(partial.active).filter(({ sourceId }) => sourceId).length, 2);
+    assert(Object.values(partial.pending.intents).some(({ sourceId }) => sourceId));
+    const { generationId } = partial.pending;
+    const directory = path.join(f.dir, 'repos', '.artifacts', hashIdentity(task.stateKey).slice(0, 16), generationId);
+    const manifestFile = path.join(directory, 'manifest.json');
+    const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    manifest.coverage.code = { enabled: true, included: 0, not_exported: manifest.inventory.length };
+    manifest.inventory = manifest.inventory.map((entry) => ({ ...entry, inclusion: 'not_exported' }));
+    manifest.evidence = [];
+    writeJson(manifestFile, manifest);
+
+    f.saveRemote({ failDelete: false });
+    writeJson(f.profile, { output: { topFilesLength: 13 } });
+    const remote = f.readRemote();
+    const stateFile = path.join(f.dir, '.pipeline-state.json');
+    const assertRejected = () => {
+        const state = fs.readFileSync(stateFile);
+        const failed = f.pipeline();
+        expectExit(failed, 1);
+        const output = failed.stdout + failed.stderr;
+        assert.match(output, /EMPTY_CODE_COVERAGE/);
+        assert(output.includes(generationId));
+        assert(output.includes(manifestFile));
+        assert.deepEqual(f.readRemote(), remote);
+        assert.deepEqual(fs.readFileSync(stateFile), state);
+        assert(fs.existsSync(manifestFile));
+    };
+    assertRejected();
+    const states = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    states[task.stateKey].pending.intents = {};
+    writeJson(stateFile, states);
+    assertRejected();
 });
 
 test('treats an invalid source list as pending and supports an offline dry run', (t) => {

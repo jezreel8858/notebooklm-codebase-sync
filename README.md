@@ -323,7 +323,9 @@ O grafo identifica definições e relações com as limitações do analisador. 
 
 Arquivos selecionados precisam ser UTF-8. Divergência de conteúdo ou falha de decodificação bloqueia o lote e preserva as fontes anteriores. Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
 
-Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O manifesto guarda os hashes finais, as evidências e a lista exata dos arquivos. A limpeza local usa essa lista. O diretório de checkout permanece separado.
+Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O log informa o diretório e o caminho do manifesto. Use `npm start -- --skip-upload` para inspecionar a geração no disco sem acessar o NotebookLM. Os `.md` de execuções antigas que ainda estiverem dentro dos clones são arquivos legados. O manifesto da geração atual guarda os hashes finais, as evidências e a lista exata dos artefatos usados na publicação e na limpeza local.
+
+`EMPTY_CODE_COVERAGE` indica que o Repomix selecionou zero arquivos ou que o manifesto apresenta cobertura de código ausente ou inconsistente. A pipeline interrompe a publicação, preserva as fontes anteriores e mantém `.pipeline-state.json`. Ao ajustar a seleção, mantenha esse arquivo para que a próxima execução use o histórico incremental e reavalie o fingerprint.
 
 | Configuração herdável | Padrão | Efeito |
 | :--- | :--- | :--- |
@@ -338,6 +340,8 @@ Perfis Repomix personalizados devem manter a verificação de segurança habilit
 O estado separa `artifactKey`, `displayTitle`, `localPath` e o `sourceId` remoto. O arquivo de staging já tem o basename limpo. Um marcador textual no corpo registra a operação, a tarefa, o artefato, o snapshot, a geração e o digest. O digest canônico cobre o documento sem esse envelope de transporte. A pipeline localiza, renomeia e confirma o conteúdo de cada fonte pelo ID.
 
 Um estado `PARCIAL` conserva intenções e IDs. Com ID conhecido, a próxima execução retoma indexação, título ou verificação. Se o retorno da criação foi perdido, a pipeline só adota um ID novo em relação ao baseline quando o marcador corresponde de forma inequívoca. Uma criação indeterminada pode exigir inspeção do estado e das fontes remotas antes que o lote avance. A limpeza usa a lista durável de IDs e confirma a ausência dos antigos.
+
+Se uma pendência antiga tiver um manifesto com cobertura de código vazia, a execução falha e registra o identificador da geração e o caminho do manifesto. As fontes remotas e o estado incremental, incluindo a geração ativa, a pendência, as intenções e seus IDs, ficam preservados para investigação.
 
 A migração reconhece o namespace legado completo `--sync-<owner>-<UUID>` emitido para a tarefa. Fontes manuais ou nomes legados sem prova de propriedade são preservados. A capacidade precisa acomodar o novo lote completo, incluindo grafo e índice, enquanto as versões anteriores coexistem. A integridade verificável se aplica aos artefatos e coordenadas dentro da cobertura declarada. A recuperação do NotebookLM e a correção de suas respostas variam.
 
