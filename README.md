@@ -466,7 +466,7 @@ O extrator lê somente arquivos autorizados pelo Repomix. Para aproveitar contra
 
 ### Atualizações, cache e publicação parcial
 
-Os fatos locais são reutilizados quando snapshot, configuração e extratores permanecem compatíveis. A reconciliação ocorre antes de decidir se o upload pode ser pulado: mudar somente B pode alterar a projeção e o artefato de A quando A depende de B. Cache inválido é descartado; a publicação continua validando as evidências e os documentos canônicos.
+Os fatos locais são reutilizados quando snapshot, configuração e extratores permanecem compatíveis. O cache descartável fica em `repos/.integration-cache/`, separado dos diretórios de gerações canônicas. A reconciliação ocorre antes de decidir se o upload pode ser pulado: mudar somente B pode alterar a projeção e o artefato de A quando A depende de B. Cache inválido é descartado; a publicação continua validando as evidências e os documentos canônicos.
 
 O catálogo fica em `repos/.integrations/<conjunto>/catalog.json` e o recibo local da publicação em `publication.json`. Esses JSON não são enviados ao notebook. As integrações entram no Markdown do próprio projeto e contam nos mesmos limites de palavras, bytes e transporte. Não há fonte adicional por protocolo, diretório ou integração.
 

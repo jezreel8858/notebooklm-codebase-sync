@@ -26,6 +26,7 @@ import type { ArtifactManifest, TransportIdentity } from '../src/domain/artifact
 import type { IntegrationCatalog } from '../src/domain/integration.ts';
 import type { ProfileConfig, PipelineIntegrationConfig } from '../pipeline.types.ts';
 import { required } from './helpers/required.ts';
+import { integrationCachePath } from '../src/infrastructure/integration/cache.ts';
 
 type AssertModule = typeof assert;
 type FsModule = typeof fs;
@@ -1569,7 +1570,7 @@ test('integration pipeline reconciles all projects before upload and refreshes t
     assert.equal(updatedRelation.source.commit, relation.source.commit);
 
     const tasks = (await loadPipelineConfig(f.configPath)).tasks;
-    fs.writeFileSync(path.join(artifactTerritory(f.dir, required(tasks[0])), '.integration-facts.json'), '{broken');
+    fs.writeFileSync(integrationCachePath(artifactTerritory(f.dir, required(tasks[0]))), '{broken');
     const eventsBeforeRepair = f.readRemote().events.length;
     expectExit(f.pipeline(), 0);
     assert.equal(f.readRemote().events.length, eventsBeforeRepair);

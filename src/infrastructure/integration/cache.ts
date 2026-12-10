@@ -5,9 +5,15 @@ import { hashIdentity } from '../../shared/identity.ts';
 import { isRecord } from '../../shared/validation.ts';
 import { writeJsonAtomic } from '../runtime/runtime.ts';
 
+/** Canonical artifact territories contain generations only; disposable caches live separately. */
+export function integrationCachePath(territory: string): string {
+    return path.join(path.dirname(path.dirname(territory)), '.integration-cache', `${path.basename(territory)}.json`);
+}
+
 export function readIntegrationCache(territory: string, generation: string, projectKey: string): unknown {
     try {
-        const file = path.join(territory, '.integration-facts.json');
+        const file = integrationCachePath(territory);
+        if (!fs.lstatSync(path.dirname(file)).isDirectory()) return null;
         if (!fs.lstatSync(file).isFile()) return null;
         const raw: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
         if (
@@ -25,7 +31,11 @@ export function readIntegrationCache(territory: string, generation: string, proj
 }
 
 export function writeIntegrationCache(territory: string, generation: string, data: IntegrationProjectFacts): void {
-    writeJsonAtomic(path.join(territory, '.integration-facts.json'), {
+    const file = integrationCachePath(territory);
+    const directory = path.dirname(file);
+    fs.mkdirSync(directory, { recursive: true });
+    if (!fs.lstatSync(directory).isDirectory()) throw new Error('Diretório do cache de integrações inválido.');
+    writeJsonAtomic(file, {
         schemaVersion: 1,
         generation,
         digest: hashIdentity(data),

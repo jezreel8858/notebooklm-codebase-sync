@@ -123,7 +123,7 @@ test('real Repomix preserves target ignores under an ignored host directory', as
         assert.equal(manifest.artifact_schema_version, 2);
         assert.deepEqual(
             manifest.artifacts.map(({ displayTitle, sections }) => [displayTitle, sections]),
-            [['sample.md', ['codigo', 'indice']]],
+            [['sample.md', ['integracoes', 'codigo', 'indice']]],
         );
         assert.deepEqual(fs.readdirSync(artifactDir).sort(), ['manifest.json', 'sample.md']);
         const document = fs.readFileSync(path.join(artifactDir, 'sample.md'), 'utf8');
