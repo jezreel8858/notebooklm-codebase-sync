@@ -285,4 +285,4 @@ async function publish({
     }
 }
 
-module.exports = { STATE_VERSION, isPublished, notebookClient, parseSourcesJson, publish };
+module.exports = { STATE_VERSION, isPublished, notebookClient, parseSourcesJson, publish, validId };

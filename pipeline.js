@@ -9,7 +9,7 @@ const { loadPipelineConfig, hashIdentity } = require('./src/_lib_config');
 const { captureSnapshot, resolveGitSnapshot, sha256, withRepomixBoundary } = require('./src/_lib_snapshot');
 const { evidenceProfile, generateArtifacts, generationMetadata, readManifest, cleanupArtifacts, selectCode } = require('./src/_lib_artifacts');
 const { readGraph } = require('./src/_dump_codegraph_db');
-const { STATE_VERSION, isPublished, notebookClient, publish } = require('./src/_lib_notebook');
+const { STATE_VERSION, isPublished, notebookClient, publish, validId } = require('./src/_lib_notebook');
 const { acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment, resolvePipelineExecutable, writeJsonAtomic } = require('./src/_lib_runtime');
 
 // ===================== PARSER DE ARGUMENTOS CLI =====================
@@ -426,6 +426,27 @@ async function main() {
         });
     }
 
+    function validatePendingState(state, notebookId) {
+        const { pending } = state;
+        const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+        const isIdList = (value) => Array.isArray(value) && value.every(validId);
+        if (state.state_version !== STATE_VERSION || state.status !== 'PARCIAL' || state.notebookId !== notebookId ||
+            !isRecord(pending) || !isRecord(state.active) ||
+            !Object.values(state.active).every((source) => validId(source?.sourceId))) {
+            throw new Error('Estado de publicação pendente inválido. Fontes anteriores e estado preservados.');
+        }
+        if (typeof pending.generationId !== 'string' || !/^[a-f0-9]{64}$/.test(pending.generationId) ||
+            pending.generationId !== state.generationId) {
+            throw new Error('Identidade pendente inválida. Fontes anteriores e estado preservados.');
+        }
+        if (!isRecord(pending.intents) || !Object.values(pending.intents).every((intent) =>
+            isRecord(intent) && (!Object.hasOwn(intent, 'sourceId') || validId(intent.sourceId))) ||
+            !isIdList(pending.baselineSourceIds) || !isIdList(pending.legacyOwnedIds) ||
+            (Object.hasOwn(pending, 'cleanupIds') && !isIdList(pending.cleanupIds))) {
+            throw new Error(`Estado de publicação pendente inválido para a geração ${pending.generationId}. Fontes anteriores e estado preservados.`);
+        }
+    }
+
     const notebookPublishMutex = createKeyedMutex();
     const globalUploadSemaphore = createSemaphore(config.runtime.uploadConcurrency);
     const client = notebookClient((args) => runCmd('nlm', args, {
@@ -704,28 +725,38 @@ async function main() {
                     log: (message) => log(`${tag} ${message}`, 'AVISO'),
                 });
                 const state = stateData[task.stateKey];
-                const pendingId = state?.state_version === STATE_VERSION && state.pending?.generationId;
+                if (state?.pending !== undefined) validatePendingState(state, task.notebookId);
+                const pendingId = state?.pending?.generationId;
                 if (pendingId && pendingId !== meta.generation_id) {
-                    if (!/^[a-f0-9]{64}$/.test(pendingId)) throw new Error('Identidade pendente inválida.');
-                    const pendingDirectory = path.join(territory, pendingId);
-                    let pendingManifest;
-                    try {
-                        pendingManifest = readManifest(pendingDirectory);
-                    } catch (err) {
-                        const manifestPath = path.join(pendingDirectory, 'manifest.json');
-                        throw new Error(`Publicação interrompida. Geração pendente ${pendingId}, manifesto ${manifestPath}: ${err.message} Fontes anteriores e estado preservados.`, { cause: err });
-                    }
-                    if (Object.keys(state.pending.intents).length) {
-                        const { active, pending, status, state_version, ...pendingRecord } = state;
+                    const { pending, ...stateWithoutPending } = state;
+                    const intents = Object.values(pending.intents);
+                    const hasCleanup = Object.hasOwn(pending, 'cleanupIds');
+                    if (intents.length === 0 && !hasCleanup) {
+                        await saveTaskState(task.stateKey, stateWithoutPending);
+                        log(`${tag} Pendência anterior sem efeitos remotos substituída pela nova geração. Anterior=${pendingId}, nova=${meta.generation_id}.`);
+                    } else {
+                        const pendingDirectory = path.join(territory, pendingId);
+                        const knownIds = new Set(intents.map(({ sourceId }) => sourceId).filter(Boolean));
+                        const cleanupCount = pending.cleanupIds?.length ?? 0;
+                        const effects = `intenções=${intents.length}, IDs de upload conhecidos=${knownIds.size}, ` +
+                            `limpezas pendentes=${cleanupCount}, registro de limpeza=${hasCleanup ? 'presente' : 'ausente'}`;
+                        let pendingManifest;
+                        try {
+                            pendingManifest = readManifest(pendingDirectory);
+                        } catch (err) {
+                            const manifestPath = path.join(pendingDirectory, 'manifest.json');
+                            throw new Error(`Publicação interrompida. Geração pendente ${pendingId}, manifesto ${manifestPath}: ${err.message} (${effects}). Fontes anteriores e estado preservados.`, { cause: err });
+                        }
+                        if (hasCleanup && pendingManifest.artifacts.some(({ artifactKey }) => !pending.intents[artifactKey]?.sourceId)) {
+                            throw new Error(`Limpeza registrada sem IDs de upload para todos os artefatos da geração ${pendingId} (${effects}). Fontes anteriores e estado preservados.`);
+                        }
+                        const { active, status, state_version, ...pendingRecord } = stateWithoutPending;
                         const recovered = await send(pendingRecord, pendingManifest, pendingDirectory);
                         if (recovered.status !== 'OK') {
                             summary.errors++;
                             return;
                         }
                         summary.removed += recovered.removed;
-                    } else {
-                        // No intent means there is no creation or cleanup to resume.
-                        await saveTaskState(task.stateKey, { ...state, pending: undefined });
                     }
                 }
                 const result = await send(record, manifest, directory);
