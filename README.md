@@ -1,6 +1,6 @@
 # NotebookLM Codebase RAG Pipeline
 
-Pipeline multiplataforma em Node.js para sincronizar repositórios Git, extrair grafos de dependências com Codegraph, empacotar código-fonte com Repomix e publicar os artefatos de forma incremental no Gemini NotebookLM.
+Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios Git, extrair grafos de dependências com Codegraph, empacotar código-fonte com Repomix e publicar os artefatos de forma incremental no Gemini NotebookLM.
 
 ---
 
@@ -18,6 +18,7 @@ Pipeline multiplataforma em Node.js para sincronizar repositórios Git, extrair 
 - [Execução no Windows e Agendamento](#execução-no-windows-e-agendamento)
 - [Artefatos Gerados e Convenção de Nomes](#artefatos-gerados-e-convenção-de-nomes)
 - [Boas Práticas](#boas-práticas)
+- [Desenvolvimento e Validação](#desenvolvimento-e-validação)
 - [Troubleshooting](#troubleshooting)
 
 ---
@@ -30,6 +31,18 @@ A pipeline processa repositórios em paralelo e serializa a publicação por `no
 2. **Seleção e análise.** O JSON do Repomix autoriza os arquivos de código e o CodeGraph fornece símbolos e relações. Ambos analisam o snapshot. Configuração intermediária, banco e saídas ficam fora da árvore exportável.
 3. **Artefatos.** A pipeline consolida código, grafo e índice de cada projeto e branch em um Markdown enquanto o conteúdo couber. A versão do formato, a configuração efetiva, as ferramentas e o produtor participam da invalidação incremental.
 4. **Publicação.** A pipeline verifica capacidade, guarda cada ID à medida que o upload retorna e confirma o lote inteiro antes de retirar os IDs antigos gerenciados.
+
+O código usa ESM e TypeScript estrito, executado diretamente pelo Node.js 22.18 ou superior. O Node remove os tipos na execução; a verificação estática é feita por `npm run typecheck`. Não há etapa de transpilação nem cópia gerada em `dist/`.
+
+| Camada | Responsabilidade |
+| :--- | :--- |
+| `domain` | Contratos de configuração, snapshots, artefatos, publicação e persistência; regras puras de caminhos e limites. |
+| `application` | Processamento dos projetos, geração consolidada, recuperação de pendências, publicação e avaliação de citações. |
+| `infrastructure` | Adaptadores de Git, Repomix/configuração, CodeGraph/SQLite, NotebookLM, sistema de arquivos e processos. |
+| `presentation` e `bootstrap` | Argumentos de linha de comando e entrada da aplicação. |
+| `shared` | Identidade, validação de dados desconhecidos, tempo e primitivas de concorrência. |
+
+As dependências de publicação são recebidas por interfaces: `NotebookClient`, `StateRepository`, executor de comandos e controle de concorrência. A composição ocorre na inicialização do pipeline. O repositório de estado faz a gravação atômica; o publicador controla as fases persistidas de cada intenção. Essas separações permitem testar falhas e retomadas sem uma conta real do NotebookLM.
 
 ---
 
@@ -64,22 +77,24 @@ A pipeline processa repositórios em paralelo e serializa a publicação por `no
 .
 ├── .env.example                           # Modelo de variáveis de ambiente
 ├── .gitignore                             # Ignora .env, pipeline.config.ts, repos/, logs/, lock e state
-├── package.json                           # Metadados e atalhos npm
-├── tsconfig.json                          # Configuração TypeScript para IntelliSense e typecheck
+├── package.json / package-lock.json       # Comandos e versões fixadas das ferramentas de desenvolvimento
+├── tsconfig.json                          # TypeScript strict, NodeNext e sintaxe nativa do Node
+├── eslint.config.mjs / .prettierrc.json    # Análise estática e formatação
 ├── pipeline.types.ts                      # Interfaces fortemente tipadas da configuração (versionado)
 ├── pipeline.config.example.ts             # Modelo tipado de configuração (versionado)
 ├── pipeline.config.ts                     # Configuração local do ambiente (ignorado no Git)
-├── pipeline.js                            # Orquestrador principal da pipeline
-├── setup.js                               # Instalação inicial e diagnóstico
+├── pipeline.ts / setup.ts                 # Entradas TypeScript da pipeline e do instalador
+├── pipeline.js / setup.js                 # Entradas de compatibilidade para comandos existentes
 ├── run-pipeline.bat                       # Wrapper para execução manual ou agendada no Windows
-├── src/                                   # Módulos internos e scripts auxiliares
-│   ├── _lib_env.js                        # Parser de .env, interpolação ${VAR} e mascaramento de segredos
-│   ├── _lib_config.js                     # Loader dinâmico (.ts/.js/.json), validador e expansor de tasks
-│   ├── _lib_limits.js                     # Contagem de palavras/bytes e gatekeeper pré-upload
-│   ├── _dump_codegraph_db.js              # Projeção de símbolos e relações do SQLite
-│   ├── _lib_snapshot.js                   # Inventário e procedência dos bytes originais
-│   ├── _lib_artifacts.js                  # Código citável, grafo, índice e manifesto
-│   └── _lib_notebook.js                   # Publicação e retomada por ID
+├── src/
+│   ├── bootstrap.ts                      # Entrada da aplicação
+│   ├── domain/                           # Contratos e regras sem I/O
+│   ├── application/                      # Casos de uso de geração, publicação e execução
+│   ├── infrastructure/                   # Adaptadores e persistência
+│   ├── presentation/cli/                 # Leitura dos argumentos
+│   └── shared/                           # Identidade, concorrência e validação
+├── test/                                  # Testes TypeScript com node:test
+├── tools/score-notebook-answers.ts         # Avaliação de citações
 └── configs/                               # Perfis de extração por stack tecnológica
     ├── .codegraphrc-backend-ejb.json
     ├── .codegraphrc-backend-springboot.json
@@ -96,6 +111,7 @@ A pipeline processa repositórios em paralelo e serializa a publicação por `no
 Na raiz do repositório, prepare as ferramentas e autentique a conta Google.
 
 ```bash
+npm ci
 npm run setup -- --login
 ```
 
@@ -271,11 +287,14 @@ npm run doctor     # Diagnostica os executáveis das etapas habilitadas
 npm run validate   # Valida .env, pipeline.config.ts e arquivos de perfil sem alterar nada
 npm run dry-run    # Executa extração local e simula ações no NotebookLM
 npm run force      # Ignora cache de commits e reprocessa tudo
-npm run typecheck  # Executa checagem estática TypeScript (caso tsc esteja instalado)
-npm test           # Executa testes locais com Git e uma CLI NotebookLM simulada
+npm run typecheck  # Verifica tipos em código, testes e configuração de exemplo
+npm run lint       # Analisa o código TypeScript com ESLint
+npm run format:check # Confere formatação sem alterar arquivos
 ```
 
-### Flags da CLI (`node pipeline.js [opcoes]`)
+### Flags da CLI (`node pipeline.ts [opcoes]`)
+
+Os comandos antigos `node pipeline.js`, `node setup.js` e `node tools/score-notebook-answers.js` continuam disponíveis por entradas de compatibilidade que carregam a implementação TypeScript. O wrapper Windows continua aceitando os mesmos argumentos.
 
 | Flag | Descrição |
 | :--- | :--- |
@@ -340,6 +359,8 @@ Perfis Repomix personalizados devem manter a verificação de segurança habilit
 
 ### Publicação e migração
 
+A migração para TypeScript mantém o estado na versão 2 e a leitura de manifestos nas versões 1 e 2. Os nomes das fontes, a consolidação e os limites de divisão permanecem iguais. Como os módulos do gerador participam do fingerprint, a primeira execução após essa atualização produz uma nova identidade de geração e pode republicar projetos sem mudanças no repositório de origem. Preserve `.pipeline-state.json` e `repos/.artifacts/`: pendências anteriores são retomadas ou reconciliadas pelas mesmas regras de propriedade antes da nova publicação. Depois dessa atualização, o comportamento incremental volta a reutilizar gerações sem alterações.
+
 O estado separa `artifactKey`, `displayTitle`, `localPath` e o `sourceId` remoto. O arquivo de staging já tem o basename limpo. Um marcador textual no corpo registra a operação, a tarefa, o artefato, o snapshot, a geração e o digest. O digest canônico cobre o documento sem esse envelope de transporte. A pipeline localiza, renomeia e confirma o conteúdo de cada fonte pelo ID.
 
 Um estado `PARCIAL` conserva intenções e IDs. Com ID conhecido, a próxima execução retoma indexação, título ou verificação. Se o retorno da criação foi perdido, a pipeline só adota um ID novo em relação ao baseline quando o marcador corresponde de forma inequívoca. Uma criação indeterminada pode exigir inspeção do estado e das fontes remotas antes que o lote avance. A limpeza usa a lista durável de IDs e confirma a ausência dos antigos.
@@ -369,6 +390,25 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
    - Use `PIPELINE_CONCURRENCY` entre `2` e `4` para não esgotar memória RAM durante execuções simultâneas do `repomix` e `codegraph`.
    - Use `UPLOAD_CONCURRENCY` entre `3` e `6` para acelerar envios de múltiplos arquivos sem provocar *rate limit* (`HTTP 429`) na API do NotebookLM.
 5. **Distribua repositórios grandes entre notebooks**. Use `notebookId` por grupo e ajuste `notebookSourceLimit` à capacidade da conta.
+
+---
+
+## Desenvolvimento e Validação
+
+Instale as ferramentas de desenvolvimento com `npm ci`. O lockfile fixa as versões de TypeScript, tipos do Node, ESLint e Prettier. Os adaptadores de produção continuam usando módulos nativos do Node e as CLIs externas instaladas pelo setup.
+
+```bash
+npm run typecheck
+npm run lint
+npm run format:check
+
+# Exemplo de regressão focal de publicação e recuperação
+node --test test/publication.test.ts test/pending-recovery.test.ts
+```
+
+Escolha localmente os testes afetados pela mudança. A validação ampla roda no GitHub Actions: checagem de tipos, lint, formatação e a suíte completa em Windows e Linux com Node 22.18 e 24. A integração instala a versão real do Repomix 1.19.0 e usa uma CLI NotebookLM simulada; não publica fontes em uma conta real. `npm test` é o comando da suíte utilizado pelo CI.
+
+Dados externos entram como `unknown` e são validados antes de se tornarem contratos internos. O compilador verifica também acessos possivelmente ausentes e propriedades opcionais. Novos módulos devem usar imports ESM com extensão `.ts` e somente sintaxe TypeScript apagável, compatível com o runtime nativo. Fixtures JavaScript em `eval/fixtures/` representam o código analisado e continuam nesse formato.
 
 ---
 

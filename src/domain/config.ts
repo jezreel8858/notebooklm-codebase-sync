@@ -1,0 +1,81 @@
+import type { ProfileConfig } from '../../pipeline.types.ts';
+
+export type ToolName = 'git' | 'nlm' | 'codegraph' | 'repomix';
+
+export interface CliOptions {
+    configPath: string;
+    envPath: string;
+    force: boolean;
+    dryRun: boolean;
+    verbose: boolean;
+    validateOnly: boolean;
+    includeDisabled: boolean;
+    skipGit: boolean;
+    skipCodegraph: boolean;
+    skipRepomix: boolean;
+    skipUpload: boolean;
+    branchOverride: string | null;
+    concurrency: number | null;
+    uploadConcurrency: number | null;
+    onlyGroups: string[];
+    onlyRepos: string[];
+    help: boolean;
+}
+
+export interface ResolvedLimits {
+    dbMaxBytes: number;
+    dbMaxWords: number;
+    rmMaxBytes: number;
+    rmMaxWords: number;
+}
+
+export interface ResolvedTask {
+    groupId: string;
+    groupDescription: string;
+    repoSlug: string;
+    url: string;
+    branch: string;
+    profile: string;
+    notebookId: string;
+    enableCodegraph: boolean;
+    enableRepomix: boolean;
+    enableUpload: boolean;
+    includeBranchInSourceName: boolean;
+    sourcePrefix: string;
+    gitAuthFromEnv: boolean;
+    gitShallowClone: boolean;
+    repomixMaxOldSpaceMb: number;
+    uploadRetries: number;
+    uploadRetryDelayMs: number;
+    notebookSourceLimit: number;
+    moduleRoots: string[];
+    limits: ResolvedLimits;
+    legacyDirName: string | null;
+    localDirName: string;
+    sourceName: string;
+    stateKey: string;
+}
+
+export interface ResolvedRuntime {
+    concurrency: number;
+    uploadConcurrency: number;
+    maxLogFiles: number;
+    stateFile: string;
+    binaries: Record<ToolName, string>;
+}
+
+export interface ResolvedConfig {
+    projectName: string;
+    configPath: string;
+    baseDir: string;
+    defaults: Record<string, unknown>;
+    runtime: ResolvedRuntime;
+    profiles: Record<string, ProfileConfig>;
+}
+
+export interface LoadedPipelineConfig {
+    config: ResolvedConfig;
+    tasks: ResolvedTask[];
+    allTasks: ResolvedTask[];
+    warnings: string[];
+}

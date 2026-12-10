@@ -1,14 +1,18 @@
-'use strict';
+import fs from 'node:fs';
+import path from 'node:path';
 
-const fs = require('fs');
-const path = require('path');
+export interface EnvLoadResult {
+    loadedPath: string | null;
+    keys: string[];
+    secrets: string[];
+}
 
 const SECRET_KEY_PATTERN = /(TOKEN|SECRET|PASSWORD|PASS|KEY|AUTH|COOKIE)/i;
 
 /**
  * Remove comentarios inline fora de aspas.
  */
-function stripInlineComment(rawValue) {
+function stripInlineComment(rawValue: string): string {
     let inSingle = false;
     let inDouble = false;
     let escaped = false;
@@ -32,7 +36,7 @@ function stripInlineComment(rawValue) {
             continue;
         }
         if (ch === '#' && !inSingle && !inDouble) {
-            if (i === 0 || /\s/.test(rawValue[i - 1])) {
+            if (i === 0 || /\s/.test(rawValue[i - 1] ?? '')) {
                 return rawValue.slice(0, i).trim();
             }
         }
@@ -40,7 +44,7 @@ function stripInlineComment(rawValue) {
     return rawValue.trim();
 }
 
-function unquote(value) {
+function unquote(value: string): string {
     if (value.length >= 2) {
         if (value.startsWith('"') && value.endsWith('"')) {
             return value
@@ -62,10 +66,10 @@ function unquote(value) {
  * Carrega arquivo .env sem dependencias externas.
  * Nao sobrescreve variaveis ja definidas no ambiente, salvo se override=true.
  */
-function loadEnvFile(envPath, { override = false } = {}) {
+export function loadEnvFile(envPath: string, { override = false }: { override?: boolean } = {}): EnvLoadResult {
     const resolved = path.resolve(envPath);
-    const loadedKeys = [];
-    const secrets = [];
+    const loadedKeys: string[] = [];
+    const secrets: string[] = [];
 
     if (!fs.existsSync(resolved)) {
         return { loadedPath: null, keys: loadedKeys, secrets };
@@ -93,8 +97,9 @@ function loadEnvFile(envPath, { override = false } = {}) {
             loadedKeys.push(key);
         }
 
-        if (SECRET_KEY_PATTERN.test(key) && process.env[key]) {
-            secrets.push(process.env[key]);
+        const currentValue = process.env[key];
+        if (SECRET_KEY_PATTERN.test(key) && currentValue) {
+            secrets.push(currentValue);
         }
     }
 
@@ -104,20 +109,23 @@ function loadEnvFile(envPath, { override = false } = {}) {
 /**
  * Interpola expressoes ${VAR} e ${VAR:-default} (suporta aninhamento simples).
  */
-function interpolateString(str, env = process.env) {
+export function interpolateString(str: string, env: NodeJS.ProcessEnv = process.env): string {
     if (typeof str !== 'string' || !str.includes('${')) return str;
 
     let current = str;
     // Ate 5 passes para resolver expressoes aninhadas como ${A:-${B}}
     for (let pass = 0; pass < 5; pass++) {
         let changed = false;
-        const next = current.replace(/\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g, (_, varName, fallback) => {
-            changed = true;
-            const val = env[varName];
-            if (val !== undefined && val !== '') return String(val);
-            if (fallback !== undefined) return fallback;
-            return '';
-        });
+        const next = current.replace(
+            /\$\{([A-Za-z_][A-Za-z0-9_]*)(?::-([^{}]*))?\}/g,
+            (_: string, varName: string, fallback: string | undefined) => {
+                changed = true;
+                const val = env[varName];
+                if (val !== undefined && val !== '') return String(val);
+                if (fallback !== undefined) return fallback;
+                return '';
+            },
+        );
         current = next;
         if (!changed || !current.includes('${')) break;
     }
@@ -125,7 +133,7 @@ function interpolateString(str, env = process.env) {
     return current;
 }
 
-function interpolateDeep(value, env = process.env) {
+export function interpolateDeep(value: unknown, env: NodeJS.ProcessEnv = process.env): unknown {
     if (typeof value === 'string') {
         return interpolateString(value, env);
     }
@@ -133,7 +141,7 @@ function interpolateDeep(value, env = process.env) {
         return value.map((item) => interpolateDeep(item, env));
     }
     if (value && typeof value === 'object') {
-        const result = {};
+        const result: Record<string, unknown> = {};
         for (const [k, v] of Object.entries(value)) {
             result[k] = interpolateDeep(v, env);
         }
@@ -145,7 +153,7 @@ function interpolateDeep(value, env = process.env) {
 /**
  * Mascara segredos conhecidos e credenciais em URLs/headers antes de gravar em log.
  */
-function maskSecrets(text, extraSecrets = []) {
+export function maskSecrets(text: string, extraSecrets: readonly (string | undefined)[] = []): string {
     if (!text) return text;
     let out = String(text);
 
@@ -161,7 +169,7 @@ function maskSecrets(text, extraSecrets = []) {
     return out;
 }
 
-function parseBool(val, fallback = false) {
+export function parseBool(val: unknown, fallback = false): boolean {
     if (typeof val === 'boolean') return val;
     if (typeof val === 'number') return val !== 0;
     if (typeof val === 'string') {
@@ -172,17 +180,8 @@ function parseBool(val, fallback = false) {
     return fallback;
 }
 
-function parseIntSafe(val, fallback) {
+export function parseIntSafe(val: unknown, fallback: number): number {
     if (val === undefined || val === null || val === '') return fallback;
     const n = Number(val);
     return Number.isFinite(n) ? Math.floor(n) : fallback;
 }
-
-module.exports = {
-    loadEnvFile,
-    interpolateString,
-    interpolateDeep,
-    maskSecrets,
-    parseBool,
-    parseIntSafe,
-};

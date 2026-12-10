@@ -1,0 +1,127 @@
+import type { GraphCoverage } from './graph.ts';
+import type { InventoryEntry, SnapshotMetadata } from './snapshot.ts';
+
+export type ArtifactSection = 'codigo' | 'grafo' | 'indice';
+export type CoverageMode = 'code_only' | 'code_and_graph' | 'graph_only';
+
+export interface DecodedFile {
+    lines: string[];
+    encoding: 'utf-8';
+    bom: boolean;
+    newline: 'mixed' | 'CRLF' | 'LF' | 'none';
+    terminal_newline: boolean;
+    line_count: number;
+    repomixText: string;
+}
+
+export interface SelectedFile extends InventoryEntry, Omit<DecodedFile, 'repomixText'> {
+    inclusion: 'included';
+}
+
+export interface Artifact {
+    artifactKey: string;
+    displayTitle: string;
+    localPath: string;
+    digest: string;
+    kind: ArtifactSection | 'projeto';
+    sections?: ArtifactSection[];
+    uploadBytes?: number;
+    uploadWords?: number;
+}
+
+/** A persisted document validates its publication identity; extra schema metadata remains untrusted. */
+export interface ManifestArtifact extends Record<string, unknown> {
+    artifactKey: string;
+    displayTitle: string;
+    localPath: string;
+    digest: string;
+}
+
+export interface ManifestDocument extends Record<string, unknown> {
+    generation_id: string;
+    snapshot_id: string;
+    artifacts: ManifestArtifact[];
+}
+
+export interface GeneratedArtifact extends Artifact {
+    kind: 'projeto';
+    sections: ArtifactSection[];
+    uploadBytes: number;
+    uploadWords: number;
+}
+
+export interface TransportIdentity {
+    owner: string;
+    operationId: string;
+    artifactKey: string;
+    snapshotId: string;
+    generationId: string;
+    digest: string;
+}
+
+export interface GenerationMetadata extends SnapshotMetadata {
+    artifact_schema_version: 1 | 2;
+    naming_policy: 1 | 2;
+    producer: string;
+    profile: string;
+    profile_fingerprint: string;
+    tools: Record<string, string>;
+    generator: string;
+    source: string;
+    coverage_mode: CoverageMode;
+    packaging: { policy: 'consolidated'; maxBytes: number; maxWords: number; moduleRoots?: string[] };
+    generation_id: string;
+}
+
+export interface Evidence {
+    id: string;
+    path: string;
+    first: number;
+    last: number;
+    original_line?: number;
+    start_offset?: number;
+    end_offset?: number;
+    artifactKey: string;
+}
+
+export interface ManifestInventoryEntry
+    extends Omit<InventoryEntry, 'reason'>, Partial<Omit<DecodedFile, 'repomixText' | 'lines'>> {
+    inclusion: 'included' | 'not_exported';
+    reason?: string | null;
+    reasonDetailAvailable?: boolean;
+}
+
+export interface ArtifactCoverage {
+    code: { enabled: boolean; included: number; not_exported: number };
+    graph: GraphCoverage;
+    transformations: string;
+}
+
+export interface ArtifactManifest extends GenerationMetadata {
+    artifacts: Artifact[];
+    coverage: ArtifactCoverage;
+    inventory: ManifestInventoryEntry[];
+    evidence: Evidence[];
+}
+
+export interface GeneratedManifest extends ArtifactManifest {
+    artifacts: GeneratedArtifact[];
+}
+
+export interface GenerationTask {
+    sourceName: string;
+    profile: string;
+    enableRepomix: boolean;
+    enableCodegraph: boolean;
+    moduleRoots: string[];
+    limits: { rmMaxBytes: number; rmMaxWords: number; dbMaxBytes?: number; dbMaxWords?: number };
+}
+
+export interface RepomixProfile extends Record<string, unknown> {
+    output?: Record<string, unknown> & {
+        git?: Record<string, unknown>;
+        patterns?: Array<Record<string, unknown>>;
+    };
+    input?: Record<string, unknown> & { processors?: unknown };
+    security?: Record<string, unknown> & { enableSecurityCheck?: unknown };
+}
