@@ -6,7 +6,7 @@ const { randomUUID } = require('node:crypto');
 const { setTimeout: delay } = require('node:timers/promises');
 const { hashIdentity } = require('./_lib_config');
 const { sha256 } = require('./_lib_snapshot');
-const { transportMarker } = require('./_lib_artifacts');
+const { transportMarker, validateCodeCoverage } = require('./_lib_artifacts');
 
 const STATE_VERSION = 2;
 const READY_TIMEOUT_MS = 600_000;
@@ -112,6 +112,12 @@ async function publish({
     task, record, manifest, directory, staging, previous, client, save, transmit, signal, checkTitles,
     now = Date.now, wait = delay, log = () => {},
 }) {
+    try {
+        validateCodeCoverage(manifest);
+    } catch (error) {
+        log(error.message);
+        return { status: 'PARCIAL', uploaded: 0, removed: 0 };
+    }
     const notebook = task.notebookId;
     const owner = hashIdentity(task.stateKey).slice(0, 16);
     const prior = previous?.state_version === STATE_VERSION ? previous : null;

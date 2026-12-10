@@ -6,7 +6,7 @@ const { spawn } = require('child_process');
 const { finished } = require('node:stream/promises');
 const { loadEnvFile, maskSecrets, parseBool } = require('./src/_lib_env');
 const { loadPipelineConfig, hashIdentity } = require('./src/_lib_config');
-const { captureSnapshot, resolveGitSnapshot, sha256 } = require('./src/_lib_snapshot');
+const { captureSnapshot, resolveGitSnapshot, sha256, withRepomixBoundary } = require('./src/_lib_snapshot');
 const { evidenceProfile, generateArtifacts, generationMetadata, readManifest, cleanupArtifacts, selectCode } = require('./src/_lib_artifacts');
 const { readGraph } = require('./src/_dump_codegraph_db');
 const { STATE_VERSION, isPublished, notebookClient, publish } = require('./src/_lib_notebook');
@@ -632,11 +632,13 @@ async function main() {
         }
         const work = fs.mkdtempSync(path.join(territory, '.work-'));
         try {
-            const root = fs.mkdirSync(path.join(work, 'snapshot'), { recursive: true });
+            const root = path.join(work, 'snapshot');
+            fs.mkdirSync(root, { mode: 0o700 });
             const snapshot = await captureSnapshot({
                 task, baseDir: config.baseDir, repoPath, root, local: cli.skipGit, git: executables.git,
                 run: git, signal: abort.signal, gitMetadata,
             });
+            log(`${tag} Snapshot: ${snapshot.inventory.size} entrada(s) inventariada(s).`);
             const meta = gitGeneration ?? metadata(snapshot);
             if (!gitGeneration && canSkip(meta)) return skip();
             const record = {
@@ -650,15 +652,23 @@ async function main() {
                 const selection = path.join(work, 'repomix-selection.json');
                 const profilePath = path.join(work, 'repomix-profile.json');
                 writeJsonAtomic(profilePath, { ...profiles.repomix, output: { ...profiles.repomix.output, filePath: selection } });
-                const result = await runCmd('repomix', [root, '--config', profilePath], {
+                const result = await withRepomixBoundary(root, () => runCmd('repomix', [root, '--config', profilePath], {
                     cwd: root, quiet: true, env: { NODE_OPTIONS: `--max-old-space-size=${task.repomixMaxOldSpaceMb}` },
-                });
+                }));
                 if (result.code || !fs.existsSync(selection)) throw new Error(`Falha ao gerar seleção do Repomix (exit ${result.code}).`);
                 let json;
                 try { json = JSON.parse(fs.readFileSync(selection, 'utf8')); }
                 catch { throw new Error('JSON intermediário do Repomix inválido.'); }
-                selected = selectCode(snapshot, json);
+                try {
+                    selected = selectCode(snapshot, json);
+                } catch (err) {
+                    if (err.code === 'EMPTY_CODE_COVERAGE') {
+                        log(`${tag} 0 arquivo(s) selecionado(s). Publicação interrompida. Fontes anteriores preservadas.`, 'ERRO');
+                    }
+                    throw err;
+                }
             }
+            log(`${tag} ${selected.size} arquivo(s) selecionado(s).`);
             const graph = task.enableCodegraph
                 ? readGraph(await analyzeGraph(work, snapshot, profiles.codegraph), snapshot, task.enableRepomix ? selected : null)
                 : null;
@@ -668,13 +678,13 @@ async function main() {
             const generated = generateArtifacts({ task, directory: draft, meta, snapshot, selected, graph });
             const directory = path.join(territory, meta.generation_id);
             if (!fs.existsSync(directory)) fs.renameSync(draft, directory);
+            log(`${tag} Artefatos canônicos em ${directory} | manifesto=${path.join(directory, 'manifest.json')}.`);
             const manifest = readManifest(directory);
             if (hashIdentity(manifest.artifacts) !== hashIdentity(generated.artifacts)) {
                 throw new Error('Artefatos divergentes para a mesma identidade de geração.');
             }
             summary.files = manifest.artifacts.length;
             if (!task.enableUpload || cli.dryRun) {
-                log(`${tag} ${summary.files} artefato(s) e manifesto em ${directory}.`);
                 return finish(cli.dryRun ? 'SIMULADO' : 'LOCAL_OK');
             }
 
@@ -690,19 +700,28 @@ async function main() {
                 });
                 const state = stateData[task.stateKey];
                 const pendingId = state?.state_version === STATE_VERSION && state.pending?.generationId;
-                if (pendingId && pendingId !== meta.generation_id && Object.keys(state.pending.intents).length) {
-                    const pendingDirectory = path.join(territory, pendingId);
+                if (pendingId && pendingId !== meta.generation_id) {
                     if (!/^[a-f0-9]{64}$/.test(pendingId)) throw new Error('Identidade pendente inválida.');
-                    const { active, pending, status, state_version, ...pendingRecord } = state;
-                    const recovered = await send(pendingRecord, readManifest(pendingDirectory), pendingDirectory);
-                    if (recovered.status !== 'OK') {
-                        summary.errors++;
-                        return;
+                    const pendingDirectory = path.join(territory, pendingId);
+                    let pendingManifest;
+                    try {
+                        pendingManifest = readManifest(pendingDirectory);
+                    } catch (err) {
+                        const manifestPath = path.join(pendingDirectory, 'manifest.json');
+                        throw new Error(`Publicação interrompida. Geração pendente ${pendingId}, manifesto ${manifestPath}: ${err.message} Fontes anteriores e estado preservados.`, { cause: err });
                     }
-                    summary.removed += recovered.removed;
-                } else if (pendingId && pendingId !== meta.generation_id) {
-                    // No intent means there is no creation or cleanup to resume.
-                    await saveTaskState(task.stateKey, { ...state, pending: undefined });
+                    if (Object.keys(state.pending.intents).length) {
+                        const { active, pending, status, state_version, ...pendingRecord } = state;
+                        const recovered = await send(pendingRecord, pendingManifest, pendingDirectory);
+                        if (recovered.status !== 'OK') {
+                            summary.errors++;
+                            return;
+                        }
+                        summary.removed += recovered.removed;
+                    } else {
+                        // No intent means there is no creation or cleanup to resume.
+                        await saveTaskState(task.stateKey, { ...state, pending: undefined });
+                    }
                 }
                 const result = await send(record, manifest, directory);
                 Object.assign(summary, { uploaded: result.uploaded, removed: summary.removed + result.removed });

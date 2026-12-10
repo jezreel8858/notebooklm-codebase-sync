@@ -7,8 +7,8 @@ const os = require('node:os');
 const path = require('node:path');
 const { DatabaseSync } = require('node:sqlite');
 const test = require('node:test');
-const { captureSnapshot, permalink, repoIdentity, sha256 } = require('../src/_lib_snapshot');
-const { artifactTitle, evidenceProfile, generateArtifacts, generationMetadata, selectCode, transportMarker } = require('../src/_lib_artifacts');
+const { captureSnapshot, permalink, repoIdentity, sha256, withRepomixBoundary } = require('../src/_lib_snapshot');
+const { artifactTitle, evidenceProfile, generateArtifacts, generationMetadata, readManifest, selectCode, transportMarker } = require('../src/_lib_artifacts');
 const { readGraph } = require('../src/_dump_codegraph_db');
 const { countWords } = require('../src/_lib_limits');
 
@@ -108,6 +108,101 @@ test('selection rejects divergent or unsupported bytes and incompatible Repomix 
     const profile = evidenceProfile({ output: { patterns: [{ pattern: '*.js', directoryStructureOnly: true }] } });
     assert.equal(profile.output.patterns[0].directoryStructureOnly, true);
     assert.equal(profile.output.style, 'json');
+});
+
+test('temporary Repomix boundary restores the snapshot after success and failure', async (t) => {
+    const files = {
+        'src/keep.ts': '\uFEFF\r\nconst keep = true;\r\n',
+        '.gitignore': 'private.ts\n',
+        'src/.gitignore': 'nested.ts\n',
+        '.ignore': 'dot.ts\n',
+        '.repomixignore': 'repomix.ts\n',
+    };
+    const f = fixture(t, files);
+    const boundary = path.join(f.root, '.git');
+    const before = structuredClone(f.snapshot);
+    const assertRestored = () => {
+        assert(!fs.existsSync(boundary));
+        assert.deepEqual(f.snapshot, before);
+        for (const [name, text] of Object.entries(files)) {
+            const bytes = fs.readFileSync(path.join(f.root, name));
+            assert.deepEqual(bytes, Buffer.from(text));
+            assert.equal(sha256(bytes), f.snapshot.inventory.get(name).raw_sha256);
+        }
+    };
+    const checkBoundary = () => {
+        assert(fs.lstatSync(boundary).isDirectory());
+        assert.deepEqual(fs.readdirSync(boundary), []);
+        assert(!f.snapshot.inventory.has('.git'));
+    };
+    assert.equal(await withRepomixBoundary(f.root, async () => {
+        await Promise.resolve();
+        checkBoundary();
+        return 'done';
+    }), 'done');
+    assertRestored();
+
+    await assert.rejects(withRepomixBoundary(f.root, async () => {
+        checkBoundary();
+        throw new Error('fixture failure');
+    }), /fixture failure/);
+    assertRestored();
+
+    const abort = new AbortController();
+    await assert.rejects(withRepomixBoundary(f.root, async () => {
+        checkBoundary();
+        abort.abort();
+        abort.signal.throwIfAborted();
+    }), { name: 'AbortError' });
+    assertRestored();
+
+    const sentinel = path.join(boundary, 'sentinel');
+    await assert.rejects(withRepomixBoundary(f.root, async () => {
+        fs.writeFileSync(sentinel, 'preserve');
+    }), { code: 'ENOTEMPTY' });
+    await assert.rejects(withRepomixBoundary(f.root, async () => {
+        assert.fail('a preexisting boundary must not be used');
+    }), { code: 'EEXIST' });
+    assert.equal(fs.readFileSync(sentinel, 'utf8'), 'preserve');
+});
+
+test('rejects empty code coverage and preserves graph-only semantics', (t) => {
+    const f = fixture(t, { 'empty.js': '' }, { enableCodegraph: false });
+    const emptyCoverage = { code: 'EMPTY_CODE_COVERAGE' };
+    assert.throws(() => f.select({}), emptyCoverage);
+    assert.throws(() => f.generate(new Map()), emptyCoverage);
+    assert.deepEqual(fs.readdirSync(f.directory), []);
+
+    const manifest = f.generate(f.select({ 'empty.js': '' }));
+    const directory = path.join(f.baseDir, manifest.generation_id);
+    fs.renameSync(f.directory, directory);
+    assert.equal(readManifest(directory).coverage.code.included, 1);
+    assert.equal(manifest.inventory[0].line_count, 0);
+    assert.deepEqual(manifest.evidence, []);
+    const code = manifest.artifacts.find(({ kind }) => kind === 'codigo');
+    assert.match(fs.readFileSync(path.join(directory, code.localPath), 'utf8'), /Arquivo: "empty.js" · 0 linhas/);
+
+    const invalidCode = [
+        undefined,
+        { enabled: false, included: 1, not_exported: 0 },
+        { enabled: true, included: 0, not_exported: 1 },
+        { enabled: true, included: 1.5, not_exported: 0 },
+        { enabled: true, included: 2, not_exported: 0 },
+    ];
+    for (const coverage of invalidCode) {
+        fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify({
+            ...manifest, coverage: { ...manifest.coverage, code: coverage },
+        }));
+        assert.throws(() => readManifest(directory), emptyCoverage);
+    }
+
+    const graph = fixture(t, { 'empty.js': '' }, { enableRepomix: false });
+    const graphManifest = graph.generate(new Map(), { symbols: [], relations: [], coverage: { enabled: true } });
+    const graphDirectory = path.join(graph.baseDir, graphManifest.generation_id);
+    fs.renameSync(graph.directory, graphDirectory);
+    assert.equal(readManifest(graphDirectory).coverage_mode, 'graph_only');
+    assert.deepEqual(graphManifest.coverage.code, { enabled: false, included: 0, not_exported: 1 });
+    assert.deepEqual(graphManifest.artifacts.map(({ kind }) => kind), ['grafo', 'indice']);
 });
 
 test('Git captures exact blobs with control files and local capture has independent identity', async (t) => {
