@@ -15,6 +15,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)
 - [Configuração Tipada (`pipeline.config.ts`)](#configuração-tipada-pipelineconfigts)
 - [Uso e Opções de Linha de Comando (CLI)](#uso-e-opções-de-linha-de-comando-cli)
+- [Logs no Terminal](#logs-no-terminal)
 - [Execução no Windows e Agendamento](#execução-no-windows-e-agendamento)
 - [Artefatos Gerados e Convenção de Nomes](#artefatos-gerados-e-convenção-de-nomes)
 - [Boas Práticas](#boas-práticas)
@@ -315,6 +316,35 @@ Os comandos antigos `node pipeline.js`, `node setup.js` e `node tools/score-note
 | `--skip-upload` | Gera os artefatos localmente sem enviá-los ao NotebookLM. |
 | `--verbose` | Exibe em tempo real no terminal toda a saída dos comandos externos. |
 | `-h, --help` | Exibe a ajuda completa no terminal. |
+
+---
+
+## Logs no Terminal
+
+Os logs usam cores automaticamente quando o destino é um terminal compatível. Data e hora ficam em tom discreto; os identificadores de projeto, as etapas e os cabeçalhos recebem destaque. Os rótulos continuam presentes para leitura sem cores.
+
+| Informação | Destaque |
+| :--- | :--- |
+| `INFO`, projeto e etapa | Ciano |
+| `AVISO`, `PARCIAL` e `SEM_ARQUIVOS` | Amarelo |
+| `ERRO` e estados `ERRO_*` | Vermelho |
+| `OK` e `LOCAL_OK` | Verde |
+| `PULADO` | Cinza |
+| `SIMULADO` | Ciano |
+
+Cada projeto emite uma linha `[RESULTADO]` ao terminar, com status, fontes, uploads, remoções, erros e duração. O resumo final mantém os detalhes por projeto e acrescenta totais por status. Se houver interrupção, informa separadamente os projetos que ficaram sem iniciar. Erros de configuração ou Git também aparecem com uma contagem de erros maior que zero.
+
+Informações e o resumo continuam em `stdout`; avisos e erros continuam em `stderr`. As cores são avaliadas por destino, de modo que redirecionar `stdout` não desativa o destaque de erros que ainda chegam ao terminal. Os arquivos `logs/pipeline_*.log` recebem as linhas sem os estilos adicionados pela pipeline, mantendo o mascaramento de segredos.
+
+O comportamento segue o [`styleText` nativo do Node](https://nodejs.org/download/release/v22.18.0/docs/api/util.html#utilstyletextformat-text-options): `NO_COLOR=1` ou `FORCE_COLOR=0` desativam as cores; `FORCE_COLOR=1` solicita cores também em consoles de IDE ou saídas redirecionadas. Use apenas uma dessas opções por execução para evitar configurações conflitantes. Não é necessário alterar `pipeline.config.ts`.
+
+Exemplo no PowerShell, caso a IDE não seja reconhecida como terminal:
+
+```powershell
+$env:FORCE_COLOR = '1'
+npm start
+Remove-Item Env:FORCE_COLOR
+```
 
 ---
 

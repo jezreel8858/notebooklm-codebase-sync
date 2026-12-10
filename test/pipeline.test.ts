@@ -7,6 +7,7 @@ import type * as SqliteModule from 'node:sqlite';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import { stripVTControlCharacters } from 'node:util';
 import { loadPipelineConfig } from '../src/infrastructure/config/config.ts';
 import { countWords, getSafeLimits } from '../src/domain/limits.ts';
 import { validateFileForNotebookLM } from '../src/infrastructure/filesystem/file-limits.ts';
@@ -337,7 +338,7 @@ function git(directory: string, ...args: string[]): string {
     return result.stdout.trim();
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, childEnvironment: NodeJS.ProcessEnv = {}) {
     const dir = temporary(t);
     const gitRepo = path.join(dir, 'origin with space');
     fs.mkdirSync(gitRepo);
@@ -380,7 +381,7 @@ function fixture(t: TestContext) {
             process.execPath,
             [path.join(root, 'pipeline.ts'), '--config', configPath, '--env', path.join(dir, 'unused.env'), ...args],
             {
-                env: { ...process.env, GIT_TOKEN: 'git-fixture', NLM_TEST_TOKEN: 'nlm-fixture' },
+                env: { ...process.env, GIT_TOKEN: 'git-fixture', NLM_TEST_TOKEN: 'nlm-fixture', ...childEnvironment },
             },
         );
     return { dir, config, configPath, profile, gitRepo, stateFile, pipeline, readRemote, saveRemote, readState };
@@ -1238,11 +1239,12 @@ test('repository identity is stable across selections and clones with a differen
 });
 
 test('isolates task exceptions and keeps the final summary and log for the other worker', (t) => {
-    const f = fixture(t);
+    const f = fixture(t, { FORCE_COLOR: '1', NO_COLOR: undefined, NODE_DISABLE_COLORS: undefined });
     const broken = path.join(f.dir, 'broken.json');
     writeJson(broken, { ignore: { customPatterns: {} } });
     f.config.profiles.broken = { repomix: broken };
     f.config.groups[0].repos.unshift({ name: 'broken', url: f.gitRepo, profile: 'broken' });
+    f.config.defaults.sourcePrefix = 'git-fixture-';
     writeJson(f.configPath, f.config);
     const result = f.pipeline('--skip-upload');
     expectExit(result, 1);
@@ -1253,6 +1255,11 @@ test('isolates task exceptions and keeps the final summary and log for the other
     const logs = path.join(f.dir, 'logs');
     const log = fs.readFileSync(path.join(logs, required(fs.readdirSync(logs)[0])), 'utf8');
     assert.match(log, /RESUMO FINAL/);
+    assert(result.stdout.includes('\u001b['));
+    assert(result.stderr.includes('\u001b['));
+    assert.equal(stripVTControlCharacters(log), log);
+    for (const output of [result.stdout, result.stderr, log]) assert.doesNotMatch(output, /git-fixture/);
+    assert.match(log, /\*\*\*-sample/);
 });
 
 test('lock rejects a second owner and JSON replacement leaves a readable state', (t) => {
