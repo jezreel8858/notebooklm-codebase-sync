@@ -117,6 +117,7 @@ export function createProjectProcessor(
         log(`${tag} Iniciando | branch=${task.branch} | profile=${task.profile} | source=${task.sourceName}`);
         const finish = (status: TaskStatus) => {
             summary.status = status;
+            if (status.startsWith('ERRO_')) summary.errors = Math.max(1, summary.errors);
             summary.duration = fmtDuration(Date.now() - startTime);
             return summary;
         };

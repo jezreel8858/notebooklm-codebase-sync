@@ -15,6 +15,7 @@ import { errorMessage } from '../../shared/validation.ts';
 import { nowFileStamp, nowLogStamp, fmtDuration, isProcessAlive } from '../../shared/time.ts';
 import { createProfileReader } from '../generation/profiles.ts';
 import { createProjectProcessor } from './project.ts';
+import { formatSummaryTotals, formatTaskResult, writeTerminalLine } from '../../presentation/cli/logging.ts';
 
 /** Application facade: build the execution context once and isolate each repository worker. */
 export async function runPipeline(cli: CliOptions): Promise<void> {
@@ -35,17 +36,19 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
 
     // Modo --validate-only: imprime plano e encerra sem tocar em git/logs/lock
     if (cli.validateOnly) {
-        console.log(`[VALIDACAO] Projeto: ${config.projectName}`);
-        console.log(`[VALIDACAO] .env: ${envInfo.loadedPath || '(nao encontrado, usando apenas ambiente do sistema)'}`);
-        console.log(`[VALIDACAO] Config: ${config.configPath}`);
-        console.log(`[VALIDACAO] BaseDir: ${config.baseDir}`);
-        console.log(
+        writeTerminalLine(`[VALIDACAO] Projeto: ${config.projectName}`);
+        writeTerminalLine(
+            `[VALIDACAO] .env: ${envInfo.loadedPath || '(nao encontrado, usando apenas ambiente do sistema)'}`,
+        );
+        writeTerminalLine(`[VALIDACAO] Config: ${config.configPath}`);
+        writeTerminalLine(`[VALIDACAO] BaseDir: ${config.baseDir}`);
+        writeTerminalLine(
             `[VALIDACAO] Concorrencia Repos: ${config.runtime.concurrency} | Concorrencia Uploads: ${config.runtime.uploadConcurrency}`,
         );
-        for (const w of warnings) console.warn(`[AVISO] ${w}`);
-        console.log(`[VALIDACAO] Tasks planejadas (${tasks.length}):`);
+        for (const w of warnings) writeTerminalLine(`[AVISO] ${w}`, 'AVISO');
+        writeTerminalLine(`[VALIDACAO] Tasks planejadas (${tasks.length}):`);
         if (tasks.length === 0) {
-            console.error('[ERRO] Nenhum repositorio habilitado corresponde aos filtros informados.');
+            writeTerminalLine('[ERRO] Nenhum repositorio habilitado corresponde aos filtros informados.', 'ERRO');
             process.exitCode = 1;
         }
         for (const t of tasks) {
@@ -54,10 +57,10 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
                 readProfile(t);
             } catch (err) {
                 profileStatus = 'INVALIDO';
-                console.error(`[ERRO] [${t.groupId}/${t.repoSlug}] ${errorMessage(err)}`);
+                writeTerminalLine(`[ERRO] [${t.groupId}/${t.repoSlug}] ${errorMessage(err)}`, 'ERRO');
                 process.exitCode = 1;
             }
-            console.log(
+            writeTerminalLine(
                 `  - [${t.groupId}] ${t.repoSlug} | branch=${t.branch} | profile=${t.profile} | source=${t.sourceName} | nb=${t.notebookId || '-'} | cfg=${profileStatus}`,
             );
         }
@@ -95,9 +98,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
     function log(msg: string, level: LogLevel = 'INFO'): void {
         const safeMsg = sanitizeLog(msg);
         const line = `[${nowLogStamp()}] [${level}] ${safeMsg}`;
-        if (level === 'ERRO') console.error(line);
-        else if (level === 'AVISO') console.warn(line);
-        else console.log(line);
+        writeTerminalLine(line, level);
         logStream?.write(line + '\n');
     }
 
@@ -145,7 +146,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         process.on('SIGTERM', onSignal);
         logStream = fs.createWriteStream(logFile, { fd: fs.openSync(logFile, 'a'), encoding: 'utf8' });
         logDone = finished(logStream).catch((err) => {
-            console.error(`[ERRO] Falha ao gravar log: ${errorMessage(err)}`);
+            writeTerminalLine(`[ERRO] Falha ao gravar log: ${errorMessage(err)}`, 'ERRO');
             process.exitCode = 1;
         });
         repository.load();
@@ -222,6 +223,8 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
                         duration: fmtDuration(Date.now() - start),
                     };
                 }
+                const result = results[idx];
+                if (result) log(formatTaskResult(result, idx + 1, tasks.length));
             }
         });
 
@@ -232,7 +235,9 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
 
         log('========================================================');
         log(`=== RESUMO FINAL (Tempo total: ${fmtDuration(Date.now() - globalStart)}) ===`);
-        for (const r of results.filter((result): result is TaskSummary => result !== undefined)) {
+        const completed = results.filter((result): result is TaskSummary => result !== undefined);
+        log(formatSummaryTotals(completed, tasks.length));
+        for (const r of completed) {
             log(
                 `  - [${r.group.padEnd(20)}] ${r.repo.padEnd(36)} | ${r.branch.padEnd(14)} | ${r.status.padEnd(14)} | rem: ${String(r.removed).padStart(2)} | env: ${r.uploaded}/${r.files} | err: ${r.errors} | ${r.duration}`,
             );
