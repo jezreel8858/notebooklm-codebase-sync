@@ -86,7 +86,7 @@ As dependências de publicação são recebidas por interfaces: `NotebookClient`
 ├── pipeline.types.ts                      # Interfaces fortemente tipadas da configuração (versionado)
 ├── pipeline.config.example.ts             # Modelo tipado de configuração (versionado)
 ├── pipeline.config.ts                     # Configuração local do ambiente (ignorado no Git)
-├── pipeline.ts / setup.ts                 # Entradas TypeScript da pipeline e do instalador
+├── pipeline.ts / setup.ts / nlm.ts        # Entradas TypeScript da pipeline, instalador e CLI NLM
 ├── pipeline.js / setup.js                 # Entradas de compatibilidade para comandos existentes
 ├── run-pipeline.bat                       # Wrapper para execução manual ou agendada no Windows
 ├── src/
@@ -138,7 +138,19 @@ Para trabalhar com os artefatos locais, use `npm run setup -- --local-only`, `np
 
 A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. O servidor MCP incluído no pacote é opcional e a pipeline funciona com a CLI. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
 
-Use `npm run setup -- --login` para autenticar com o executável selecionado pela pipeline, ou `nlm login` se ele estiver no `PATH`. Para confirmar o acesso ao destino sem publicar, execute `nlm source list ID_DO_NOTEBOOK --json` com a mesma conta. Para a instalação gerenciada pelo projeto, use `./.pipeline-tools/bin/nlm` no Linux/macOS ou `.\.pipeline-tools\bin\nlm.exe` no PowerShell no lugar de `nlm`. [Guia de autenticação](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/docs/AUTHENTICATION.md)
+Execute estes comandos na pasta do projeto. Eles funcionam em Bash, Git Bash, CMD e PowerShell, inclusive quando `.pipeline-tools/bin` não está no `PATH`:
+
+```bash
+npm run nlm -- --version
+npm run nlm -- login
+npm run nlm -- source list ID_DO_NOTEBOOK --json
+```
+
+`npm run nlm:login` é um atalho para o login. `npm run setup -- --login` continua disponível para instalar e autenticar em uma única execução. O comando `nlm` nativo também funciona quando a instalação está no `PATH`. [Guia de autenticação](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/docs/AUTHENTICATION.md)
+
+O wrapper carrega o `.env` do projeto e respeita `runtime.binaries.nlm` e `baseDir` de `pipeline.config.ts`. Quando a configuração ainda não existe, usa `NLM_BIN` ou o nome padrão `nlm`. Para o nome padrão, procura primeiro a instalação gerenciada pelo projeto e depois o `PATH`, assim como a pipeline. Os argumentos depois de `--` são encaminhados à CLI, com entrada e saída interativas e o código de término preservado. Para consumir JSON sem os cabeçalhos do npm, use `npm run --silent nlm -- source list ID_DO_NOTEBOOK --json` ou `node nlm.ts source list ID_DO_NOTEBOOK --json`.
+
+Os executáveis nativos são iniciados diretamente pelo Node. Launchers `.cmd` e `.bat` usam o CMD com argumentos delimitados; caracteres que não podem ser encaminhados com segurança são recusados com diagnóstico. O ambiente do NLM recebe `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8` e `PYTHONUNBUFFERED=1`. Credenciais Git continuam restritas às operações Git.
 
 | Comando da integração | Uso na pipeline |
 | :--- | :--- |
@@ -288,6 +300,8 @@ export default config;
 npm start          # Executa a pipeline completa
 npm run setup      # Prepara a configuração local e instala as ferramentas
 npm run doctor     # Diagnostica os executáveis das etapas habilitadas
+npm run nlm -- --version # Executa a CLI NLM selecionada pela pipeline
+npm run nlm:login   # Autentica a conta Google com a CLI selecionada
 npm run validate   # Valida .env, pipeline.config.ts e arquivos de perfil sem alterar nada
 npm run dry-run    # Executa extração local e simula ações no NotebookLM
 npm run force      # Ignora cache de commits e reprocessa tudo
@@ -352,6 +366,16 @@ Remove-Item Env:FORCE_COLOR
 ---
 
 ## Execução no Windows e Agendamento
+
+Para o NLM, prefira `npm run nlm -- login` no Git Bash, CMD ou PowerShell. Não é necessário editar o `PATH`. Se precisar chamar a instalação gerenciada diretamente, a sintaxe depende do terminal:
+
+| Terminal | Comando na pasta do projeto |
+| :--- | :--- |
+| Git Bash | `./.pipeline-tools/bin/nlm.exe login` |
+| CMD | `".\.pipeline-tools\bin\nlm.exe" login` |
+| PowerShell | `& ".\.pipeline-tools\bin\nlm.exe" login` |
+
+No Bash, um caminho Windows com barras invertidas sem aspas perde essas barras durante a interpretação do comando. Use barras `/`, como `"D:/Meu Projeto/.pipeline-tools/bin/nlm.exe" login`. No `.env`, prefira `NLM_BIN=D:/Meu Projeto/.pipeline-tools/bin/nlm.exe`; o wrapper trata o valor inteiro como o caminho do executável. Caminhos de unidade do Git Bash, como `/d/Meu Projeto/nlm.exe`, também são aceitos pela resolução de executáveis quando o Node está rodando no Windows.
 
 O script `run-pipeline.bat` detecta automaticamente seu próprio diretório (`%~dp0`), configura UTF-8 (`chcp 65001`) e repassa todos os argumentos para o `pipeline.js`:
 
@@ -507,7 +531,7 @@ npm run format:check
 node --test test/publication.test.ts test/pending-recovery.test.ts
 ```
 
-Escolha localmente os testes afetados pela mudança. A validação ampla roda no GitHub Actions: checagem de tipos, lint, formatação e a suíte completa em Windows e Linux com Node 22.18 e 24. A integração instala a versão real do Repomix 1.19.0 e usa uma CLI NotebookLM simulada; não publica fontes em uma conta real. `npm test` é o comando da suíte utilizado pelo CI.
+Escolha localmente os testes afetados pela mudança. A validação ampla roda no GitHub Actions: checagem de tipos, lint, formatação e a suíte completa em Windows e Linux com Node 22.18 e 24. A integração instala a versão real do Repomix 1.19.0 e usa uma CLI NotebookLM simulada; não publica fontes em uma conta real. Os testes de terminal executam Bash no Linux e Git Bash e CMD no Windows, incluindo caminhos com espaços e acentos, argumentos, ambiente UTF-8 e códigos de término. `npm test` é o comando da suíte utilizado pelo CI.
 
 Dados externos entram como `unknown` e são validados antes de se tornarem contratos internos. O compilador verifica também acessos possivelmente ausentes e propriedades opcionais. Novos módulos devem usar imports ESM com extensão `.ts` e somente sintaxe TypeScript apagável, compatível com o runtime nativo. Fixtures JavaScript em `eval/fixtures/` representam o código analisado e continuam nesse formato.
 
@@ -518,7 +542,9 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
 - **Erro `Arquivo de configuracao nao encontrado: .../pipeline.config.ts`**:
   - Copie `pipeline.config.example.ts` para `pipeline.config.ts` (o arquivo é ignorado pelo Git para manter suas configurações locais isoladas).
 - **Executável `nlm` ausente ou incompatível**. Execute `npm run setup` ou aponte `NLM_BIN` para um executável já instalado. Rode `npm run doctor` para conferir a interface selecionada.
-- **Sessão expirada ou notebook inacessível**. Execute `npm run setup -- --login` e confira se a conta autenticada tem acesso ao ID configurado.
+- **`command not found` no Git Bash ao colar um caminho Windows**. Use `npm run nlm -- login`. O `PATH` e a sintaxe manual do terminal não são necessários para a instalação gerenciada.
+- **NLM localizado, mas `doctor` retorna timeout ou código de erro**. O diagnóstico informa o subcomando que falhou, o tipo da falha e o final da saída de erro com credenciais mascaradas. Cada probe do NLM tem 60 segundos por padrão; os demais executáveis têm 20 segundos. Para uma inicialização lenta, use `npm run doctor -- --probe-timeout-ms 120000`; o valor se aplica a cada probe. Para observar a execução interativa da versão, use `npm run nlm -- --version`. Um timeout ou `exit 1` depois de localizar o executável exige analisar essa saída; não equivale a ausência do comando no `PATH`.
+- **Sessão expirada ou notebook inacessível**. Execute `npm run nlm -- login` e confira se a conta autenticada tem acesso ao ID configurado.
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.
 - **Publicação parcial**. Consulte o log e preserve `.pipeline-state.json`. Sem intenções de upload nem registro de limpeza, uma nova geração válida pode substituir a pendência mantendo os IDs gerenciados já registrados. Com o manifesto anterior ausente, uploads com IDs conhecidos podem ser reconciliados pela identidade e pelo marcador remoto, conforme [Publicação e migração](#publicação-e-migração). Intenções sem ID, registro de limpeza anterior, manifesto inválido ou identidade não comprovada continuam exigindo recuperação do manifesto ou inspeção da pendência. A pipeline preserva o estado e as fontes nesses casos.

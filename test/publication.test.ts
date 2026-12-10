@@ -13,6 +13,45 @@ import type { CommandResult, NlmCommandRunner } from '../src/domain/ports.ts';
 import type { PublicationState } from '../src/domain/publication.ts';
 import { required } from './helpers/required.ts';
 
+test('NLM diagnostics show stderr safely without exposing source stdout', async (t) => {
+    const previous = process.env.NLM_TEST_TOKEN;
+    process.env.NLM_TEST_TOKEN = 'nlm-private-credential';
+    t.after(() => {
+        if (previous === undefined) delete process.env.NLM_TEST_TOKEN;
+        else process.env.NLM_TEST_TOKEN = previous;
+    });
+    const client = notebookClient(async () => ({
+        code: 1,
+        stdout: 'private source body',
+        stderr: 'UnicodeError: execução falhou nlm-private-credential',
+    }));
+    await assert.rejects(client.list('notebook'), (error: unknown) => {
+        assert(error instanceof Error);
+        assert.match(error.message, /nlm source list falhou/);
+        assert.match(error.message, /UnicodeError: execução falhou \*\*\*/);
+        assert(!error.message.includes('nlm-private-credential'));
+        assert(!error.message.includes('private source body'));
+        return true;
+    });
+});
+
+test('NLM diagnostics retain indeterminate upload semantics and do not retry', async () => {
+    let calls = 0;
+    const client = notebookClient(async () => {
+        calls++;
+        return { code: 1, stdout: '', notStarted: false, failure: 'tempo limite excedido (600000 ms)' };
+    });
+    await assert.rejects(client.add('notebook', 'source.md'), /resultado indeterminado.*\n.*tempo limite excedido/);
+    assert.equal(calls, 1);
+    const notStarted = notebookClient(async () => ({
+        code: 1,
+        stdout: '',
+        notStarted: true,
+        failure: 'executável não encontrado',
+    }));
+    assert.equal(await notStarted.add('notebook', 'source.md'), null);
+});
+
 interface RemoteSource {
     id: string;
     title: string;

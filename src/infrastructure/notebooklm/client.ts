@@ -1,9 +1,15 @@
-import type { NlmCommandRunner, NotebookClient } from '../../domain/ports.ts';
+import type { CommandResult, NlmCommandRunner, NotebookClient } from '../../domain/ports.ts';
 import type { NotebookSource } from '../../domain/publication.ts';
 import { isRecord } from '../../shared/validation.ts';
+import { boundedDiagnostic, createDiagnosticSanitizer } from '../runtime/process-diagnostics.ts';
 
 import { validId } from '../../domain/publication.ts';
 export { validId } from '../../domain/publication.ts';
+
+function commandError(message: string, result: CommandResult): Error {
+    const detail = result.failure || result.stderr;
+    return new Error(detail ? `${message}\n${boundedDiagnostic(detail, createDiagnosticSanitizer())}` : message);
+}
 
 export function parseSourcesJson(stdout: string): NotebookSource[] {
     const parsed: unknown = JSON.parse(stdout);
@@ -29,20 +35,20 @@ export function parseSourcesJson(stdout: string): NotebookSource[] {
 export function notebookClient(run: NlmCommandRunner): NotebookClient {
     async function json(args: string[]): Promise<unknown> {
         const result = await run(args);
-        if (result.code !== 0) throw new Error(`nlm source ${args[1]} falhou (exit ${result.code}).`);
+        if (result.code !== 0) throw commandError(`nlm source ${args[1]} falhou (exit ${result.code}).`, result);
         return JSON.parse(result.stdout) as unknown;
     }
     return {
         async list(notebook) {
             const result = await run(['source', 'list', notebook, '--json']);
-            if (result.code !== 0) throw new Error(`nlm source list falhou (exit ${result.code}).`);
+            if (result.code !== 0) throw commandError(`nlm source list falhou (exit ${result.code}).`, result);
             return parseSourcesJson(result.stdout);
         },
         async add(notebook, file) {
             const result = await run(['source', 'add', notebook, '--file', file, '--json']);
             if (result.notStarted) return null;
             if (result.code !== 0)
-                throw new Error(`nlm source add teve resultado indeterminado (exit ${result.code}).`);
+                throw commandError(`nlm source add teve resultado indeterminado (exit ${result.code}).`, result);
             let added: unknown;
             try {
                 added = JSON.parse(result.stdout) as unknown;
