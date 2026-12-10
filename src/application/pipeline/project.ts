@@ -1,10 +1,15 @@
 import fs from 'node:fs';
 import { removeManagedDirectory } from '../../infrastructure/filesystem/managed-directory.ts';
 import path from 'node:path';
+import packageMetadata from '../../../package.json' with { type: 'json' };
 import type { CliOptions, ResolvedConfig, ResolvedTask, ToolName } from '../../domain/config.ts';
 import type { TaskSummary, TaskStatus, Logger } from '../../domain/pipeline.ts';
 import type { Snapshot } from '../../domain/snapshot.ts';
 import type { GenerationMetadata, SelectedFile } from '../../domain/artifact.ts';
+import type { IntegrationInput, IntegrationProjectFacts, IntegrationProjection } from '../../domain/integration.ts';
+import { collectIntegrationFacts } from '../integration/collect.ts';
+import { decodeIntegrationProjectFacts, validateIntegrationEvidence } from '../integration/validate.ts';
+import { readIntegrationCache, writeIntegrationCache } from '../../infrastructure/integration/cache.ts';
 import type { NotebookClient, Transmit } from '../../domain/ports.ts';
 import type { StateRepository } from '../../domain/state-repository.ts';
 import type { Exclusive } from '../../shared/concurrency.ts';
@@ -43,9 +48,18 @@ interface ProjectDependencies {
     generator: string;
 }
 
+export interface PreparedProject {
+    task: ResolvedTask;
+    integrations?: IntegrationProjectFacts;
+    finish: (projection?: IntegrationProjection) => Promise<TaskSummary>;
+    dispose: () => void;
+}
+
+export type ProjectPreparation = PreparedProject | TaskSummary;
+
 export function createProjectProcessor(
     dependencies: ProjectDependencies,
-): (task: ResolvedTask, index: number, total: number) => Promise<TaskSummary> {
+): (task: ResolvedTask, index: number, total: number) => Promise<ProjectPreparation> {
     const {
         config,
         cli,
@@ -94,7 +108,7 @@ export function createProjectProcessor(
         return { node: process.version, ...Object.fromEntries(versions) };
     }
 
-    async function processTask(task: ResolvedTask, index: number, total: number): Promise<TaskSummary> {
+    async function processTask(task: ResolvedTask, index: number, total: number): Promise<ProjectPreparation> {
         const tag = `[${index}/${total} ${task.groupId}/${task.repoSlug}]`;
         let repoPath = path.join(reposDir, task.localDirName);
         const startTime = Date.now();
@@ -228,15 +242,19 @@ export function createProjectProcessor(
         const gitMetadata = cli.skipGit
             ? null
             : await resolveGitSnapshot({ task, baseDir: config.baseDir, repoPath, run: git });
+        const integrationEnabled = task.integrations.enabled && task.enableRepomix;
         const effective = {
             ...profiles,
             ...(task.enableCodegraph
                 ? { codegraph_environment: commandEnvironment('codegraph').CODEGRAPH_ENGINE ?? 'auto' }
                 : {}),
             ...(task.enableRepomix ? { repomix_memory_mb: task.repomixMaxOldSpaceMb } : {}),
+            ...(integrationEnabled
+                ? { integrations: task.integrations, extractorDependencies: packageMetadata.dependencies }
+                : {}),
         };
-        const metadata = (snapshot: Pick<Snapshot, 'meta'>) =>
-            generationMetadata(snapshot, task, effective, versions, generator);
+        const metadata = (snapshot: Pick<Snapshot, 'meta'>, projection?: IntegrationProjection) =>
+            generationMetadata(snapshot, task, effective, versions, generator, projection);
         const fingerprint = (meta: GenerationMetadata) => hashIdentity([meta.generation_id, task.notebookId]);
         const previous = repository.get(task.stateKey);
         const canSkip = (meta: GenerationMetadata) =>
@@ -246,14 +264,35 @@ export function createProjectProcessor(
             return finish('PULADO');
         };
         const gitGeneration = gitMetadata && metadata({ meta: gitMetadata });
-        if (gitGeneration && canSkip(gitGeneration)) return skip();
+        // Cross-project references are reconciled before deciding whether an upload can be skipped.
+        if (!integrationEnabled && gitGeneration && canSkip(gitGeneration)) return skip();
         const territory = path.join(artifactsDir, hashIdentity(task.stateKey).slice(0, 16));
         for (const dir of [reposDir, artifactsDir, territory]) {
             fs.mkdirSync(dir, { recursive: true });
             if (!fs.lstatSync(dir).isDirectory()) throw new Error(`Diretório gerenciado inválido: ${dir}`);
         }
-        const work = fs.mkdtempSync(path.join(territory, '.work-'));
-        try {
+        let work: string | null = null;
+        let materials: { snapshot: Snapshot; selected: Map<string, SelectedFile> } | null = null;
+        let frozenSnapshot: Snapshot | null = null;
+        const dispose = () => {
+            if (work) {
+                removeManagedDirectory(work, territory);
+                work = null;
+            }
+        };
+        const materialize = async () => {
+            if (materials) return materials;
+            if (frozenSnapshot && work) {
+                const selected = task.enableRepomix
+                    ? selectCode(
+                          frozenSnapshot,
+                          JSON.parse(fs.readFileSync(path.join(work, 'repomix-selection.json'), 'utf8')) as unknown,
+                      )
+                    : new Map<string, SelectedFile>();
+                materials = { snapshot: frozenSnapshot, selected };
+                return materials;
+            }
+            work = fs.mkdtempSync(path.join(territory, '.work-'));
             const root = path.join(work, 'snapshot');
             fs.mkdirSync(root, { mode: 0o700 });
             const snapshot = await captureSnapshot({
@@ -268,19 +307,7 @@ export function createProjectProcessor(
                 gitMetadata: gitMetadata ?? undefined,
             });
             log(`${tag} Snapshot: ${snapshot.inventory.size} entrada(s) inventariada(s).`);
-            const meta = gitGeneration ?? metadata(snapshot);
-            if (!gitGeneration && canSkip(meta)) return skip();
-            const record = {
-                generationId: meta.generation_id,
-                snapshotId: meta.snapshot_id,
-                commit: meta.commit,
-                branch: task.branch,
-                profile: task.profile,
-                notebookId: task.notebookId,
-                fingerprint: fingerprint(meta),
-            };
-
-            let selected = new Map<string, SelectedFile>();
+            const selected = new Map<string, SelectedFile>();
             if (task.enableRepomix) {
                 if (!profiles.repomix) throw new Error('Perfil Repomix indisponível.');
                 const selection = path.join(work, 'repomix-selection.json');
@@ -305,7 +332,7 @@ export function createProjectProcessor(
                     throw new Error('JSON intermediário do Repomix inválido.');
                 }
                 try {
-                    selected = selectCode(snapshot, json);
+                    for (const [file, value] of selectCode(snapshot, json)) selected.set(file, value);
                 } catch (err) {
                     if (hasErrorCode(err, 'EMPTY_CODE_COVERAGE')) {
                         log(
@@ -317,59 +344,144 @@ export function createProjectProcessor(
                 }
             }
             log(`${tag} ${selected.size} arquivo(s) selecionado(s).`);
-            const graph = task.enableCodegraph
-                ? readGraph(
-                      await analyzeGraph(runCmd, work, snapshot, profiles.codegraph ?? {}),
-                      snapshot,
-                      task.enableRepomix ? selected : null,
-                  )
-                : null;
-
-            const draft = path.join(work, 'output');
-            fs.mkdirSync(draft);
-            const generated = generateArtifacts({ task, directory: draft, meta, snapshot, selected, graph });
-            const directory = path.join(territory, meta.generation_id);
-            if (!fs.existsSync(directory)) fs.renameSync(draft, directory);
-            log(`${tag} Artefatos canônicos em ${directory} | manifesto=${path.join(directory, 'manifest.json')}.`);
-            const manifest = readManifest(directory);
-            if (hashIdentity(manifest.artifacts) !== hashIdentity(generated.artifacts)) {
-                throw new Error('Artefatos divergentes para a mesma identidade de geração.');
+            frozenSnapshot = snapshot;
+            materials = { snapshot, selected };
+            return materials;
+        };
+        const input = (snapshot: Snapshot, selected: Map<string, SelectedFile>): IntegrationInput => ({
+            projectKey: task.stateKey,
+            sourceName: task.sourceName,
+            notebookId: task.notebookId,
+            settings: task.integrations,
+            snapshot,
+            selected,
+        });
+        try {
+            let baseMeta = gitGeneration;
+            let preparedSnapshotMeta = gitMetadata;
+            let facts: IntegrationProjectFacts | null = null;
+            if (integrationEnabled && baseMeta && !cli.force) {
+                facts = decodeIntegrationProjectFacts(
+                    readIntegrationCache(territory, baseMeta.generation_id, task.stateKey),
+                );
             }
-            summary.files = manifest.artifacts.length;
-            const { maxWords, maxBytes } = generated.packaging;
-            log(
-                `${tag} ${summary.files} documento(s) publicável(is) | limites efetivos: ${maxWords} palavras, ${maxBytes} bytes.`,
-            );
-            for (const { displayTitle, uploadWords, uploadBytes } of generated.artifacts) {
-                log(`${tag} ${displayTitle} | ${uploadWords} palavras, ${uploadBytes} bytes com transporte.`);
+            if (!facts) {
+                const { snapshot, selected } = await materialize();
+                preparedSnapshotMeta = snapshot.meta;
+                baseMeta = metadata(snapshot);
+                if (integrationEnabled) {
+                    if (!cli.force)
+                        facts = decodeIntegrationProjectFacts(
+                            readIntegrationCache(territory, baseMeta.generation_id, task.stateKey),
+                        );
+                    if (facts) validateIntegrationEvidence([input(snapshot, selected)], [facts]);
+                    else {
+                        facts = collectIntegrationFacts(input(snapshot, selected));
+                        writeIntegrationCache(territory, baseMeta.generation_id, facts);
+                    }
+                }
+            } else {
+                log(`${tag} [INTEGRAÇÕES] Fatos do snapshot recuperados do cache local.`);
             }
-            if (!task.enableUpload || cli.dryRun) {
-                return finish(cli.dryRun ? 'SIMULADO' : 'LOCAL_OK');
-            }
-
-            await notebookPublishMutex(task.notebookId, async () => {
-                const staging = path.join(work, 'upload');
-                fs.mkdirSync(staging);
-                const result = await synchronizePublication({
-                    task,
-                    record,
-                    manifest,
-                    directory,
-                    territory,
-                    staging,
-                    repository,
-                    client,
-                    transmit: uploadLimiter,
-                    signal,
-                    log: (message, level) => log(`${tag} ${message}`, level),
-                });
-                Object.assign(summary, { uploaded: result.uploaded, removed: result.removed });
-                if (result.status !== 'OK') summary.errors++;
-                else cleanupArtifacts(territory, meta.generation_id, (message) => log(`${tag} ${message}`, 'AVISO'));
-            });
-            return finish(summary.errors || isInterrupted() ? 'PARCIAL' : 'OK');
-        } finally {
-            removeManagedDirectory(work, territory);
+            if (!baseMeta) throw new Error('Identidade da preparação indisponível.');
+            if (!preparedSnapshotMeta) throw new Error('Snapshot preparado indisponível.');
+            const immutableSnapshotMeta = preparedSnapshotMeta;
+            // Keep only facts and the frozen files across the barrier, not every source line in memory.
+            materials = null;
+            if (facts)
+                log(`${tag} [INTEGRAÇÕES] ${facts.facts.length} fato(s), ${facts.diagnostics.length} diagnóstico(s).`);
+            return {
+                task,
+                ...(facts ? { integrations: facts } : {}),
+                dispose,
+                finish: async (projection?: IntegrationProjection): Promise<TaskSummary> => {
+                    try {
+                        if (facts && !projection) throw new Error('Reconciliação de integrações ausente.');
+                        const meta = metadata({ meta: immutableSnapshotMeta }, projection);
+                        if (canSkip(meta)) return skip();
+                        if (isInterrupted()) return finish('PARCIAL');
+                        const { snapshot, selected } = await materialize();
+                        if (facts) validateIntegrationEvidence([input(snapshot, selected)], [facts]);
+                        if (!work) throw new Error('Diretório de preparação indisponível.');
+                        const graph = task.enableCodegraph
+                            ? readGraph(
+                                  await analyzeGraph(runCmd, work, snapshot, profiles.codegraph ?? {}),
+                                  snapshot,
+                                  task.enableRepomix ? selected : null,
+                              )
+                            : null;
+                        const draft = path.join(work, 'output');
+                        fs.mkdirSync(draft);
+                        const generated = generateArtifacts({
+                            task,
+                            directory: draft,
+                            meta,
+                            snapshot,
+                            selected,
+                            graph,
+                            integrations: projection,
+                        });
+                        const directory = path.join(territory, meta.generation_id);
+                        if (!fs.existsSync(directory)) fs.renameSync(draft, directory);
+                        log(
+                            `${tag} Artefatos canônicos em ${directory} | manifesto=${path.join(directory, 'manifest.json')}.`,
+                        );
+                        const manifest = readManifest(directory);
+                        if (hashIdentity(manifest.artifacts) !== hashIdentity(generated.artifacts)) {
+                            throw new Error('Artefatos divergentes para a mesma identidade de geração.');
+                        }
+                        summary.files = manifest.artifacts.length;
+                        const { maxWords, maxBytes } = generated.packaging;
+                        log(
+                            `${tag} ${summary.files} documento(s) publicável(is) | limites efetivos: ${maxWords} palavras, ${maxBytes} bytes.`,
+                        );
+                        for (const { displayTitle, uploadWords, uploadBytes } of generated.artifacts) {
+                            log(
+                                `${tag} ${displayTitle} | ${uploadWords} palavras, ${uploadBytes} bytes com transporte.`,
+                            );
+                        }
+                        if (!task.enableUpload || cli.dryRun) return finish(cli.dryRun ? 'SIMULADO' : 'LOCAL_OK');
+                        const record = {
+                            generationId: meta.generation_id,
+                            snapshotId: meta.snapshot_id,
+                            commit: meta.commit,
+                            branch: task.branch,
+                            profile: task.profile,
+                            notebookId: task.notebookId,
+                            fingerprint: fingerprint(meta),
+                        };
+                        await notebookPublishMutex(task.notebookId, async () => {
+                            const staging = path.join(work!, 'upload');
+                            fs.mkdirSync(staging);
+                            const result = await synchronizePublication({
+                                task,
+                                record,
+                                manifest,
+                                directory,
+                                territory,
+                                staging,
+                                repository,
+                                client,
+                                transmit: uploadLimiter,
+                                signal,
+                                log: (message, level) => log(`${tag} ${message}`, level),
+                            });
+                            Object.assign(summary, { uploaded: result.uploaded, removed: result.removed });
+                            if (result.status !== 'OK') summary.errors++;
+                            else
+                                cleanupArtifacts(territory, meta.generation_id, (message) =>
+                                    log(`${tag} ${message}`, 'AVISO'),
+                                );
+                        });
+                        return finish(summary.errors || isInterrupted() ? 'PARCIAL' : 'OK');
+                    } finally {
+                        dispose();
+                    }
+                },
+            };
+        } catch (error) {
+            dispose();
+            throw error;
         }
     }
 

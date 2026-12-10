@@ -18,6 +18,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Logs no Terminal](#logs-no-terminal)
 - [Execução no Windows e Agendamento](#execução-no-windows-e-agendamento)
 - [Artefatos Gerados e Convenção de Nomes](#artefatos-gerados-e-convenção-de-nomes)
+- [Integrações entre Projetos](#integrações-entre-projetos)
 - [Boas Práticas](#boas-práticas)
 - [Desenvolvimento e Validação](#desenvolvimento-e-validação)
 - [Troubleshooting](#troubleshooting)
@@ -29,8 +30,8 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 A pipeline processa repositórios em paralelo e serializa a publicação por `notebookId`. Um limite global controla os envios simultâneos.
 
 1. **Snapshot.** Após conferir o `origin` de clones existentes, a pipeline sincroniza a branch e materializa os blobs da árvore Git em um diretório privado. Com `--skip-git`, congela os arquivos regulares da cópia local.
-2. **Seleção e análise.** O JSON do Repomix autoriza os arquivos de código e o CodeGraph fornece símbolos e relações. Ambos analisam o snapshot. Configuração intermediária, banco e saídas ficam fora da árvore exportável.
-3. **Artefatos.** A pipeline consolida código, grafo e índice de cada projeto e branch em um Markdown enquanto o conteúdo couber. A versão do formato, a configuração efetiva, as ferramentas e o produtor participam da invalidação incremental.
+2. **Seleção e análise.** O JSON do Repomix autoriza os arquivos de código. Extratores de sintaxe coletam fatos HTTP/AMQP e configuração dos snapshots; uma barreira reconcilia os projetos do mesmo notebook e ambiente antes da publicação. O CodeGraph fornece símbolos e relações internas. Configuração intermediária, banco e saídas ficam fora da árvore exportável.
+3. **Artefatos.** A pipeline consolida integrações, código, grafo e índice de cada projeto e branch em um Markdown enquanto o conteúdo couber. Configuração, ferramentas, produtor e revisões externas referenciadas participam da invalidação incremental.
 4. **Publicação.** A pipeline verifica capacidade, guarda cada ID à medida que o upload retorna e confirma o lote inteiro antes de retirar os IDs antigos gerenciados.
 
 O código usa ESM e TypeScript estrito, executado diretamente pelo Node.js 22.18 ou superior. O Node remove os tipos na execução; a verificação estática é feita por `npm run typecheck`. Não há etapa de transpilação nem cópia gerada em `dist/`.
@@ -56,6 +57,7 @@ As dependências de publicação são recebidas por interfaces: `NotebookClient`
 - **Configuração orientada a `.env`**: Interpolação nativa de `${VAR}` e `${VAR:-padrao}` (além de acesso direto a `process.env`), com mascaramento automático de tokens e senhas nos logs.
 - **Proteção contra rejeição no NotebookLM**: Garante que nenhum arquivo ultrapasse os limites rígidos de **200 MB** e **500.000 palavras** (usando margem segura padrão de 190 MB / 490.000 palavras).
 - **Concorrência em dois níveis**. O pool processa até `concurrency` repositórios em paralelo, enquanto `uploadConcurrency` limita os envios simultâneos. As etapas remotas de cada publicação são serializadas por notebook.
+- **Mapa de integrações com evidências**. Relaciona padrões suportados de Angular/Spring HTTP e Spring AMQP, com contexto de configuração, linhas originais e revisões de cada ponta. Registra relações ambíguas, desconhecidas e não suportadas, além das resolvidas estaticamente.
 
 ---
 
@@ -274,6 +276,7 @@ export default config;
 | `includeBranchInSourceName` | Grupo / Repo | Inclui o nome da branch no arquivo/fonte (ativado automaticamente se o mesmo repo aparecer mais de uma vez). |
 | `gitShallowClone` | Grupo / Repo | Executa `git clone --depth 1` para acelerar o clone inicial de repositórios grandes. |
 | `enableCodegraph` / `enableRepomix` / `enableUpload` | Grupo / Repo | Habilita ou desabilita etapas específicas granularmente. |
+| `integrations` | Defaults / Grupo / Repo | Ambiente, identidade do serviço, bases HTTP e configuração não secreta para o mapa de integrações. Consulte a seção abaixo. |
 
 ---
 
@@ -364,7 +367,7 @@ run-pipeline.bat --no-pause
 
 ## Artefatos Gerados e Convenção de Nomes
 
-Cada tarefa gera uma fonte `<sourceName>.md` com as seções de código, grafo e índice aplicáveis. Se o próximo registro ultrapassar o limite efetivo de palavras ou bytes, a pipeline abre outra parte. Nesse caso, os nomes passam a ser `<sourceName>-parte-a.md`, `<sourceName>-parte-b.md` e assim por diante, com `-parte-aa` depois de `-parte-z`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
+Cada tarefa gera uma fonte `<sourceName>.md` com as seções de integrações, código, grafo e índice aplicáveis. Se o próximo registro ultrapassar o limite efetivo de palavras ou bytes, a pipeline abre outra parte. Nesse caso, os nomes passam a ser `<sourceName>-parte-a.md`, `<sourceName>-parte-b.md` e assim por diante, com `-parte-aa` depois de `-parte-z`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
 
 O código cita repositório, snapshot, caminho e linhas físicas como `L000003`. Snapshots Git incluem commit completo, árvore e links permanentes para repositórios do GitHub. Um snapshot local identifica os bytes congelados e omite a associação a commit. Linhas vazias e indentação são preservadas. O manifesto registra BOM, padrão de newline, quantidade de linhas e SHA-256 dos arquivos incluídos. Uma linha dividida mantém o número original e os offsets de continuação em unidades UTF-16.
 
@@ -408,6 +411,74 @@ A pipeline também reconhece o namespace legado completo `--sync-<owner>-<UUID>`
 A fixture de 12 perguntas, o protocolo de comparação e o comando para pontuar citações de respostas JSON/JSONL estão no [guia de avaliação](eval/README.md).
 
 O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e o cabeçalho é restrito à origem configurada. Redirecionamentos HTTP são desabilitados quando esse token é usado. As credenciais do NotebookLM fornecidas em variáveis `NLM_*` ou `NOTEBOOKLM_*` são encaminhadas à CLI `nlm`.
+
+---
+
+## Integrações entre Projetos
+
+O mapa é habilitado por padrão quando há seleção de código (`enableRepomix`). Ele usa TypeScript Compiler API, CST Java e AST YAML/JSON para coletar fatos sem executar as aplicações. A reconciliação ocorre somente entre projetos do mesmo `notebookId` e `integrations.environment`. A relação publicada inclui regra de resolução, configuração utilizada e evidências literais das pontas: repositório, snapshot, commit quando disponível, arquivo, linhas físicas e hash original.
+
+### Configuração
+
+O objeto `integrations` herda valores de `defaults`, grupo e repositório, nessa ordem. Propriedades e campos RabbitMQ são combinados por chave; `httpBaseUrls` é substituído pela lista mais específica.
+
+| Campo | Padrão | Uso |
+| :--- | :--- | :--- |
+| `enabled` | `true` | Desabilite com `false` para publicar somente código/grafo/índice. |
+| `environment` | `'default'` | Um perfil explícito por tarefa, por exemplo `'homolog'`. Separa conjuntos e seleciona configurações de ambiente suportadas. Não significa ambiente de produção descoberto. |
+| `serviceId` | Slug do repositório | Identidade lógica para clientes como Feign; informe o nome efetivamente usado pelo código. |
+| `httpBaseUrls` | `[]` | Origens/prefixos públicos atribuídos ao serviço, sem credenciais, query ou fragmento. O prefixo configurado é retirado antes da comparação com o endpoint. |
+| `properties` | `{}` | Overrides explícitos de propriedades não secretas usadas pelos extratores. Valores dinâmicos não resolvidos permanecem lacunas. |
+| `rabbitmq.broker` | `null` | Identidade comum do broker, quando não comprovada pela configuração selecionada. Não abre conexão com RabbitMQ. |
+| `rabbitmq.virtualHost` | `null` | Virtual host explícito. Ausência não é assumida como `'/'`. |
+
+Exemplo de fragmentos para integrar à configuração existente:
+
+```typescript
+// defaults ou grupo dos projetos que compartilham o ambiente:
+integrations: {
+    enabled: true,
+    environment: 'homolog',
+    rabbitmq: { broker: 'rabbit-soma-homolog', virtualHost: '/soma' },
+},
+
+// overrides do repositório que expõe a API:
+integrations: {
+    serviceId: 'orders-api',
+    httpBaseUrls: ['https://api.example.invalid/orders-service'],
+},
+```
+
+Nesse exemplo, `https://api.example.invalid/orders-service/orders` pode corresponder ao endpoint `/orders` daquele serviço se método e restrições forem compatíveis. Caminhos iguais em projetos distintos, sozinhos, não comprovam uma integração. Bases relativas, gateways com reescrita não declarada e identidades ambíguas ficam sem resolução afirmativa. Os aliases configurados manualmente aparecem como configuração explícita; não recebem linhas fictícias de um arquivo de aplicação.
+
+O extrator lê somente arquivos autorizados pelo Repomix. Para aproveitar contratos e configuração, inclua explicitamente os arquivos relevantes no perfil: `application*.yml`, `.properties`, `angular.json`, ambientes Angular e contratos OpenAPI/AsyncAPI, conforme o projeto. Os perfis existentes não são ampliados automaticamente. Mantenha as verificações de segurança e exclusões de segredos. O extrator não usa variáveis do computador para preencher silenciosamente placeholders da aplicação, não busca referências remotas e não executa SpEL. O `pipeline.config.ts` continua com sua interpolação de configuração já existente.
+
+### Cobertura e significado das relações
+
+| Entrada | Cobertura implementada | Limitações explícitas |
+| :--- | :--- | :--- |
+| Angular/TypeScript | `HttpClient` com importação/tipo comprovado, injeção por construtor ou `inject`, constantes e substituições de ambiente Angular selecionadas. | Wrappers sem tipo comprovado, valores reatribuídos e configurações ausentes não recebem destino confirmado. |
+| Spring HTTP | Mappings de classe/método, Feign e chamadas identificáveis de `RestTemplate`; método, rota e restrições declaradas. | WebClient, Kotlin, reflexão, mappings herdados e expressões não suportadas são lacunas; não há execução do contexto Spring. |
+| Spring AMQP | Publicações, filas, exchanges, bindings e listeners; reconciliação `direct`, `topic`, `fanout` e exchange padrão. | Exige broker/vhost conhecidos. `headers`, topologia dinâmica e factories customizadas não são tratados como rotas comprovadas. |
+| OpenAPI/AsyncAPI | Declarações de interfaces/operações, referências locais e configuração compatível. | A base permanece `contract`: contrato não comprova implementação, publicação de mensagem nem execução remota. |
+
+`resolved` significa correspondência estática dentro do escopo analisado. `ambiguous` indica candidatos conflitantes; `unresolved`, evidência insuficiente; `unsupported`, uma regra ou construção ainda não suportada. Uma rota RabbitMQ representa destino potencial. Consumidores da mesma fila podem competir; não se afirma que todos receberam uma mensagem. O código original e suas coordenadas continuam disponíveis para o modelo conferir cada conclusão.
+
+### Atualizações, cache e publicação parcial
+
+Os fatos locais são reutilizados quando snapshot, configuração e extratores permanecem compatíveis. A reconciliação ocorre antes de decidir se o upload pode ser pulado: mudar somente B pode alterar a projeção e o artefato de A quando A depende de B. Cache inválido é descartado; a publicação continua validando as evidências e os documentos canônicos.
+
+O catálogo fica em `repos/.integrations/<conjunto>/catalog.json` e o recibo local da publicação em `publication.json`. Esses JSON não são enviados ao notebook. As integrações entram no Markdown do próprio projeto e contam nos mesmos limites de palavras, bytes e transporte. Não há fonte adicional por protocolo, diretório ou integração.
+
+A confirmação e a recuperação continuam organizadas por projeto, com retomada de pendências e preservação das fontes antigas até confirmar as novas. As fontes podem ficar visíveis progressivamente durante o envio; não existe transação remota envolvendo todos os projetos. O recibo só marca `complete: true` quando todas as publicações participantes estão confirmadas e nenhum projeto do conjunto ficou indisponível. Execuções filtradas, projetos com análise desabilitada, falhas de preparação e `--skip-upload` mantêm esse recibo parcial ou local. Consulte o estado e os logs antes de concluir que todas as revisões referenciadas já chegaram ao notebook.
+
+Depois de atualizar, execute `npm ci` para instalar os parsers fixados. A nova identidade do gerador pode republicar uma vez as fontes existentes. Preserve `.pipeline-state.json` e `repos/.artifacts/` para retomada. Para inspecionar o resultado antes de publicar:
+
+```bash
+npm start -- --skip-upload
+```
+
+O [roteiro de avaliação de integrações](eval/integrations/README.md) separa testes determinísticos da extração/empacotamento das perguntas que precisam ser aplicadas ao Gemini. Este mapa melhora as evidências disponíveis; não garante acerto universal do LLM nem comprova comportamento observado em produção.
 
 ---
 

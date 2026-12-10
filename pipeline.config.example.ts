@@ -34,6 +34,13 @@ export default defineConfig<ExampleProfile>({
         // Sobrescreva por grupo ou repositório conforme a estrutura das fontes.
         moduleRoots: [], // Títulos internos de código na fonte consolidada.
         notebookSourceLimit: 50,
+        // Relações entram no mesmo Markdown; não criam uma fonte por protocolo.
+        integrations: {
+            enabled: true,
+            environment: 'default', // Selecione um perfil explícito, ex.: 'homolog'.
+            // Configure broker/vhost nos grupos pertinentes se não estiverem nas fontes.
+            // rabbitmq: { broker: 'broker-homolog', virtualHost: '/soma' },
+        },
         // A fonte inteira é dividida só ao exceder um destes limites.
         // Com código e grafo, vale o menor teto de cada unidade.
         limits: {
@@ -85,6 +92,12 @@ export default defineConfig<ExampleProfile>({
                     branch: 'release/1.0',
                     includeBranchInSourceName: true,
                     moduleRoots: ['src/main/java', 'src/main/resources'],
+                    // Ajuste às identidades reais; valores ilustrativos não são descobertos na rede.
+                    // integrations: {
+                    //     serviceId: 'servico-b',
+                    //     httpBaseUrls: ['https://api.example.invalid/servico-b'],
+                    //     properties: { 'services.a.url': 'https://api.example.invalid/servico-a' },
+                    // },
                 },
             ],
         },

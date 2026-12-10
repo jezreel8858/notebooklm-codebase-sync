@@ -5,16 +5,20 @@ import type { CliOptions, ToolName } from '../../domain/config.ts';
 import type { LogLevel, TaskSummary } from '../../domain/pipeline.ts';
 import { loadEnvFile, maskSecrets, parseBool } from '../../infrastructure/config/environment.ts';
 import { loadPipelineConfig } from '../../infrastructure/config/config.ts';
-import { acquireLock, resolvePipelineExecutable } from '../../infrastructure/runtime/runtime.ts';
+import { acquireLock, resolvePipelineExecutable, writeJsonAtomic } from '../../infrastructure/runtime/runtime.ts';
 import { createCommandRunner } from '../../infrastructure/runtime/command-runner.ts';
 import { generatorFingerprint } from '../../infrastructure/runtime/generator-fingerprint.ts';
 import { notebookClient } from '../../infrastructure/notebooklm/client.ts';
 import { createStateRepository } from '../../infrastructure/persistence/state-repository.ts';
 import { createKeyedMutex, createSemaphore } from '../../shared/concurrency.ts';
-import { errorMessage } from '../../shared/validation.ts';
+import { errorMessage, isRecord } from '../../shared/validation.ts';
 import { nowFileStamp, nowLogStamp, fmtDuration, isProcessAlive } from '../../shared/time.ts';
 import { createProfileReader } from '../generation/profiles.ts';
 import { createProjectProcessor } from './project.ts';
+import type { PreparedProject } from './project.ts';
+import type { UnavailableIntegrationProject } from '../../domain/integration.ts';
+import { reconcileIntegrations } from '../integration/reconcile.ts';
+import { hashIdentity } from '../../shared/identity.ts';
 import { formatSummaryTotals, formatTaskResult, writeTerminalLine } from '../../presentation/cli/logging.ts';
 
 /** Application facade: build the execution context once and isolate each repository worker. */
@@ -26,7 +30,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
     }
 
     // 2. Carrega e valida pipeline.config.ts
-    const { config, tasks, warnings } = await loadPipelineConfig(cli.configPath, cli);
+    const { config, tasks, allTasks, warnings } = await loadPipelineConfig(cli.configPath, cli);
 
     const reposDir = path.join(config.baseDir, 'repos');
     const logsDir = path.join(config.baseDir, 'logs');
@@ -137,6 +141,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         executables,
         generator: generatorFingerprint(),
     });
+    const prepared = new Map<number, PreparedProject>();
 
     // ===================== EXECUCAO COM POOL DE CONCORRENCIA =====================
     const globalStart = Date.now();
@@ -197,40 +202,140 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         }
 
         const results = new Array<TaskSummary | undefined>(tasks.length);
-        let cursor = 0;
+        const starts = new Map<number, number>();
         const workerCount = Math.min(config.runtime.concurrency, tasks.length);
-
-        const workers = Array.from({ length: workerCount }, async () => {
-            while (!interrupted) {
-                const idx = cursor++;
-                if (idx >= tasks.length) break;
-                const task = tasks[idx];
-                if (!task) break;
-                const start = Date.now();
-                try {
-                    results[idx] = await processTask(task, idx + 1, tasks.length);
-                } catch (err) {
-                    log(`[${idx + 1}/${tasks.length} ${task.groupId}/${task.repoSlug}] ${errorMessage(err)}`, 'ERRO');
-                    results[idx] = {
-                        group: task.groupId,
-                        repo: task.sourceName,
-                        branch: task.branch,
-                        status: 'ERRO_TAREFA',
-                        removed: 0,
-                        uploaded: 0,
-                        files: 0,
-                        errors: 1,
-                        duration: fmtDuration(Date.now() - start),
-                    };
+        const report = (idx: number) => {
+            const result = results[idx];
+            if (result) log(formatTaskResult(result, idx + 1, tasks.length));
+        };
+        const fail = (idx: number, error: unknown) => {
+            const task = tasks[idx]!;
+            log(`[${idx + 1}/${tasks.length} ${task.groupId}/${task.repoSlug}] ${errorMessage(error)}`, 'ERRO');
+            results[idx] = {
+                group: task.groupId,
+                repo: task.sourceName,
+                branch: task.branch,
+                status: 'ERRO_TAREFA',
+                removed: 0,
+                uploaded: 0,
+                files: 0,
+                errors: 1,
+                duration: fmtDuration(Date.now() - (starts.get(idx) ?? Date.now())),
+            };
+            report(idx);
+        };
+        const phase = async (action: (idx: number) => Promise<void>) => {
+            let cursor = 0;
+            const workers = Array.from({ length: workerCount }, async () => {
+                while (!interrupted) {
+                    const idx = cursor++;
+                    if (idx >= tasks.length) break;
+                    try {
+                        await action(idx);
+                    } catch (error) {
+                        fail(idx, error);
+                    }
                 }
-                const result = results[idx];
-                if (result) log(formatTaskResult(result, idx + 1, tasks.length));
+            });
+            const settled = await Promise.allSettled(workers);
+            for (const result of settled) if (result.status === 'rejected') throw result.reason;
+        };
+        await phase(async (idx) => {
+            starts.set(idx, Date.now());
+            const result = await processTask(tasks[idx]!, idx + 1, tasks.length);
+            if ('finish' in result) prepared.set(idx, result);
+            else {
+                results[idx] = result;
+                report(idx);
             }
         });
-
-        const workerResults = await Promise.allSettled(workers);
-        for (const result of workerResults) {
-            if (result.status === 'rejected') throw result.reason;
+        const facts = [...prepared.values()].flatMap((project) => (project.integrations ? [project.integrations] : []));
+        const analyzed = new Set(facts.map((project) => project.projectKey));
+        const selected = new Set(tasks.map((task) => task.stateKey));
+        const integrationScopes = new Set(
+            allTasks
+                .filter((task) => task.integrations.enabled)
+                .map((task) => JSON.stringify([task.notebookId, task.integrations.environment])),
+        );
+        const unavailable: UnavailableIntegrationProject[] = allTasks
+            .filter(
+                (task) =>
+                    !analyzed.has(task.stateKey) &&
+                    integrationScopes.has(JSON.stringify([task.notebookId, task.integrations.environment])),
+            )
+            .map((task) => ({
+                projectKey: task.stateKey,
+                sourceName: task.sourceName,
+                notebookId: task.notebookId,
+                environment: task.integrations.environment,
+                reason: !selected.has(task.stateKey)
+                    ? 'not_selected'
+                    : !task.integrations.enabled
+                      ? 'integrations_disabled'
+                      : !task.enableRepomix
+                        ? 'code_disabled'
+                        : 'preparation_failed_or_interrupted',
+            }));
+        const reconciled = reconcileIntegrations(facts, unavailable);
+        const catalogDirectories = new Map<string, string>();
+        for (const catalog of reconciled.catalogs) {
+            const parent = path.join(reposDir, '.integrations');
+            const directory = path.join(parent, hashIdentity([catalog.notebookId, catalog.environment]).slice(0, 20));
+            for (const dir of [parent, directory]) {
+                fs.mkdirSync(dir, { recursive: true });
+                if (!fs.lstatSync(dir).isDirectory()) throw new Error('Diretório do catálogo de integrações inválido.');
+            }
+            writeJsonAtomic(path.join(directory, 'catalog.json'), catalog);
+            // Clear any previous success before publication starts; a crash cannot leave a false receipt.
+            writeJsonAtomic(path.join(directory, 'publication.json'), {
+                fingerprint: catalog.fingerprint,
+                complete: false,
+                status: 'pending',
+            });
+            catalogDirectories.set(catalog.fingerprint, directory);
+            log(
+                `[INTEGRAÇÕES] ambiente=${catalog.environment} | ${catalog.projects.length} projeto(s) | ${catalog.relations.length} relação(ões) | ${catalog.unavailableProjects.length} indisponível(is).`,
+            );
+        }
+        await phase(async (idx) => {
+            const project = prepared.get(idx);
+            if (!project) return;
+            results[idx] = await project.finish(reconciled.projections.get(project.task.stateKey));
+            report(idx);
+        });
+        for (const catalog of reconciled.catalogs) {
+            const projects = catalog.projects.map((project) => {
+                const index = tasks.findIndex((task) => task.stateKey === project.projectKey);
+                const result = results[index];
+                const stored = repository.get(project.projectKey);
+                const state = isRecord(stored) ? stored : undefined;
+                const confirmed =
+                    (result?.status === 'OK' || result?.status === 'PULADO') &&
+                    state?.snapshotId === project.snapshotId &&
+                    state.status === 'OK';
+                return {
+                    ...project,
+                    status: result?.status ?? 'not_started',
+                    confirmed,
+                    ...(confirmed ? { generationId: state.generationId } : {}),
+                };
+            });
+            const complete =
+                !interrupted &&
+                catalog.unavailableProjects.length === 0 &&
+                projects.length > 0 &&
+                projects.every((project) => project.confirmed);
+            const directory = catalogDirectories.get(catalog.fingerprint)!;
+            writeJsonAtomic(path.join(directory, 'publication.json'), {
+                fingerprint: catalog.fingerprint,
+                complete,
+                status: complete ? 'confirmed' : 'partial_or_local',
+                projects,
+            });
+            log(
+                `[INTEGRAÇÕES] Catálogo local: ${path.join(directory, 'catalog.json')} | publicação conjunta: ${complete ? 'confirmada' : 'parcial ou somente local'}.`,
+                complete ? 'INFO' : 'AVISO',
+            );
         }
 
         log('========================================================');
@@ -258,6 +363,13 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         log(`Erro fatal na pipeline: ${errorMessage(err)}`, 'ERRO');
         process.exitCode = 1;
     } finally {
+        for (const project of prepared.values()) {
+            try {
+                project.dispose();
+            } catch (error) {
+                log(`Falha na limpeza de preparação: ${errorMessage(error)}`, 'AVISO');
+            }
+        }
         try {
             if (logStream) {
                 logStream.end();
