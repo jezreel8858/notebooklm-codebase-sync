@@ -1,20 +1,32 @@
 {
-  "name": "notebooklm-codebase-sync",
-  "version": "2.1.0",
-  "description": "Pipeline para sincronizacao de repositorios Git, Codegraph, Repomix e upload no Gemini NotebookLM",
-  "main": "pipeline.js",
-  "engines": {
-    "node": ">=22.18.0"
-  },
-  "scripts": {
-    "setup": "node setup.js install",
-    "doctor": "node setup.js doctor",
-    "start": "node pipeline.js",
-    "dry-run": "node pipeline.js --dry-run",
-    "force": "node pipeline.js --force",
-    "validate": "node pipeline.js --validate-only",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test",
-    "help": "node pipeline.js --help"
-  }
+    "name": "notebooklm-codebase-sync",
+    "version": "2.1.0",
+    "description": "Pipeline para sincronizacao de repositorios Git, Codegraph, Repomix e upload no Gemini NotebookLM",
+    "main": "pipeline.ts",
+    "engines": {
+        "node": ">=22.18.0"
+    },
+    "scripts": {
+        "setup": "node setup.ts install",
+        "doctor": "node setup.ts doctor",
+        "start": "node pipeline.ts",
+        "dry-run": "node pipeline.ts --dry-run",
+        "force": "node pipeline.ts --force",
+        "validate": "node pipeline.ts --validate-only",
+        "typecheck": "tsc --noEmit",
+        "test": "node --test \"test/*.test.ts\"",
+        "help": "node pipeline.ts --help",
+        "lint": "eslint .",
+        "format": "prettier --write \"**/*.ts\" \"*.json\" \"*.mjs\"",
+        "format:check": "prettier --check \"**/*.ts\" \"*.json\" \"*.mjs\""
+    },
+    "type": "module",
+    "devDependencies": {
+        "@eslint/js": "10.0.1",
+        "@types/node": "22.18.12",
+        "eslint": "10.16.0",
+        "prettier": "3.7.4",
+        "typescript": "5.9.3",
+        "typescript-eslint": "8.75.0"
+    }
 }

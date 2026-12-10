@@ -1,0 +1,91 @@
+import type { TransportIdentity } from './artifact.ts';
+
+export const STATE_VERSION = 2;
+export const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,255}$/i.test(id);
+
+export type UploadPhase =
+    | 'creating'
+    | 'processing'
+    | 'processing_failed'
+    | 'processing_timeout'
+    | 'ready'
+    | 'title_pending'
+    | 'content_pending'
+    | 'confirmed';
+
+/** Data restored from the journal must be checked before it becomes an upload intent. */
+export interface StoredIntent {
+    owner?: unknown;
+    operationId?: unknown;
+    artifactKey?: unknown;
+    displayTitle?: unknown;
+    digest?: unknown;
+    snapshotId?: unknown;
+    generationId?: unknown;
+    phase?: unknown;
+    sourceId?: string;
+    uploadedAt?: unknown;
+    remoteStatus?: unknown;
+}
+
+export interface UploadIntent extends TransportIdentity {
+    displayTitle: string;
+    phase: UploadPhase;
+    sourceId?: string;
+    uploadedAt?: number;
+    remoteStatus?: unknown;
+}
+
+/** Older journals can retain only an ID for an already managed source. */
+export interface ActiveSource extends StoredIntent {
+    sourceId: string;
+}
+
+export interface PendingPublication {
+    generationId: string;
+    baselineSourceIds: string[];
+    legacyOwnedIds: string[];
+    intents: Record<string, StoredIntent>;
+    cleanupIds?: string[];
+}
+
+export interface PublicationRecord {
+    generationId: string;
+    snapshotId: string;
+    notebookId: string;
+    fingerprint: string;
+    commit?: string | null | undefined;
+    branch?: string | undefined;
+    profile?: string | undefined;
+}
+
+interface PublicationStateBase extends PublicationRecord {
+    state_version: typeof STATE_VERSION;
+    active: Record<string, ActiveSource>;
+}
+
+export interface PartialPublicationState extends PublicationStateBase {
+    status: 'PARCIAL';
+    pending?: PendingPublication | undefined;
+}
+
+export interface PublishedState extends PublicationStateBase {
+    status: 'OK';
+    pending?: undefined;
+}
+
+export type PublicationState = PartialPublicationState | PublishedState;
+export type PendingPublicationState = PartialPublicationState & { pending: PendingPublication };
+
+export interface PublicationResult {
+    status: 'OK' | 'PARCIAL';
+    uploaded: number;
+    removed: number;
+}
+
+export interface NotebookSource {
+    id: string;
+    title: string;
+    /** Provider states are intentionally checked at runtime, including unknown values. */
+    status?: unknown;
+}

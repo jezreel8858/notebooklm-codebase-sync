@@ -1,27 +1,38 @@
-'use strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import type { SpawnOptions } from 'node:child_process';
+import { projectRoot } from '../../shared/project-root.ts';
+import { hasErrorCode } from '../../shared/validation.ts';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { randomUUID } = require('node:crypto');
+export interface CommandInvocation {
+    executable: string;
+    args: string[];
+    options: Pick<SpawnOptions, 'windowsVerbatimArguments'>;
+}
 
 const windows = process.platform === 'win32';
-const systemEnvironment = /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|COMSPEC|HOME|USERPROFILE|USER|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|TEMP|TMP|TMPDIR|LANG|LANGUAGE|LC_.*|TZ|XDG_.*|SSH_AUTH_SOCK|SSL_CERT_(?:FILE|DIR)|NODE_EXTRA_CA_CERTS|JAVA_HOME)$/i;
-const toolEnvironment = {
+const systemEnvironment =
+    /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|COMSPEC|HOME|USERPROFILE|USER|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|TEMP|TMP|TMPDIR|LANG|LANGUAGE|LC_.*|TZ|XDG_.*|SSH_AUTH_SOCK|SSL_CERT_(?:FILE|DIR)|NODE_EXTRA_CA_CERTS|JAVA_HOME)$/i;
+const toolEnvironment: Readonly<Record<string, RegExp>> = {
     git: /^(?:GIT_(?:SSH(?:_.*)?|SSL_.*|ASKPASS|CONFIG_(?:GLOBAL|SYSTEM|NOSYSTEM)|TERMINAL_PROMPT)|(?:HTTPS?|ALL|NO)_PROXY)$/i,
     nlm: /^(?:NLM_|NOTEBOOKLM_|(?:HTTPS?|ALL|NO)_PROXY$)/i,
     codegraph: /^CODEGRAPH_/i,
     repomix: /^REPOMIX_/i,
 };
 
-function commandEnvironment(tool) {
+export function commandEnvironment(tool: string): NodeJS.ProcessEnv {
     const toolPattern = toolEnvironment[tool];
-    return Object.fromEntries(Object.entries(process.env).filter(([key]) =>
-        (systemEnvironment.test(key) || toolPattern?.test(key)) &&
-        (tool === 'nlm' || !/TOKEN|SECRET|PASSWORD|COOKIE/i.test(key))
-    ));
+    return Object.fromEntries(
+        Object.entries(process.env).filter(
+            ([key]) =>
+                (systemEnvironment.test(key) || toolPattern?.test(key)) &&
+                (tool === 'nlm' || !/TOKEN|SECRET|PASSWORD|COOKIE/i.test(key)),
+        ),
+    );
 }
 
-function gitAuthEnvironment(repoUrl, enabled) {
+export function gitAuthEnvironment(repoUrl: string, enabled: boolean): NodeJS.ProcessEnv {
     const token = process.env.GIT_TOKEN;
     if (!enabled || !token || !/^https?:\/\//i.test(repoUrl)) return {};
     const origin = new URL(repoUrl).origin;
@@ -36,11 +47,15 @@ function gitAuthEnvironment(repoUrl, enabled) {
     };
 }
 
-function resolveExecutable(bin, baseDir) {
+export function resolveExecutable(bin: string, baseDir: string): string | null {
     const extensions = windows && !path.extname(bin) ? ['.exe', '.com', '.cmd', '.bat', ''] : [''];
-    const directories = /[\\/]/.test(bin) || path.isAbsolute(bin)
-        ? [baseDir]
-        : (process.env.PATH || '').split(path.delimiter).filter(Boolean).map((dir) => dir.replace(/^"|"$/g, ''));
+    const directories =
+        /[\\/]/.test(bin) || path.isAbsolute(bin)
+            ? [baseDir]
+            : (process.env.PATH || '')
+                  .split(path.delimiter)
+                  .filter(Boolean)
+                  .map((dir) => dir.replace(/^"|"$/g, ''));
     for (const directory of directories) {
         for (const extension of extensions) {
             const candidate = path.resolve(directory, bin + extension);
@@ -57,14 +72,14 @@ function resolveExecutable(bin, baseDir) {
     return null;
 }
 
-const projectToolsDir = path.resolve(__dirname, '..', '.pipeline-tools');
-const managedToolPaths = {
+export const projectToolsDir = path.join(projectRoot, '.pipeline-tools');
+const managedToolPaths: Readonly<Record<string, readonly string[]>> = {
     codegraph: ['codegraph', 'node_modules', '.bin', 'codegraph'],
     repomix: ['repomix', 'node_modules', '.bin', 'repomix'],
     nlm: ['bin', 'nlm'],
 };
 
-function resolvePipelineExecutable(tool, bin, baseDir) {
+export function resolvePipelineExecutable(tool: string, bin: string, baseDir: string): string | null {
     const managed = managedToolPaths[tool];
     if (bin === tool && managed) {
         const executable = resolveExecutable(path.join(projectToolsDir, ...managed), baseDir);
@@ -73,9 +88,9 @@ function resolvePipelineExecutable(tool, bin, baseDir) {
     return resolveExecutable(bin, baseDir);
 }
 
-function commandInvocation(executable, args) {
+export function commandInvocation(executable: string, args: readonly string[]): CommandInvocation {
     if (!windows || !/\.(cmd|bat)$/i.test(executable)) {
-        return { executable, args, options: {} };
+        return { executable, args: [...args], options: {} };
     }
     const values = [executable, ...args];
     if (values.some((value) => /[%"\r\n\x00]/.test(value))) {
@@ -89,17 +104,22 @@ function commandInvocation(executable, args) {
     };
 }
 
-function writeJsonAtomic(file, value) {
+export function writeJsonAtomic(file: string, value: unknown): void {
     const temporary = `${file}.${randomUUID()}.tmp`;
     try {
-        fs.writeFileSync(temporary, JSON.stringify(value, null, 2), { encoding: 'utf8', flag: 'wx', mode: 0o600, flush: true });
+        fs.writeFileSync(temporary, JSON.stringify(value, null, 2), {
+            encoding: 'utf8',
+            flag: 'wx',
+            mode: 0o600,
+            flush: true,
+        });
         fs.renameSync(temporary, file);
     } finally {
         fs.rmSync(temporary, { force: true });
     }
 }
 
-function acquireLock(file, isProcessAlive) {
+export function acquireLock(file: string, isProcessAlive: (pid: number) => boolean): () => void {
     const temporary = `${file}.${randomUUID()}.tmp`;
     const recovery = `${file}.recover`;
     const contents = `PID=${process.pid} TOKEN=${randomUUID()}\n`;
@@ -110,26 +130,26 @@ function acquireLock(file, isProcessAlive) {
         try {
             linkLock();
         } catch (err) {
-            if (err.code !== 'EEXIST') throw err;
-            const assertStale = (owner) => {
+            if (!hasErrorCode(err, 'EEXIST')) throw err;
+            const assertStale = (owner: string): void => {
                 const pid = Number(owner.match(/PID=(\d+)/)?.[1]);
                 if (!pid) throw new Error('O lock existente não identifica o processo proprietário.');
                 if (isProcessAlive(pid)) throw new Error(`Outra instancia da pipeline esta em execucao (PID=${pid}).`);
             };
-            let observedOwner;
+            let observedOwner: string | undefined;
             try {
                 observedOwner = fs.readFileSync(file, 'utf8');
             } catch (readError) {
-                if (readError.code !== 'ENOENT') throw readError;
+                if (!hasErrorCode(readError, 'ENOENT')) throw readError;
             }
             if (observedOwner !== undefined) assertStale(observedOwner);
             fs.mkdirSync(recovery);
             try {
-                let currentOwner;
+                let currentOwner: string | undefined;
                 try {
                     currentOwner = fs.readFileSync(file, 'utf8');
                 } catch (readError) {
-                    if (readError.code !== 'ENOENT') throw readError;
+                    if (!hasErrorCode(readError, 'ENOENT')) throw readError;
                 }
                 if (currentOwner !== undefined) {
                     assertStale(currentOwner);
@@ -147,8 +167,3 @@ function acquireLock(file, isProcessAlive) {
         fs.rmSync(temporary, { force: true });
     }
 }
-
-module.exports = {
-    acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment,
-    projectToolsDir, resolveExecutable, resolvePipelineExecutable, writeJsonAtomic,
-};

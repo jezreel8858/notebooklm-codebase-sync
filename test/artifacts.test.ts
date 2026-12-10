@@ -1,53 +1,112 @@
-'use strict';
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
+import test, { type TestContext } from 'node:test';
+import {
+    captureSnapshot,
+    permalink,
+    repoIdentity,
+    sha256,
+    withRepomixBoundary,
+} from '../src/infrastructure/git/snapshot.ts';
+import {
+    artifactTitle,
+    evidenceProfile,
+    generateArtifacts,
+    generationMetadata,
+    readManifest,
+    selectCode,
+    transportMarker,
+} from '../src/application/generation/artifacts.ts';
+import { readGraph } from '../src/infrastructure/codegraph/graph.ts';
+import { countWords } from '../src/domain/limits.ts';
+import { isRecord } from '../src/shared/validation.ts';
+import type {
+    ArtifactSection,
+    CoverageMode,
+    GeneratedManifest,
+    GeneratedArtifact,
+    GenerationTask,
+    SelectedFile,
+} from '../src/domain/artifact.ts';
+import type { GraphSnapshot } from '../src/domain/graph.ts';
+import type { Snapshot, InventoryEntry } from '../src/domain/snapshot.ts';
+import notebookCases from '../eval/notebook-cases.json' with { type: 'json' };
 
-const assert = require('node:assert/strict');
-const { spawnSync } = require('node:child_process');
-const fs = require('node:fs');
-const os = require('node:os');
-const path = require('node:path');
-const { DatabaseSync } = require('node:sqlite');
-const test = require('node:test');
-const { captureSnapshot, permalink, repoIdentity, sha256, withRepomixBoundary } = require('../src/_lib_snapshot');
-const { artifactTitle, evidenceProfile, generateArtifacts, generationMetadata, readManifest, selectCode, transportMarker } = require('../src/_lib_artifacts');
-const { readGraph } = require('../src/_dump_codegraph_db');
-const { countWords } = require('../src/_lib_limits');
+interface FixtureTask extends GenerationTask {
+    url: string;
+    branch: string;
+    targetSourceWords?: number;
+}
+type FixtureOptions = Omit<Partial<FixtureTask>, 'limits'> & { limits?: Partial<GenerationTask['limits']> };
 
-function fixture(t, files, options = {}) {
+function required<T>(value: T | undefined | null): T {
+    assert(value !== undefined && value !== null);
+    return value;
+}
+
+function fixture(t: TestContext, files: Record<string, string | Buffer>, options: FixtureOptions = {}) {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'snapshot-fixture-'));
     t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
     const root = path.join(baseDir, 'snapshot');
     const directory = path.join(baseDir, 'output');
     fs.mkdirSync(root);
     fs.mkdirSync(directory);
-    const task = {
-        url: 'https://x:secret@github.com/example/repo2.git?token=secret', branch: 'develop2', sourceName: 'repo2-develop2',
-        profile: 'fixture', enableRepomix: true, enableCodegraph: false,
-        moduleRoots: [], limits: { rmMaxBytes: 2700, rmMaxWords: 2000, dbMaxBytes: 5000, dbMaxWords: 2000 }, ...options,
+    const task: FixtureTask = {
+        url: 'https://x:secret@github.com/example/repo2.git?token=secret',
+        branch: 'develop2',
+        sourceName: 'repo2-develop2',
+        profile: 'fixture',
+        enableRepomix: true,
+        enableCodegraph: false,
+        moduleRoots: [],
+        ...options,
+        limits: { rmMaxBytes: 2700, rmMaxWords: 2000, dbMaxBytes: 5000, dbMaxWords: 2000, ...options.limits },
     };
-    const inventory = new Map();
+    const inventory = new Map<string, InventoryEntry>();
     for (const [file, body] of Object.entries(files)) {
         fs.mkdirSync(path.dirname(path.join(root, file)), { recursive: true });
         fs.writeFileSync(path.join(root, file), body);
         inventory.set(file, { path: file, raw_sha256: sha256(body), reason: null });
     }
-    const snapshot = {
-        root, inventory,
-        meta: { repo_identity: repoIdentity(task.url, baseDir), branch: task.branch, snapshot_type: 'git',
-            snapshot_id: 'a'.repeat(64), commit: 'c'.repeat(40), tree: 'b'.repeat(40) },
+    const snapshot: Snapshot = {
+        root,
+        inventory,
+        meta: {
+            repo_identity: repoIdentity(task.url, baseDir),
+            branch: task.branch,
+            snapshot_type: 'git',
+            snapshot_id: 'a'.repeat(64),
+            commit: 'c'.repeat(40),
+            tree: 'b'.repeat(40),
+        },
     };
-    const metadata = () => generationMetadata(snapshot, task, {}, { repomix: '1.19.0', codegraph: '3.17.0' }, 'generator');
-    return { baseDir, root, directory, task, snapshot, metadata,
-        select: (files) => selectCode(snapshot, { files }),
-        generate: (selected, graph, output = directory) =>
+    const metadata = () =>
+        generationMetadata(snapshot, task, {}, { repomix: '1.19.0', codegraph: '3.17.0' }, 'generator');
+    return {
+        baseDir,
+        root,
+        directory,
+        task,
+        snapshot,
+        metadata,
+        select: (files: unknown) => selectCode(snapshot, { files }),
+        generate: (selected: Map<string, SelectedFile>, graph?: GraphSnapshot | null, output = directory) =>
             generateArtifacts({ task, directory: output, snapshot, meta: metadata(), selected, graph }),
     };
 }
 
-function uploadedPart(directory, manifest, artifact) {
+function uploadedPart(directory: string, manifest: GeneratedManifest, artifact: GeneratedArtifact) {
     const body = fs.readFileSync(path.join(directory, artifact.localPath), 'utf8');
     const marker = transportMarker({
-        owner: '0123456789abcdef', operationId: '8fceca58-035d-431c-bd15-cfb3283b82ae',
-        snapshotId: manifest.snapshot_id, generationId: manifest.generation_id, ...artifact,
+        owner: '0123456789abcdef',
+        operationId: '8fceca58-035d-431c-bd15-cfb3283b82ae',
+        snapshotId: manifest.snapshot_id,
+        generationId: manifest.generation_id,
+        ...artifact,
     });
     const payload = marker + '\n\n' + body;
     assert.equal(artifact.digest, sha256(body));
@@ -60,22 +119,30 @@ function uploadedPart(directory, manifest, artifact) {
 
 test('allowlist, BOM, physical coordinates, exact content, fences and long Unicode lines', (t) => {
     const long = '🎸'.repeat(1700);
-    const f = fixture(t, { 'src2/file.js': '\uFEFF\r\n\r\n  é `````  \r\n' + long + '\n\n',
-        'empty.js': '', 'one.js': 'x\r', 'excluded.js': 'conteúdo reservado' });
+    const f = fixture(t, {
+        'src2/file.js': '\uFEFF\r\n\r\n  é `````  \r\n' + long + '\n\n',
+        'empty.js': '',
+        'one.js': 'x\r',
+        'excluded.js': 'conteúdo reservado',
+    });
     const selected = selectCode(f.snapshot, {
         files: { 'src2/file.js': 'é `````  \r\n' + long, 'empty.js': '', 'one.js': 'x' },
         directoryStructure: 'excluded.js',
     });
-    assert.deepEqual(selected.get('src2/file.js').lines, ['', '', '  é `````  ', long, '']);
-    assert.equal(selected.get('src2/file.js').line_count, 5);
-    assert.deepEqual(selected.get('empty.js').lines, []);
-    assert.deepEqual(selected.get('one.js').lines, ['x\r']);
+    assert.deepEqual(required(selected.get('src2/file.js')).lines, ['', '', '  é `````  ', long, '']);
+    assert.equal(required(selected.get('src2/file.js')).line_count, 5);
+    assert.deepEqual(required(selected.get('empty.js')).lines, []);
+    assert.deepEqual(required(selected.get('one.js')).lines, ['x\r']);
     const manifest = f.generate(selected);
     const titles = manifest.artifacts.map(({ displayTitle }) => displayTitle);
     assert(titles.length > 1);
     assert(titles.every((title) => /^repo2-develop2-parte-[a-z]+\.md$/.test(title)));
-    assert.equal(manifest.inventory.find(({ path: file }) => file === 'excluded.js').reasonDetailAvailable, false);
+    assert.equal(
+        required(manifest.inventory.find(({ path: file }) => file === 'excluded.js')).reasonDetailAvailable,
+        false,
+    );
     const info = manifest.inventory.find(({ path: file }) => file === 'src2/file.js');
+    assert(info);
     assert.deepEqual([info.bom, info.encoding, info.newline, info.terminal_newline], [true, 'utf-8', 'mixed', true]);
     let reconstructed = '';
     let offsets = 0;
@@ -86,25 +153,31 @@ test('allowlist, BOM, physical coordinates, exact content, fences and long Unico
         assert(!body.includes('\uFFFD'));
         for (const block of manifest.evidence.filter(({ artifactKey }) => artifactKey === artifact.artifactKey)) {
             const afterId = body.split(`Evidência: ${block.id}\n`)[1];
+            assert(afterId);
             const fenced = afterId.match(/^(\x60{3,})\n([\s\S]*?)^\1$/m);
             assert(fenced);
-            const lines = fenced[2].slice(0, -1).split('\n').map((line) => line.slice(line.indexOf(' | ') + 3));
+            const lines = required(fenced[2])
+                .slice(0, -1)
+                .split('\n')
+                .map((line) => line.slice(line.indexOf(' | ') + 3));
             if (block.original_line) {
                 assert.equal(block.original_line, 4);
                 assert.equal(block.start_offset, offsets);
-                offsets = block.end_offset;
+                offsets = required(block.end_offset);
                 reconstructed += lines[0];
             } else {
-                assert.deepEqual(lines, selected.get(block.path).lines.slice(block.first - 1, block.last));
+                assert.deepEqual(lines, required(selected.get(block.path)).lines.slice(block.first - 1, block.last));
             }
         }
     }
     assert.equal(reconstructed, long);
     assert.equal(offsets, long.length);
-    const first = manifest.evidence.find(({ path: file, first, last }) => file === 'src2/file.js' && first <= 3 && 3 <= last);
+    const first = manifest.evidence.find(
+        ({ path: file, first, last }) => file === 'src2/file.js' && first <= 3 && 3 <= last,
+    );
     assert(first);
     const firstPart = manifest.artifacts.find(({ artifactKey }) => artifactKey === first.artifactKey);
-    const { body } = uploadedPart(f.directory, manifest, firstPart);
+    const { body } = uploadedPart(f.directory, manifest, required(firstPart));
     assert(body.indexOf('Arquivo: "src2/file.js"') >= 0);
     assert(body.indexOf('Arquivo: "src2/file.js"') < body.indexOf(`Evidência: ${first.id}`));
 });
@@ -117,9 +190,12 @@ test('selection rejects divergent or unsupported bytes and incompatible Repomix 
     assert.throws(() => f.select([{ path: 'ok.js', content: 'original' }]), /files como objeto/);
     assert.throws(() => f.select({ 'absent.js': 'anything' }), /fora do snapshot/);
     assert.throws(() => evidenceProfile({ input: { processors: [{ command: 'ignored' }] } }), /input.processors/);
-    assert.throws(() => evidenceProfile({ output: { compress: true }, security: { enableSecurityCheck: false } }), /output.compress.*security/);
+    assert.throws(
+        () => evidenceProfile({ output: { compress: true }, security: { enableSecurityCheck: false } }),
+        /output.compress.*security/,
+    );
     const profile = evidenceProfile({ output: { patterns: [{ pattern: '*.js', directoryStructureOnly: true }] } });
-    assert.equal(profile.output.patterns[0].directoryStructureOnly, true);
+    assert.equal(required(required(profile.output.patterns)[0]).directoryStructureOnly, true);
     assert.equal(profile.output.style, 'json');
 });
 
@@ -140,7 +216,7 @@ test('temporary Repomix boundary restores the snapshot after success and failure
         for (const [name, text] of Object.entries(files)) {
             const bytes = fs.readFileSync(path.join(f.root, name));
             assert.deepEqual(bytes, Buffer.from(text));
-            assert.equal(sha256(bytes), f.snapshot.inventory.get(name).raw_sha256);
+            assert.equal(sha256(bytes), required(f.snapshot.inventory.get(name)).raw_sha256);
         }
     };
     const checkBoundary = () => {
@@ -148,34 +224,49 @@ test('temporary Repomix boundary restores the snapshot after success and failure
         assert.deepEqual(fs.readdirSync(boundary), []);
         assert(!f.snapshot.inventory.has('.git'));
     };
-    assert.equal(await withRepomixBoundary(f.root, async () => {
-        await Promise.resolve();
-        checkBoundary();
-        return 'done';
-    }), 'done');
+    assert.equal(
+        await withRepomixBoundary(f.root, async () => {
+            await Promise.resolve();
+            checkBoundary();
+            return 'done';
+        }),
+        'done',
+    );
     assertRestored();
 
-    await assert.rejects(withRepomixBoundary(f.root, async () => {
-        checkBoundary();
-        throw new Error('fixture failure');
-    }), /fixture failure/);
+    await assert.rejects(
+        withRepomixBoundary(f.root, async () => {
+            checkBoundary();
+            throw new Error('fixture failure');
+        }),
+        /fixture failure/,
+    );
     assertRestored();
 
     const abort = new AbortController();
-    await assert.rejects(withRepomixBoundary(f.root, async () => {
-        checkBoundary();
-        abort.abort();
-        abort.signal.throwIfAborted();
-    }), { name: 'AbortError' });
+    await assert.rejects(
+        withRepomixBoundary(f.root, async () => {
+            checkBoundary();
+            abort.abort();
+            abort.signal.throwIfAborted();
+        }),
+        { name: 'AbortError' },
+    );
     assertRestored();
 
     const sentinel = path.join(boundary, 'sentinel');
-    await assert.rejects(withRepomixBoundary(f.root, async () => {
-        fs.writeFileSync(sentinel, 'preserve');
-    }), { code: 'ENOTEMPTY' });
-    await assert.rejects(withRepomixBoundary(f.root, async () => {
-        assert.fail('a preexisting boundary must not be used');
-    }), { code: 'EEXIST' });
+    await assert.rejects(
+        withRepomixBoundary(f.root, async () => {
+            fs.writeFileSync(sentinel, 'preserve');
+        }),
+        { code: 'ENOTEMPTY' },
+    );
+    await assert.rejects(
+        withRepomixBoundary(f.root, async () => {
+            assert.fail('a preexisting boundary must not be used');
+        }),
+        { code: 'EEXIST' },
+    );
     assert.equal(fs.readFileSync(sentinel, 'utf8'), 'preserve');
 });
 
@@ -189,11 +280,16 @@ test('rejects empty code coverage and preserves graph-only semantics', (t) => {
     const manifest = f.generate(f.select({ 'empty.js': '' }));
     const directory = path.join(f.baseDir, manifest.generation_id);
     fs.renameSync(f.directory, directory);
-    assert.equal(readManifest(directory).coverage.code.included, 1);
-    assert.equal(manifest.inventory[0].line_count, 0);
+    const loadedCoverage = readManifest(directory).coverage;
+    assert(isRecord(loadedCoverage) && isRecord(loadedCoverage.code));
+    assert.equal(loadedCoverage.code.included, 1);
+    assert.equal(required(manifest.inventory[0]).line_count, 0);
     assert.deepEqual(manifest.evidence, []);
     const code = manifest.artifacts.find(({ sections }) => sections.includes('codigo'));
-    assert.match(fs.readFileSync(path.join(directory, code.localPath), 'utf8'), /Arquivo: "empty.js" · 0 linhas/);
+    assert.match(
+        fs.readFileSync(path.join(directory, required(code).localPath), 'utf8'),
+        /Arquivo: "empty.js" · 0 linhas/,
+    );
 
     const invalidCode = [
         undefined,
@@ -203,15 +299,24 @@ test('rejects empty code coverage and preserves graph-only semantics', (t) => {
         { enabled: true, included: 2, not_exported: 0 },
     ];
     for (const coverage of invalidCode) {
-        fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify({
-            ...manifest, coverage: { ...manifest.coverage, code: coverage },
-        }));
+        fs.writeFileSync(
+            path.join(directory, 'manifest.json'),
+            JSON.stringify({
+                ...manifest,
+                coverage: { ...manifest.coverage, code: coverage },
+            }),
+        );
         assert.throws(() => readManifest(directory), emptyCoverage);
     }
     const manifestFile = path.join(directory, 'manifest.json');
     fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, artifacts: [{ ...code, sections: ['indice'] }] }));
     assert.throws(() => readManifest(directory), emptyCoverage);
-    const legacy = { ...manifest, artifact_schema_version: 1, naming_policy: 1, artifacts: [{ ...code, kind: 'codigo' }] };
+    const legacy = {
+        ...manifest,
+        artifact_schema_version: 1,
+        naming_policy: 1,
+        artifacts: [{ ...code, kind: 'codigo' }],
+    };
     fs.writeFileSync(manifestFile, JSON.stringify(legacy));
     assert.equal(readManifest(directory).artifact_schema_version, 1);
     fs.writeFileSync(manifestFile, JSON.stringify({ ...legacy, inventory: [] }));
@@ -223,8 +328,14 @@ test('rejects empty code coverage and preserves graph-only semantics', (t) => {
     fs.renameSync(graph.directory, graphDirectory);
     assert.equal(readManifest(graphDirectory).coverage_mode, 'graph_only');
     assert.deepEqual(graphManifest.coverage.code, { enabled: false, included: 0, not_exported: 1 });
-    assert.deepEqual(graphManifest.artifacts.map(({ sections }) => sections), [['grafo', 'indice']]);
-    fs.writeFileSync(path.join(graphDirectory, 'manifest.json'), JSON.stringify({ ...graphManifest, artifact_schema_version: 3 }));
+    assert.deepEqual(
+        graphManifest.artifacts.map(({ sections }) => sections),
+        [['grafo', 'indice']],
+    );
+    fs.writeFileSync(
+        path.join(graphDirectory, 'manifest.json'),
+        JSON.stringify({ ...graphManifest, artifact_schema_version: 3 }),
+    );
     assert.throws(() => readManifest(graphDirectory), /Schema de artefatos desconhecido/);
 });
 
@@ -232,7 +343,7 @@ test('Git captures exact blobs with control files and local capture has independ
     const f = fixture(t, {});
     const repoPath = path.join(f.baseDir, 'original');
     fs.mkdirSync(repoPath);
-    const git = (args, binary = false) => {
+    const git = (args: string[], binary = false) => {
         const run = spawnSync('git', ['-C', repoPath, ...args], { encoding: binary ? 'buffer' : 'utf8' });
         assert.equal(run.status, 0, String(run.stderr));
         return { stdout: run.stdout, code: 0 };
@@ -241,31 +352,44 @@ test('Git captures exact blobs with control files and local capture has independ
     git(['config', 'core.autocrlf', 'false']);
     fs.writeFileSync(path.join(repoPath, 'sample.js'), '\n\r\nconst a = true;\r\n');
     fs.writeFileSync(path.join(repoPath, '.repomixignore'), 'sensitive.js\n');
-    fs.writeFileSync(path.join(repoPath, 'pointer.js'), 'version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 5\n');
+    fs.writeFileSync(
+        path.join(repoPath, 'pointer.js'),
+        'version https://git-lfs.github.com/spec/v1\noid sha256:abc\nsize 5\n',
+    );
     git(['add', '.']);
     git(['-c', 'user.email=t@example.invalid', '-c', 'user.name=test', 'commit', '-m', 'fixture']);
-    const commit = git(['rev-parse', 'HEAD']).stdout.trim();
-    const blob = git(['rev-parse', 'HEAD:sample.js']).stdout.trim();
+    const commit = git(['rev-parse', 'HEAD']).stdout.toString().trim();
+    const blob = git(['rev-parse', 'HEAD:sample.js']).stdout.toString().trim();
     git(['update-index', '--add', '--cacheinfo', `120000,${blob},outside-link`]);
     git(['update-index', '--add', '--cacheinfo', `160000,${commit},submodule`]);
     git(['-c', 'user.email=t@example.invalid', '-c', 'user.name=test', 'commit', '-m', 'non-regular entries']);
     fs.writeFileSync(path.join(repoPath, 'sample.js'), 'local change');
     const root = path.join(f.root, 'git');
     fs.mkdirSync(root);
-    const lookup = (...args) => spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', args, { encoding: 'utf8' }).stdout.split(/\r?\n/)[0];
+    const lookup = (...args: string[]) =>
+        spawnSync(process.platform === 'win32' ? 'where.exe' : 'which', args, { encoding: 'utf8' }).stdout.split(
+            /\r?\n/,
+        )[0];
     const frozen = await captureSnapshot({
-        task: f.task, baseDir: f.baseDir, repoPath, root, git: lookup('git'),
+        task: f.task,
+        baseDir: f.baseDir,
+        repoPath,
+        root,
+        git: required(lookup('git')),
         run: (args, opts) => git(args.slice(2), opts?.binary),
     });
     assert.equal(fs.readFileSync(path.join(root, 'sample.js'), 'utf8'), '\n\r\nconst a = true;\r\n');
     assert(fs.existsSync(path.join(root, '.repomixignore')));
-    assert.equal(frozen.inventory.get('pointer.js').reason, 'git_lfs_pointer');
+    assert.equal(required(frozen.inventory.get('pointer.js')).reason, 'git_lfs_pointer');
     assert(!fs.existsSync(path.join(root, 'pointer.js')));
-    assert.equal(frozen.inventory.get('outside-link').reason, 'symlink');
-    assert.equal(frozen.inventory.get('submodule').reason, 'gitlink');
+    assert.equal(required(frozen.inventory.get('outside-link')).reason, 'symlink');
+    assert.equal(required(frozen.inventory.get('submodule')).reason, 'gitlink');
     assert(!fs.existsSync(path.join(root, 'outside-link')));
     assert(!fs.existsSync(path.join(root, 'submodule')));
-    assert.match(permalink(frozen.meta, 'sample.js', 3, 4), /github.com\/example\/repo2\/blob\/[a-f0-9]{40}\/sample.js#L3-L4$/);
+    assert.match(
+        required(permalink(frozen.meta, 'sample.js', 3, 4)),
+        /github.com\/example\/repo2\/blob\/[a-f0-9]{40}\/sample.js#L3-L4$/,
+    );
     assert.equal(permalink({ ...frozen.meta, repo_identity: 'https://unknown.invalid/repo' }, 'sample.js', 3, 4), null);
     const localRoot = path.join(f.root, 'local');
     fs.mkdirSync(localRoot);
@@ -277,11 +401,15 @@ test('Git captures exact blobs with control files and local capture has independ
     assert.equal(f.metadata().artifact_schema_version, 2);
 });
 
-function graphDatabase(directory, label, options = {}) {
+function graphDatabase(directory: string, label: string, options: { full?: boolean; missing?: boolean } = {}) {
     const file = path.join(directory, label + '.db');
-    function exec(sql) {
+    function exec(sql: string) {
         const db = new DatabaseSync(file);
-        try { db.exec(sql); } finally { db.close(); }
+        try {
+            db.exec(sql);
+        } finally {
+            db.close();
+        }
     }
     exec(`CREATE TABLE nodes (id INTEGER PRIMARY KEY, name TEXT, kind TEXT, file TEXT, line INTEGER
         ${options.full ? ', end_line INTEGER' : ''});
@@ -293,11 +421,13 @@ function graphDatabase(directory, label, options = {}) {
 test('minimal graph schema projects nullable fields and rejects missing essentials or orphan endpoints', (t) => {
     const f = fixture(t, { 'src/a.js': 'function same() {}' });
     const { exec, file } = graphDatabase(f.baseDir, 'minimal');
-    exec("INSERT INTO nodes VALUES (7, 'same', 'function', 'src/a.js', 1); INSERT INTO edges VALUES (42, 7, 7, 'calls')");
+    exec(
+        "INSERT INTO nodes VALUES (7, 'same', 'function', 'src/a.js', 1); INSERT INTO edges VALUES (42, 7, 7, 'calls')",
+    );
     const selected = f.select({ 'src/a.js': 'function same() {}' });
     const result = readGraph(file, f.snapshot, selected);
-    assert.equal(result.symbols[0].end_line, null);
-    assert.equal(result.relations[0].analyzer_confidence, null);
+    assert.equal(required(result.symbols[0]).end_line, null);
+    assert.equal(required(result.relations[0]).analyzer_confidence, null);
     exec("INSERT INTO edges VALUES (43, 7, 99, 'calls')");
     assert.throws(() => readGraph(file, f.snapshot, selected), /órfã/);
     const missing = graphDatabase(f.baseDir, 'incompatible', { missing: true });
@@ -305,10 +435,16 @@ test('minimal graph schema projects nullable fields and rejects missing essentia
 });
 
 test('graph joins IDs, masks dynamic sinks, orders semantically and excludes non-allowlisted bodies and symbols', (t) => {
-    const f = fixture(t, { 'src/a.js': '\nfunction same() {}\n', 'lib/b.js': 'function same() {}', 'secret.js': 'private_symbol' },
-        { enableCodegraph: true, limits: { rmMaxBytes: 10_000, rmMaxWords: 2000, dbMaxBytes: 10_000, dbMaxWords: 2000 } });
+    const f = fixture(
+        t,
+        { 'src/a.js': '\nfunction same() {}\n', 'lib/b.js': 'function same() {}', 'secret.js': 'private_symbol' },
+        {
+            enableCodegraph: true,
+            limits: { rmMaxBytes: 10_000, rmMaxWords: 2000, dbMaxBytes: 10_000, dbMaxWords: 2000 },
+        },
+    );
     const selected = f.select({ 'src/a.js': 'function same() {}', 'lib/b.js': 'function same() {}' });
-    const make = (label, ids) => {
+    const make = (label: string, ids: [number, number, number, number]) => {
         const { exec, file } = graphDatabase(f.baseDir, label, { full: true });
         const [a, b, sink, excluded] = ids;
         exec(`INSERT INTO nodes VALUES (${a}, 'same', 'function', 'src/a.js', 2, 2),
@@ -325,45 +461,67 @@ test('graph joins IDs, masks dynamic sinks, orders semantically and excludes non
     assert.equal(graph.coverage.invalid_coordinates, 1);
     assert.equal(graph.coverage.omitted_relations, 1);
     const direct = graph.relations.find(({ analyzer_confidence }) => analyzer_confidence === 1);
-    assert.deepEqual([direct.source.file, direct.source.line, direct.target.file, direct.target.line], ['src/a.js', 2, 'lib/b.js', null]);
-    assert.equal(graph.relations.find(({ dynamic_kind }) => dynamic_kind === 'eval').target, null);
+    assert(direct && direct.target);
+    assert.deepEqual(
+        [direct.source.file, direct.source.line, direct.target.file, direct.target.line],
+        ['src/a.js', 2, 'lib/b.js', null],
+    );
+    assert.equal(required(graph.relations.find(({ dynamic_kind }) => dynamic_kind === 'eval')).target, null);
     assert.equal(graph.relations.length, 3);
     const manifest = f.generate(selected, graph);
     const docs = manifest.artifacts.map(({ localPath }) => fs.readFileSync(path.join(f.directory, localPath), 'utf8'));
     assert(docs.every((doc) => doc.includes(manifest.generation_id) && !doc.includes('private_symbol')));
     assert(docs.some((doc) => doc.includes('Local exato da chamada não informado pelo grafo')));
     assert(docs.every((doc) => !doc.includes('100%') && !doc.includes('callsite_line')));
-    const marker = transportMarker({ owner: 'owner', operationId: 'operation', artifactKey: 'key', digest: 'sha',
-        snapshotId: 'snap', generationId: manifest.generation_id });
+    const marker = transportMarker({
+        owner: 'owner',
+        operationId: 'operation',
+        artifactKey: 'key',
+        digest: 'sha',
+        snapshotId: 'snap',
+        generationId: manifest.generation_id,
+    });
     assert(docs.every((doc) => !doc.includes(marker)));
 });
 
 test('consolidates 100 directories with code, graph and index even above the legacy word target', (t) => {
-    const files = Object.fromEntries(Array.from({ length: 100 }, (_, index) => {
-        const directory = `dir-${String(index).padStart(3, '0')}`;
-        return [`${directory}/file.js`, `\n\nexport function work${index}() {\n    // ${'word '.repeat(220).trimEnd()}\n    return ${index};\n}\n`];
-    }));
+    const files = Object.fromEntries(
+        Array.from({ length: 100 }, (_, index) => {
+            const directory = `dir-${String(index).padStart(3, '0')}`;
+            return [
+                `${directory}/file.js`,
+                `\n\nexport function work${index}() {\n    // ${'word '.repeat(220).trimEnd()}\n    return ${index};\n}\n`,
+            ];
+        }),
+    );
     const f = fixture(t, files, {
         enableCodegraph: true,
         limits: { rmMaxBytes: 190_000_000, rmMaxWords: 490_000, dbMaxBytes: 190_000_000, dbMaxWords: 490_000 },
     });
     const selected = f.select(Object.fromEntries(Object.entries(files).map(([file, body]) => [file, body.trim()])));
     const { exec, file } = graphDatabase(f.baseDir, 'many-directories');
-    exec(Object.keys(files).map((name, index) =>
-        `INSERT INTO nodes VALUES (${index + 1}, 'work${index}', 'function', '${name}', 3);`).join('\n'));
-    exec(Array.from({ length: 99 }, (_, index) =>
-        `INSERT INTO edges VALUES (${index + 1}, ${index + 1}, ${index + 2}, 'calls');`).join('\n'));
+    exec(
+        Object.keys(files)
+            .map((name, index) => `INSERT INTO nodes VALUES (${index + 1}, 'work${index}', 'function', '${name}', 3);`)
+            .join('\n'),
+    );
+    exec(
+        Array.from(
+            { length: 99 },
+            (_, index) => `INSERT INTO edges VALUES (${index + 1}, ${index + 1}, ${index + 2}, 'calls');`,
+        ).join('\n'),
+    );
     const graph = readGraph(file, f.snapshot, selected);
     assert.equal(graph.symbols.length, 100);
     assert.equal(graph.relations.length, 99);
     assert(countWords(Object.values(files).join('')) > 20_000);
 
-    function check(manifest, output) {
+    function check(manifest: GeneratedManifest, output: string) {
         assert.equal(manifest.artifact_schema_version, 2);
         assert.equal(manifest.naming_policy, 2);
         assert.equal(manifest.packaging.policy, 'consolidated');
         assert.equal(manifest.artifacts.length, 1);
-        const [artifact] = manifest.artifacts;
+        const artifact = required(manifest.artifacts[0]);
         assert.equal(artifact.displayTitle, 'repo2-develop2.md');
         assert.equal(artifact.kind, 'projeto');
         assert.deepEqual(artifact.sections, ['codigo', 'grafo', 'indice']);
@@ -373,7 +531,7 @@ test('consolidates 100 directories with code, graph and index even above the leg
         assert.match(body, /L000003 \| export function work99\(\)/);
         assert(body.indexOf('## Código\n') < body.indexOf('## Grafo\n'));
         assert(body.indexOf('## Grafo\n') < body.indexOf('## Índice\n'));
-        const [, index] = body.split('## Índice\n');
+        const index = required(body.split('## Índice\n')[1]);
         for (const block of manifest.evidence) {
             assert.equal(block.artifactKey, artifact.artifactKey);
             assert(index.includes(block.path));
@@ -386,8 +544,10 @@ test('consolidates 100 directories with code, graph and index even above the leg
 
     const flat = f.generate(selected, graph);
     assert.doesNotMatch(check(flat, f.directory), /### Módulo/);
-    const [{ uploadWords, uploadBytes }] = flat.artifacts;
-    t.diagnostic(`100 diretórios em 1 documento, com ${uploadWords} palavras e ${uploadBytes} bytes incluindo transporte.`);
+    const { uploadWords, uploadBytes } = required(flat.artifacts[0]);
+    t.diagnostic(
+        `100 diretórios em 1 documento, com ${uploadWords} palavras e ${uploadBytes} bytes incluindo transporte.`,
+    );
 
     f.task.moduleRoots = ['dir-000', 'dir-099'];
     f.task.targetSourceWords = 20_000;
@@ -409,7 +569,7 @@ test('consolidates 100 directories with code, graph and index even above the leg
 test('uses only the active word and byte limits for each coverage mode', (t) => {
     const files = { 'main.js': 'const enabled = true;' };
     const limits = { rmMaxBytes: 8000, rmMaxWords: 3000, dbMaxBytes: 9000, dbMaxWords: 2000 };
-    const modes = [
+    const modes: [boolean, boolean, CoverageMode, number, number, ArtifactSection[]][] = [
         [true, false, 'code_only', 8000, 3000, ['codigo', 'indice']],
         [false, true, 'graph_only', 9000, 2000, ['grafo', 'indice']],
         [true, true, 'code_and_graph', 8000, 2000, ['codigo', 'grafo', 'indice']],
@@ -422,8 +582,11 @@ test('uses only the active word and byte limits for each coverage mode', (t) => 
         assert.equal(manifest.coverage_mode, mode);
         assert.equal(manifest.packaging.maxBytes, bytes);
         assert.equal(manifest.packaging.maxWords, words);
-        assert.deepEqual(manifest.artifacts.map((artifact) => artifact.sections), [sections]);
-        uploadedPart(f.directory, manifest, manifest.artifacts[0]);
+        assert.deepEqual(
+            manifest.artifacts.map((artifact) => artifact.sections),
+            [sections],
+        );
+        uploadedPart(f.directory, manifest, required(manifest.artifacts[0]));
     }
 });
 
@@ -432,12 +595,13 @@ test('fits exactly at the effective limits and splits only when the next record 
     const f = fixture(t, files, { limits: { rmMaxBytes: 9999, rmMaxWords: 999 } });
     const selected = f.select({ 'src/main.js': files['src/main.js'].trim() });
     const baseline = f.generate(selected);
-    const [{ uploadBytes, uploadWords }] = baseline.artifacts;
-    for (const [name, words, bytes] of [
+    const { uploadBytes, uploadWords } = required(baseline.artifacts[0]);
+    const boundaries: [string, number, number][] = [
         ['exact', uploadWords, uploadBytes],
         ['word-overflow', uploadWords - 1, uploadBytes],
         ['byte-overflow', uploadWords, uploadBytes - 1],
-    ]) {
+    ];
+    for (const [name, words, bytes] of boundaries) {
         const output = path.join(f.baseDir, name);
         fs.mkdirSync(output);
         f.task.limits = { rmMaxBytes: bytes, rmMaxWords: words };
@@ -445,31 +609,35 @@ test('fits exactly at the effective limits and splits only when the next record 
         const docs = manifest.artifacts.map((artifact) => uploadedPart(output, manifest, artifact));
         if (name === 'exact') {
             assert.equal(docs.length, 1);
-            assert.equal(Buffer.byteLength(docs[0].payload), bytes);
-            assert.equal(countWords(docs[0].payload), words);
+            assert.equal(Buffer.byteLength(required(docs[0]).payload), bytes);
+            assert.equal(countWords(required(docs[0]).payload), words);
         } else {
             assert.equal(docs.length, 2);
             assert.notEqual(manifest.generation_id, baseline.generation_id);
-            assert.match(docs[0].body, /L000003 \| const enabled = true;/);
-            assert.match(docs[1].body, /## Índice\n\nEvidência "src\/main\.js"/);
-            assert(!docs[0].body.includes(manifest.artifacts[1].displayTitle));
+            assert.match(required(docs[0]).body, /L000003 \| const enabled = true;/);
+            assert.match(required(docs[1]).body, /## Índice\n\nEvidência "src\/main\.js"/);
+            assert(!required(docs[0]).body.includes(required(manifest.artifacts[1]).displayTitle));
         }
         assert(docs.every(({ body }) => !/## (?:Código|Grafo|Índice)\s*$/.test(body)));
     }
 });
 
 test('counts the complete payload instead of summing the word counts of individual records', (t) => {
-    const f = fixture(t, { 'graph.js': '' },
-        { enableRepomix: false, enableCodegraph: true, limits: { dbMaxBytes: 9999, dbMaxWords: 999 } });
+    const f = fixture(
+        t,
+        { 'graph.js': '' },
+        { enableRepomix: false, enableCodegraph: true, limits: { dbMaxBytes: 9999, dbMaxWords: 999 } },
+    );
     const graph = {
         symbols: [
             { name: 'punctuation', file: 'graph.js', line: null, signature: '! '.repeat(180) },
             { name: 'identifiers', file: 'graph.js', line: null, signature: 'a,'.repeat(180) },
         ],
-        relations: [], coverage: { enabled: true, symbols: 2 },
+        relations: [],
+        coverage: { enabled: true, symbols: 2 },
     };
     const baseline = f.generate(new Map(), graph);
-    const [whole] = baseline.artifacts;
+    const whole = required(baseline.artifacts[0]);
     assert.equal(baseline.artifacts.length, 1);
     const { payload } = uploadedPart(f.directory, baseline, whole);
     const summed = payload.split('\n\n').reduce((total, record) => total + countWords(record), 0);
@@ -480,18 +648,19 @@ test('counts the complete payload instead of summing the word counts of individu
     f.task.limits.dbMaxWords = whole.uploadWords;
     const manifest = f.generate(new Map(), graph, exact);
     assert.equal(manifest.artifacts.length, 1);
-    assert.equal(countWords(uploadedPart(exact, manifest, manifest.artifacts[0]).payload), whole.uploadWords);
+    assert.equal(countWords(uploadedPart(exact, manifest, required(manifest.artifacts[0])).payload), whole.uploadWords);
 });
 
 test('numbers many parts alphabetically and produces identical files and evidence on replay', (t) => {
-    const files = Object.fromEntries(Array.from({ length: 30 }, (_, index) =>
-        [`dir-${index}/file.js`, `// ${'a'.repeat(800)}\n`]));
+    const files = Object.fromEntries(
+        Array.from({ length: 30 }, (_, index) => [`dir-${index}/file.js`, `// ${'a'.repeat(800)}\n`]),
+    );
     const f = fixture(t, files, { limits: { rmMaxBytes: 3000, rmMaxWords: 5000 } });
     const selected = f.select(Object.fromEntries(Object.entries(files).map(([file, body]) => [file, body.trim()])));
     const manifest = f.generate(selected);
     assert(manifest.artifacts.length >= 27);
-    assert.equal(manifest.artifacts[25].displayTitle, 'repo2-develop2-parte-z.md');
-    assert.equal(manifest.artifacts[26].displayTitle, 'repo2-develop2-parte-aa.md');
+    assert.equal(required(manifest.artifacts[25]).displayTitle, 'repo2-develop2-parte-z.md');
+    assert.equal(required(manifest.artifacts[26]).displayTitle, 'repo2-develop2-parte-aa.md');
     assert.equal(artifactTitle('repo2', 0, 1), 'repo2.md');
     const copy = path.join(f.baseDir, 'copy');
     fs.mkdirSync(copy);
@@ -504,51 +673,81 @@ test('numbers many parts alphabetically and produces identical files and evidenc
 });
 
 test('rejects a graph record too large for an empty part without leaving draft files', (t) => {
-    const f = fixture(t, { 'graph.js': '' },
-        { enableRepomix: false, enableCodegraph: true, limits: { dbMaxBytes: 2500, dbMaxWords: 2000 } });
-    const graph = { symbols: [
-        { name: 'small', file: 'graph.js', line: 1 },
-        { name: 'a'.repeat(2800), file: 'graph.js', line: 1 },
-    ], relations: [], coverage: { enabled: true, symbols: 2 } };
+    const f = fixture(
+        t,
+        { 'graph.js': '' },
+        { enableRepomix: false, enableCodegraph: true, limits: { dbMaxBytes: 2500, dbMaxWords: 2000 } },
+    );
+    const graph = {
+        symbols: [
+            { name: 'small', file: 'graph.js', line: 1 },
+            { name: 'a'.repeat(2800), file: 'graph.js', line: 1 },
+        ],
+        relations: [],
+        coverage: { enabled: true, symbols: 2 },
+    };
     assert.throws(() => f.generate(new Map(), graph), /Registro de grafo excede os limites efetivos/);
     assert.deepEqual(fs.readdirSync(f.directory), []);
 });
 
 test('the Notebook evaluator accepts citations generated by consolidated documents', (t) => {
-    const project = path.resolve(__dirname, '..');
+    const project = path.resolve(import.meta.dirname, '..');
     const fixtures = path.join(project, 'eval', 'fixtures');
-    const cases = require('../eval/notebook-cases.json');
+    const cases = notebookCases;
     const answers = [];
     const manifests = [];
     for (const revision of ['a', 'b']) {
-        const files = Object.fromEntries(['orders.js', 'payments.js', 'shipping.js'].map((file) => {
-            const changed = path.join(fixtures, 'revision-b', file);
-            const source = revision === 'b' && fs.existsSync(changed) ? changed : path.join(fixtures, 'revision-a', file);
-            return [file, fs.readFileSync(source, 'utf8')];
-        }));
+        const files = Object.fromEntries(
+            ['orders.js', 'payments.js', 'shipping.js'].map((file) => {
+                const changed = path.join(fixtures, 'revision-b', file);
+                const source =
+                    revision === 'b' && fs.existsSync(changed) ? changed : path.join(fixtures, 'revision-a', file);
+                return [file, fs.readFileSync(source, 'utf8')];
+            }),
+        );
         const f = fixture(t, files, { limits: { rmMaxBytes: 25_000, rmMaxWords: 5000 } });
         const selected = f.select(Object.fromEntries(Object.entries(files).map(([file, body]) => [file, body.trim()])));
         f.snapshot.meta.snapshot_id = revision.repeat(64);
         const manifest = f.generate(selected);
         assert.equal(manifest.artifacts.length, 1);
         manifests.push(path.join(f.directory, 'manifest.json'));
-        const { id, citations: [{ path: file, first, last }] } = cases.find((item) => item.revision === revision && item.citations.length);
-        const block = manifest.evidence.find((entry) => entry.path === file && entry.first <= first && entry.last >= last);
+        const { id, citations } = required(cases.find((item) => item.revision === revision && item.citations.length));
+        const { path: file, first, last } = required(citations[0]);
+        const block = manifest.evidence.find(
+            (entry) => entry.path === file && entry.first <= first && entry.last >= last,
+        );
         assert(block);
         answers.push({
-            id, answer: `${file}, linhas ${first}–${last}.`, citations: [{
-                revision, repo_identity: manifest.repo_identity, snapshot_id: manifest.snapshot_id, commit: manifest.commit,
-                path: file, first, last, evidence_id: block.id, excerpt: selected.get(file).lines.slice(first - 1, last).join('\n'),
-            }],
+            id,
+            answer: `${file}, linhas ${first}–${last}.`,
+            citations: [
+                {
+                    revision,
+                    repo_identity: manifest.repo_identity,
+                    snapshot_id: manifest.snapshot_id,
+                    commit: manifest.commit,
+                    path: file,
+                    first,
+                    last,
+                    evidence_id: block.id,
+                    excerpt: required(selected.get(file))
+                        .lines.slice(first - 1, last)
+                        .join('\n'),
+                },
+            ],
         });
     }
-    const answersFile = path.join(path.dirname(manifests[0]), 'answers.json');
+    const answersFile = path.join(path.dirname(required(manifests[0])), 'answers.json');
     fs.writeFileSync(answersFile, JSON.stringify(answers));
-    const result = spawnSync(process.execPath, [path.join(project, 'tools', 'score-notebook-answers.js'), answersFile, ...manifests],
-        { encoding: 'utf8', timeout: 30_000 });
+    const result = spawnSync(
+        process.execPath,
+        [path.join(project, 'tools', 'score-notebook-answers.ts'), answersFile, ...manifests],
+        { encoding: 'utf8', timeout: 30_000 },
+    );
     assert.ifError(result.error);
     assert.equal(result.status, 0, result.stderr);
-    const report = JSON.parse(result.stdout);
+    const report: unknown = JSON.parse(result.stdout);
+    assert(isRecord(report) && isRecord(report.passed_checks));
     assert.equal(report.total_cases, 12);
     assert.deepEqual(Object.values(report.passed_checks), [2, 2, 2, 2, 2, 2]);
 });

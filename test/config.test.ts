@@ -1,0 +1,224 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { createRequire } from 'node:module';
+import { pathToFileURL } from 'node:url';
+import test from 'node:test';
+import type { TestContext } from 'node:test';
+import { loadPipelineConfig } from '../src/infrastructure/config/config.ts';
+import { projectRoot } from '../src/shared/project-root.ts';
+
+function config() {
+    return {
+        defaults: { enableCodegraph: false, enableRepomix: false, enableUpload: false },
+        profiles: {},
+        groups: [{ id: 'fixture', repos: [{ name: 'sample', url: 'https://example.invalid/team/sample.git' }] }],
+    };
+}
+
+function configurationDirectory(t: TestContext): string {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'config-compat-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    fs.writeFileSync(path.join(directory, 'package.json'), JSON.stringify({ type: 'module' }));
+    return directory;
+}
+
+function writeSource(directory: string, name: string, source: string): string {
+    const file = path.join(directory, name);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, source);
+    return file;
+}
+
+test('configuration formats preserve the same resolved task under an ESM package', async (t) => {
+    const directory = configurationDirectory(t);
+    const expected = config();
+    const serialized = JSON.stringify(expected);
+    const typeModule = pathToFileURL(path.join(projectRoot, 'pipeline.types.ts')).href;
+    const formats = [
+        ['config.json', serialized],
+        ['config.ts', `import { defineConfig } from '${typeModule}'; export default defineConfig(${serialized});`],
+        ['esm.js', `export default ${serialized};`],
+        [
+            'esm-comment.js',
+            `// Previously: module.exports = config; exports.default = config;\nexport default ${serialized};`,
+        ],
+        [
+            'esm-string.js',
+            `const example = 'module.exports = config; exports.default = config;';\nexport default ${serialized};`,
+        ],
+        ['commonjs.js', `module.exports = ${serialized};`],
+        ['commonjs-default.js', `exports.default = ${serialized};`],
+        [
+            'factory.js',
+            `module.exports = async (env) => { if (!env.PATH) throw new Error('Environment missing'); return ${serialized}; };`,
+        ],
+    ] as const;
+    const tasks = [];
+    for (const [name, source] of formats) {
+        const file = path.join(directory, name);
+        fs.writeFileSync(file, source);
+        const result = await loadPipelineConfig(file);
+        assert.equal(result.tasks.length, 1);
+        tasks.push(result.tasks);
+    }
+    for (const task of tasks) assert.deepEqual(task, tasks[0]);
+});
+
+test('CommonJS configuration helpers retain native cache, cycles and package loading', async (t) => {
+    const directory = configurationDirectory(t);
+    const expected = config();
+    const counter = path.join(directory, 'helpers-loaded');
+    writeSource(
+        directory,
+        'node_modules/native-package/package.json',
+        JSON.stringify({ type: 'module', main: 'index.js' }),
+    );
+    writeSource(
+        directory,
+        'node_modules/native-package/index.js',
+        `if (typeof module !== 'undefined') throw new Error('Package loader changed');`,
+    );
+    writeSource(
+        directory,
+        'helpers/groups.js',
+        `
+        const assert = require('node:assert/strict');
+        require('node:fs').appendFileSync(${JSON.stringify(counter)}, 'groups\\n');
+        assert.equal(require('../config.js').phase, 'loading');
+        exports.phase = 'loading';
+        const repos = require('./repos.js');
+        module.exports = [{ id: 'fixture', repos }];
+    `,
+    );
+    writeSource(
+        directory,
+        'helpers/repos.js',
+        `
+        const assert = require('node:assert/strict');
+        require('node:fs').appendFileSync(${JSON.stringify(counter)}, 'repos\\n');
+        assert.equal(require('./groups.js').phase, 'loading');
+        module.exports = ${JSON.stringify(expected.groups[0]?.repos)};
+    `,
+    );
+    const file = writeSource(
+        directory,
+        'config.js',
+        `
+        const assert = require('node:assert/strict');
+        require('native-package');
+        exports.phase = 'loading';
+        const groups = require('./helpers/groups.js');
+        assert.strictEqual(groups, require('./helpers/groups.js'));
+        assert.strictEqual(groups, require.cache[require.resolve('./helpers/groups.js')].exports);
+        assert.equal(__dirname, ${JSON.stringify(directory)});
+        assert.equal(__filename, ${JSON.stringify(path.join(directory, 'config.js'))});
+        module.exports = { ...${JSON.stringify(expected)}, groups };
+    `,
+    );
+    const result = await loadPipelineConfig(file);
+    assert.equal(result.tasks[0]?.repoSlug, 'sample');
+    assert.equal(fs.readFileSync(counter, 'utf8'), 'groups\nrepos\n');
+});
+
+test('relative dynamic imports and top-level await work throughout asynchronous configuration factories', async (t) => {
+    for (const kind of ['commonjs', 'esm', 'typescript'] as const) {
+        await t.test(kind, async (t) => {
+            const directory = configurationDirectory(t);
+            const expected = config();
+            writeSource(directory, 'groups.js', `module.exports = ${JSON.stringify(expected.groups)};`);
+            writeSource(
+                directory,
+                'settings.js',
+                `await Promise.resolve(); export default ${JSON.stringify(expected.defaults)};`,
+            );
+            const factory = `async (env) => {
+                if (!env.PATH) throw new Error('Environment missing');
+                await Promise.resolve();
+                const { default: groups } = await import('./groups.js');
+                const { default: defaults } = await import('./settings.js');
+                return { ...${JSON.stringify(expected)}, defaults, groups };
+            }`;
+            const source =
+                kind === 'commonjs'
+                    ? `module.exports = ${factory};`
+                    : `await Promise.resolve(); export default ${factory};`;
+            const file = writeSource(directory, kind === 'typescript' ? 'config.ts' : 'config.js', source);
+            const result = await loadPipelineConfig(file);
+            assert.equal(result.tasks[0]?.repoSlug, 'sample');
+            assert.equal(result.tasks[0]?.enableUpload, false);
+        });
+    }
+});
+
+test('configuration errors propagate without evaluating the module or factory twice', async (t) => {
+    for (const kind of ['commonjs', 'esm', 'commonjs-factory', 'esm-factory'] as const) {
+        await t.test(kind, async (t) => {
+            const directory = configurationDirectory(t);
+            const counter = path.join(directory, 'executions');
+            const esm = kind.startsWith('esm');
+            const imports = esm
+                ? `import { appendFileSync } from 'node:fs';`
+                : `const { appendFileSync } = require('node:fs');`;
+            const failure = `appendFileSync(${JSON.stringify(counter)}, 'executed\\n'); throw new SyntaxError('configuration runtime failure');`;
+            const source = kind.endsWith('factory')
+                ? `${imports} ${esm ? 'export default' : 'module.exports ='} async () => { await Promise.resolve(); ${failure} };`
+                : `${imports} ${failure} ${esm ? 'export default' : 'module.exports ='} ${JSON.stringify(config())};`;
+            const file = writeSource(directory, 'config.js', source);
+            await assert.rejects(loadPipelineConfig(file), (error: unknown) => {
+                assert(error instanceof SyntaxError);
+                assert.equal(error.message, 'configuration runtime failure');
+                return true;
+            });
+            assert.equal(fs.readFileSync(counter, 'utf8'), 'executed\n');
+        });
+    }
+});
+
+test('configuration compatibility hooks are removed after successful and rejected async factories', async (t) => {
+    for (const fail of [false, true]) {
+        await t.test(fail ? 'rejected factory' : 'successful factory', async (t) => {
+            const directory = configurationDirectory(t);
+            const probeFile = writeSource(directory, 'probe.cjs', `module.exports = () => import('./later.js');`);
+            writeSource(
+                directory,
+                'later.js',
+                `module.exports = 'A later import must use the native ESM package format';`,
+            );
+            const file = writeSource(
+                directory,
+                'config.js',
+                `
+                require('./probe.cjs');
+                module.exports = async () => {
+                    await Promise.resolve();
+                    ${fail ? "throw new Error('factory rejected');" : `return ${JSON.stringify(config())};`}
+                };
+            `,
+            );
+            if (fail) await assert.rejects(loadPipelineConfig(file), /factory rejected/);
+            else assert.equal((await loadPipelineConfig(file)).tasks.length, 1);
+            const probe: unknown = createRequire(file).cache[probeFile]?.exports;
+            assert.equal(typeof probe, 'function');
+            if (typeof probe !== 'function') assert.fail('Missing cached compatibility probe');
+            const result: unknown = probe();
+            assert(result instanceof Promise);
+            await assert.rejects(result, /module is not defined/);
+        });
+    }
+});
+
+test('configuration validation rejects malformed external values before expansion', async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'config-invalid-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const file = path.join(directory, 'config.json');
+    for (const [field, value, diagnostic] of [
+        ['runtime', { binaries: { git: 42 } }, /runtime.binaries.git/],
+        ['profiles', { broken: { repomix: 42 } }, /profiles.broken.repomix/],
+        ['groups', [{ id: 'fixture', repos: 42 }], /repos deve ser uma lista/],
+    ] as const) {
+        fs.writeFileSync(file, JSON.stringify({ ...config(), [field]: value }));
+        await assert.rejects(loadPipelineConfig(file), diagnostic);
+    }
+});

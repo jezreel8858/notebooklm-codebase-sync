@@ -1,79 +1,84 @@
-'use strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { spawn } from 'node:child_process';
+import { once } from 'node:events';
+import { commandEnvironment, commandInvocation } from '../runtime/runtime.ts';
+import { hashIdentity, sha256 } from '../../shared/identity.ts';
+import { compare, relativePath, repoIdentity } from '../../domain/paths.ts';
+import type { Snapshot, SnapshotMetadata, SnapshotTask, InventoryEntry } from '../../domain/snapshot.ts';
+export { compare, relativePath, repoIdentity, permalink } from '../../domain/paths.ts';
+export { sha256 } from '../../shared/identity.ts';
 
-const fs = require('node:fs');
-const path = require('node:path');
-const { spawn } = require('node:child_process');
-const { createHash } = require('node:crypto');
-const { once } = require('node:events');
-const { commandEnvironment, commandInvocation } = require('./_lib_runtime');
-const { hashIdentity } = require('./_lib_config');
-
-const sha256 = (value) => createHash('sha256').update(value).digest('hex');
-const compare = (a, b) => a < b ? -1 : a > b ? 1 : 0;
+export type GitRunner = (
+    args: string[],
+    options?: { binary?: boolean },
+) => { code: number; stdout: string | Buffer } | Promise<{ code: number; stdout: string | Buffer }>;
+interface ResolveGitOptions {
+    task: SnapshotTask;
+    baseDir: string;
+    repoPath: string;
+    run: GitRunner;
+}
+interface CaptureSnapshotOptions {
+    task: SnapshotTask;
+    baseDir: string;
+    repoPath: string;
+    root: string;
+    local?: boolean;
+    git?: string;
+    run?: GitRunner;
+    signal?: AbortSignal | undefined;
+    gitMetadata?: SnapshotMetadata | undefined;
+}
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-function relativePath(value) {
-    if (typeof value !== 'string' || value.split('/').some((segment) =>
-        !segment || segment === '.' || segment === '..' || segment.toLowerCase() === '.git' ||
-        /[<>:"\\|?*\x00-\x1f]|[. ]$/.test(segment) ||
-        /^(?:con|prn|aux|nul|com[1-9¹²³]|lpt[1-9¹²³])(?:\.|$)/i.test(segment))) {
-        throw new Error(`Caminho relativo incompatível com o snapshot: ${JSON.stringify(value)}`);
-    }
-    return value;
-}
-
-function repoIdentity(url, baseDir) {
-    const scp = url.match(/^[^/@\\]+@([^:/\\]+):(.+)$/);
-    if (scp) return `ssh://${scp[1]}/${scp[2].split(/[?#]/, 1)[0]}`;
-    if (!/^[a-z][\w+.-]*:\/\//i.test(url)) return path.resolve(baseDir, url);
-    const parsed = new URL(url);
-    parsed.username = '';
-    parsed.password = '';
-    parsed.search = '';
-    parsed.hash = '';
-    return parsed.href;
-}
-
-function permalink(snapshot, file, first, last) {
-    const github = snapshot.repo_identity.match(/^(?:https?|ssh):\/\/github\.com\/([^/]+)\/([^/]+)\/?$/i);
-    if (snapshot.snapshot_type !== 'git' || !github) return null;
-    const slug = github[2].replace(/\.git$/i, '');
-    return `https://github.com/${github[1]}/${slug}/blob/${snapshot.commit}/` +
-        `${file.split('/').map(encodeURIComponent).join('/')}#L${first}${last === first ? '' : `-L${last}`}`;
-}
-
-function gitTree(output) {
+function gitTree(output: Uint8Array): InventoryEntry[] {
     const entries = utf8.decode(output).split('\0');
     if (entries.pop() !== '') throw new Error('Inventário Git sem terminador NUL.');
     return entries.map((entry) => {
         const match = /^(\d{6}) (blob|commit|tree) ([a-f0-9]{40}|[a-f0-9]{64})\t(.+)$/s.exec(entry);
         if (!match) throw new Error('Entrada do inventário Git inválida.');
-        const [, mode, kind, oid, file] = match;
+        const mode = match[1]!;
+        const kind = match[2]!;
+        const oid = match[3]!;
+        const file = match[4]!;
         const regular = kind === 'blob' && /^100(?:644|755)$/.test(mode);
         return {
-            path: relativePath(file), mode, ...(kind === 'blob' ? { git_blob: oid } : { git_object: oid }),
+            path: relativePath(file),
+            mode,
+            ...(kind === 'blob' ? { git_blob: oid } : { git_object: oid }),
             reason: regular ? null : mode === '120000' ? 'symlink' : mode === '160000' ? 'gitlink' : 'unsupported_type',
         };
     });
 }
 
 // Read binary batch frames without keeping the entire repository in memory.
-async function readBlobs(executable, repoPath, entries, consume, signal) {
+async function readBlobs(
+    executable: string,
+    repoPath: string,
+    entries: InventoryEntry[],
+    consume: (entry: InventoryEntry, bytes: Buffer) => void,
+    signal?: AbortSignal,
+): Promise<void> {
     if (!entries.length) return;
     const invocation = commandInvocation(executable, ['-C', repoPath, 'cat-file', '--batch']);
     const child = spawn(invocation.executable, invocation.args, {
-        ...invocation.options, env: commandEnvironment('git'), stdio: ['pipe', 'pipe', 'ignore'],
-        signal, windowsHide: true,
+        ...invocation.options,
+        env: commandEnvironment('git'),
+        stdio: ['pipe', 'pipe', 'ignore'],
+        ...(signal ? { signal } : {}),
+        windowsHide: true,
     });
     const closed = once(child, 'close').catch(() => [1]);
     child.stdin.on('error', () => child.kill());
     child.stdin.end(entries.map(({ git_blob }) => `${git_blob}\n`).join(''));
     let buffer = Buffer.alloc(0);
-    let remaining = null;
+    let remaining: number | null = null;
     let index = 0;
-    let parts = [];
+    let parts: Buffer[] = [];
     try {
-        for await (let chunk of child.stdout) {
+        for await (const rawChunk of child.stdout) {
+            let chunk = Buffer.isBuffer(rawChunk) ? rawChunk : Buffer.from(String(rawChunk));
             while (chunk.length) {
                 const entry = entries[index];
                 if (!entry) throw new Error('Resposta extra de git cat-file.');
@@ -86,8 +91,15 @@ async function readBlobs(executable, repoPath, entries, consume, signal) {
                     }
                     const header = Buffer.concat([buffer, chunk.subarray(0, end)]).toString('ascii');
                     const [oid, type, size, extra] = header.split(' ');
-                    if (oid !== entry.git_blob || type !== 'blob' || extra !== undefined || !/^\d+$/.test(size) ||
-                        !Number.isSafeInteger(Number(size))) throw new Error(`Blob indisponível: ${entry.path}`);
+                    if (
+                        oid !== entry.git_blob ||
+                        type !== 'blob' ||
+                        extra !== undefined ||
+                        size === undefined ||
+                        !/^\d+$/.test(size) ||
+                        !Number.isSafeInteger(Number(size))
+                    )
+                        throw new Error(`Blob indisponível: ${entry.path}`);
                     remaining = Number(size);
                     buffer = Buffer.alloc(0);
                     chunk = chunk.subarray(end + 1);
@@ -115,58 +127,92 @@ async function readBlobs(executable, repoPath, entries, consume, signal) {
     }
 }
 
-function* localEntries(root, prefix = '') {
+function* localEntries(root: string, prefix = ''): Generator<InventoryEntry> {
     for (const entry of fs.readdirSync(path.join(root, prefix), { withFileTypes: true })) {
         if (entry.name.toLowerCase() === '.git') continue;
         const file = relativePath(prefix ? `${prefix}/${entry.name}` : entry.name);
         if (entry.isDirectory()) {
             yield* localEntries(root, file);
         } else {
-            yield { path: file, reason: entry.isFile() ? null : entry.isSymbolicLink() ? 'symlink' : 'unsupported_type' };
+            yield {
+                path: file,
+                reason: entry.isFile() ? null : entry.isSymbolicLink() ? 'symlink' : 'unsupported_type',
+            };
         }
     }
 }
 
-async function resolveGitSnapshot({ task, baseDir, repoPath, run }) {
+export async function resolveGitSnapshot({
+    task,
+    baseDir,
+    repoPath,
+    run,
+}: ResolveGitOptions): Promise<SnapshotMetadata> {
     const args = ['-C', repoPath];
     const refs = await run([...args, 'rev-parse', '--verify', 'HEAD^{commit}']);
-    const commit = refs.stdout.trim();
+    const commit = refs.stdout.toString().trim();
     const fullOid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
     if (refs.code || !fullOid.test(commit)) throw new Error('Commit Git indisponível.');
     const revision = await run([...args, 'rev-parse', '--verify', `${commit}^{tree}`]);
-    const tree = revision.stdout.trim();
+    const tree = revision.stdout.toString().trim();
     if (revision.code || !fullOid.test(tree)) throw new Error('Árvore Git indisponível.');
     return {
-        repo_identity: repoIdentity(task.url, baseDir), branch: task.branch, snapshot_type: 'git',
-        commit, tree, snapshot_id: hashIdentity(['git-tree', tree]),
+        repo_identity: repoIdentity(task.url, baseDir),
+        branch: task.branch,
+        snapshot_type: 'git',
+        commit,
+        tree,
+        snapshot_id: hashIdentity(['git-tree', tree]),
     };
 }
 
-async function captureSnapshot({ task, baseDir, repoPath, root, local, git, run, signal, gitMetadata }) {
-    const meta = local
-        ? { repo_identity: repoIdentity(task.url, baseDir), branch: task.branch, snapshot_type: 'local' }
-        : gitMetadata ?? await resolveGitSnapshot({ task, baseDir, repoPath, run });
-    let entries;
+export async function captureSnapshot({
+    task,
+    baseDir,
+    repoPath,
+    root,
+    local,
+    git,
+    run,
+    signal,
+    gitMetadata,
+}: CaptureSnapshotOptions): Promise<Snapshot> {
+    const runner: GitRunner =
+        run ??
+        (() => {
+            throw new Error('Executor Git indisponível.');
+        });
+    const meta: SnapshotMetadata = local
+        ? {
+              repo_identity: repoIdentity(task.url, baseDir),
+              branch: task.branch,
+              snapshot_type: 'local',
+              snapshot_id: '',
+          }
+        : (gitMetadata ?? (await resolveGitSnapshot({ task, baseDir, repoPath, run: runner })));
+    let entries: InventoryEntry[];
     if (local) {
         entries = [...localEntries(repoPath)];
     } else {
-        const listing = await run(['-C', repoPath, 'ls-tree', '-r', '-z', meta.tree], { binary: true });
+        if (!meta.tree) throw new Error('Árvore Git indisponível.');
+        const listing = await runner(['-C', repoPath, 'ls-tree', '-r', '-z', meta.tree], { binary: true });
         if (listing.code) throw new Error('Não foi possível inventariar a árvore Git.');
-        entries = gitTree(listing.stdout);
+        entries = gitTree(Buffer.isBuffer(listing.stdout) ? listing.stdout : Buffer.from(listing.stdout));
     }
     entries.sort((a, b) => compare(a.path, b.path));
-    const locations = new Map();
+    const locations = new Map<string, string>();
     for (const entry of entries) {
         const segments = entry.path.split('/');
         for (let index = 1; index <= segments.length; index++) {
             const location = segments.slice(0, index).join('/');
             const key = location.normalize('NFC').toLowerCase();
             const previous = locations.get(key);
-            if (previous && previous !== location) throw new Error(`Colisão de caminhos no snapshot: ${previous}, ${location}`);
+            if (previous && previous !== location)
+                throw new Error(`Colisão de caminhos no snapshot: ${previous}, ${location}`);
             locations.set(key, location);
         }
     }
-    const store = (entry, bytes) => {
+    const store = (entry: InventoryEntry, bytes: Buffer) => {
         signal?.throwIfAborted();
         entry.raw_sha256 = sha256(bytes);
         if (/^version https:\/\/git-lfs\.github\.com\/spec\/v1\r?\n/.test(bytes.subarray(0, 48).toString())) {
@@ -188,13 +234,13 @@ async function captureSnapshot({ task, baseDir, repoPath, root, local, git, run,
             store(entry, fs.readFileSync(filename));
         }
     } else {
-        await readBlobs(git, repoPath, regular, store, signal);
+        await readBlobs(git ?? 'git', repoPath, regular, store, signal);
     }
     if (local) meta.snapshot_id = hashIdentity(entries);
     return { meta, root, inventory: new Map(entries.map((entry) => [entry.path, entry])) };
 }
 
-async function withRepomixBoundary(root, operation) {
+export async function withRepomixBoundary<T>(root: string, operation: () => T | Promise<T>): Promise<T> {
     // globby stops looking for ancestor ignores at .git. This empty directory
     // is neither a Git repository nor evidence of a commit.
     const boundary = path.join(root, '.git');
@@ -205,5 +251,3 @@ async function withRepomixBoundary(root, operation) {
         fs.rmdirSync(boundary);
     }
 }
-
-module.exports = { captureSnapshot, compare, relativePath, repoIdentity, permalink, resolveGitSnapshot, sha256, withRepomixBoundary };

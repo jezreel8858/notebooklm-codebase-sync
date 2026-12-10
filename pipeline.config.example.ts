@@ -67,9 +67,7 @@ export default defineConfig<ExampleProfile>({
             baseUrl: '${GIT_BASE_URL}',
             defaultProfile: 'angular',
             sourcePrefix: 'frontend-',
-            repos: [
-                'angular-app-ui.git',
-            ],
+            repos: ['angular-app-ui.git'],
         },
         {
             id: 'backend',

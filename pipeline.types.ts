@@ -63,69 +63,26 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     limits?: PipelineLimitsConfig;
 }
 
-export interface RepoObjectConfig<TProfile extends string = string> {
+/** Repository overrides inherit the same settings accepted by defaults and groups. */
+export interface RepoObjectConfig<TProfile extends string = string> extends PipelineDefaultsConfig<TProfile> {
     /** URL completa ou caminho relativo a baseUrl do grupo. */
     url: string;
     /** Nome logico customizado para o repositorio (padrao: extraido da URL). */
     name?: string;
     enabled?: ConfigurableBoolean;
-    /** Sobrescreve a branch definida no grupo. */
-    branch?: string;
-    /** Sobrescreve o perfil definido no grupo. */
-    profile?: ConfigurableString<TProfile>;
-    /** Sobrescreve o NotebookLM de destino. */
-    notebookId?: string;
-    enableCodegraph?: ConfigurableBoolean;
-    enableRepomix?: ConfigurableBoolean;
-    enableUpload?: ConfigurableBoolean;
-    includeBranchInSourceName?: ConfigurableBoolean;
-    sourcePrefix?: string;
-    gitAuthFromEnv?: ConfigurableBoolean;
-    gitShallowClone?: ConfigurableBoolean;
-    repomixMaxOldSpaceMb?: ConfigurableNumber;
-    uploadRetries?: ConfigurableNumber;
-    uploadRetryDelayMs?: ConfigurableNumber;
-    /** @deprecated Campo legado ignorado. Use limits para controlar a divisão. */
-    targetSourceWords?: ConfigurableNumber;
-    notebookSourceLimit?: ConfigurableNumber;
-    /** Raízes para títulos internos de código na fonte consolidada. */
-    moduleRoots?: string[];
-    limits?: PipelineLimitsConfig;
 }
 
 export type RepoEntry<TProfile extends string = string> = string | RepoObjectConfig<TProfile>;
 
-export interface RepoGroupConfig<TProfile extends string = string> {
+export interface RepoGroupConfig<TProfile extends string = string> extends PipelineDefaultsConfig<TProfile> {
     /** Identificador unico do grupo (usado em logs e no filtro --group). */
     id: string;
     description?: string;
     enabled?: ConfigurableBoolean;
-    /** Branch padrao para todos os repositorios deste grupo. */
-    branch?: string;
-    /** NotebookLM padrao para este grupo. */
-    notebookId?: string;
     /** URL base concatenada automaticamente aos repositorios relativos do grupo. */
     baseUrl?: string;
     /** Perfil padrao aplicado aos repositorios deste grupo. */
     defaultProfile?: ConfigurableString<TProfile>;
-    /** Alias alternativo para defaultProfile. */
-    profile?: ConfigurableString<TProfile>;
-    enableCodegraph?: ConfigurableBoolean;
-    enableRepomix?: ConfigurableBoolean;
-    enableUpload?: ConfigurableBoolean;
-    includeBranchInSourceName?: ConfigurableBoolean;
-    sourcePrefix?: string;
-    gitAuthFromEnv?: ConfigurableBoolean;
-    gitShallowClone?: ConfigurableBoolean;
-    repomixMaxOldSpaceMb?: ConfigurableNumber;
-    uploadRetries?: ConfigurableNumber;
-    uploadRetryDelayMs?: ConfigurableNumber;
-    /** @deprecated Campo legado ignorado. Use limits para controlar a divisão. */
-    targetSourceWords?: ConfigurableNumber;
-    notebookSourceLimit?: ConfigurableNumber;
-    /** Raízes para títulos internos de código na fonte consolidada. */
-    moduleRoots?: string[];
-    limits?: PipelineLimitsConfig;
     repos: RepoEntry<TProfile>[];
 }
 
@@ -138,8 +95,6 @@ export interface PipelineConfig<TProfile extends string = string> {
     groups: RepoGroupConfig<NoInfer<TProfile>>[];
 }
 
-export function defineConfig<TProfile extends string>(
-    config: PipelineConfig<TProfile>
-): PipelineConfig<TProfile> {
+export function defineConfig<TProfile extends string>(config: PipelineConfig<TProfile>): PipelineConfig<TProfile> {
     return config;
 }
