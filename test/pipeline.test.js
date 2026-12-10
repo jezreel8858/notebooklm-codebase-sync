@@ -7,8 +7,10 @@ const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
 const { hashIdentity, loadPipelineConfig } = require('../src/_lib_config');
-const { countWords, validateFileForNotebookLM } = require('../src/_lib_limits');
+const { countWords, getSafeLimits, validateFileForNotebookLM } = require('../src/_lib_limits');
 const { acquireLock, commandEnvironment, gitAuthEnvironment, resolvePipelineExecutable, writeJsonAtomic } = require('../src/_lib_runtime');
+const { readManifest } = require('../src/_lib_artifacts');
+const { sha256 } = require('../src/_lib_snapshot');
 
 const root = path.resolve(__dirname, '..');
 
@@ -84,7 +86,7 @@ function fakeTool() {
         const file = args[args.indexOf('--file') + 1];
         const title = path.basename(file);
         remote.events.push(['add', title]);
-        const failed = remote.failPart && title === 'sample-indice.md';
+        const failed = remote.failPart === title;
         const source = { id: String(remote.next++), title: title.replace(/\.md$/, ''), status: 2, content: fs.readFileSync(file, 'utf8') };
         remote.sources.push(source);
         write();
@@ -96,6 +98,8 @@ function fakeTool() {
         source.title = args[3];
         write();
     } else if (command === 'get') {
+        remote.events.push(['get', args[2]]);
+        write();
         console.log(JSON.stringify(remote.sources.find(({ id }) => id === args[2])));
     } else if (command === 'delete') {
         const id = args[2];
@@ -216,7 +220,11 @@ function fixture(t) {
         '--env', path.join(dir, 'unused.env'), ...args], {
         env: { ...process.env, GIT_TOKEN: 'git-fixture', NLM_TEST_TOKEN: 'nlm-fixture' },
     });
-    return { dir, config, configPath, profile, gitRepo, pipeline, readRemote, saveRemote, readState };
+    return { dir, config, configPath, profile, gitRepo, stateFile, pipeline, readRemote, saveRemote, readState };
+}
+
+function artifactTerritory(dir, task) {
+    return path.join(dir, 'repos', '.artifacts', hashIdentity(task.stateKey).slice(0, 16));
 }
 
 test('validation rejects unreadable or invalid profiles and empty selections', (t) => {
@@ -244,9 +252,16 @@ test('validation rejects unreadable or invalid profiles and empty selections', (
 
 test('resumes a partial publication, preserves old sources until complete, and invalidates on profile changes', async (t) => {
     const f = fixture(t);
+    const padding = Array.from({ length: 24 }, (_, index) => `// ${'fixture padding '.repeat(8)}${index}\n`).join('');
+    fs.appendFileSync(path.join(f.gitRepo, 'index.js'), padding);
+    git(f.gitRepo, 'add', 'index.js');
+    git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'multipart fixture');
+    f.config.defaults.limits = { rmMaxBytes: 2600 };
+    writeJson(f.configPath, f.config);
     const { tasks: [task] } = await loadPipelineConfig(f.configPath);
     const owner = hashIdentity(task.stateKey).slice(0, 16);
-    f.saveRemote({ failPart: true, sources: [...f.readRemote().sources,
+    const failingPart = 'sample-parte-b.md';
+    f.saveRemote({ failPart: failingPart, sources: [...f.readRemote().sources,
         { id: 'old', title: `sample--sync-${owner}-${'a'.repeat(32)}.md`, status: 2 }] });
     expectExit(f.pipeline(), 1);
     const partial = f.readRemote();
@@ -254,14 +269,16 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert(!partial.events.some(([action]) => action === 'delete'));
     assert.equal(f.readState()[0].status, 'PARCIAL');
     const uploaded = Object.values(f.readState()[0].pending.intents);
-    assert.equal(uploaded.find(({ displayTitle }) => displayTitle === 'sample-codigo.md').sourceId, '1');
+    assert.equal(uploaded.find(({ displayTitle }) => displayTitle === 'sample-parte-a.md').sourceId, '1');
+    assert.equal(uploaded.find(({ displayTitle }) => displayTitle === failingPart).sourceId, undefined);
+    assert(partial.sources.some(({ title }) => title === 'sample-parte-b'));
 
     f.saveRemote({ failPart: false, failDelete: true });
     expectExit(f.pipeline(), 1);
     const cleanupPending = f.readRemote();
     assert(cleanupPending.sources.some(({ id }) => id === 'old'));
     assert.equal(f.readState()[0].status, 'PARCIAL');
-    assert.equal(cleanupPending.events.filter(([action, title]) => action === 'add' && title === 'sample-codigo.md').length, 1);
+    assert.equal(cleanupPending.events.filter(([action, title]) => action === 'add' && title === failingPart).length, 1);
 
     f.saveRemote({ failDelete: false });
     expectExit(f.pipeline(), 0);
@@ -271,7 +288,8 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert(published.sources.some(({ id }) => id === 'manual'));
     const [publishedState] = f.readState();
     assert.equal(publishedState.status, 'OK');
-    assert.equal(Object.keys(publishedState.active).length, 2);
+    assert.equal(Object.keys(publishedState.active).length, uploaded.length);
+    assert(uploaded.length > 1);
     assert.equal(published.events.filter(([action]) => action === 'add').length,
         cleanupPending.events.filter(([action]) => action === 'add').length);
     const skipped = f.pipeline();
@@ -279,7 +297,7 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert.match(skipped.stdout, /PULADO/);
     assert.deepEqual(f.readRemote(), published);
 
-    f.saveRemote({ sources: [...published.sources, { id: 'new-manual', title: 'sample.md' }] });
+    f.saveRemote({ sources: [...published.sources, { id: 'new-manual', title: 'sample-parte-a.md' }] });
     writeJson(f.profile, { output: { topFilesLength: 12 } });
     expectExit(f.pipeline(), 0);
     const updated = f.readRemote();
@@ -288,7 +306,7 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert.equal(updated.sources.length, published.sources.length + 1);
     assert(updated.sources.some(({ id }) => id === 'new-manual'));
     const previousIds = new Set(published.sources.map(({ id }) => id));
-    const replacement = updated.sources.find(({ id, title }) => !previousIds.has(id) && title === 'sample-codigo.md');
+    const replacement = updated.sources.find(({ id, title }) => !previousIds.has(id) && title === 'sample-parte-a.md' && id !== 'new-manual');
     assert(replacement);
     assert.match(replacement.content, /L000003 \| const fixture = true;/);
 });
@@ -297,8 +315,7 @@ test('empty Repomix selection fails before publication and preserves active sour
     const f = fixture(t);
     expectExit(f.pipeline(), 0);
     const remote = f.readRemote();
-    const stateFile = path.join(f.dir, '.pipeline-state.json');
-    const state = fs.readFileSync(stateFile);
+    const state = fs.readFileSync(f.stateFile);
     fs.writeFileSync(path.join(f.dir, 'empty-repomix-selection'), '');
     const failed = f.pipeline('--force');
     expectExit(failed, 1);
@@ -306,7 +323,7 @@ test('empty Repomix selection fails before publication and preserves active sour
     assert.match(output, /EMPTY_CODE_COVERAGE/);
     assert.match(output, /0 arquivo\(s\) selecionado\(s\).*Fontes anteriores preservadas/);
     assert.deepEqual(f.readRemote(), remote);
-    assert.deepEqual(fs.readFileSync(stateFile), state);
+    assert.deepEqual(fs.readFileSync(f.stateFile), state);
 });
 
 test('empty pending generation is rejected without remote mutations', async (t) => {
@@ -318,12 +335,15 @@ test('empty pending generation is rejected without remote mutations', async (t) 
     const { tasks: [task] } = await loadPipelineConfig(f.configPath);
     const [partial] = f.readState();
     assert.equal(partial.status, 'PARCIAL');
-    assert.equal(Object.values(partial.active).filter(({ sourceId }) => sourceId).length, 2);
+    assert.equal(Object.values(partial.active).filter(({ sourceId }) => sourceId).length, 1);
     assert(Object.values(partial.pending.intents).some(({ sourceId }) => sourceId));
     const { generationId } = partial.pending;
-    const directory = path.join(f.dir, 'repos', '.artifacts', hashIdentity(task.stateKey).slice(0, 16), generationId);
+    const directory = path.join(artifactTerritory(f.dir, task), generationId);
     const manifestFile = path.join(directory, 'manifest.json');
     const manifest = JSON.parse(fs.readFileSync(manifestFile, 'utf8'));
+    manifest.artifact_schema_version = 1;
+    manifest.naming_policy = 1;
+    manifest.artifacts[0].kind = 'codigo';
     manifest.coverage.code = { enabled: true, included: 0, not_exported: manifest.inventory.length };
     manifest.inventory = manifest.inventory.map((entry) => ({ ...entry, inclusion: 'not_exported' }));
     manifest.evidence = [];
@@ -332,9 +352,8 @@ test('empty pending generation is rejected without remote mutations', async (t) 
     f.saveRemote({ failDelete: false });
     writeJson(f.profile, { output: { topFilesLength: 13 } });
     const remote = f.readRemote();
-    const stateFile = path.join(f.dir, '.pipeline-state.json');
     const assertRejected = () => {
-        const state = fs.readFileSync(stateFile);
+        const state = fs.readFileSync(f.stateFile);
         const failed = f.pipeline();
         expectExit(failed, 1);
         const output = failed.stdout + failed.stderr;
@@ -342,14 +361,139 @@ test('empty pending generation is rejected without remote mutations', async (t) 
         assert(output.includes(generationId));
         assert(output.includes(manifestFile));
         assert.deepEqual(f.readRemote(), remote);
-        assert.deepEqual(fs.readFileSync(stateFile), state);
+        assert.deepEqual(fs.readFileSync(f.stateFile), state);
         assert(fs.existsSync(manifestFile));
     };
     assertRejected();
-    const states = JSON.parse(fs.readFileSync(stateFile, 'utf8'));
+    const states = JSON.parse(fs.readFileSync(f.stateFile, 'utf8'));
     states[task.stateKey].pending.intents = {};
-    writeJson(stateFile, states);
+    writeJson(f.stateFile, states);
     assertRejected();
+});
+
+test('consolidated configuration inherits limits and warns once about the legacy word target', async (t) => {
+    const f = fixture(t);
+    const safe = getSafeLimits();
+    Object.assign(f.config.defaults, {
+        targetSourceWords: 'legacy value', notebookSourceLimit: '50', limits: { rmMaxBytes: '9000', dbMaxWords: 2000 },
+    });
+    f.config.groups.push({
+        id: 'other-group', targetSourceWords: 0, limits: { rmMaxWords: 1100, dbMaxBytes: 8000 },
+        repos: [
+            { name: 'group-limits', url: f.gitRepo },
+            { name: 'repo-limits', url: f.gitRepo, targetSourceWords: null, limits: { rmMaxBytes: 7000, dbMaxWords: 1700 } },
+        ],
+    });
+    writeJson(f.configPath, f.config);
+    const before = fs.readFileSync(f.configPath);
+    const { tasks, warnings } = await loadPipelineConfig(f.configPath);
+    assert.deepEqual(tasks.map(({ limits }) => limits), [
+        { rmMaxBytes: 9000, rmMaxWords: safe.maxWords, dbMaxBytes: safe.maxBytes, dbMaxWords: 2000 },
+        { rmMaxBytes: 9000, rmMaxWords: 1100, dbMaxBytes: 8000, dbMaxWords: 2000 },
+        { rmMaxBytes: 7000, rmMaxWords: 1100, dbMaxBytes: 8000, dbMaxWords: 1700 },
+    ]);
+    assert(tasks.every((task) => task.notebookSourceLimit === 50 && !Object.hasOwn(task, 'targetSourceWords')));
+    assert.equal(warnings.filter((warning) => warning.includes('targetSourceWords')).length, 1);
+    const result = f.pipeline('--validate-only');
+    expectExit(result, 0);
+    assert.equal((result.stdout + result.stderr).match(/targetSourceWords.*limits/g)?.length, 1);
+    assert.deepEqual(fs.readFileSync(f.configPath), before);
+
+    f.config.groups[1].repos[1].notebookSourceLimit = 0;
+    writeJson(f.configPath, f.config);
+    await assert.rejects(loadPipelineConfig(f.configPath), /notebookSourceLimit deve ser um inteiro positivo/);
+    f.config.groups[1].repos[1].notebookSourceLimit = 49;
+    writeJson(f.configPath, f.config);
+    await assert.rejects(loadPipelineConfig(f.configPath), /Capacidades notebookSourceLimit conflitantes/);
+});
+
+test('consolidated publishing replaces a valid schema 1 capacity pending and confirms before deleting old active IDs', async (t) => {
+    const f = fixture(t);
+    const { tasks: [task] } = await loadPipelineConfig(f.configPath);
+    const oldSources = ['codigo', 'grafo', 'indice'].map((kind) => ({ id: `old-${kind}`, title: `sample-${kind}.md`, status: 2 }));
+    const manual = { id: 'homonym', title: 'sample.md', status: 2 };
+    const sources = [...f.readRemote().sources, ...oldSources, manual];
+    f.saveRemote({ sources });
+
+    const generationId = 'b'.repeat(64);
+    const snapshotId = 'a'.repeat(64);
+    const directory = path.join(artifactTerritory(f.dir, task), generationId);
+    fs.mkdirSync(directory, { recursive: true });
+    const inventory = Array.from({ length: 111 }, (_, index) => ({ path: `dir-${index}/file.js`, inclusion: 'included' }));
+    const artifacts = [...inventory.map((entry) => entry.path), 'index'].map((entry, index) => {
+        const kind = index === inventory.length ? 'indice' : 'codigo';
+        const displayTitle = kind === 'indice' ? 'sample-indice.md' : `sample-codigo-dir-${index}.md`;
+        const body = `# sample · ${kind}\n\nArquivo: ${entry}\n`;
+        fs.writeFileSync(path.join(directory, displayTitle), body);
+        return { artifactKey: hashIdentity([kind, index]), displayTitle, localPath: displayTitle, kind, digest: sha256(body) };
+    });
+    writeJson(path.join(directory, 'manifest.json'), {
+        artifact_schema_version: 1, naming_policy: 1, generation_id: generationId, snapshot_id: snapshotId,
+        coverage_mode: 'code_only', coverage: { code: { enabled: true, included: inventory.length, not_exported: 0 } },
+        inventory, artifacts, evidence: [],
+    });
+    assert.equal(readManifest(directory).artifacts.length, 112);
+    assert(sources.length + artifacts.length > task.notebookSourceLimit);
+    const active = Object.fromEntries(oldSources.map(({ id, title }) => [
+        hashIdentity(title), { sourceId: id, displayTitle: title, phase: 'confirmed' },
+    ]));
+    writeJson(f.stateFile, {
+        [task.stateKey]: {
+            state_version: 2, status: 'PARCIAL', generationId, snapshotId, notebookId: task.notebookId,
+            fingerprint: 'old-fingerprint', active,
+            pending: { generationId, baselineSourceIds: sources.map(({ id }) => id), legacyOwnedIds: [], intents: {} },
+        },
+    });
+
+    expectExit(f.pipeline(), 0);
+    const remote = f.readRemote();
+    const [state] = f.readState();
+    assert.equal(state.state_version, 2);
+    assert.equal(state.status, 'OK');
+    assert.equal(state.pending, undefined);
+    assert.notEqual(state.generationId, generationId);
+    assert.equal(Object.keys(state.active).length, 1);
+    const [source] = Object.values(state.active);
+    assert.equal(source.displayTitle, 'sample.md');
+    assert.deepEqual(remote.events, [
+        ['add', 'sample.md'], ['rename', source.sourceId], ['get', source.sourceId],
+        ...oldSources.map(({ id }) => ['delete', id]),
+    ]);
+    assert(remote.sources.some(({ id, title }) => id === manual.id && title === manual.title));
+    assert(remote.sources.some(({ id, title }) => id === 'manual' && title === 'sample-codigo.md'));
+    assert.match(remote.sources.find(({ id }) => id === source.sourceId).content, /L000003 \| const fixture = true;/);
+    assert(!fs.existsSync(directory));
+    const skipped = f.pipeline();
+    expectExit(skipped, 0);
+    assert.match(skipped.stdout, /PULADO/);
+    assert.deepEqual(f.readRemote(), remote);
+});
+
+test('consolidated projects sharing a notebook preserve each other’s sources', async (t) => {
+    const f = fixture(t);
+    f.config.groups[0].repos.push({
+        name: 'second', url: f.gitRepo, sourcePrefix: 'web-', includeBranchInSourceName: true,
+    });
+    writeJson(f.configPath, f.config);
+    const { tasks: [first, second] } = await loadPipelineConfig(f.configPath);
+    expectExit(f.pipeline(), 0);
+    const before = JSON.parse(fs.readFileSync(f.stateFile, 'utf8'));
+    const [oldFirst] = Object.values(before[first.stateKey].active);
+    const [oldSecond] = Object.values(before[second.stateKey].active);
+    assert.equal(oldFirst.displayTitle, 'sample.md');
+    assert.equal(oldSecond.displayTitle, 'web-second-develop.md');
+
+    const remoteBefore = f.readRemote();
+    expectExit(f.pipeline('--repo', 'sample', '--force'), 0);
+    const after = JSON.parse(fs.readFileSync(f.stateFile, 'utf8'));
+    assert.deepEqual(after[second.stateKey], before[second.stateKey]);
+    const [newFirst] = Object.values(after[first.stateKey].active);
+    assert.notEqual(newFirst.sourceId, oldFirst.sourceId);
+    const remote = f.readRemote();
+    assert.deepEqual(remote.sources.find(({ id }) => id === oldSecond.sourceId),
+        remoteBefore.sources.find(({ id }) => id === oldSecond.sourceId));
+    assert.deepEqual(remote.events.slice(remoteBefore.events.length).filter(([action]) => action === 'delete'),
+        [['delete', oldFirst.sourceId]]);
 });
 
 test('treats an invalid source list as pending and supports an offline dry run', (t) => {
@@ -436,21 +580,23 @@ test('integrates generators from a private snapshot and publishes local code, gr
     const commit = git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'add tracked config');
     assert(commit);
     writeJson(f.configPath, f.config);
-    expectExit(f.pipeline('--skip-upload'), 0);
+    const result = f.pipeline('--skip-upload');
+    expectExit(result, 0);
     const { tasks: [task] } = await loadPipelineConfig(f.configPath);
     const checkout = path.join(f.dir, 'repos', task.localDirName);
     assert.equal(fs.readFileSync(path.join(checkout, '.codegraphrc.json'), 'utf8'), '{"tracked":true}');
     assert(!fs.existsSync(path.join(checkout, 'repomix.config.json')));
-    const output = path.join(f.dir, 'repos', '.artifacts', hashIdentity(task.stateKey).slice(0, 16));
+    const output = artifactTerritory(f.dir, task);
     const directory = path.join(output, fs.readdirSync(output)[0]);
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'));
     assert.equal(manifest.commit, git(f.gitRepo, 'rev-parse', 'HEAD'));
     assert.equal(manifest.coverage.code.included, 1);
     assert.equal(manifest.coverage.graph.symbols, 1);
-    assert.deepEqual(manifest.artifacts.map(({ displayTitle }) => displayTitle), [
-        'sample-codigo.md', 'sample-grafo.md', 'sample-indice.md',
-    ]);
-    assert.match(fs.readFileSync(path.join(directory, 'sample-codigo.md'), 'utf8'), /L000003 \| const fixture = true;/);
+    assert.deepEqual(manifest.artifacts.map(({ displayTitle, sections }) => [displayTitle, sections]),
+        [['sample.md', ['codigo', 'grafo', 'indice']]]);
+    assert.match(fs.readFileSync(path.join(directory, 'sample.md'), 'utf8'), /L000003 \| const fixture = true;/);
+    assert.match(result.stdout, /1 documento\(s\) publicável\(is\) \| limites efetivos/);
+    assert.match(result.stdout, /sample\.md \| \d+ palavras, \d+ bytes com transporte/);
     assert.deepEqual(f.readRemote().events, []);
 });
 

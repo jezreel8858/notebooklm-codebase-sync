@@ -28,7 +28,7 @@ A pipeline processa repositórios em paralelo e serializa a publicação por `no
 
 1. **Snapshot.** Após conferir o `origin` de clones existentes, a pipeline sincroniza a branch e materializa os blobs da árvore Git em um diretório privado. Com `--skip-git`, congela os arquivos regulares da cópia local.
 2. **Seleção e análise.** O JSON do Repomix autoriza os arquivos de código e o CodeGraph fornece símbolos e relações. Ambos analisam o snapshot. Configuração intermediária, banco e saídas ficam fora da árvore exportável.
-3. **Artefatos.** A pipeline gera documentos Markdown e um manifesto local de uma mesma geração. A versão do formato, a configuração, as ferramentas e o produtor participam da invalidação incremental.
+3. **Artefatos.** A pipeline consolida código, grafo e índice de cada projeto e branch em um Markdown enquanto o conteúdo couber. A versão do formato, a configuração efetiva, as ferramentas e o produtor participam da invalidação incremental.
 4. **Publicação.** A pipeline verifica capacidade, guarda cada ID à medida que o upload retorna e confirma o lote inteiro antes de retirar os IDs antigos gerenciados.
 
 ---
@@ -315,23 +315,26 @@ run-pipeline.bat --no-pause
 
 ## Artefatos Gerados e Convenção de Nomes
 
-Os documentos têm títulos estáveis `<sourceName>-codigo.md`, `<sourceName>-grafo.md` e `<sourceName>-indice.md`. Código e grafo agrupados acrescentam o módulo, como em `servico-release-2.0-codigo-pagamentos.md`. Agrupamentos divididos usam `-parte-a`, `-parte-b` e, depois de `-parte-z`, `-parte-aa`. A configuração mantém `sourcePrefix` e a distinção entre branches. Colisões de nome pedem um prefixo ou agrupamento distinto.
+Cada tarefa gera uma fonte `<sourceName>.md` com as seções de código, grafo e índice aplicáveis. Se o próximo registro ultrapassar o limite efetivo de palavras ou bytes, a pipeline abre outra parte. Nesse caso, os nomes passam a ser `<sourceName>-parte-a.md`, `<sourceName>-parte-b.md` e assim por diante, com `-parte-aa` depois de `-parte-z`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
 
 O código cita repositório, snapshot, caminho e linhas físicas como `L000003`. Snapshots Git incluem commit completo, árvore e links permanentes para repositórios do GitHub. Um snapshot local identifica os bytes congelados e omite a associação a commit. Linhas vazias e indentação são preservadas. O manifesto registra BOM, padrão de newline, quantidade de linhas e SHA-256 dos arquivos incluídos. Uma linha dividida mantém o número original e os offsets de continuação em unidades UTF-16.
 
-O grafo identifica definições e relações com as limitações do analisador. A linha de definição localiza o símbolo. A linha exata de chamada fica indisponível no grafo e a confiança permanece um escore do analisador. Um destino sintético de chamada dinâmica registra uma lacuna de resolução. O índice informa arquivos incluídos, cobertura de código e grafo e exclusões conhecidas. Quando o Repomix apenas omite um arquivo, o índice registra `not_exported_by_repomix`.
+O grafo identifica definições e relações com as limitações do analisador. A linha de definição localiza o símbolo. A linha exata de chamada fica indisponível no grafo e a confiança permanece um escore do analisador. Um destino sintético de chamada dinâmica registra uma lacuna de resolução. O índice interno associa caminhos, símbolos e linhas a IDs de evidência e registra exclusões conhecidas. Quando o Repomix apenas omite um arquivo, o índice registra `not_exported_by_repomix`.
 
 Arquivos selecionados precisam ser UTF-8. Divergência de conteúdo ou falha de decodificação bloqueia o lote e preserva as fontes anteriores. Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
 
-Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O log informa o diretório e o caminho do manifesto. Use `npm start -- --skip-upload` para inspecionar a geração no disco sem acessar o NotebookLM. Os `.md` de execuções antigas que ainda estiverem dentro dos clones são arquivos legados. O manifesto da geração atual guarda os hashes finais, as evidências e a lista exata dos artefatos usados na publicação e na limpeza local.
+Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O log informa os caminhos, a quantidade de documentos, os limites efetivos e o tamanho de cada parte com o envelope de transporte. Use `npm start -- --skip-upload` para inspecionar a geração no disco sem acessar o NotebookLM. Os `.md` de execuções antigas que ainda estiverem dentro dos clones são arquivos legados. O manifesto fica no disco e associa as evidências e os hashes aos Markdown enviados.
 
 `EMPTY_CODE_COVERAGE` indica que o Repomix selecionou zero arquivos ou que o manifesto apresenta cobertura de código ausente ou inconsistente. A pipeline interrompe a publicação, preserva as fontes anteriores e mantém `.pipeline-state.json`. Ao ajustar a seleção, mantenha esse arquivo para que a próxima execução use o histórico incremental e reavalie o fingerprint.
 
 | Configuração herdável | Padrão | Efeito |
 | :--- | :--- | :--- |
-| `moduleRoots` | `[]` | Agrupa por diretório. Se várias raízes explícitas correspondem a um arquivo, vence a mais específica. |
-| `targetSourceWords` | `20000` | Alvo inicial de palavras por documento, incluindo metadados. Os tetos físicos de bytes e palavras continuam obrigatórios. |
+| `limits` | Margens seguras da configuração | Código usa `rmMaxBytes` e `rmMaxWords`, grafo usa `dbMaxBytes` e `dbMaxWords`, e o modo combinado usa o menor teto de cada unidade. Os tetos cobrem o documento inteiro e o envelope de transporte. |
+| `moduleRoots` | `[]` | Define títulos internos de código. Se várias raízes corresponderem ao arquivo, vale a mais específica. |
+| `targetSourceWords` | Campo legado | Configurações antigas são aceitas com um aviso por execução. A divisão usa os tetos de `limits`. |
 | `notebookSourceLimit` | `50` | Capacidade de planejamento. Ajuste ao limite real da conta e use o mesmo valor para todas as tarefas daquele notebook. |
+
+Os limites são herdados por campo. A configuração do repositório prevalece sobre a do grupo, depois vêm `defaults` e os limites seguros. Continuam valendo os tetos físicos de 200 MB e 500.000 palavras.
 
 Perfis Repomix personalizados devem manter a verificação de segurança habilitada e omitir `input.processors` ou deixá-lo vazio. Desabilite compressão, remoção de comentários ou linhas vazias, numeração pelo Repomix e truncamento de Base64. A pipeline controla estilo JSON, caminho de saída e caminhos relativos ao alvo. Padrões `directoryStructureOnly` ficam sem corpo.
 
@@ -343,7 +346,9 @@ Um estado `PARCIAL` conserva intenções e IDs. Com ID conhecido, a próxima exe
 
 Se uma pendência antiga tiver um manifesto com cobertura de código vazia, a execução falha e registra o identificador da geração e o caminho do manifesto. As fontes remotas e o estado incremental, incluindo a geração ativa, a pendência, as intenções e seus IDs, ficam preservados para investigação.
 
-A migração reconhece o namespace legado completo `--sync-<owner>-<UUID>` emitido para a tarefa. Fontes manuais ou nomes legados sem prova de propriedade são preservados. A capacidade precisa acomodar o novo lote completo, incluindo grafo e índice, enquanto as versões anteriores coexistem. A integridade verificável se aplica aos artefatos e coordenadas dentro da cobertura declarada. A recuperação do NotebookLM e a correção de suas respostas variam.
+A migração de fontes fragmentadas usa os IDs gerenciados em `.pipeline-state.json`. Mantenha esse arquivo e os manifestos antigos para a retomada. Uma geração pendente válida que parou por capacidade antes do primeiro upload pode dar lugar à geração consolidada. Se algum upload tiver sido iniciado, a pipeline retoma esse lote primeiro.
+
+A pipeline também reconhece o namespace legado completo `--sync-<owner>-<UUID>` emitido para a tarefa. Fontes manuais, inclusive homônimas, são preservadas. O pico de capacidade soma todas as fontes já existentes no notebook e as partes novas ainda a enviar. Os IDs antigos são removidos depois da confirmação do lote novo.
 
 A fixture de 12 perguntas, o protocolo de comparação e o comando para pontuar citações de respostas JSON/JSONL estão no [guia de avaliação](eval/README.md).
 
@@ -372,4 +377,4 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.
 - **Publicação parcial**. Consulte o log e execute novamente para recuperar os IDs e continuar as etapas pendentes. Em caso de ambiguidade, preserve o estado para investigar os candidatos.
-- **Capacidade insuficiente**. Compare o pico informado no log com a capacidade real da conta ou reduza o número de fontes da tarefa ajustando `moduleRoots` e `targetSourceWords`.
+- **Capacidade insuficiente**. Compare o pico informado no log com a capacidade real da conta. O notebook precisa comportar temporariamente o lote novo junto das fontes existentes.

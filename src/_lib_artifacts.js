@@ -2,15 +2,19 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { hashIdentity, sanitizeSegment } = require('./_lib_config');
-const { countWords } = require('./_lib_limits');
+const { createHash } = require('node:crypto');
+const { hashIdentity } = require('./_lib_config');
+const { newWordCounter, countWordChunk } = require('./_lib_limits');
 const { compare, permalink, relativePath, sha256 } = require('./_lib_snapshot');
 const { writeJsonAtomic } = require('./_lib_runtime');
 
-const SCHEMA_VERSION = 1;
-const NAME_POLICY = 1;
+const SCHEMA_VERSION = 2;
+const NAME_POLICY = 2;
 const PRODUCER = `notebooklm-codebase-sync@${require('../package.json').version}`;
 const MANIFEST = 'manifest.json';
+const sectionHeadings = { codigo: '## Código\n\n', grafo: '## Grafo\n\n', indice: '## Índice\n\n' };
+const citationGuidance = 'Copie as coordenadas fornecidas e cite trecho e fonte. Distinga evidência, interpretação e hipótese. ' +
+    'Use um snapshot por afirmação. Reconheça cobertura insuficiente. A ausência nas fontes deixa a existência no repositório indeterminada.';
 const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 const graphLimitations = 'Local exato da chamada não informado pelo grafo. ' +
     'As coordenadas de nós são definições. analyzer_confidence é o escore original, sem interpretação probabilística. ' +
@@ -94,13 +98,23 @@ function selectCode(snapshot, result) {
     return selected;
 }
 
-function generationMetadata(snapshot, task, profiles, versions, generator, schema = SCHEMA_VERSION) {
+function effectiveLimits({ enableRepomix, enableCodegraph, limits }) {
+    const { rmMaxBytes, rmMaxWords, dbMaxBytes, dbMaxWords } = limits;
+    if (!enableCodegraph) return { maxBytes: rmMaxBytes, maxWords: rmMaxWords };
+    if (!enableRepomix) return { maxBytes: dbMaxBytes, maxWords: dbMaxWords };
+    return { maxBytes: Math.min(rmMaxBytes, dbMaxBytes), maxWords: Math.min(rmMaxWords, dbMaxWords) };
+}
+
+function generationMetadata(snapshot, task, profiles, versions, generator) {
     const metadata = {
-        artifact_schema_version: schema, producer: PRODUCER, ...snapshot.meta,
+        artifact_schema_version: SCHEMA_VERSION, producer: PRODUCER, ...snapshot.meta,
         profile: task.profile, profile_fingerprint: hashIdentity(profiles), tools: versions, generator,
         naming_policy: NAME_POLICY, source: task.sourceName,
         coverage_mode: task.enableRepomix ? (task.enableCodegraph ? 'code_and_graph' : 'code_only') : 'graph_only',
-        packaging: { ...task.limits, targetSourceWords: task.targetSourceWords, moduleRoots: task.moduleRoots },
+        packaging: {
+            policy: 'consolidated', ...effectiveLimits(task),
+            ...(task.enableRepomix ? { moduleRoots: task.moduleRoots } : {}),
+        },
     };
     return { ...metadata, generation_id: hashIdentity(metadata) };
 }
@@ -125,18 +139,13 @@ function partLabel(number) {
     return label;
 }
 
-function artifactTitle(source, kind, group, index, total) {
-    const module = group ? `-${sanitizeSegment(group.replaceAll('/', '-'))}` : '';
+function artifactTitle(source, index, total) {
     const part = total > 1 ? `-parte-${partLabel(index + 1)}` : '';
-    const title = relativePath(`${source}-${kind}${module}${part}.md`);
+    const title = relativePath(`${source}${part}.md`);
     if (title.includes('/') || title.includes('%') || /--sync-/i.test(title) || Buffer.byteLength(title) > 240) {
         throw new Error(`Nome público inválido: ${title}`);
     }
     return title;
-}
-
-function moduleFor(file, roots) {
-    return roots.find((root) => file.startsWith(`${root}/`)) ?? path.posix.dirname(file).replace(/^\.$/, '');
 }
 
 function lineLabel(line) {
@@ -211,92 +220,80 @@ function* codeBlocks(file, meta, symbols, fits) {
     }
 }
 
-function generateArtifacts({ task, directory, meta, snapshot, selected, graph }) {
-    if (task.enableRepomix && selected.size === 0) throw emptyCodeCoverage('A seleção do Repomix está vazia.');
-    const artifacts = [];
-    const evidence = [];
-    const seen = new Set();
-    const roots = task.moduleRoots;
-    const heading = (kind, group) => `# ${task.sourceName} · ${kind}${group ? ` · ${JSON.stringify(group)}` : ''}\n\n` +
-        Object.entries(meta).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join('') + '\n' +
-        (meta.snapshot_type === 'local' ? 'Bytes locais congelados, sem equivalência comprovada com commit.\n\n' : '') +
-        (kind === 'grafo' ? graphLimitations + '\n\n' : '');
-    const groupRecords = (records, location) => {
-        const groups = new Map();
-        for (const record of records) {
-            const key = moduleFor(location(record), roots);
-            if (!groups.has(key)) groups.set(key, []);
-            groups.get(key).push(record);
-        }
-        return [...groups.entries()].sort(([a], [b]) => compare(a, b));
+function packProject(directory, meta, header, records, recordEvidence) {
+    const { maxBytes, maxWords } = meta.packaging;
+    const append = (size, text) => {
+        const bytes = size.bytes + Buffer.byteLength(text);
+        if (bytes > maxBytes) return null;
+        const counter = { ...size.counter };
+        const words = countWordChunk(text, counter);
+        return words <= maxWords ? { bytes, words, counter } : null;
     };
-    const limits = (kind) => kind === 'grafo'
-        ? [task.limits.dbMaxBytes, task.limits.dbMaxWords]
-        : [task.limits.rmMaxBytes, task.limits.rmMaxWords];
+    const envelope = append({ bytes: 0, counter: newWordCounter() }, transportBudget + header);
+    if (!envelope) throw new Error(`Cabeçalho de ${meta.source} excede os limites efetivos.`);
+    const fits = (section, text) => append(envelope, sectionHeadings[section] + text) !== null;
+    const parts = [];
+    const temporaryFiles = [];
+    let part;
 
-    function pack(kind, group, records) {
-        const header = heading(kind, group);
-        const [maxBytes, maxWords] = limits(kind);
-        const envelopeBytes = Buffer.byteLength(transportBudget + header);
-        const envelopeWords = countWords(transportBudget + header);
-        const availableBytes = maxBytes - envelopeBytes;
-        const availableWords = maxWords - envelopeWords;
-        const packingWords = Math.min(availableWords, task.targetSourceWords - envelopeWords);
-        const fits = (body) => Buffer.byteLength(body) <= availableBytes && countWords(body) <= availableWords;
-        const parts = [];
-        let part = { entries: [], blocks: [], bytes: 0, words: 0 };
-        for (const record of records(fits)) {
-            const bytes = Buffer.byteLength(record.text);
-            const words = countWords(record.text);
-            if (bytes > availableBytes || words > availableWords) {
-                throw new Error(`Registro de ${kind} excede os limites físicos em ${group || task.sourceName}.`);
-            }
-            if (part.entries.length && (part.bytes + bytes > availableBytes || part.words + words > packingWords)) {
-                parts.push(part);
-                part = { entries: [], blocks: [], bytes: 0, words: 0 };
-            }
-            part.entries.push(record.text);
-            part.bytes += bytes;
-            part.words += words;
-            if (record.id) part.blocks.push(record);
-        }
-        if (part.entries.length || !parts.length) parts.push(part);
-        for (const [index, { entries, blocks }] of parts.entries()) {
-            if (availableBytes < 0 || availableWords < 0) throw new Error(`Cabeçalho de ${kind} excede os limites físicos.`);
-            const displayTitle = artifactTitle(task.sourceName, kind, group, index, parts.length);
-            const nameKey = displayTitle.normalize('NFC').toLowerCase();
-            if (seen.has(nameKey)) throw new Error(`Colisão de nome público: ${displayTitle}`);
-            seen.add(nameKey);
-            const artifactKey = hashIdentity([kind, group, index]);
-            const payload = header + entries.join('');
-            fs.writeFileSync(path.join(directory, displayTitle), payload, { flag: 'wx', mode: 0o600 });
-            artifacts.push({ artifactKey, displayTitle, localPath: displayTitle, kind, module: group, digest: sha256(payload) });
-            for (const { text, ...block } of blocks) evidence.push({ ...block, artifactKey });
-        }
-    }
-
-    const symbolsByFile = new Map();
-    for (const symbol of graph?.symbols ?? []) {
-        if (!symbolsByFile.has(symbol.file)) symbolsByFile.set(symbol.file, []);
-        if (symbol.line !== null) symbolsByFile.get(symbol.file).push(symbol);
-    }
-    for (const [group, files] of groupRecords(selected.values(), (file) => file.path)) {
-        pack('codigo', group, function* (fits) {
-            for (const file of files) {
-                yield { text: `Arquivo: ${JSON.stringify(file.path)} · ${file.line_count} linhas · SHA-256 ${file.raw_sha256}\n\n` };
-                yield* codeBlocks(file, meta, symbolsByFile.get(file.path) ?? [], fits);
-            }
+    function closePart() {
+        const { fd, hash, artifactKey, temporary, sections, size } = part;
+        part = undefined;
+        fs.closeSync(fd);
+        parts.push({
+            temporary, artifactKey, kind: 'projeto', sections: [...sections], digest: hash.digest('hex'),
+            uploadBytes: size.bytes, uploadWords: size.words,
         });
     }
-    if (graph) {
-        const entries = [
-            ...graph.symbols.map((symbol) => ({ file: symbol.file, text: `Símbolo ${JSON.stringify(symbol)}\n\n` })),
-            ...graph.relations.map((relation) => ({ file: relation.source.file, text: `Relação ${JSON.stringify(relation)}\n\n` })),
-        ];
-        const groups = groupRecords(entries, ({ file }) => file);
-        if (!groups.length) groups.push(['', [{ text: 'Nenhum símbolo ou relação na cobertura publicável do analisador.\n\n' }]]);
-        for (const [group, grouped] of groups) pack('grafo', group, () => grouped);
+
+    try {
+        for (const { section, text: body, ...block } of records(fits)) {
+            const sectionHeading = sectionHeadings[section];
+            let text = part?.sections.has(section) ? body : sectionHeading + body;
+            let size = append(part?.size ?? envelope, text);
+            if (!size && part) {
+                closePart();
+                text = sectionHeading + body;
+                size = append(envelope, text);
+            }
+            if (!size) throw new Error(`Registro de ${section} excede os limites efetivos em ${meta.source}.`);
+
+            if (!part) {
+                const temporary = path.join(directory, `.parte-${parts.length + 1}.tmp`);
+                const fd = fs.openSync(temporary, 'wx', 0o600);
+                temporaryFiles.push(temporary);
+                part = {
+                    temporary, fd, hash: createHash('sha256').update(header), sections: new Set(),
+                    artifactKey: hashIdentity(['projeto', parts.length]),
+                };
+                fs.writeFileSync(fd, header);
+            }
+            fs.writeFileSync(part.fd, text);
+            part.hash.update(text);
+            part.size = size;
+            part.sections.add(section);
+            if (block.id) recordEvidence({ ...block, artifactKey: part.artifactKey });
+        }
+        if (part) closePart();
+
+        const namedParts = parts.map(({ temporary, ...artifact }, index) => {
+            const displayTitle = artifactTitle(meta.source, index, parts.length);
+            const filename = path.join(directory, displayTitle);
+            if (fs.lstatSync(filename, { throwIfNoEntry: false })) throw new Error(`Colisão de nome público: ${displayTitle}`);
+            return { temporary, filename, artifact: { ...artifact, displayTitle, localPath: displayTitle } };
+        });
+        return namedParts.map(({ temporary, filename, artifact }) => {
+            fs.renameSync(temporary, filename);
+            return artifact;
+        });
+    } finally {
+        if (part) fs.closeSync(part.fd);
+        for (const filename of temporaryFiles) fs.rmSync(filename, { force: true });
     }
+}
+
+function generateArtifacts({ task, directory, meta, snapshot, selected, graph }) {
+    if (task.enableRepomix && selected.size === 0) throw emptyCodeCoverage('A seleção do Repomix está vazia.');
 
     const inventory = [...snapshot.inventory.values()].map((entry) => {
         const file = selected.get(entry.path);
@@ -312,35 +309,75 @@ function generateArtifacts({ task, directory, meta, snapshot, selected, graph })
         graph: graph?.coverage ?? { enabled: false },
         transformations: 'BOM retirado da apresentação, CRLF exibido como LF, numeração de linhas e continuação explícita.',
     };
+    const header = `# ${meta.source}\n\n` +
+        Object.entries(meta).map(([key, value]) => `${key}: ${JSON.stringify(value)}\n`).join('') + '\n' +
+        `Cobertura: ${JSON.stringify(coverage)}\n\n` + citationGuidance + '\n\n' +
+        (meta.snapshot_type === 'local' ? 'Bytes locais congelados, sem equivalência comprovada com commit.\n\n' : '') +
+        (graph ? graphLimitations + '\n\n' : '');
+    const symbols = graph?.symbols ?? [];
+    const relations = graph?.relations ?? [];
+    const symbolsByFile = new Map();
+    for (const symbol of symbols) {
+        if (!symbolsByFile.has(symbol.file)) symbolsByFile.set(symbol.file, []);
+        if (symbol.line !== null) symbolsByFile.get(symbol.file).push(symbol);
+    }
+
+    const evidence = [];
     const evidenceByPath = new Map();
-    for (const block of evidence) {
+    function recordEvidence(block) {
+        evidence.push(block);
         if (!evidenceByPath.has(block.path)) evidenceByPath.set(block.path, []);
         evidenceByPath.get(block.path).push(block);
     }
-    pack('indice', '', function* () {
-        yield { text: `Cobertura: ${JSON.stringify(coverage)}\n\n` };
-        yield { text: 'Copie as coordenadas fornecidas e cite trecho e fonte. Distinga evidência, interpretação e hipótese. ' +
-            'Use um snapshot por afirmação. Reconheça cobertura insuficiente. A ausência nas fontes deixa a existência no repositório indeterminada.\n\n' };
-        if (graph) yield { text: graphLimitations + '\n\n' };
-        for (const artifact of artifacts) yield { text: `Fonte: ${artifact.displayTitle}\n\n` };
+
+    function* records(fits) {
+        let previousModule;
+        for (const file of [...selected.values()].sort((a, b) => compare(a.path, b.path))) {
+            const module = task.moduleRoots.find((root) => file.path.startsWith(`${root}/`));
+            const moduleHeading = module && module !== previousModule ? `### Módulo ${JSON.stringify(module)}\n\n` : '';
+            previousModule = module;
+            let prefix = moduleHeading + `Arquivo: ${JSON.stringify(file.path)} · ${file.line_count} linhas · SHA-256 ${file.raw_sha256}\n\n`;
+            if (!file.line_count) yield { section: 'codigo', text: prefix };
+            for (const block of codeBlocks(file, meta, symbolsByFile.get(file.path) ?? [], (text) => fits('codigo', prefix + text))) {
+                yield { ...block, section: 'codigo', text: prefix + block.text };
+                prefix = '';
+            }
+        }
+        for (const symbol of symbols) yield { section: 'grafo', text: `Símbolo ${JSON.stringify(symbol)}\n\n` };
+        for (const relation of relations) yield { section: 'grafo', text: `Relação ${JSON.stringify(relation)}\n\n` };
+        if (graph && !symbols.length && !relations.length) {
+            yield { section: 'grafo', text: 'Nenhum símbolo ou relação na cobertura publicável do analisador.\n\n' };
+        }
+
+        if (!inventory.length) yield { section: 'indice', text: 'Nenhum arquivo inventariado no snapshot.\n\n' };
         for (const entry of inventory) {
             const detail = entry.inclusion === 'included' ? `incluído, ${entry.line_count} linhas` : entry.reason;
-            yield { text: `Arquivo: ${JSON.stringify(entry.path)} · ${detail}\n\n` };
+            yield { section: 'indice', text: `Arquivo: ${JSON.stringify(entry.path)} · ${detail}\n\n` };
+            for (const block of evidenceByPath.get(entry.path) ?? []) {
+                const lines = `${lineLabel(block.first)}–${lineLabel(block.last)}`;
+                const offsets = block.original_line ? ` · UTF-16 [${block.start_offset},${block.end_offset})` : '';
+                yield { section: 'indice', text: `Evidência ${JSON.stringify(block.path)} · ${lines}${offsets} · ${block.id}\n\n` };
+            }
         }
-        for (const symbol of graph?.symbols ?? []) {
-            const matching = symbol.line === null ? [] : (evidenceByPath.get(symbol.file) ?? [])
-                .filter(({ first, last }) => first <= symbol.line && symbol.line <= last);
-            const reference = matching.length ? matching[0].id : symbol.reference ?? 'coordenada indisponível';
-            yield { text: `Símbolo: ${JSON.stringify(symbol.qualified_name ?? symbol.name)} · ${JSON.stringify(symbol.file)} · ${reference}\n\n` };
+        for (const symbol of symbols) {
+            const matching = evidenceByPath.get(symbol.file)?.find(({ first, last }) => first <= symbol.line && symbol.line <= last);
+            const reference = matching?.id ?? symbol.reference ?? 'coordenada indisponível';
+            const line = symbol.line === null ? '' : ` · ${lineLabel(symbol.line)}`;
+            yield { section: 'indice',
+                text: `Símbolo: ${JSON.stringify(symbol.qualified_name ?? symbol.name)} · ${JSON.stringify(symbol.file)}${line} · ${reference}\n\n` };
         }
-    });
+    }
+
+    const artifacts = packProject(directory, meta, header, records, recordEvidence);
     const manifest = { ...meta, coverage, inventory, artifacts, evidence };
     writeJsonAtomic(path.join(directory, MANIFEST), manifest);
     return manifest;
 }
 
 function validateCodeCoverage(manifest) {
-    const mode = manifest?.coverage_mode;
+    const schema = manifest?.artifact_schema_version;
+    if (schema !== 1 && schema !== SCHEMA_VERSION) throw new Error('Schema de artefatos desconhecido no manifesto.');
+    const mode = manifest.coverage_mode;
     if (mode === 'graph_only') return;
     if (mode !== 'code_only' && mode !== 'code_and_graph') throw new Error('Modo de cobertura inválido no manifesto.');
     const code = manifest.coverage?.code;
@@ -348,7 +385,9 @@ function validateCodeCoverage(manifest) {
     if (code?.enabled !== true || !Number.isInteger(code.included) || code.included <= 0 ||
         !Array.isArray(inventory) || code.included !== inventory.filter((entry) => entry?.inclusion === 'included').length ||
         code.not_exported !== inventory.length - code.included ||
-        !Array.isArray(manifest.artifacts) || !manifest.artifacts.some((artifact) => artifact?.kind === 'codigo')) {
+        !Array.isArray(manifest.artifacts) || !manifest.artifacts.some((artifact) => schema === 1
+            ? artifact?.kind === 'codigo'
+            : artifact?.kind === 'projeto' && Array.isArray(artifact.sections) && artifact.sections.includes('codigo'))) {
         throw emptyCodeCoverage('Cobertura de código ausente ou inconsistente no manifesto.');
     }
 }

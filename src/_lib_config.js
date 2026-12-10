@@ -138,7 +138,6 @@ async function loadPipelineConfig(configPath, cli = {}) {
         repomixMaxOldSpaceMb: parseIntSafe(cfg.defaults?.repomixMaxOldSpaceMb, 4096),
         uploadRetries: Math.max(0, parseIntSafe(cfg.defaults?.uploadRetries, 2)),
         uploadRetryDelayMs: Math.max(0, parseIntSafe(cfg.defaults?.uploadRetryDelayMs, 3000)),
-        targetSourceWords: cfg.defaults?.targetSourceWords ?? 20_000,
         notebookSourceLimit: cfg.defaults?.notebookSourceLimit ?? 50,
         moduleRoots: cfg.defaults?.moduleRoots ?? [],
         limits: normalizeLimits(cfg.defaults?.limits, {
@@ -175,6 +174,11 @@ async function loadPipelineConfig(configPath, cli = {}) {
     }
 
     const warnings = [];
+    const hasLegacyWordTarget = (scope) => Object.hasOwn(scope ?? {}, 'targetSourceWords');
+    if (hasLegacyWordTarget(cfg.defaults) || groups.some((group) =>
+        hasLegacyWordTarget(group) || (Array.isArray(group?.repos) && group.repos.some(hasLegacyWordTarget)))) {
+        warnings.push('targetSourceWords é legado e foi ignorado. Os campos limits controlam a divisão das fontes.');
+    }
     const expanded = [];
 
     for (let gIdx = 0; gIdx < groups.length; gIdx++) {
@@ -259,7 +263,6 @@ async function loadPipelineConfig(configPath, cli = {}) {
                     parseIntSafe(entry.uploadRetryDelayMs ?? group.uploadRetryDelayMs, defaults.uploadRetryDelayMs)
                 ),
                 limits: normalizeLimits(entry.limits, groupLimits),
-                targetSourceWords: entry.targetSourceWords ?? group.targetSourceWords ?? defaults.targetSourceWords,
                 notebookSourceLimit: entry.notebookSourceLimit ?? group.notebookSourceLimit ?? defaults.notebookSourceLimit,
                 moduleRoots: entry.moduleRoots ?? group.moduleRoots ?? defaults.moduleRoots,
             });
@@ -278,12 +281,10 @@ async function loadPipelineConfig(configPath, cli = {}) {
     const localDirectories = new Set();
     const legacyDirectories = new Map();
     for (const task of expanded) {
-        for (const key of ['targetSourceWords', 'notebookSourceLimit']) {
-            const value = task[key];
-            task[key] = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
-            if (!Number.isSafeInteger(task[key]) || task[key] < 1) {
-                throw new Error(`${task.groupId}/${task.repoSlug}: ${key} deve ser um inteiro positivo.`);
-            }
+        const limit = task.notebookSourceLimit;
+        if (typeof limit === 'string' && /^\d+$/.test(limit)) task.notebookSourceLimit = Number(limit);
+        if (!Number.isSafeInteger(task.notebookSourceLimit) || task.notebookSourceLimit < 1) {
+            throw new Error(`${task.groupId}/${task.repoSlug}: notebookSourceLimit deve ser um inteiro positivo.`);
         }
         if (!Array.isArray(task.moduleRoots)) throw new Error('moduleRoots deve ser uma lista de diretórios relativos.');
         task.moduleRoots = [...new Set(task.moduleRoots.map(relativePath))].sort((a, b) =>

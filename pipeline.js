@@ -684,6 +684,11 @@ async function main() {
                 throw new Error('Artefatos divergentes para a mesma identidade de geração.');
             }
             summary.files = manifest.artifacts.length;
+            const { maxWords, maxBytes } = manifest.packaging;
+            log(`${tag} ${summary.files} documento(s) publicável(is) | limites efetivos: ${maxWords} palavras, ${maxBytes} bytes.`);
+            for (const { displayTitle, uploadWords, uploadBytes } of manifest.artifacts) {
+                log(`${tag} ${displayTitle} | ${uploadWords} palavras, ${uploadBytes} bytes com transporte.`);
+            }
             if (!task.enableUpload || cli.dryRun) {
                 return finish(cli.dryRun ? 'SIMULADO' : 'LOCAL_OK');
             }

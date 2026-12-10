@@ -24,13 +24,13 @@ export interface PipelineRuntimeConfig {
 }
 
 export interface PipelineLimitsConfig {
-    /** Tamanho maximo em bytes para cada arquivo de dump do Codegraph (teto: 200.000.000). */
+    /** Teto em bytes por fonte com grafo, incluindo transporte. */
     dbMaxBytes?: ConfigurableNumber;
-    /** Maximo de palavras para cada arquivo de dump do Codegraph (teto: 500.000). */
+    /** Teto em palavras por fonte com grafo, incluindo transporte. */
     dbMaxWords?: ConfigurableNumber;
-    /** Tamanho maximo em bytes para cada parte do Repomix (teto: 200.000.000). */
+    /** Teto em bytes por fonte com código, incluindo transporte. */
     rmMaxBytes?: ConfigurableNumber;
-    /** Maximo de palavras para cada parte do Repomix (teto: 500.000). */
+    /** Teto em palavras por fonte com código, incluindo transporte. */
     rmMaxWords?: ConfigurableNumber;
 }
 
@@ -55,8 +55,10 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;
+    /** @deprecated Campo legado ignorado. Use limits para controlar a divisão. */
     targetSourceWords?: ConfigurableNumber;
     notebookSourceLimit?: ConfigurableNumber;
+    /** Raízes para títulos internos de código na fonte consolidada. */
     moduleRoots?: string[];
     limits?: PipelineLimitsConfig;
 }
@@ -83,8 +85,10 @@ export interface RepoObjectConfig<TProfile extends string = string> {
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;
+    /** @deprecated Campo legado ignorado. Use limits para controlar a divisão. */
     targetSourceWords?: ConfigurableNumber;
     notebookSourceLimit?: ConfigurableNumber;
+    /** Raízes para títulos internos de código na fonte consolidada. */
     moduleRoots?: string[];
     limits?: PipelineLimitsConfig;
 }
@@ -116,8 +120,10 @@ export interface RepoGroupConfig<TProfile extends string = string> {
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;
+    /** @deprecated Campo legado ignorado. Use limits para controlar a divisão. */
     targetSourceWords?: ConfigurableNumber;
     notebookSourceLimit?: ConfigurableNumber;
+    /** Raízes para títulos internos de código na fonte consolidada. */
     moduleRoots?: string[];
     limits?: PipelineLimitsConfig;
     repos: RepoEntry<TProfile>[];

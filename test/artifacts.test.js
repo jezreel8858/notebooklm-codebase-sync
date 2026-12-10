@@ -21,8 +21,8 @@ function fixture(t, files, options = {}) {
     fs.mkdirSync(directory);
     const task = {
         url: 'https://x:secret@github.com/example/repo2.git?token=secret', branch: 'develop2', sourceName: 'repo2-develop2',
-        profile: 'fixture', enableRepomix: true, enableCodegraph: true, targetSourceWords: 20_000,
-        moduleRoots: [], limits: { rmMaxBytes: 2100, rmMaxWords: 2000, dbMaxBytes: 5000, dbMaxWords: 2000 }, ...options,
+        profile: 'fixture', enableRepomix: true, enableCodegraph: false,
+        moduleRoots: [], limits: { rmMaxBytes: 2700, rmMaxWords: 2000, dbMaxBytes: 5000, dbMaxWords: 2000 }, ...options,
     };
     const inventory = new Map();
     for (const [file, body] of Object.entries(files)) {
@@ -35,11 +35,27 @@ function fixture(t, files, options = {}) {
         meta: { repo_identity: repoIdentity(task.url, baseDir), branch: task.branch, snapshot_type: 'git',
             snapshot_id: 'a'.repeat(64), commit: 'c'.repeat(40), tree: 'b'.repeat(40) },
     };
-    const metadata = (schema) => generationMetadata(snapshot, task, {}, { repomix: '1.19.0', codegraph: '3.17.0' }, 'generator', schema);
+    const metadata = () => generationMetadata(snapshot, task, {}, { repomix: '1.19.0', codegraph: '3.17.0' }, 'generator');
     return { baseDir, root, directory, task, snapshot, metadata,
         select: (files) => selectCode(snapshot, { files }),
-        generate: (selected, graph) => generateArtifacts({ task, directory, snapshot, meta: metadata(), selected, graph }),
+        generate: (selected, graph, output = directory) =>
+            generateArtifacts({ task, directory: output, snapshot, meta: metadata(), selected, graph }),
     };
+}
+
+function uploadedPart(directory, manifest, artifact) {
+    const body = fs.readFileSync(path.join(directory, artifact.localPath), 'utf8');
+    const marker = transportMarker({
+        owner: '0123456789abcdef', operationId: '8fceca58-035d-431c-bd15-cfb3283b82ae',
+        snapshotId: manifest.snapshot_id, generationId: manifest.generation_id, ...artifact,
+    });
+    const payload = marker + '\n\n' + body;
+    assert.equal(artifact.digest, sha256(body));
+    assert.equal(artifact.uploadBytes, Buffer.byteLength(payload));
+    assert.equal(artifact.uploadWords, countWords(payload));
+    assert(artifact.uploadBytes <= manifest.packaging.maxBytes);
+    assert(artifact.uploadWords <= manifest.packaging.maxWords);
+    return { body, payload };
 }
 
 test('allowlist, BOM, physical coordinates, exact content, fences and long Unicode lines', (t) => {
@@ -56,26 +72,18 @@ test('allowlist, BOM, physical coordinates, exact content, fences and long Unico
     assert.deepEqual(selected.get('one.js').lines, ['x\r']);
     const manifest = f.generate(selected);
     const titles = manifest.artifacts.map(({ displayTitle }) => displayTitle);
-    assert(titles.includes('repo2-develop2-codigo-src2-parte-a.md'));
-    assert(titles.includes('repo2-develop2-indice.md') || titles.includes('repo2-develop2-indice-parte-a.md'));
-    assert(titles.every((title) => !/--sync-|[a-f0-9]{32}|-parte-\d|\.\d+\.md/.test(title)));
-    assert.equal(artifactTitle('repo2', 'codigo', 'module2', 26, 30), 'repo2-codigo-module2-parte-aa.md');
+    assert(titles.length > 1);
+    assert(titles.every((title) => /^repo2-develop2-parte-[a-z]+\.md$/.test(title)));
     assert.equal(manifest.inventory.find(({ path: file }) => file === 'excluded.js').reasonDetailAvailable, false);
     const info = manifest.inventory.find(({ path: file }) => file === 'src2/file.js');
     assert.deepEqual([info.bom, info.encoding, info.newline, info.terminal_newline], [true, 'utf-8', 'mixed', true]);
     let reconstructed = '';
     let offsets = 0;
     for (const artifact of manifest.artifacts) {
-        const body = fs.readFileSync(path.join(f.directory, artifact.localPath), 'utf8');
-        const staged = transportMarker({
-            owner: 'a'.repeat(16), operationId: '00000000-0000-4000-8000-000000000000',
-            snapshotId: manifest.snapshot_id, generationId: manifest.generation_id, ...artifact,
-        }) + '\n\n' + body;
+        const { body } = uploadedPart(f.directory, manifest, artifact);
         assert(body.includes(manifest.generation_id));
         assert(!body.includes('conteúdo reservado'));
         assert(!body.includes('\uFFFD'));
-        assert(Buffer.byteLength(staged) <= 2100);
-        assert(countWords(staged) <= 2000);
         for (const block of manifest.evidence.filter(({ artifactKey }) => artifactKey === artifact.artifactKey)) {
             const afterId = body.split(`Evidência: ${block.id}\n`)[1];
             const fenced = afterId.match(/^(\x60{3,})\n([\s\S]*?)^\1$/m);
@@ -93,7 +101,12 @@ test('allowlist, BOM, physical coordinates, exact content, fences and long Unico
     }
     assert.equal(reconstructed, long);
     assert.equal(offsets, long.length);
-    assert(manifest.evidence.some(({ path: file, first, last }) => file === 'src2/file.js' && first <= 3 && 3 <= last));
+    const first = manifest.evidence.find(({ path: file, first, last }) => file === 'src2/file.js' && first <= 3 && 3 <= last);
+    assert(first);
+    const firstPart = manifest.artifacts.find(({ artifactKey }) => artifactKey === first.artifactKey);
+    const { body } = uploadedPart(f.directory, manifest, firstPart);
+    assert(body.indexOf('Arquivo: "src2/file.js"') >= 0);
+    assert(body.indexOf('Arquivo: "src2/file.js"') < body.indexOf(`Evidência: ${first.id}`));
 });
 
 test('selection rejects divergent or unsupported bytes and incompatible Repomix settings', (t) => {
@@ -179,7 +192,7 @@ test('rejects empty code coverage and preserves graph-only semantics', (t) => {
     assert.equal(readManifest(directory).coverage.code.included, 1);
     assert.equal(manifest.inventory[0].line_count, 0);
     assert.deepEqual(manifest.evidence, []);
-    const code = manifest.artifacts.find(({ kind }) => kind === 'codigo');
+    const code = manifest.artifacts.find(({ sections }) => sections.includes('codigo'));
     assert.match(fs.readFileSync(path.join(directory, code.localPath), 'utf8'), /Arquivo: "empty.js" · 0 linhas/);
 
     const invalidCode = [
@@ -195,14 +208,24 @@ test('rejects empty code coverage and preserves graph-only semantics', (t) => {
         }));
         assert.throws(() => readManifest(directory), emptyCoverage);
     }
+    const manifestFile = path.join(directory, 'manifest.json');
+    fs.writeFileSync(manifestFile, JSON.stringify({ ...manifest, artifacts: [{ ...code, sections: ['indice'] }] }));
+    assert.throws(() => readManifest(directory), emptyCoverage);
+    const legacy = { ...manifest, artifact_schema_version: 1, naming_policy: 1, artifacts: [{ ...code, kind: 'codigo' }] };
+    fs.writeFileSync(manifestFile, JSON.stringify(legacy));
+    assert.equal(readManifest(directory).artifact_schema_version, 1);
+    fs.writeFileSync(manifestFile, JSON.stringify({ ...legacy, inventory: [] }));
+    assert.throws(() => readManifest(directory), emptyCoverage);
 
-    const graph = fixture(t, { 'empty.js': '' }, { enableRepomix: false });
+    const graph = fixture(t, { 'empty.js': '' }, { enableRepomix: false, enableCodegraph: true });
     const graphManifest = graph.generate(new Map(), { symbols: [], relations: [], coverage: { enabled: true } });
     const graphDirectory = path.join(graph.baseDir, graphManifest.generation_id);
     fs.renameSync(graph.directory, graphDirectory);
     assert.equal(readManifest(graphDirectory).coverage_mode, 'graph_only');
     assert.deepEqual(graphManifest.coverage.code, { enabled: false, included: 0, not_exported: 1 });
-    assert.deepEqual(graphManifest.artifacts.map(({ kind }) => kind), ['grafo', 'indice']);
+    assert.deepEqual(graphManifest.artifacts.map(({ sections }) => sections), [['grafo', 'indice']]);
+    fs.writeFileSync(path.join(graphDirectory, 'manifest.json'), JSON.stringify({ ...graphManifest, artifact_schema_version: 3 }));
+    assert.throws(() => readManifest(graphDirectory), /Schema de artefatos desconhecido/);
 });
 
 test('Git captures exact blobs with control files and local capture has independent identity', async (t) => {
@@ -251,7 +274,7 @@ test('Git captures exact blobs with control files and local capture has independ
     assert.equal(fs.readFileSync(path.join(localRoot, 'sample.js'), 'utf8'), 'local change');
     assert.equal(local.meta.commit, undefined);
     assert.equal(permalink(local.meta, 'sample.js', 1, 1), null);
-    assert.notEqual(f.metadata(1).generation_id, f.metadata(2).generation_id);
+    assert.equal(f.metadata().artifact_schema_version, 2);
 });
 
 function graphDatabase(directory, label, options = {}) {
@@ -282,7 +305,8 @@ test('minimal graph schema projects nullable fields and rejects missing essentia
 });
 
 test('graph joins IDs, masks dynamic sinks, orders semantically and excludes non-allowlisted bodies and symbols', (t) => {
-    const f = fixture(t, { 'src/a.js': '\nfunction same() {}\n', 'lib/b.js': 'function same() {}', 'secret.js': 'private_symbol' });
+    const f = fixture(t, { 'src/a.js': '\nfunction same() {}\n', 'lib/b.js': 'function same() {}', 'secret.js': 'private_symbol' },
+        { enableCodegraph: true, limits: { rmMaxBytes: 10_000, rmMaxWords: 2000, dbMaxBytes: 10_000, dbMaxWords: 2000 } });
     const selected = f.select({ 'src/a.js': 'function same() {}', 'lib/b.js': 'function same() {}' });
     const make = (label, ids) => {
         const { exec, file } = graphDatabase(f.baseDir, label, { full: true });
@@ -312,4 +336,219 @@ test('graph joins IDs, masks dynamic sinks, orders semantically and excludes non
     const marker = transportMarker({ owner: 'owner', operationId: 'operation', artifactKey: 'key', digest: 'sha',
         snapshotId: 'snap', generationId: manifest.generation_id });
     assert(docs.every((doc) => !doc.includes(marker)));
+});
+
+test('consolidates 100 directories with code, graph and index even above the legacy word target', (t) => {
+    const files = Object.fromEntries(Array.from({ length: 100 }, (_, index) => {
+        const directory = `dir-${String(index).padStart(3, '0')}`;
+        return [`${directory}/file.js`, `\n\nexport function work${index}() {\n    // ${'word '.repeat(220).trimEnd()}\n    return ${index};\n}\n`];
+    }));
+    const f = fixture(t, files, {
+        enableCodegraph: true,
+        limits: { rmMaxBytes: 190_000_000, rmMaxWords: 490_000, dbMaxBytes: 190_000_000, dbMaxWords: 490_000 },
+    });
+    const selected = f.select(Object.fromEntries(Object.entries(files).map(([file, body]) => [file, body.trim()])));
+    const { exec, file } = graphDatabase(f.baseDir, 'many-directories');
+    exec(Object.keys(files).map((name, index) =>
+        `INSERT INTO nodes VALUES (${index + 1}, 'work${index}', 'function', '${name}', 3);`).join('\n'));
+    exec(Array.from({ length: 99 }, (_, index) =>
+        `INSERT INTO edges VALUES (${index + 1}, ${index + 1}, ${index + 2}, 'calls');`).join('\n'));
+    const graph = readGraph(file, f.snapshot, selected);
+    assert.equal(graph.symbols.length, 100);
+    assert.equal(graph.relations.length, 99);
+    assert(countWords(Object.values(files).join('')) > 20_000);
+
+    function check(manifest, output) {
+        assert.equal(manifest.artifact_schema_version, 2);
+        assert.equal(manifest.naming_policy, 2);
+        assert.equal(manifest.packaging.policy, 'consolidated');
+        assert.equal(manifest.artifacts.length, 1);
+        const [artifact] = manifest.artifacts;
+        assert.equal(artifact.displayTitle, 'repo2-develop2.md');
+        assert.equal(artifact.kind, 'projeto');
+        assert.deepEqual(artifact.sections, ['codigo', 'grafo', 'indice']);
+        assert.equal(manifest.coverage.code.included, 100);
+        assert.equal(manifest.evidence.length, 100);
+        const { body } = uploadedPart(output, manifest, artifact);
+        assert.match(body, /L000003 \| export function work99\(\)/);
+        assert(body.indexOf('## Código\n') < body.indexOf('## Grafo\n'));
+        assert(body.indexOf('## Grafo\n') < body.indexOf('## Índice\n'));
+        const [, index] = body.split('## Índice\n');
+        for (const block of manifest.evidence) {
+            assert.equal(block.artifactKey, artifact.artifactKey);
+            assert(index.includes(block.path));
+            assert(index.includes(block.id));
+        }
+        assert.match(index, /Símbolo: "work99" · "dir-099\/file\.js" · L000003/);
+        assert(!index.includes(artifact.displayTitle));
+        return body;
+    }
+
+    const flat = f.generate(selected, graph);
+    assert.doesNotMatch(check(flat, f.directory), /### Módulo/);
+    const [{ uploadWords, uploadBytes }] = flat.artifacts;
+    t.diagnostic(`100 diretórios em 1 documento, com ${uploadWords} palavras e ${uploadBytes} bytes incluindo transporte.`);
+
+    f.task.moduleRoots = ['dir-000', 'dir-099'];
+    f.task.targetSourceWords = 20_000;
+    const modular = path.join(f.baseDir, 'modular');
+    fs.mkdirSync(modular);
+    const grouped = f.generate(selected, graph, modular);
+    assert.notEqual(grouped.generation_id, flat.generation_id);
+    const groupedBody = check(grouped, modular);
+    assert.match(groupedBody, /### Módulo "dir-099"/);
+
+    f.task.targetSourceWords = 10;
+    const repeated = path.join(f.baseDir, 'repeated');
+    fs.mkdirSync(repeated);
+    const again = f.generate(new Map([...selected].reverse()), graph, repeated);
+    assert.deepEqual(again, grouped);
+    assert.equal(check(again, repeated), groupedBody);
+});
+
+test('uses only the active word and byte limits for each coverage mode', (t) => {
+    const files = { 'main.js': 'const enabled = true;' };
+    const limits = { rmMaxBytes: 8000, rmMaxWords: 3000, dbMaxBytes: 9000, dbMaxWords: 2000 };
+    const modes = [
+        [true, false, 'code_only', 8000, 3000, ['codigo', 'indice']],
+        [false, true, 'graph_only', 9000, 2000, ['grafo', 'indice']],
+        [true, true, 'code_and_graph', 8000, 2000, ['codigo', 'grafo', 'indice']],
+    ];
+    for (const [enableRepomix, enableCodegraph, mode, bytes, words, sections] of modes) {
+        const f = fixture(t, files, { enableRepomix, enableCodegraph, limits });
+        const selected = enableRepomix ? f.select(files) : new Map();
+        const graph = enableCodegraph ? { symbols: [], relations: [], coverage: { enabled: true } } : null;
+        const manifest = f.generate(selected, graph);
+        assert.equal(manifest.coverage_mode, mode);
+        assert.equal(manifest.packaging.maxBytes, bytes);
+        assert.equal(manifest.packaging.maxWords, words);
+        assert.deepEqual(manifest.artifacts.map((artifact) => artifact.sections), [sections]);
+        uploadedPart(f.directory, manifest, manifest.artifacts[0]);
+    }
+});
+
+test('fits exactly at the effective limits and splits only when the next record would exceed either one', (t) => {
+    const files = { 'src/main.js': '\n\nconst enabled = true;\n' };
+    const f = fixture(t, files, { limits: { rmMaxBytes: 9999, rmMaxWords: 999 } });
+    const selected = f.select({ 'src/main.js': files['src/main.js'].trim() });
+    const baseline = f.generate(selected);
+    const [{ uploadBytes, uploadWords }] = baseline.artifacts;
+    for (const [name, words, bytes] of [
+        ['exact', uploadWords, uploadBytes],
+        ['word-overflow', uploadWords - 1, uploadBytes],
+        ['byte-overflow', uploadWords, uploadBytes - 1],
+    ]) {
+        const output = path.join(f.baseDir, name);
+        fs.mkdirSync(output);
+        f.task.limits = { rmMaxBytes: bytes, rmMaxWords: words };
+        const manifest = f.generate(selected, null, output);
+        const docs = manifest.artifacts.map((artifact) => uploadedPart(output, manifest, artifact));
+        if (name === 'exact') {
+            assert.equal(docs.length, 1);
+            assert.equal(Buffer.byteLength(docs[0].payload), bytes);
+            assert.equal(countWords(docs[0].payload), words);
+        } else {
+            assert.equal(docs.length, 2);
+            assert.notEqual(manifest.generation_id, baseline.generation_id);
+            assert.match(docs[0].body, /L000003 \| const enabled = true;/);
+            assert.match(docs[1].body, /## Índice\n\nEvidência "src\/main\.js"/);
+            assert(!docs[0].body.includes(manifest.artifacts[1].displayTitle));
+        }
+        assert(docs.every(({ body }) => !/## (?:Código|Grafo|Índice)\s*$/.test(body)));
+    }
+});
+
+test('counts the complete payload instead of summing the word counts of individual records', (t) => {
+    const f = fixture(t, { 'graph.js': '' },
+        { enableRepomix: false, enableCodegraph: true, limits: { dbMaxBytes: 9999, dbMaxWords: 999 } });
+    const graph = {
+        symbols: [
+            { name: 'punctuation', file: 'graph.js', line: null, signature: '! '.repeat(180) },
+            { name: 'identifiers', file: 'graph.js', line: null, signature: 'a,'.repeat(180) },
+        ],
+        relations: [], coverage: { enabled: true, symbols: 2 },
+    };
+    const baseline = f.generate(new Map(), graph);
+    const [whole] = baseline.artifacts;
+    assert.equal(baseline.artifacts.length, 1);
+    const { payload } = uploadedPart(f.directory, baseline, whole);
+    const summed = payload.split('\n\n').reduce((total, record) => total + countWords(record), 0);
+    assert(summed > whole.uploadWords);
+
+    const exact = path.join(f.baseDir, 'exact');
+    fs.mkdirSync(exact);
+    f.task.limits.dbMaxWords = whole.uploadWords;
+    const manifest = f.generate(new Map(), graph, exact);
+    assert.equal(manifest.artifacts.length, 1);
+    assert.equal(countWords(uploadedPart(exact, manifest, manifest.artifacts[0]).payload), whole.uploadWords);
+});
+
+test('numbers many parts alphabetically and produces identical files and evidence on replay', (t) => {
+    const files = Object.fromEntries(Array.from({ length: 30 }, (_, index) =>
+        [`dir-${index}/file.js`, `// ${'a'.repeat(800)}\n`]));
+    const f = fixture(t, files, { limits: { rmMaxBytes: 3000, rmMaxWords: 5000 } });
+    const selected = f.select(Object.fromEntries(Object.entries(files).map(([file, body]) => [file, body.trim()])));
+    const manifest = f.generate(selected);
+    assert(manifest.artifacts.length >= 27);
+    assert.equal(manifest.artifacts[25].displayTitle, 'repo2-develop2-parte-z.md');
+    assert.equal(manifest.artifacts[26].displayTitle, 'repo2-develop2-parte-aa.md');
+    assert.equal(artifactTitle('repo2', 0, 1), 'repo2.md');
+    const copy = path.join(f.baseDir, 'copy');
+    fs.mkdirSync(copy);
+    assert.deepEqual(f.generate(selected, null, copy), manifest);
+    for (const artifact of manifest.artifacts) {
+        const { body } = uploadedPart(f.directory, manifest, artifact);
+        assert.equal(fs.readFileSync(path.join(copy, artifact.localPath), 'utf8'), body);
+    }
+    assert.equal(fs.readdirSync(f.directory).length, manifest.artifacts.length + 1);
+});
+
+test('rejects a graph record too large for an empty part without leaving draft files', (t) => {
+    const f = fixture(t, { 'graph.js': '' },
+        { enableRepomix: false, enableCodegraph: true, limits: { dbMaxBytes: 2500, dbMaxWords: 2000 } });
+    const graph = { symbols: [
+        { name: 'small', file: 'graph.js', line: 1 },
+        { name: 'a'.repeat(2800), file: 'graph.js', line: 1 },
+    ], relations: [], coverage: { enabled: true, symbols: 2 } };
+    assert.throws(() => f.generate(new Map(), graph), /Registro de grafo excede os limites efetivos/);
+    assert.deepEqual(fs.readdirSync(f.directory), []);
+});
+
+test('the Notebook evaluator accepts citations generated by consolidated documents', (t) => {
+    const project = path.resolve(__dirname, '..');
+    const fixtures = path.join(project, 'eval', 'fixtures');
+    const cases = require('../eval/notebook-cases.json');
+    const answers = [];
+    const manifests = [];
+    for (const revision of ['a', 'b']) {
+        const files = Object.fromEntries(['orders.js', 'payments.js', 'shipping.js'].map((file) => {
+            const changed = path.join(fixtures, 'revision-b', file);
+            const source = revision === 'b' && fs.existsSync(changed) ? changed : path.join(fixtures, 'revision-a', file);
+            return [file, fs.readFileSync(source, 'utf8')];
+        }));
+        const f = fixture(t, files, { limits: { rmMaxBytes: 25_000, rmMaxWords: 5000 } });
+        const selected = f.select(Object.fromEntries(Object.entries(files).map(([file, body]) => [file, body.trim()])));
+        f.snapshot.meta.snapshot_id = revision.repeat(64);
+        const manifest = f.generate(selected);
+        assert.equal(manifest.artifacts.length, 1);
+        manifests.push(path.join(f.directory, 'manifest.json'));
+        const { id, citations: [{ path: file, first, last }] } = cases.find((item) => item.revision === revision && item.citations.length);
+        const block = manifest.evidence.find((entry) => entry.path === file && entry.first <= first && entry.last >= last);
+        assert(block);
+        answers.push({
+            id, answer: `${file}, linhas ${first}–${last}.`, citations: [{
+                revision, repo_identity: manifest.repo_identity, snapshot_id: manifest.snapshot_id, commit: manifest.commit,
+                path: file, first, last, evidence_id: block.id, excerpt: selected.get(file).lines.slice(first - 1, last).join('\n'),
+            }],
+        });
+    }
+    const answersFile = path.join(path.dirname(manifests[0]), 'answers.json');
+    fs.writeFileSync(answersFile, JSON.stringify(answers));
+    const result = spawnSync(process.execPath, [path.join(project, 'tools', 'score-notebook-answers.js'), answersFile, ...manifests],
+        { encoding: 'utf8', timeout: 30_000 });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+    const report = JSON.parse(result.stdout);
+    assert.equal(report.total_cases, 12);
+    assert.deepEqual(Object.values(report.passed_checks), [2, 2, 2, 2, 2, 2]);
 });

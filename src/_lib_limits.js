@@ -156,6 +156,8 @@ module.exports = {
     SAFE_MAX_BYTES: DEFAULT_SAFE_MAX_BYTES,
     SAFE_MAX_WORDS: DEFAULT_SAFE_MAX_WORDS,
     getSafeLimits,
+    newWordCounter,
+    countWordChunk,
     countWords,
     takeTextPrefix,
     formatMB,
