@@ -32,9 +32,10 @@ export default defineConfig<ExampleProfile>({
         uploadRetries: '${UPLOAD_RETRIES:-2}',
         uploadRetryDelayMs: '${UPLOAD_RETRY_DELAY_MS:-3000}',
         // Sobrescreva por grupo ou repositório conforme a estrutura das fontes.
-        moduleRoots: [],
-        targetSourceWords: 20_000,
+        moduleRoots: [], // Títulos internos de código na fonte consolidada.
         notebookSourceLimit: 50,
+        // A fonte inteira é dividida só ao exceder um destes limites.
+        // Com código e grafo, vale o menor teto de cada unidade.
         limits: {
             dbMaxBytes: '${SAFE_MAX_BYTES:-190000000}',
             dbMaxWords: '${SAFE_MAX_WORDS:-490000}',

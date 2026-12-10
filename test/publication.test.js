@@ -5,6 +5,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const test = require('node:test');
+const { artifactTitle } = require('../src/_lib_artifacts');
 const { hashIdentity } = require('../src/_lib_config');
 const { notebookClient, publish, STATE_VERSION } = require('../src/_lib_notebook');
 const { sha256 } = require('../src/_lib_snapshot');
@@ -14,17 +15,20 @@ function setup(t, { count = 1, limit = 50, state, remote = [] } = {}) {
     const staging = fs.mkdirSync(path.join(directory, 'upload'), { recursive: true });
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const task = { notebookId: 'notebook', notebookSourceLimit: limit, sourceName: 'repo2', stateKey: 'owner fixture', uploadRetries: 0 };
-    const artifacts = ['codigo', 'grafo', 'indice'].slice(0, count).map((kind) => {
-        const localPath = `repo2-${kind}.md`;
-        const payload = kind === 'codigo' ? '# Código\n\nL000001 | const fixture = true;\n' : `# ${kind}\n\nCanonical payload\n`;
+    const artifacts = Array.from({ length: count }, (_, index) => {
+        const localPath = artifactTitle(task.sourceName, index, count);
+        const sections = index === count - 1 ? (count === 1 ? ['codigo', 'indice'] : ['indice']) : ['codigo'];
+        const code = sections.includes('codigo') ? `## Código\n\nL00000${index + 1} | const fixture${index} = true;\n\n` : '';
+        const indexText = sections.includes('indice') ? '## Índice\n\nArquivo: fixture.js\n' : '';
+        const payload = '# repo2\n\n' + code + indexText;
         fs.writeFileSync(path.join(directory, localPath), payload);
-        return { artifactKey: hashIdentity(kind), displayTitle: localPath, localPath, digest: sha256(payload), kind };
+        return { artifactKey: hashIdentity(['projeto', index]), displayTitle: localPath, localPath, digest: sha256(payload), kind: 'projeto', sections };
     });
-    const graphEnabled = artifacts.some(({ kind }) => kind === 'grafo');
     const manifest = {
+        artifact_schema_version: 2, naming_policy: 2,
         snapshot_id: 'a'.repeat(64), generation_id: 'b'.repeat(64), artifacts,
-        coverage_mode: graphEnabled ? 'code_and_graph' : 'code_only',
-        coverage: { code: { enabled: true, included: 1, not_exported: 0 }, graph: { enabled: graphEnabled } },
+        coverage_mode: 'code_only',
+        coverage: { code: { enabled: true, included: 1, not_exported: 0 }, graph: { enabled: false } },
         inventory: [{ path: 'fixture.js', inclusion: 'included' }],
     };
     const record = { fingerprint: 'fp', notebookId: task.notebookId, generationId: manifest.generation_id };
@@ -113,6 +117,8 @@ test('clean basename, persist ID before polling, batch readiness 1/5/2 then rena
     assert.deepEqual(await f.send(), { status: 'OK', uploaded: 3, removed: 0 });
     assert.equal(f.clock(), 6000);
     assert.equal(commands(f, 'add').length, 3);
+    assert.deepEqual(commands(f, 'add').map((args) => path.basename(args[4])),
+        ['repo2-parte-a.md', 'repo2-parte-b.md', 'repo2-parte-c.md']);
     assert.equal(commands(f, 'rename').length, 3);
     assert.equal(commands(f, 'get').length, 3);
     assert(Object.values(f.state().active).every(({ sourceId, phase }) => /^new-/.test(sourceId) && phase === 'confirmed'));
@@ -142,11 +148,11 @@ test('rename exit failure and unchanged title are resumed without repeating add'
         f.hook.rename = () => ({ code });
         assert.equal((await f.send()).status, 'PARCIAL');
         assert.equal(commands(f, 'add').length, 1);
-        assert.equal(f.remote[0].title, 'repo2-codigo');
+        assert.equal(f.remote[0].title, 'repo2');
         delete f.hook.rename;
         assert.equal((await f.send()).status, 'OK');
         assert.equal(commands(f, 'add').length, 1);
-        assert.equal(f.remote[0].title, 'repo2-codigo.md');
+        assert.equal(f.remote[0].title, 'repo2.md');
     }
 });
 
@@ -163,7 +169,8 @@ test('migration deletes only exact namespace and keeps homonyms and unproven leg
     );
     assert.equal((await f.send()).removed, 2);
     assert.deepEqual(commands(f, 'delete').map(([, , id]) => id), ['legacy-code', 'legacy-graph']);
-    assert.equal(f.remote.filter(({ title }) => title === 'repo2-codigo.md').length, 2);
+    assert.equal(f.remote.filter(({ title }) => title === 'repo2.md').length, 2);
+    assert(f.remote.some(({ id, title }) => id === 'manual' && title === 'repo2-codigo.md'));
     assert(f.log.some((message) => message.includes('preservada')));
 });
 
@@ -173,7 +180,7 @@ test('lost creation response recovers the existing ID by marker after restart', 
     assert.equal((await f.send()).status, 'PARCIAL');
     const intent = Object.values(f.state().pending.intents)[0];
     assert.equal(intent.sourceId, undefined);
-    f.remote.push({ id: 'manual', title: 'repo2-codigo', status: 2, content: 'arquivo manual' });
+    f.remote.push({ id: 'manual', title: 'repo2', status: 2, content: 'arquivo manual' });
     assert.equal((await f.send()).status, 'OK');
     assert.equal(Object.values(f.state().active)[0].sourceId, 'new-1');
     assert.equal(commands(f, 'add').length, 1);
@@ -213,6 +220,28 @@ test('capacity counts the entire new batch and leaves existing sources untouched
     assert.deepEqual(commands(f, 'add'), []);
     assert.match(f.log.join(), /atuais=1, pico=4, limite=3/);
     assert.equal(f.remote.length, 1);
+});
+
+test('capacity permits 49 existing plus one consolidated source and blocks at 50 existing', async (t) => {
+    for (const existing of [49, 50]) {
+        const remote = Array.from({ length: existing }, (_, index) => ({ id: `old-${index}`, title: `file-${index}.md`, status: 2 }));
+        const active = { prior: { sourceId: remote[0].id, phase: 'confirmed' } };
+        const f = setup(t, { state: { state_version: STATE_VERSION, active }, remote });
+        const result = await f.send();
+        if (existing === 49) {
+            assert.deepEqual(result, { status: 'OK', uploaded: 1, removed: 1 });
+            assert.equal(commands(f, 'add').length, 1);
+            assert.deepEqual(commands(f, 'delete').map(([, , id]) => id), ['old-0']);
+            assert.equal(f.remote.length, 49);
+        } else {
+            assert.deepEqual(result, { status: 'PARCIAL', uploaded: 0, removed: 0 });
+            assert.deepEqual(commands(f, 'add'), []);
+            assert.deepEqual(commands(f, 'delete'), []);
+            assert.deepEqual(f.state().active, active);
+            assert.deepEqual(f.state().pending.intents, {});
+            assert.match(f.log.join(), /atuais=50, pico=51, limite=50/);
+        }
+    }
 });
 
 test('concurrent adds persist each result before the other transmissions complete', async (t) => {

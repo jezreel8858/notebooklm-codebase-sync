@@ -94,18 +94,20 @@ test('real Repomix preserves target ignores under an ignored host directory', as
             assert.equal(manifest.inventory.find((entry) => entry.path === name)?.reason, 'not_exported_by_repomix');
         }
         assert(manifest.inventory.every(({ path: name }) => !name.split('/').includes('.git')));
-        assert.deepEqual(manifest.artifacts.map(({ displayTitle }) => displayTitle), [
-            'sample-codigo-src.md', 'sample-codigo-src-nested.md', 'sample-indice.md',
-        ]);
-        assert.deepEqual(fs.readdirSync(artifactDir).sort(), [
-            'manifest.json', 'sample-codigo-src-nested.md', 'sample-codigo-src.md', 'sample-indice.md',
-        ]);
-        const code = manifest.artifacts.filter(({ kind }) => kind === 'codigo')
-            .map(({ localPath }) => fs.readFileSync(path.join(artifactDir, localPath), 'utf8')).join('\n');
+        assert.equal(manifest.artifact_schema_version, 2);
+        assert.deepEqual(manifest.artifacts.map(({ displayTitle, sections }) => [displayTitle, sections]),
+            [['sample.md', ['codigo', 'indice']]]);
+        assert.deepEqual(fs.readdirSync(artifactDir).sort(), ['manifest.json', 'sample.md']);
+        const document = fs.readFileSync(path.join(artifactDir, 'sample.md'), 'utf8');
+        const [code, index] = document.split('\n## Índice\n');
+        assert(index);
         assert.doesNotMatch(code, /Nenhum corpo de arquivo autorizado pelo Repomix/);
-        assert.doesNotMatch(code, /excludedBy/);
-        assert.doesNotMatch(code, /Arquivo: "(?:.*\/)?\.git(?:\/|")/);
-        for (const name of Object.keys(ignored)) assert(!code.includes(name));
+        assert.doesNotMatch(document, /excludedBy|Arquivo: "(?:.*\/)?\.git(?:\/|")/);
+        for (const name of Object.keys(ignored)) {
+            assert(!code.includes(name));
+            assert(index.includes(name));
+            assert(!manifest.evidence.some((entry) => entry.path === name));
+        }
         return { manifest, file: included.find((entry) => entry.path === 'src/keep.ts'), code };
     };
 

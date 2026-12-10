@@ -2,7 +2,7 @@
 
 Os [12 casos](notebook-cases.json) usam uma fixture JavaScript com símbolos homônimos, uma chamada dinâmica e um arquivo excluído da seleção. Prepare um repositório de teste com o conteúdo de `fixtures/revision-a/`. Mantenha os bytes da fixture e use `git config core.autocrlf false` antes de adicionar os arquivos. Faça um commit A, sobreponha `fixtures/revision-b/` e faça um commit B. Copie também o arquivo oculto `.repomixignore` da revisão A. Mantenha perguntas, gabarito e respostas fora da árvore do repositório de teste.
 
-Use um perfil Repomix com `include: ["**/*.js"]`, respeite `.repomixignore` e habilite CodeGraph. Guarde o `manifest.json` de cada revisão gerado pela pipeline nova. O avaliador confere os hashes dos arquivos incluídos contra os bytes da fixture.
+Use um perfil Repomix com `include: ["**/*.js"]`, respeite `.repomixignore` e habilite CodeGraph. Cada revisão reúne código, grafo e índice em um Markdown enquanto couber. Se houver divisão por limite, use todas as partes da revisão na comparação. Guarde o `manifest.json` local de cada geração para associar IDs de evidência aos documentos e conferir os hashes contra os bytes da fixture.
 
 ## Comparação
 
