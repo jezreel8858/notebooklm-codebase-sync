@@ -31,6 +31,10 @@ export default defineConfig<ExampleProfile>({
         repomixMaxOldSpaceMb: '${REPOMIX_MAX_OLD_SPACE_MB:-4096}',
         uploadRetries: '${UPLOAD_RETRIES:-2}',
         uploadRetryDelayMs: '${UPLOAD_RETRY_DELAY_MS:-3000}',
+        // Sobrescreva por grupo ou repositório conforme a estrutura das fontes.
+        moduleRoots: [],
+        targetSourceWords: 20_000,
+        notebookSourceLimit: 50,
         limits: {
             dbMaxBytes: '${SAFE_MAX_BYTES:-190000000}',
             dbMaxWords: '${SAFE_MAX_WORDS:-490000}',
@@ -81,6 +85,7 @@ export default defineConfig<ExampleProfile>({
                     url: 'sboot-servico-b.git',
                     branch: 'release/1.0',
                     includeBranchInSourceName: true,
+                    moduleRoots: ['src/main/java', 'src/main/resources'],
                 },
             ],
         },

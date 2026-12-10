@@ -105,6 +105,7 @@ async function readRawConfigModule(resolvedConfigPath) {
  * Carrega, interpola, valida e expande pipeline.config.ts (ou .json/.js) em uma lista de tasks prontas.
  */
 async function loadPipelineConfig(configPath, cli = {}) {
+    const { relativePath } = require('./_lib_snapshot');
     const resolvedConfigPath = path.resolve(configPath);
     if (!fs.existsSync(resolvedConfigPath)) {
         throw new Error(
@@ -137,6 +138,9 @@ async function loadPipelineConfig(configPath, cli = {}) {
         repomixMaxOldSpaceMb: parseIntSafe(cfg.defaults?.repomixMaxOldSpaceMb, 4096),
         uploadRetries: Math.max(0, parseIntSafe(cfg.defaults?.uploadRetries, 2)),
         uploadRetryDelayMs: Math.max(0, parseIntSafe(cfg.defaults?.uploadRetryDelayMs, 3000)),
+        targetSourceWords: cfg.defaults?.targetSourceWords ?? 20_000,
+        notebookSourceLimit: cfg.defaults?.notebookSourceLimit ?? 50,
+        moduleRoots: cfg.defaults?.moduleRoots ?? [],
         limits: normalizeLimits(cfg.defaults?.limits, {
             dbMaxBytes: safeDefaults.maxBytes,
             dbMaxWords: safeDefaults.maxWords,
@@ -255,6 +259,9 @@ async function loadPipelineConfig(configPath, cli = {}) {
                     parseIntSafe(entry.uploadRetryDelayMs ?? group.uploadRetryDelayMs, defaults.uploadRetryDelayMs)
                 ),
                 limits: normalizeLimits(entry.limits, groupLimits),
+                targetSourceWords: entry.targetSourceWords ?? group.targetSourceWords ?? defaults.targetSourceWords,
+                notebookSourceLimit: entry.notebookSourceLimit ?? group.notebookSourceLimit ?? defaults.notebookSourceLimit,
+                moduleRoots: entry.moduleRoots ?? group.moduleRoots ?? defaults.moduleRoots,
             });
         }
     }
@@ -267,9 +274,27 @@ async function loadPipelineConfig(configPath, cli = {}) {
 
     // Mantém a pasta estável, independentemente de quais outras tarefas estejam habilitadas.
     const notebookSourceCollision = new Map();
+    const notebookLimits = new Map();
     const localDirectories = new Set();
     const legacyDirectories = new Map();
     for (const task of expanded) {
+        for (const key of ['targetSourceWords', 'notebookSourceLimit']) {
+            const value = task[key];
+            task[key] = typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : value;
+            if (!Number.isSafeInteger(task[key]) || task[key] < 1) {
+                throw new Error(`${task.groupId}/${task.repoSlug}: ${key} deve ser um inteiro positivo.`);
+            }
+        }
+        if (!Array.isArray(task.moduleRoots)) throw new Error('moduleRoots deve ser uma lista de diretórios relativos.');
+        task.moduleRoots = [...new Set(task.moduleRoots.map(relativePath))].sort((a, b) =>
+            b.length - a.length || (a < b ? -1 : a > b ? 1 : 0));
+        if (task.notebookId) {
+            const existingLimit = notebookLimits.get(task.notebookId);
+            if (existingLimit !== undefined && existingLimit !== task.notebookSourceLimit) {
+                throw new Error(`Capacidades notebookSourceLimit conflitantes para o notebook ${task.notebookId}.`);
+            }
+            notebookLimits.set(task.notebookId, task.notebookSourceLimit);
+        }
         const isRepeatedSlug = slugCount.get(task.repoSlug.toLowerCase()) > 1;
         const safeBranch = sanitizeSegment(task.branch);
 

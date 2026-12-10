@@ -1,202 +1,103 @@
 'use strict';
 
-const fs = require('fs');
-const { DatabaseSync } = require('node:sqlite');
-const {
-  HARD_MAX_BYTES,
-  HARD_MAX_WORDS,
-  getSafeLimits,
-  countWords,
-  takeTextPrefix,
-  formatMB,
-} = require('./_lib_limits');
+const path = require('node:path');
+const { compare, permalink, relativePath } = require('./_lib_snapshot');
+const { decodeFile, lineLabel } = require('./_lib_artifacts');
 
-const [dbPath, outPrefix, maxBytesArg, repoNameArg, maxWordsArg, branchArg] = process.argv.slice(2);
-if (!dbPath || !outPrefix) {
-  console.error('Uso: node _dump_codegraph_db.js <dbPath> <outPrefix> [maxBytes] [repoName] [maxWords] [branch]');
-  process.exit(1);
+const nodeRequired = ['id', 'name', 'kind', 'file', 'line'];
+const nodeOptional = ['end_line', 'parent_id', 'qualified_name', 'scope', 'visibility', 'exported', 'role'];
+const edgeRequired = ['id', 'source_id', 'target_id', 'kind'];
+const edgeOptional = ['confidence', 'dynamic', 'technique', 'dynamic_kind'];
+const unresolvedKinds = new Set(['eval', 'computed-key', 'reflection', 'unresolved-dynamic']);
+
+function project(db, table, alias, required, optional) {
+    const columns = new Set(db.prepare(`PRAGMA table_info(${table})`).all().map(({ name }) => name));
+    const missing = required.filter((name) => !columns.has(name));
+    if (missing.length) throw new Error(`Schema CodeGraph incompatível, ${table}: ${missing.join(', ')}`);
+    return [...required, ...optional].map((name) => `${columns.has(name) ? `${alias}.${name}` : 'NULL'} AS ${name}`).join(', ');
 }
 
-const repoName = repoNameArg || outPrefix;
-const branchLabel = branchArg ? ` | BRANCH: ${branchArg}` : '';
-const safeLimits = getSafeLimits({ maxBytes: maxBytesArg, maxWords: maxWordsArg });
-const MAX_BYTES = Math.min(safeLimits.maxBytes, HARD_MAX_BYTES);
-const MAX_WORDS = Math.min(safeLimits.maxWords, HARD_MAX_WORDS);
-
-function safeJsonStringify(value) {
-  return JSON.stringify(value, (_, v) => {
-    if (typeof v === 'bigint') {
-      return v <= BigInt(Number.MAX_SAFE_INTEGER) && v >= BigInt(Number.MIN_SAFE_INTEGER)
-          ? Number(v)
-          : v.toString();
+function nodePath(root, file) {
+    if (typeof file !== 'string' || !file) return null;
+    try {
+        return relativePath((path.isAbsolute(file) ? path.relative(root, file) : file).split(path.sep).join('/'));
+    } catch {
+        return null;
     }
-    return v;
-  });
 }
 
-let part = 1;
-let curBytes = 0;
-let curWords = 0;
-let fd = null;
-let currentPartFile = '';
-const generatedParts = [];
+function readGraph(database, snapshot, selected) {
+    const { DatabaseSync } = require('node:sqlite');
+    const db = new DatabaseSync(database, { readOnly: true });
+    try {
+        const nodeProjection = project(db, 'nodes', 'n', nodeRequired, nodeOptional);
+        const edgeProjection = project(db, 'edges', 'e', edgeRequired, edgeOptional);
+        const rows = db.prepare(`SELECT ${nodeProjection} FROM nodes n`).all();
+        const edges = db.prepare(`SELECT ${edgeProjection}, s.id AS found_source, t.id AS found_target
+            FROM edges e LEFT JOIN nodes s ON e.source_id = s.id LEFT JOIN nodes t ON e.target_id = t.id`).all();
+        const orphanCount = edges.filter((edge) => edge.found_source === null || edge.found_target === null).length;
+        if (orphanCount) throw new Error(`Integridade CodeGraph inválida: ${orphanCount} relação(ões) órfã(s).`);
 
-function closeCurrentFd() {
-  if (typeof fd === 'number') {
-    try { fs.closeSync(fd); } catch (_) {}
-    fd = null;
-    if (currentPartFile) {
-      generatedParts.push({ file: currentPartFile, bytes: curBytes, words: curWords });
+        const symbolsById = new Map();
+        const parents = new Map();
+        const lineCounts = new Map();
+        let invalid_coordinates = 0;
+        for (const row of rows) {
+            const file = nodePath(snapshot.root, row.file);
+            const entry = snapshot.inventory.get(file);
+            if (!entry || entry.reason || (selected && !selected.has(file))) continue;
+            if (!lineCounts.has(file)) {
+                lineCounts.set(file, selected ? selected.get(file).line_count : decodeFile(snapshot, entry).line_count);
+            }
+            const count = lineCounts.get(file);
+            const valid = Number.isInteger(row.line) && 1 <= row.line && row.line <= count &&
+                (row.end_line === null || (Number.isInteger(row.end_line) && row.line <= row.end_line && row.end_line <= count));
+            if (!valid && !(row.kind === 'file' && row.line === 0)) invalid_coordinates++;
+            const line = valid ? row.line : null;
+            const end_line = valid ? row.end_line : null;
+            const definition = line === null ? null : `${file}:${lineLabel(line)}${end_line === null ? '' : `–${lineLabel(end_line)}`}`;
+            symbolsById.set(row.id, {
+                name: row.kind === 'file' ? path.posix.basename(file) : row.name, kind: row.kind,
+                qualified_name: row.qualified_name, file, line, end_line,
+                reference: definition && (permalink(snapshot.meta, file, line, end_line ?? line) ?? definition),
+                scope: row.scope, visibility: row.visibility, exported: row.exported, role: row.role,
+            });
+            parents.set(row.id, row.parent_id);
+        }
+        for (const [id, symbol] of symbolsById) {
+            const parent = symbolsById.get(parents.get(id));
+            symbol.parent = parent ? { name: parent.qualified_name ?? parent.name, file: parent.file, line: parent.line } : null;
+        }
+        const relations = [];
+        for (const edge of edges) {
+            const source = symbolsById.get(edge.source_id);
+            const target = symbolsById.get(edge.target_id);
+            if (!source || !target) continue;
+            const sink = edge.kind === 'calls' && target.kind === 'file' &&
+                (unresolvedKinds.has(edge.dynamic_kind) || (edge.confidence === 0 && edge.dynamic === 1));
+            relations.push({
+                kind: edge.kind, source, target: sink ? null : target,
+                limitation: sink ? 'Chamada dinâmica sem alvo resolvido. O nó de arquivo é um destino sintético.' : null,
+                analyzer_confidence: edge.confidence, dynamic: edge.dynamic, technique: edge.technique, dynamic_kind: edge.dynamic_kind,
+            });
+        }
+        const byContent = (a, b) => compare(JSON.stringify(a), JSON.stringify(b));
+        const symbols = [...symbolsById.values()].sort(byContent);
+        relations.sort(byContent);
+        const versionColumn = db.prepare('PRAGMA table_info(schema_version)').all().some(({ name }) => name === 'version');
+        const schemaVersion = versionColumn ? db.prepare('SELECT version FROM schema_version LIMIT 1').get()?.version : null;
+        return {
+            symbols, relations,
+            coverage: {
+                enabled: true, integrity: 'valid', analyzer_files: new Set(rows.map(({ file }) => file)).size,
+                published_files: lineCounts.size, symbols: symbols.length, relations: relations.length,
+                omitted_nodes: rows.length - symbols.length, omitted_relations: edges.length - relations.length, invalid_coordinates,
+                schema_version: schemaVersion ?? null,
+            },
+        };
+    } finally {
+        db.close();
     }
-    currentPartFile = '';
-  }
 }
 
-function writeRaw(text) {
-  const buf = Buffer.from(text, 'utf8');
-  const words = countWords(text);
-  if (curBytes + buf.length > MAX_BYTES || curWords + words > MAX_WORDS) {
-    throw new Error('Os limites da parte não comportam o registro e os cabeçalhos do Codegraph.');
-  }
-  fs.writeSync(fd, buf);
-  curBytes += buf.length;
-  curWords += words;
-}
-
-function rotateFile(continuationHeader) {
-  closeCurrentFd();
-  const partNum = part++;
-  currentPartFile = `${outPrefix}-${partNum}.txt`;
-  fd = fs.openSync(currentPartFile, 'w');
-  curBytes = 0;
-  curWords = 0;
-
-  writeRaw(`# CODEGRAPH DUMP | REPO: ${repoName}${branchLabel} | PARTE: ${partNum}\n\n`);
-  if (continuationHeader) {
-    writeRaw(continuationHeader);
-  }
-}
-
-function writeOversizedRecord(text, continuationHeader) {
-  console.warn('[DBDUMP] [AVISO] Registro individual excede limite da parte; dividindo.');
-  let remaining = text.replace(/\n$/, '');
-  let chunkIdx = 1;
-
-  while (remaining) {
-    if (chunkIdx > 1) rotateFile(continuationHeader);
-    const prefix = `# REGISTRO_LONGO_PARTE_${chunkIdx}: `;
-    const availBytes = MAX_BYTES - curBytes - Buffer.byteLength(prefix, 'utf8') - 1;
-    const availWords = MAX_WORDS - curWords - countWords(prefix);
-
-    const piece = takeTextPrefix(remaining, availBytes, availWords);
-    writeRaw(`${prefix}${piece}\n`);
-    remaining = remaining.slice(piece.length);
-    chunkIdx++;
-  }
-}
-
-function writeBlock(text, continuationHeader) {
-  const bufBytes = Buffer.byteLength(text, 'utf8');
-  const words = countWords(text);
-
-  if (typeof fd !== 'number') {
-    rotateFile('');
-  } else if (curBytes > 0 && (curBytes + bufBytes > MAX_BYTES || curWords + words > MAX_WORDS)) {
-    rotateFile(continuationHeader);
-  }
-
-  if (curBytes + bufBytes > MAX_BYTES || curWords + words > MAX_WORDS) {
-    writeOversizedRecord(text, continuationHeader);
-    return;
-  }
-
-  writeRaw(text);
-}
-
-const db = new DatabaseSync(dbPath, { readOnly: true });
-
-try {
-  const tables = db
-      .prepare(
-          "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%' AND name NOT LIKE '%_fts%' ORDER BY name"
-      )
-      .all();
-
-  const tableStats = [];
-  const summaryLines = [
-    `=== RESUMO DO GRAFO (${repoName}${branchArg ? ` @ ${branchArg}` : ''}) ===`,
-    '# Formato: linhas em JSON array compacto na ordem de # COLS (valores null finais omitidos)',
-  ];
-
-  for (const { name } of tables) {
-    const safeName = name.replace(/"/g, '""');
-    const total = Number(db.prepare(`SELECT COUNT(*) AS total FROM "${safeName}"`).get().total || 0);
-    tableStats.push({ name, safeName, total });
-    summaryLines.push(`- ${name}: ${total} registros`);
-  }
-  summaryLines.push('', '');
-  writeBlock(summaryLines.join('\n'), '');
-
-  for (const { name, safeName, total } of tableStats) {
-    if (total === 0) continue;
-
-    const cols = db.prepare(`PRAGMA table_info("${safeName}")`).all().map((c) => c.name);
-    if (cols.length === 0) continue;
-
-    const colsHeader = `# COLS: ${JSON.stringify(cols)}\n`;
-    const startHeader = `=== TABELA: ${name} (${total} registros) ===\n${colsHeader}`;
-    const contHeader = `=== TABELA: ${name} === (continuacao)\n${colsHeader}`;
-
-    const headerBytes = Buffer.byteLength(startHeader, 'utf8');
-    const headerWords = countWords(startHeader);
-    if (
-        typeof fd === 'number' &&
-        curBytes > 0 &&
-        (curBytes + headerBytes > MAX_BYTES || curWords + headerWords > MAX_WORDS)
-    ) {
-      rotateFile('');
-    }
-
-    writeBlock(startHeader, '');
-
-    const stmt = db.prepare(`SELECT * FROM "${safeName}"`);
-    for (const row of stmt.iterate()) {
-      const vals = cols.map((c) => (row[c] === undefined ? null : row[c]));
-      while (vals.length > 0 && vals[vals.length - 1] === null) vals.pop();
-      writeBlock(`${safeJsonStringify(vals)}\n`, contHeader);
-    }
-
-    if (typeof fd === 'number' && curBytes + 1 <= MAX_BYTES && curWords <= MAX_WORDS) {
-      writeRaw('\n');
-    }
-  }
-
-  closeCurrentFd();
-
-  if (generatedParts.length === 1) {
-    const singleFile = `${outPrefix}.txt`;
-    fs.renameSync(generatedParts[0].file, singleFile);
-    generatedParts[0].file = singleFile;
-    console.log(
-        `[DBDUMP] Arquivo unico: ${singleFile} (${formatMB(generatedParts[0].bytes)} MB, ${generatedParts[0].words} palavras)`
-    );
-  } else {
-    generatedParts.forEach((p, idx) => {
-      console.log(
-          `[DBDUMP] Parte ${idx + 1}/${generatedParts.length}: ${p.file} (${formatMB(p.bytes)} MB, ${p.words} palavras)`
-      );
-    });
-  }
-
-  const totalBytes = generatedParts.reduce((acc, p) => acc + p.bytes, 0);
-  const totalWords = generatedParts.reduce((acc, p) => acc + p.words, 0);
-  console.log(
-      `[DBDUMP] Concluido (${repoName}): ${generatedParts.length} parte(s), ${formatMB(totalBytes)} MB, ${totalWords} palavras.`
-  );
-} catch (err) {
-  console.error(`[DBDUMP] [ERRO] Falha ao exportar ${dbPath}: ${err.stack || err}`);
-  process.exitCode = 1;
-} finally {
-  closeCurrentFd();
-  try { db.close(); } catch (_) {}
-}
+module.exports = { readGraph };
