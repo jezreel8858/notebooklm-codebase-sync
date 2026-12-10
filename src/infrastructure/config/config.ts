@@ -213,7 +213,13 @@ async function readRawConfigModule(resolvedConfigPath: string): Promise<unknown>
     const hooks = registerHooks({
         resolve(specifier, context, nextResolve) {
             const parent = localModulePath(context.parentURL);
-            if (parent && graph.has(parent) && isLocalSpecifier(specifier) && context.conditions.includes('import')) {
+            // Node 22 supplies a Set for require(), while newer runtimes also supply arrays.
+            if (
+                parent &&
+                graph.has(parent) &&
+                isLocalSpecifier(specifier) &&
+                new Set(context.conditions).has('import')
+            ) {
                 const candidate = new URL(specifier, context.parentURL);
                 const file = localModulePath(candidate.href);
                 if (
