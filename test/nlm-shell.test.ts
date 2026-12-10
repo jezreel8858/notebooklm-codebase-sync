@@ -78,7 +78,11 @@ function fixture(t: TestContext): Fixture {
     for (const file of ['package.json', 'nlm.ts', 'pipeline.types.ts']) {
         fs.copyFileSync(path.join(projectRoot, file), path.join(root, file));
     }
-    fs.cpSync(path.join(projectRoot, 'src'), path.join(root, 'src'), { recursive: true });
+    // Node 22.18's native recursive-copy fast path corrupts Unicode Windows
+    // destinations (nodejs/node#61950). A filter selects its JS copy path while
+    // retaining Unicode in the fixture that the actual wrapper must execute.
+    fs.cpSync(path.join(projectRoot, 'src'), path.join(root, 'src'), { recursive: true, filter: () => true });
+    assert(fs.existsSync(path.join(root, 'src', 'application', 'setup', 'nlm.ts')), 'Fixture NLM não foi copiado.');
     const cwd = path.join(root, 'arquivos do usuário');
     fs.mkdirSync(cwd);
     const env: NodeJS.ProcessEnv = Object.fromEntries(
@@ -245,11 +249,24 @@ for (const terminal of terminals) {
         const configured = fakeCli(path.join(app.root, 'NLM personalizado'), 'nlm teste', 'dotenv');
         fs.appendFileSync(path.join(app.root, '.env'), `NLM_BIN='${configured}'\n`);
         app.cwd = app.root;
+        let npmCommand = 'npm';
+        if (terminal.kind === 'cmd') {
+            const located = spawnSync('where.exe', ['npm.cmd'], {
+                env: app.env,
+                encoding: 'utf8',
+                windowsHide: true,
+            });
+            assert.ifError(located.error);
+            // CMD's quoted bare "npm" loses the batch script directory in %~dp0.
+            // Resolve npm.cmd explicitly, just as a normal PATH invocation does.
+            npmCommand = (located.stdout || '').split(/\r?\n/).find((candidate) => path.isAbsolute(candidate)) || '';
+            assert(npmCommand, 'npm.cmd precisa estar no PATH do terminal de teste.');
+        }
         for (const [script, args] of [
             ['nlm', ['login', '--profile', 'conta local']],
             ['nlm:login', ['--profile', 'conta local']],
         ] as const) {
-            const result = captured(runTerminal(terminal, app, ['npm', '--silent', 'run', script, '--', ...args]));
+            const result = captured(runTerminal(terminal, app, [npmCommand, '--silent', 'run', script, '--', ...args]));
             assert.equal(result.identity, 'dotenv');
             assert.deepEqual(result.args, ['login', '--profile', 'conta local']);
         }
