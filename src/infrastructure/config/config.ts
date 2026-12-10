@@ -10,6 +10,7 @@ import { hashIdentity } from '../../shared/identity.ts';
 import { isRecord } from '../../shared/validation.ts';
 import type { CliOptions, LoadedPipelineConfig, ResolvedLimits, ResolvedTask } from '../../domain/config.ts';
 import type { ProfileConfig } from '../../../pipeline.types.ts';
+import { integrationSettings } from './integrations.ts';
 
 export { hashIdentity } from '../../shared/identity.ts';
 
@@ -443,6 +444,11 @@ export async function loadPipelineConfig(
                     `${groupId}/${repoSlug}`,
                 ),
                 moduleRoots: moduleRoots(entry.moduleRoots ?? group.moduleRoots ?? defaults.moduleRoots),
+                integrations: integrationSettings(repoSlug, [
+                    cfg.defaults?.integrations,
+                    group.integrations,
+                    entry.integrations,
+                ]),
                 legacyDirName: null,
                 localDirName: '',
                 sourceName: '',

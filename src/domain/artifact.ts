@@ -1,7 +1,8 @@
 import type { GraphCoverage } from './graph.ts';
+import type { IntegrationProjection } from './integration.ts';
 import type { InventoryEntry, SnapshotMetadata } from './snapshot.ts';
 
-export type ArtifactSection = 'codigo' | 'grafo' | 'indice';
+export type ArtifactSection = 'codigo' | 'grafo' | 'indice' | 'integracoes';
 export type CoverageMode = 'code_only' | 'code_and_graph' | 'graph_only';
 
 export interface DecodedFile {
@@ -60,6 +61,7 @@ export interface TransportIdentity {
 }
 
 export interface GenerationMetadata extends SnapshotMetadata {
+    integration_fingerprint?: string;
     artifact_schema_version: 1 | 2;
     naming_policy: 1 | 2;
     producer: string;
@@ -98,6 +100,7 @@ export interface ArtifactCoverage {
 }
 
 export interface ArtifactManifest extends GenerationMetadata {
+    integrations?: IntegrationProjection;
     artifacts: Artifact[];
     coverage: ArtifactCoverage;
     inventory: ManifestInventoryEntry[];

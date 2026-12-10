@@ -1,4 +1,5 @@
 import type { ProfileConfig } from '../../pipeline.types.ts';
+import type { IntegrationSettings } from './integration.ts';
 
 export type ToolName = 'git' | 'nlm' | 'codegraph' | 'repomix';
 
@@ -49,6 +50,7 @@ export interface ResolvedTask {
     uploadRetryDelayMs: number;
     notebookSourceLimit: number;
     moduleRoots: string[];
+    integrations: IntegrationSettings;
     limits: ResolvedLimits;
     legacyDirName: string | null;
     localDirName: string;

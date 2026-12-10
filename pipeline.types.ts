@@ -41,6 +41,19 @@ export interface ProfileConfig {
     repomix?: string;
 }
 
+export interface PipelineIntegrationConfig {
+    /** Extrai fatos somente dos arquivos selecionados pelo Repomix. Ativo por padrão. */
+    enabled?: ConfigurableBoolean;
+    /** Perfil da aplicação analisada; não usa o ambiente do processo da pipeline. */
+    environment?: string;
+    serviceId?: string;
+    /** Bases públicas cujo prefixo é removido antes de comparar com as rotas dos endpoints. */
+    httpBaseUrls?: string[];
+    /** Valores explícitos não secretos, incluídos na identidade da análise. */
+    properties?: Record<string, string>;
+    rabbitmq?: { broker?: string | null; virtualHost?: string | null };
+}
+
 export interface PipelineDefaultsConfig<TProfile extends string = string> {
     branch?: string;
     notebookId?: string;
@@ -60,6 +73,7 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     notebookSourceLimit?: ConfigurableNumber;
     /** Raízes para títulos internos de código na fonte consolidada. */
     moduleRoots?: string[];
+    integrations?: PipelineIntegrationConfig;
     limits?: PipelineLimitsConfig;
 }
 

@@ -10,6 +10,8 @@ import { writeJsonAtomic } from '../../infrastructure/runtime/runtime.ts';
 import { decodeFile } from '../../infrastructure/filesystem/source-file.ts';
 import type { Snapshot } from '../../domain/snapshot.ts';
 import type { GraphSnapshot, GraphSymbol } from '../../domain/graph.ts';
+import type { IntegrationProjection } from '../../domain/integration.ts';
+import { renderIntegrationRecords } from '../integration/render.ts';
 import type {
     ManifestDocument,
     ArtifactSection,
@@ -48,16 +50,22 @@ interface GenerateArtifactsOptions {
     snapshot: Snapshot;
     selected: Map<string, SelectedFile>;
     graph?: GraphSnapshot | null | undefined;
+    integrations?: IntegrationProjection | undefined;
 }
 
 const SCHEMA_VERSION = 2;
 const NAME_POLICY = 2;
 const PRODUCER = `notebooklm-codebase-sync@${packageMetadata.version}`;
 const MANIFEST = 'manifest.json';
-const sectionHeadings = { codigo: '## Código\n\n', grafo: '## Grafo\n\n', indice: '## Índice\n\n' };
+const sectionHeadings = {
+    codigo: '## Código\n\n',
+    grafo: '## Grafo\n\n',
+    indice: '## Índice\n\n',
+    integracoes: '## Integrações\n\n',
+};
 const citationGuidance =
     'Copie as coordenadas fornecidas e cite trecho e fonte. Distinga evidência, interpretação e hipótese. ' +
-    'Use um snapshot por afirmação. Reconheça cobertura insuficiente. A ausência nas fontes deixa a existência no repositório indeterminada.';
+    'Use uma revisão por repositório. Reconheça cobertura insuficiente. A ausência nas fontes deixa a existência no repositório indeterminada.';
 export const graphLimitations =
     'Local exato da chamada não informado pelo grafo. ' +
     'As coordenadas de nós são definições. analyzer_confidence é o escore original, sem interpretação probabilística. ' +
@@ -137,6 +145,7 @@ export function generationMetadata(
     profiles: unknown,
     versions: Record<string, string>,
     generator: string,
+    integrations?: Pick<IntegrationProjection, 'fingerprint'>,
 ): GenerationMetadata {
     const metadata: Omit<GenerationMetadata, 'generation_id'> = {
         artifact_schema_version: SCHEMA_VERSION,
@@ -146,6 +155,7 @@ export function generationMetadata(
         profile_fingerprint: hashIdentity(profiles),
         tools: versions,
         generator,
+        ...(integrations ? { integration_fingerprint: integrations.fingerprint } : {}),
         naming_policy: NAME_POLICY,
         source: task.sourceName,
         coverage_mode: task.enableRepomix ? (task.enableCodegraph ? 'code_and_graph' : 'code_only') : 'graph_only',
@@ -395,8 +405,12 @@ export function generateArtifacts({
     snapshot,
     selected,
     graph,
+    integrations,
 }: GenerateArtifactsOptions): GeneratedManifest {
     if (task.enableRepomix && selected.size === 0) throw emptyCodeCoverage('A seleção do Repomix está vazia.');
+    if (integrations && meta.integration_fingerprint !== integrations.fingerprint) {
+        throw new Error('Projeção de integrações difere da identidade da geração.');
+    }
 
     const inventory: ManifestInventoryEntry[] = [...snapshot.inventory.values()].map((entry) => {
         const file = selected.get(entry.path);
@@ -445,6 +459,11 @@ export function generateArtifacts({
     }
 
     function* records(fits: FitsSection): Generator<ArtifactRecord> {
+        if (integrations) {
+            for (const text of renderIntegrationRecords(integrations, (text) => fits('integracoes', text))) {
+                yield { section: 'integracoes', text };
+            }
+        }
         let previousModule;
         for (const file of [...selected.values()].sort((a, b) => compare(a.path, b.path))) {
             const module = task.moduleRoots.find((root) => file.path.startsWith(`${root}/`));
@@ -494,7 +513,7 @@ export function generateArtifacts({
     }
 
     const artifacts = packProject(directory, meta, header, records, recordEvidence);
-    const manifest = { ...meta, coverage, inventory, artifacts, evidence };
+    const manifest = { ...meta, coverage, inventory, artifacts, evidence, ...(integrations ? { integrations } : {}) };
     writeJsonAtomic(path.join(directory, MANIFEST), manifest);
     return manifest;
 }

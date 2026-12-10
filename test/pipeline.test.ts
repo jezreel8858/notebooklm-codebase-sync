@@ -23,8 +23,10 @@ import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { projectRoot as root } from '../src/shared/project-root.ts';
 import type { ResolvedTask, ToolName } from '../src/domain/config.ts';
 import type { ArtifactManifest, TransportIdentity } from '../src/domain/artifact.ts';
-import type { ProfileConfig } from '../pipeline.types.ts';
+import type { IntegrationCatalog } from '../src/domain/integration.ts';
+import type { ProfileConfig, PipelineIntegrationConfig } from '../pipeline.types.ts';
 import { required } from './helpers/required.ts';
+import { integrationCachePath } from '../src/infrastructure/integration/cache.ts';
 
 type AssertModule = typeof assert;
 type FsModule = typeof fs;
@@ -48,6 +50,7 @@ interface RemoteFixture {
 }
 
 interface FixtureSettings {
+    integrations?: PipelineIntegrationConfig;
     enableCodegraph?: boolean;
     notebookId?: string;
     uploadRetries?: number;
@@ -155,6 +158,7 @@ function fakeTool(): void {
         if (process.env.GIT_TOKEN) throw new Error('Git credentials inherited by Repomix');
         if (!fs.lstatSync(path.join(argument(0), '.git')).isDirectory()) throw new Error('Missing Repomix boundary');
         const profile = JSON.parse(fs.readFileSync(argument(args.indexOf('--config') + 1), 'utf8')) as {
+            fixtureFiles?: string[];
             ignore?: { customPatterns?: unknown };
             output: { style: string; filePath: string };
             security: { enableSecurityCheck: boolean };
@@ -167,7 +171,14 @@ function fakeTool(): void {
         fs.writeFileSync(
             profile.output.filePath,
             JSON.stringify({
-                files: empty ? {} : { 'index.js': fs.readFileSync(path.join(argument(0), 'index.js'), 'utf8').trim() },
+                files: empty
+                    ? {}
+                    : Object.fromEntries(
+                          (profile.fixtureFiles ?? ['index.js']).map((file) => [
+                              file,
+                              fs.readFileSync(path.join(argument(0), file), 'utf8').trim(),
+                          ]),
+                      ),
                 directoryStructure: 'index.js\nsecret.js',
             }),
         );
@@ -352,7 +363,13 @@ function fixture(t: TestContext, childEnvironment: NodeJS.ProcessEnv = {}) {
     const stateFile = path.join(dir, '.pipeline-state.json');
     const config: FixtureConfig = {
         baseDir: dir,
-        defaults: { enableCodegraph: false, notebookId: 'test notebook', uploadRetries: 0 },
+        // Legacy publication fixtures exercise the supported opt-out. Cross-project fixtures enable it below.
+        defaults: {
+            enableCodegraph: false,
+            notebookId: 'test notebook',
+            uploadRetries: 0,
+            integrations: { enabled: false },
+        },
         profiles: { springboot: { repomix: profile } },
         runtime: {
             concurrency: 2,
@@ -1447,4 +1464,175 @@ test('streamed word counts match unsplit counts and tool credentials are isolate
     assert.match(sameHost.stdout, /Authorization: Basic /);
     expectExit(lookup('https://two.example.invalid/project.git'), 1);
     assert.deepEqual(gitAuthEnvironment('https://one.example.invalid/project.git', false), {});
+});
+
+function integrationPipelineFixture(t: TestContext) {
+    const f = fixture(t);
+    f.config.defaults.integrations = { enabled: true };
+    const backend = path.join(f.dir, 'backend origin');
+    fs.mkdirSync(backend);
+    git(backend, 'init', '-b', 'develop');
+    const controller = [
+        'import org.springframework.web.bind.annotation.RestController;',
+        'import org.springframework.web.bind.annotation.RequestMapping;',
+        'import org.springframework.web.bind.annotation.GetMapping;',
+        '@RestController',
+        '@RequestMapping("/api")',
+        'class OrdersController {',
+        '  @GetMapping("/orders")',
+        '  public String orders() { return "orders"; }',
+        '}',
+    ].join('\n');
+    fs.writeFileSync(path.join(backend, 'OrdersController.java'), controller);
+    git(backend, 'add', '.');
+    git(backend, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'backend');
+    fs.writeFileSync(
+        path.join(f.gitRepo, 'client.ts'),
+        [
+            'import { HttpClient } from "@angular/common/http";',
+            'export class OrdersClient {',
+            '  constructor(private readonly http: HttpClient) {}',
+            '  list() { return this.http.get("https://orders.example.test/api/orders"); }',
+            '}',
+        ].join('\n'),
+    );
+    git(f.gitRepo, 'add', '.');
+    git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'frontend');
+    const backendProfile = path.join(f.dir, 'backend-profile.json');
+    writeJson(f.profile, { fixtureFiles: ['client.ts'] });
+    writeJson(backendProfile, { fixtureFiles: ['OrdersController.java'] });
+    f.config.profiles.angular = { repomix: f.profile };
+    f.config.profiles.springboot = { repomix: backendProfile };
+    f.config.groups[0].repos[0].profile = 'angular';
+    f.config.groups[0].repos.push({
+        name: 'orders',
+        url: backend,
+        integrations: { serviceId: 'orders-api', httpBaseUrls: ['https://orders.example.test'] },
+    });
+    writeJson(f.configPath, f.config);
+    const catalogs = (): Array<{ directory: string; catalog: IntegrationCatalog }> => {
+        const base = path.join(f.dir, 'repos', '.integrations');
+        return fs.readdirSync(base).map((name) => ({
+            directory: path.join(base, name),
+            catalog: JSON.parse(fs.readFileSync(path.join(base, name, 'catalog.json'), 'utf8')) as IntegrationCatalog,
+        }));
+    };
+    return { ...f, backend, controller, catalogs };
+}
+
+test('integration pipeline reconciles all projects before upload and refreshes the caller when only the target changes', async (t) => {
+    const f = integrationPipelineFixture(t);
+    expectExit(f.pipeline(), 0);
+    const first = required(f.catalogs()[0]);
+    const relation = required(first.catalog.relations.find((item) => item.protocol === 'http'));
+    assert.equal(relation.resolution, 'resolved');
+    assert.equal(relation.targets[0]?.sourceName, 'orders');
+    assert(relation.evidence.some((item) => item.path === 'client.ts'));
+    assert(relation.evidence.some((item) => item.path === 'OrdersController.java'));
+    assert.equal(
+        f.readRemote().sources.filter((source) => ['sample.md', 'orders.md'].includes(source.title)).length,
+        2,
+    );
+    assert.equal(
+        (JSON.parse(fs.readFileSync(path.join(first.directory, 'publication.json'), 'utf8')) as { complete: boolean })
+            .complete,
+        true,
+    );
+    const originalFrontend = required(f.readRemote().sources.find((source) => source.title === 'sample.md'));
+    assert.match(required(originalFrontend.content), /## Integrações/);
+    const beforeEvents = f.readRemote().events.length;
+    const repeated = f.pipeline();
+    expectExit(repeated, 0);
+    assert.match(repeated.stdout, /Fatos do snapshot recuperados do cache/);
+    assert.match(repeated.stdout, /PULADO/);
+    assert.equal(f.readRemote().events.length, beforeEvents);
+
+    fs.writeFileSync(path.join(f.backend, 'OrdersController.java'), '\n' + f.controller);
+    git(f.backend, 'add', '.');
+    git(
+        f.backend,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '-m',
+        'move endpoint',
+    );
+    expectExit(f.pipeline(), 0);
+    const updatedFrontend = required(f.readRemote().sources.find((source) => source.title === 'sample.md'));
+    assert.notEqual(updatedFrontend.id, originalFrontend.id);
+    const updated = required(f.catalogs()[0]);
+    assert.notEqual(updated.catalog.fingerprint, first.catalog.fingerprint);
+    const updatedRelation = required(updated.catalog.relations.find((item) => item.protocol === 'http'));
+    assert.equal(updatedRelation.resolution, 'resolved');
+    assert.notEqual(updatedRelation.targets[0]?.commit, relation.targets[0]?.commit);
+    assert.equal(updatedRelation.source.commit, relation.source.commit);
+
+    const tasks = (await loadPipelineConfig(f.configPath)).tasks;
+    fs.writeFileSync(integrationCachePath(artifactTerritory(f.dir, required(tasks[0]))), '{broken');
+    const eventsBeforeRepair = f.readRemote().events.length;
+    expectExit(f.pipeline(), 0);
+    assert.equal(f.readRemote().events.length, eventsBeforeRepair);
+});
+
+test('integration pipeline keeps remote completeness false after a partial upload and resumes without duplicate sources', (t) => {
+    const f = integrationPipelineFixture(t);
+    f.saveRemote({ failGet: '2' });
+    expectExit(f.pipeline(), 1);
+    const first = required(f.catalogs()[0]);
+    assert.equal(
+        (JSON.parse(fs.readFileSync(path.join(first.directory, 'publication.json'), 'utf8')) as { complete: boolean })
+            .complete,
+        false,
+    );
+    assert(f.readState().some((state) => state.status === 'PARCIAL'));
+    const additions = f.readRemote().events.filter(([action]) => action === 'add').length;
+    f.saveRemote({ failGet: '' });
+    expectExit(f.pipeline(), 0);
+    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, additions);
+    assert.equal(
+        (JSON.parse(fs.readFileSync(path.join(first.directory, 'publication.json'), 'utf8')) as { complete: boolean })
+            .complete,
+        true,
+    );
+    assert.equal(
+        f.readRemote().sources.filter((source) => ['sample.md', 'orders.md'].includes(source.title)).length,
+        2,
+    );
+});
+
+test('integration pipeline reports filtered projects as unavailable without asserting a complete notebook', (t) => {
+    const f = integrationPipelineFixture(t);
+    expectExit(f.pipeline('--repo', 'sample'), 0);
+    const first = required(f.catalogs()[0]);
+    assert.equal(first.catalog.projects.length, 1);
+    assert.equal(first.catalog.unavailableProjects[0]?.sourceName, 'orders');
+    assert.equal(first.catalog.unavailableProjects[0]?.reason, 'not_selected');
+    assert.equal(first.catalog.relations[0]?.resolution, 'unresolved');
+    assert.equal(
+        (JSON.parse(fs.readFileSync(path.join(first.directory, 'publication.json'), 'utf8')) as { complete: boolean })
+            .complete,
+        false,
+    );
+});
+
+test('integration pipeline marks a project with extraction disabled as outside the confirmed integration coverage', (t) => {
+    const f = integrationPipelineFixture(t);
+    required(f.config.groups[0].repos[1]).integrations = { enabled: false };
+    writeJson(f.configPath, f.config);
+    expectExit(f.pipeline(), 0);
+    const first = required(f.catalogs()[0]);
+    assert.equal(first.catalog.projects.length, 1);
+    assert.equal(first.catalog.unavailableProjects[0]?.reason, 'integrations_disabled');
+    assert.equal(first.catalog.relations[0]?.resolution, 'unresolved');
+    assert.equal(
+        f.readRemote().sources.filter((source) => ['sample.md', 'orders.md'].includes(source.title)).length,
+        2,
+    );
+    assert.equal(
+        (JSON.parse(fs.readFileSync(path.join(first.directory, 'publication.json'), 'utf8')) as { complete: boolean })
+            .complete,
+        false,
+    );
 });
