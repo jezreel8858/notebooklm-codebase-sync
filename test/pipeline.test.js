@@ -9,7 +9,7 @@ const test = require('node:test');
 const { hashIdentity, loadPipelineConfig } = require('../src/_lib_config');
 const { countWords, getSafeLimits, validateFileForNotebookLM } = require('../src/_lib_limits');
 const { acquireLock, commandEnvironment, gitAuthEnvironment, resolvePipelineExecutable, writeJsonAtomic } = require('../src/_lib_runtime');
-const { readManifest } = require('../src/_lib_artifacts');
+const { readManifest, transportMarker } = require('../src/_lib_artifacts');
 const { sha256 } = require('../src/_lib_snapshot');
 
 const root = path.resolve(__dirname, '..');
@@ -100,7 +100,8 @@ function fakeTool() {
     } else if (command === 'get') {
         remote.events.push(['get', args[2]]);
         write();
-        console.log(JSON.stringify(remote.sources.find(({ id }) => id === args[2])));
+        if (remote.failGet === args[2]) process.exitCode = 1;
+        else console.log(JSON.stringify(remote.sources.find(({ id }) => id === args[2])));
     } else if (command === 'delete') {
         const id = args[2];
         remote.events.push(['delete', id]);
@@ -371,7 +372,27 @@ async function fixtureWithMissingPending(t) {
     const saveState = () => writeJson(f.stateFile, { [task.stateKey]: state });
     const manifestFile = path.join(artifactTerritory(f.dir, task), generationId, 'manifest.json');
     assert.equal(fs.existsSync(path.dirname(manifestFile)), false);
-    return { ...f, state, pending, oldSources, manual, saveState, manifestFile };
+    return { ...f, task, state, pending, oldSources, manual, saveState, manifestFile };
+}
+
+function addMissingPendingUploads(f, count = 3) {
+    const sources = [];
+    for (let index = 0; index < count; index++) {
+        const artifactKey = hashIdentity(['orphaned-artifact', index]);
+        const body = `# Previous artifact ${index}\n\nconst previous = ${index};\n`;
+        const intent = {
+            owner: hashIdentity(f.task.stateKey).slice(0, 16),
+            operationId: `00000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+            artifactKey, displayTitle: `sample-previous-${index}.md`, digest: sha256(body),
+            snapshotId: f.state.snapshotId, generationId: f.pending.generationId,
+            sourceId: `pending-${index}`, phase: 'processing', uploadedAt: 1,
+        };
+        f.pending.intents[artifactKey] = intent;
+        sources.push({ id: intent.sourceId, title: intent.displayTitle, status: 2,
+            content: transportMarker(intent) + '\n\n' + body });
+    }
+    f.saveRemote({ sources: [...f.readRemote().sources, ...sources] });
+    return sources;
 }
 
 function expectPendingPreserved(f, diagnostic) {
@@ -400,7 +421,7 @@ test('missing pending manifest without intents resumes publication', async (t) =
     assert.equal(published.status, 'OK');
     assert.equal(published.pending, undefined);
     assert.notEqual(published.generationId, f.pending.generationId);
-    assert.match(result.stdout, /Pendência anterior sem efeitos remotos substituída pela nova geração\./);
+    assert.match(result.stdout, /Pendência anterior sem uploads iniciados substituída pela nova geração\./);
     assert(result.stdout.includes(`Anterior=${f.pending.generationId}, nova=${published.generationId}`));
     const [source] = Object.values(published.active);
     assert.equal(source.displayTitle, 'sample.md');
@@ -420,12 +441,12 @@ test('missing pending manifest without intents resumes publication', async (t) =
     assert.deepEqual(fs.readFileSync(f.stateFile), before);
 });
 
-test('missing pending manifest with intents preserves state', async (t) => {
+test('missing pending manifest with incomplete intents preserves state', async (t) => {
     const f = await fixtureWithMissingPending(t);
     const artifactKey = hashIdentity('pending-artifact');
     const intent = { artifactKey, displayTitle: 'sample.md', generationId: f.pending.generationId, phase: 'creating' };
     f.saveRemote({ sources: [...f.readRemote().sources, { id: 'pending-upload', title: 'sample', status: 2 }] });
-    await t.test('known source ID', () => {
+    await t.test('known source ID without complete ownership metadata', () => {
         f.pending.intents[artifactKey] = { ...intent, sourceId: 'pending-upload', phase: 'processing' };
         const output = expectPendingPreserved(f, /intenções=1, IDs de upload conhecidos=1, limpezas pendentes=0/);
         assert(output.includes(f.manifestFile));
@@ -453,6 +474,176 @@ test('missing pending manifest with cleanup preserves state', async (t) => {
         assert(output.includes(f.manifestFile));
         assert.match(output, /ENOENT/);
     });
+});
+
+test('missing pending manifest reconciles known IDs before publishing and deleting obsolete sources', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    const previousUploads = addMissingPendingUploads(f);
+    const remote = f.readRemote();
+    // Readable markers prove ownership even if the old batch never reached readiness.
+    remote.sources.find(({ id }) => id === previousUploads[0].id).status = 1;
+    remote.sources.find(({ id }) => id === previousUploads[1].id).status = 3;
+    remote.sources.find(({ id }) => id === previousUploads[1].id).title = 'Renamed previous source';
+    remote.sources = remote.sources.filter(({ id }) => id !== previousUploads[2].id);
+    f.saveRemote(remote);
+    f.saveState();
+
+    expectExit(f.pipeline(), 0);
+    const [published] = f.readState();
+    const [replacement] = Object.values(published.active);
+    const after = f.readRemote();
+    assert.equal(published.status, 'OK');
+    assert.equal(published.state_version, 2);
+    assert.equal(published.pending, undefined);
+    assert.equal(Object.keys(published.active).length, 1);
+    assert.notEqual(published.generationId, f.pending.generationId);
+    assert.deepEqual(after.events.slice(0, 2), previousUploads.slice(0, 2).map(({ id }) => ['get', id]));
+    assert.deepEqual(after.events.filter(([action]) => action === 'add'), [['add', 'sample.md']]);
+    const confirmation = after.events.findIndex(([action, id]) => action === 'get' && id === replacement.sourceId);
+    const deletions = after.events.filter(([action]) => action === 'delete');
+    assert.deepEqual(deletions.map(([, id]) => id).sort(),
+        [...f.oldSources, ...previousUploads.slice(0, 2)].map(({ id }) => id).sort());
+    assert(after.events.findIndex(([action]) => action === 'delete') > confirmation);
+    assert.deepEqual(after.sources.find(({ id }) => id === f.manual.id), f.manual);
+    assert(after.sources.some(({ id }) => id === 'manual'));
+    assert(after.sources.some(({ id }) => id === 'other'));
+    assert.match(after.sources.find(({ id }) => id === replacement.sourceId).content, /L000003 \| const fixture = true;/);
+
+    const before = fs.readFileSync(f.stateFile);
+    const skipped = f.pipeline();
+    expectExit(skipped, 0);
+    assert.match(skipped.stdout, /PULADO/);
+    assert.deepEqual(f.readRemote(), after);
+    assert.deepEqual(fs.readFileSync(f.stateFile), before);
+});
+
+test('missing pending manifest with all known upload IDs absent publishes only the new generation', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    const previousUploads = addMissingPendingUploads(f);
+    const ids = new Set(previousUploads.map(({ id }) => id));
+    f.saveRemote({ sources: f.readRemote().sources.filter(({ id }) => !ids.has(id)) });
+    f.saveState();
+
+    expectExit(f.pipeline(), 0);
+    assert.equal(f.readState()[0].status, 'OK');
+    const remote = f.readRemote();
+    assert.deepEqual(remote.events.filter(([action]) => action === 'add'), [['add', 'sample.md']]);
+    assert(!remote.events.some(([, id]) => ids.has(id)));
+    assert.deepEqual(remote.sources.find(({ id }) => id === f.manual.id), f.manual);
+});
+
+test('missing pending manifest preserves journal and sources when remote identity cannot be confirmed', async (t) => {
+    for (const reason of ['wrong marker', 'empty content', 'get failure', 'invalid list']) {
+        await t.test(reason, async (t) => {
+            const f = await fixtureWithMissingPending(t);
+            const [source] = addMissingPendingUploads(f, 1);
+            const remote = f.readRemote();
+            if (reason === 'wrong marker') remote.sources.at(-1).content = 'A manual source with the same title';
+            if (reason === 'empty content') remote.sources.at(-1).content = '';
+            if (reason === 'get failure') remote.failGet = source.id;
+            if (reason === 'invalid list') remote.badList = true;
+            f.saveRemote(remote);
+            f.saveState();
+            const before = fs.readFileSync(f.stateFile);
+
+            const failed = f.pipeline();
+            expectExit(failed, 1);
+            assert.match(failed.stdout + failed.stderr, /Fontes anteriores e estado preservados/);
+            assert.deepEqual(fs.readFileSync(f.stateFile), before);
+            const after = f.readRemote();
+            assert.deepEqual(after.sources, remote.sources);
+            assert.equal(after.next, remote.next);
+            assert(!after.events.some(([action]) => ['add', 'rename', 'delete'].includes(action)));
+        });
+    }
+});
+
+test('missing pending manifest rejects inconsistent identities before accessing remote content', async (t) => {
+    for (const reason of ['wrong owner', 'wrong snapshot', 'wrong generation', 'wrong artifact key', 'invalid digest',
+        'invalid operation', 'duplicate IDs', 'baseline ID']) {
+        await t.test(reason, async (t) => {
+            const f = await fixtureWithMissingPending(t);
+            addMissingPendingUploads(f, 2);
+            const [first, second] = Object.values(f.pending.intents);
+            if (reason === 'wrong owner') first.owner = '0'.repeat(16);
+            if (reason === 'wrong snapshot') first.snapshotId = 'c'.repeat(64);
+            if (reason === 'wrong generation') first.generationId = 'c'.repeat(64);
+            if (reason === 'wrong artifact key') first.artifactKey = 'c'.repeat(64);
+            if (reason === 'invalid digest') first.digest = 'invalid';
+            if (reason === 'invalid operation') first.operationId = 'invalid';
+            if (reason === 'duplicate IDs') second.sourceId = first.sourceId;
+            if (reason === 'baseline ID') first.sourceId = f.manual.id;
+            expectPendingPreserved(f, /Fontes anteriores e estado preservados/);
+        });
+    }
+});
+
+test('missing pending manifest keeps reconciled IDs across capacity failure and another generation', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    const uploads = addMissingPendingUploads(f, 2);
+    f.config.defaults.notebookSourceLimit = f.readRemote().sources.length;
+    writeJson(f.configPath, f.config);
+    f.saveState();
+    const before = f.readRemote().sources;
+    const blocked = f.pipeline();
+    expectExit(blocked, 1);
+    assert.match(blocked.stdout + blocked.stderr, /Capacidade insuficiente/);
+    const [pending] = f.readState();
+    assert.equal(pending.status, 'PARCIAL');
+    assert.notEqual(pending.generationId, f.pending.generationId);
+    assert.equal(pending.pending.generationId, pending.generationId);
+    assert.deepEqual(pending.active, f.state.active);
+    assert.deepEqual(pending.pending.intents, {});
+    assert(uploads.every(({ id }) => pending.pending.legacyOwnedIds.includes(id)));
+    assert.deepEqual(f.readRemote().sources, before);
+    assert(!f.readRemote().events.some(([action]) => ['add', 'rename', 'delete'].includes(action)));
+
+    f.config.defaults.notebookSourceLimit++;
+    writeJson(f.configPath, f.config);
+    writeJson(f.profile, { output: { topFilesLength: 17 } });
+    f.saveRemote({ events: [] });
+    expectExit(f.pipeline(), 0);
+    const [published] = f.readState();
+    const [replacement] = Object.values(published.active);
+    assert.notEqual(published.generationId, pending.generationId);
+    assert.equal(published.status, 'OK');
+    const remote = f.readRemote();
+    const deletes = remote.events.filter(([action]) => action === 'delete').map(([, id]) => id);
+    assert.deepEqual(deletes.sort(), [...f.oldSources, ...uploads].map(({ id }) => id).sort());
+    const confirmation = remote.events.findIndex(([action, id]) => action === 'get' && id === replacement.sourceId);
+    assert(remote.events.findIndex(([action]) => action === 'delete') > confirmation);
+    assert.deepEqual(remote.sources.find(({ id }) => id === f.manual.id), f.manual);
+});
+
+test('missing pending manifest recovery survives lost add response and interrupted cleanup without duplicate uploads', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    const uploads = addMissingPendingUploads(f, 2);
+    f.saveRemote({ failPart: 'sample.md' });
+    f.saveState();
+    const prior = f.readRemote().sources;
+    expectExit(f.pipeline(), 1);
+    const [pending] = f.readState();
+    assert.deepEqual(pending.active, f.state.active);
+    assert(uploads.every(({ id }) => pending.pending.legacyOwnedIds.includes(id)));
+    assert.equal(Object.values(pending.pending.intents)[0].sourceId, undefined);
+    assert(prior.every(({ id }) => f.readRemote().sources.some((source) => source.id === id)));
+    assert(!f.readRemote().events.some(([action]) => action === 'delete'));
+
+    f.saveRemote({ failPart: false, failDelete: true });
+    expectExit(f.pipeline(), 1);
+    const [cleanup] = f.readState();
+    assert.equal(Object.values(cleanup.pending.intents)[0].sourceId, '1');
+    assert(uploads.every(({ id }) => cleanup.pending.cleanupIds.includes(id)));
+    assert(prior.every(({ id }) => f.readRemote().sources.some((source) => source.id === id)));
+
+    f.saveRemote({ failDelete: false });
+    expectExit(f.pipeline(), 0);
+    assert.equal(f.readState()[0].status, 'OK');
+    assert.equal(f.readState()[0].pending, undefined);
+    const remote = f.readRemote();
+    assert.deepEqual(remote.events.filter(([action]) => action === 'add'), [['add', 'sample.md']]);
+    assert(![...f.oldSources, ...uploads].some(({ id }) => remote.sources.some((source) => source.id === id)));
+    assert.deepEqual(remote.sources.find(({ id }) => id === f.manual.id), f.manual);
 });
 
 test('malformed pending state is not treated as empty', async (t) => {
