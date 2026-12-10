@@ -21,6 +21,27 @@ function isPublished(previous, fingerprint) {
     return sources.length > 0 && sources.every((source) => validId(source?.sourceId) && source.phase === 'confirmed');
 }
 
+function validatePendingState(state, notebookId) {
+    const { pending } = state;
+    const isRecord = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
+    const isIdList = (value) => Array.isArray(value) && value.every(validId);
+    if (state.state_version !== STATE_VERSION || state.status !== 'PARCIAL' || state.notebookId !== notebookId ||
+        !isRecord(pending) || !isRecord(state.active) ||
+        !Object.values(state.active).every((source) => validId(source?.sourceId))) {
+        throw new Error('Estado de publicação pendente inválido. Fontes anteriores e estado preservados.');
+    }
+    if (typeof pending.generationId !== 'string' || !/^[a-f0-9]{64}$/.test(pending.generationId) ||
+        pending.generationId !== state.generationId) {
+        throw new Error('Identidade pendente inválida. Fontes anteriores e estado preservados.');
+    }
+    if (!isRecord(pending.intents) || !Object.values(pending.intents).every((intent) =>
+        isRecord(intent) && (!Object.hasOwn(intent, 'sourceId') || validId(intent.sourceId))) ||
+        !isIdList(pending.baselineSourceIds) || !isIdList(pending.legacyOwnedIds) ||
+        (Object.hasOwn(pending, 'cleanupIds') && !isIdList(pending.cleanupIds))) {
+        throw new Error(`Estado de publicação pendente inválido para a geração ${pending.generationId}. Fontes anteriores e estado preservados.`);
+    }
+}
+
 function parseSourcesJson(stdout) {
     const parsed = JSON.parse(stdout);
     const list = Array.isArray(parsed) ? parsed : parsed?.sources ?? parsed?.data;
@@ -91,6 +112,60 @@ function legacyIds(sources, sourceName, owner) {
 
 function identifies(content, intent) {
     return content.split(/\r?\n/).some((line) => line.trim().replace(/\s+/g, ' ') === transportMarker(intent));
+}
+
+async function replacePendingGeneration({ task, record, manifest, previous, client, save, signal }) {
+    validatePendingState(previous, task.notebookId);
+    validateCodeCoverage(manifest);
+    const { pending } = previous;
+    const hex64 = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
+    if (Object.hasOwn(pending, 'cleanupIds')) throw new Error('Limpeza anterior exige o manifesto para retomada.');
+    if (!hex64(manifest.generation_id) || !hex64(manifest.snapshot_id) ||
+        record.generationId !== manifest.generation_id || record.snapshotId !== manifest.snapshot_id ||
+        record.notebookId !== task.notebookId || pending.generationId === manifest.generation_id) {
+        throw new Error('Identidade da geração substituta inválida.');
+    }
+    const owner = hashIdentity(task.stateKey).slice(0, 16);
+    const ids = new Set();
+    for (const [key, intent] of Object.entries(pending.intents)) {
+        if (!validId(intent.sourceId)) throw new Error('Criação indeterminada sem ID: manifesto anterior necessário.');
+        if (!hex64(key) || key !== intent.artifactKey || intent.owner !== owner ||
+            !hex64(intent.snapshotId) || intent.snapshotId !== previous.snapshotId ||
+            intent.generationId !== pending.generationId || !hex64(intent.digest) ||
+            typeof intent.operationId !== 'string' ||
+            !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(intent.operationId) ||
+            typeof intent.displayTitle !== 'string' || !intent.displayTitle.trim() ||
+            ids.has(intent.sourceId) || pending.baselineSourceIds.includes(intent.sourceId)) {
+            throw new Error('Identidade de upload pendente inválida para recuperação sem manifesto.');
+        }
+        ids.add(intent.sourceId);
+    }
+    signal?.throwIfAborted();
+    const sources = await client.list(task.notebookId);
+    const present = new Set(sources.map(({ id }) => id));
+    const verified = [];
+    for (const intent of Object.values(pending.intents)) {
+        signal?.throwIfAborted();
+        if (!present.has(intent.sourceId)) continue;
+        if (!identifies(await client.get(intent.sourceId), intent)) {
+            throw new Error(`Marcador remoto divergente para o ID pendente ${intent.sourceId}.`);
+        }
+        verified.push(intent.sourceId);
+    }
+    signal?.throwIfAborted();
+    // Keep the ownership journal across generations, including capacity-only retries.
+    // These IDs are cleaned by publish() only after the replacement batch is confirmed.
+    const legacyOwnedIds = [...new Set([
+        ...pending.legacyOwnedIds, ...legacyIds(sources, task.sourceName, owner), ...verified,
+    ])];
+    await save({
+        ...record, state_version: STATE_VERSION, status: 'PARCIAL', active: structuredClone(previous.active),
+        pending: {
+            generationId: manifest.generation_id, baselineSourceIds: sources.map(({ id }) => id),
+            legacyOwnedIds, intents: {},
+        },
+    });
+    return { verified: verified.length, absent: ids.size - verified.length };
 }
 
 async function recoverIntent(client, sources, pending, intent, now) {
@@ -285,4 +360,4 @@ async function publish({
     }
 }
 
-module.exports = { STATE_VERSION, isPublished, notebookClient, parseSourcesJson, publish, validId };
+module.exports = { STATE_VERSION, isPublished, notebookClient, parseSourcesJson, publish, replacePendingGeneration, validatePendingState, validId };
