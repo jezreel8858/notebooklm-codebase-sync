@@ -24,29 +24,12 @@ Pipeline multiplataforma em Node.js para sincronizar repositórios Git, extrair 
 
 ## Visão Geral e Arquitetura
 
-A pipeline executa **6 etapas** por repositório habilitado. Os repositórios são processados em paralelo, com uma publicação por vez em cada `notebookId` e um limite global de uploads simultâneos.
+A pipeline processa repositórios em paralelo e serializa a publicação por `notebookId`. Um limite global controla os envios simultâneos.
 
-```text
-┌───────────────────┐     ┌────────────────────┐     ┌────────────────────┐
-│  .env + Config TS │────▶│  1. Git Sync       │────▶│  2. Perfis & Clean │
-│  (Tipagem Forte e │     │  (Clone/Fetch e    │     │  (.codegraphrc e   │
-│   Validação)      │     │   Check de Commit) │     │   repomix.config)  │
-└───────────────────┘     └────────────────────┘     └─────────┬──────────┘
-                                                               │
-┌───────────────────┐     ┌────────────────────┐     ┌─────────▼──────────┐
-│  6. NotebookLM    │◀────│  5. Repomix +      │◀────│  3-4. Codegraph +  │
-│  (Validar, enviar │     │     Split Markdown │     │       Dump SQLite  │
-│   e limpar)       │     │     (Bytes/Words)  │     │       (graph.db)   │
-│   Upload)         │     └────────────────────┘     └────────────────────┘
-└───────────────────┘
-```
-
-1. **Git Sync**. Clona ou atualiza a branch configurada após conferir o `origin` de clones existentes. O commit e a configuração efetiva determinam se a publicação anterior pode ser reutilizada.
-2. **Perfis e Limpeza**: Aplica as regras de inclusão/exclusão do perfil técnico (`springboot`, `angular`, `ejb` ou customizado) e remove artefatos antigos.
-3. **Codegraph Build**: Gera o índice estrutural do código (`.codegraph/graph.db`).
-4. **DB Dump**: Exporta as tabelas do `graph.db` em arquivos `.txt` compactos e paginados.
-5. **Repomix + Split**: Gera o dump Markdown do repositório e divide em partes menores caso ultrapasse o limite seguro de bytes ou palavras, preservando blocos de código (` ``` `).
-6. **Publicação**. Valida o lote inteiro, envia as partes em paralelo até o teto de `uploadConcurrency` e confirma as novas fontes antes de excluir as anteriores por ID. Pendências de upload ou limpeza ficam no estado para a próxima execução.
+1. **Snapshot.** Após conferir o `origin` de clones existentes, a pipeline sincroniza a branch e materializa os blobs da árvore Git em um diretório privado. Com `--skip-git`, congela os arquivos regulares da cópia local.
+2. **Seleção e análise.** O JSON do Repomix autoriza os arquivos de código e o CodeGraph fornece símbolos e relações. Ambos analisam o snapshot. Configuração intermediária, banco e saídas ficam fora da árvore exportável.
+3. **Artefatos.** A pipeline gera documentos Markdown e um manifesto local de uma mesma geração. A versão do formato, a configuração, as ferramentas e o produtor participam da invalidação incremental.
+4. **Publicação.** A pipeline verifica capacidade, guarda cada ID à medida que o upload retorna e confirma o lote inteiro antes de retirar os IDs antigos gerenciados.
 
 ---
 
@@ -69,8 +52,8 @@ A pipeline executa **6 etapas** por repositório habilitado. Os repositórios s�
 | [Node.js](https://nodejs.org/) e npm | Node.js `>= 22.18.0`. O CI roda nas versões 22.18.0 e 24 em Windows e Linux. | Executam a pipeline e o instalador. |
 | [Git](https://git-scm.com/downloads) | Disponível no `PATH` ou configurado em `runtime.binaries.git`. | Sincroniza os repositórios. |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Necessário quando o setup precisa instalar o `nlm`. O pacote requer Python `>= 3.11`, que o uv pode providenciar. | Instala o `notebooklm-mcp-cli` em um ambiente isolado. |
-| [`@optave/codegraph`](https://github.com/optave/ops-codegraph-tool) | O setup instala a versão 3.17.0 quando a etapa está habilitada e precisa do executável. | Gera `.codegraph/graph.db`. |
-| [`repomix`](https://repomix.com/guide/installation) | O setup instala a versão 1.19.0 quando a etapa está habilitada e precisa do executável. | Empacota o código-fonte em Markdown. |
+| [`@optave/codegraph`](https://github.com/optave/ops-codegraph-tool) | O setup instala a versão 3.17.0 quando a etapa está habilitada e precisa do executável. | Gera o banco SQLite analisado pela pipeline. |
+| [`repomix`](https://repomix.com/guide/installation) | O setup instala a versão 1.19.0 quando a etapa está habilitada e precisa do executável. | Seleciona arquivos e verifica seu conteúdo antes da geração de evidências. |
 | [`notebooklm-mcp-cli`](https://pypi.org/project/notebooklm-mcp-cli/) | O setup instala a versão 0.16.9 quando o upload está habilitado e precisa do executável. | Fornece o comando `nlm`. A publicação exige uma sessão Google com acesso ao notebook. |
 
 ---
@@ -93,8 +76,10 @@ A pipeline executa **6 etapas** por repositório habilitado. Os repositórios s�
 │   ├── _lib_env.js                        # Parser de .env, interpolação ${VAR} e mascaramento de segredos
 │   ├── _lib_config.js                     # Loader dinâmico (.ts/.js/.json), validador e expansor de tasks
 │   ├── _lib_limits.js                     # Contagem de palavras/bytes e gatekeeper pré-upload
-│   ├── _dump_codegraph_db.js              # Exportador paginado do SQLite (.codegraph/graph.db)
-│   └── _split_repomix_md.js               # Divisor inteligente de Markdown por bytes e palavras
+│   ├── _dump_codegraph_db.js              # Projeção de símbolos e relações do SQLite
+│   ├── _lib_snapshot.js                   # Inventário e procedência dos bytes originais
+│   ├── _lib_artifacts.js                  # Código citável, grafo, índice e manifesto
+│   └── _lib_notebook.js                   # Publicação e retomada por ID
 └── configs/                               # Perfis de extração por stack tecnológica
     ├── .codegraphrc-backend-ejb.json
     ├── .codegraphrc-backend-springboot.json
@@ -128,7 +113,7 @@ npm run dry-run
 
 O `doctor` verifica as versões e a interface dos comandos usados pela pipeline. `validate` verifica a configuração e os arquivos de perfil. A sessão Google e o acesso ao notebook podem ser confirmados conforme a seção abaixo. Depois de revisar o resultado da simulação, use `npm start` para publicar.
 
-Para trabalhar apenas com os artefatos locais, use `npm run setup -- --local-only`, `npm run doctor -- --local-only` e `npm run dry-run`. Use `npm start -- --skip-upload` para uma execução local que grava o estado incremental.
+Para trabalhar com os artefatos locais, use `npm run setup -- --local-only`, `npm run doctor -- --local-only` e `npm run dry-run`. Use `npm start -- --skip-upload` para gerar e manter os artefatos no disco sem acessar o NotebookLM.
 
 ## Integração com o NotebookLM
 
@@ -162,7 +147,7 @@ O pacote usa interfaces internas do NotebookLM. Ao atualizar o `nlm`, rode `npm 
 | `PIPELINE_CONCURRENCY` | `2` no modelo | Quantidade de repositórios processados simultaneamente. |
 | `UPLOAD_CONCURRENCY` | `4` em `.env.example`, `3` sem a variável | Quantidade máxima global de uploads simultâneos no NotebookLM. |
 | `PIPELINE_MAX_LOGS` | `30` | Número máximo de arquivos `.log` mantidos em `logs/` (rotação automática). |
-| `UPLOAD_RETRIES` | `2` | Número de retentativas em caso de falha no upload via `nlm`. |
+| `UPLOAD_RETRIES` | `2` | Retentativas quando a pipeline confirma que o processo de upload nem chegou a iniciar. |
 | `UPLOAD_RETRY_DELAY_MS` | `3000` | Tempo de espera (ms) entre tentativas de upload. |
 | `REPOMIX_MAX_OLD_SPACE_MB` | `4096` | Limite de memória heap (`--max-old-space-size`) alocado para o Repomix. |
 | `FORCE_BUILD` | `0` | Se `1`, força reconstrução e upload mesmo sem novos commits. |
@@ -330,20 +315,33 @@ run-pipeline.bat --no-pause
 
 ## Artefatos Gerados e Convenção de Nomes
 
-Para cada repositório processado, os seguintes arquivos são gerados dentro de `repos/<diretorio-local>/` e enviados ao NotebookLM:
+Os documentos têm títulos estáveis `<sourceName>-codigo.md`, `<sourceName>-grafo.md` e `<sourceName>-indice.md`. Código e grafo agrupados acrescentam o módulo, como em `servico-release-2.0-codigo-pagamentos.md`. Agrupamentos divididos usam `-parte-a`, `-parte-b` e, depois de `-parte-z`, `-parte-aa`. A configuração mantém `sourcePrefix` e a distinção entre branches. Colisões de nome pedem um prefixo ou agrupamento distinto.
 
-- **Código-fonte (Repomix)**:
-  - `<sourceName>.md` (quando cabe em uma única parte)
-  - `<sourceName>.1.md`, `<sourceName>.2.md`, ... (quando dividido pelo limite de bytes/palavras)
-- **Grafo de Dependências (Codegraph)**:
-  - `<sourceName>-graph.txt` (quando cabe em uma única parte)
-  - `<sourceName>-graph-1.txt`, `<sourceName>-graph-2.txt`, ... (quando dividido)
+O código cita repositório, snapshot, caminho e linhas físicas como `L000003`. Snapshots Git incluem commit completo, árvore e links permanentes para repositórios do GitHub. Um snapshot local identifica os bytes congelados e omite a associação a commit. Linhas vazias e indentação são preservadas. O manifesto registra BOM, padrão de newline, quantidade de linhas e SHA-256 dos arquivos incluídos. Uma linha dividida mantém o número original e os offsets de continuação em unidades UTF-16.
 
-> **Nota:** Quando o mesmo repositório é configurado em múltiplas branches, `<sourceName>` passa a incluir o sufixo da branch (ex.: `servico-pagamentos-release-2.0.md`), garantindo que as fontes não se sobrescrevam no NotebookLM.
+O grafo identifica definições e relações com as limitações do analisador. A linha de definição localiza o símbolo. A linha exata de chamada fica indisponível no grafo e a confiança permanece um escore do analisador. Um destino sintético de chamada dinâmica registra uma lacuna de resolução. O índice informa arquivos incluídos, cobertura de código e grafo e exclusões conhecidas. Quando o Repomix apenas omite um arquivo, o índice registra `not_exported_by_repomix`.
 
-Os clones gerenciados usam uma pasta derivada da identidade do repositório e da branch. A primeira execução migra a pasta antiga se ela pertencer a uma única tarefa e tiver o `origin` esperado.
+Arquivos selecionados precisam ser UTF-8. Divergência de conteúdo ou falha de decodificação bloqueia o lote e preserva as fontes anteriores. Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
 
-Os títulos publicados recebem um sufixo `--sync-…` para identificar cada envio e retomar falhas sem reenviar partes já confirmadas. No primeiro envio, as fontes com nomes legados que correspondam a uma única tarefa podem ser substituídas. O notebook precisa ter espaço para receber o novo lote enquanto as fontes anteriores ainda estão presentes.
+Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O manifesto guarda os hashes finais, as evidências e a lista exata dos arquivos. A limpeza local usa essa lista. O diretório de checkout permanece separado.
+
+| Configuração herdável | Padrão | Efeito |
+| :--- | :--- | :--- |
+| `moduleRoots` | `[]` | Agrupa por diretório. Se várias raízes explícitas correspondem a um arquivo, vence a mais específica. |
+| `targetSourceWords` | `20000` | Alvo inicial de palavras por documento, incluindo metadados. Os tetos físicos de bytes e palavras continuam obrigatórios. |
+| `notebookSourceLimit` | `50` | Capacidade de planejamento. Ajuste ao limite real da conta e use o mesmo valor para todas as tarefas daquele notebook. |
+
+Perfis Repomix personalizados devem manter a verificação de segurança habilitada e omitir `input.processors` ou deixá-lo vazio. Desabilite compressão, remoção de comentários ou linhas vazias, numeração pelo Repomix e truncamento de Base64. A pipeline controla estilo JSON, caminho de saída e caminhos relativos ao alvo. Padrões `directoryStructureOnly` ficam sem corpo.
+
+### Publicação e migração
+
+O estado separa `artifactKey`, `displayTitle`, `localPath` e o `sourceId` remoto. O arquivo de staging já tem o basename limpo. Um marcador textual no corpo registra a operação, a tarefa, o artefato, o snapshot, a geração e o digest. O digest canônico cobre o documento sem esse envelope de transporte. A pipeline localiza, renomeia e confirma o conteúdo de cada fonte pelo ID.
+
+Um estado `PARCIAL` conserva intenções e IDs. Com ID conhecido, a próxima execução retoma indexação, título ou verificação. Se o retorno da criação foi perdido, a pipeline só adota um ID novo em relação ao baseline quando o marcador corresponde de forma inequívoca. Uma criação indeterminada pode exigir inspeção do estado e das fontes remotas antes que o lote avance. A limpeza usa a lista durável de IDs e confirma a ausência dos antigos.
+
+A migração reconhece o namespace legado completo `--sync-<owner>-<UUID>` emitido para a tarefa. Fontes manuais ou nomes legados sem prova de propriedade são preservados. A capacidade precisa acomodar o novo lote completo, incluindo grafo e índice, enquanto as versões anteriores coexistem. A integridade verificável se aplica aos artefatos e coordenadas dentro da cobertura declarada. A recuperação do NotebookLM e a correção de suas respostas variam.
+
+A fixture de 12 perguntas, o protocolo de comparação e o comando para pontuar citações de respostas JSON/JSONL estão no [guia de avaliação](eval/README.md).
 
 O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e o cabeçalho é restrito à origem configurada. Redirecionamentos HTTP são desabilitados quando esse token é usado. As credenciais do NotebookLM fornecidas em variáveis `NLM_*` ou `NOTEBOOKLM_*` são encaminhadas à CLI `nlm`.
 
@@ -357,7 +355,7 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 4. **Ajuste as concorrências com equilíbrio**:
    - Use `PIPELINE_CONCURRENCY` entre `2` e `4` para não esgotar memória RAM durante execuções simultâneas do `repomix` e `codegraph`.
    - Use `UPLOAD_CONCURRENCY` entre `3` e `6` para acelerar envios de múltiplos arquivos sem provocar *rate limit* (`HTTP 429`) na API do NotebookLM.
-5. **Segmente domínios grandes em múltiplos Notebooks**: O NotebookLM possui limite de quantidade de fontes por notebook (50 no plano gratuito / 300 no Plus). Use `notebookId` por grupo no `pipeline.config.ts` para distribuir sistemas muito extensos.
+5. **Distribua repositórios grandes entre notebooks**. Use `notebookId` por grupo e ajuste `notebookSourceLimit` à capacidade da conta.
 
 ---
 
@@ -369,7 +367,5 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 - **Sessão expirada ou notebook inacessível**. Execute `npm run setup -- --login` e confira se a conta autenticada tem acesso ao ID configurado.
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.
-- **Falhas intermitentes no upload em paralelo (`exit 1` no `nlm`)**:
-  - Reduza `UPLOAD_CONCURRENCY` (ex.: de `6` para `2` ou `3`) e aumente `UPLOAD_RETRY_DELAY_MS` no `.env` para evitar estrangulamento de rede ou limite de requisições simultâneas.
-- **Arquivo bloqueado na Etapa 6 (`Excede limite de palavras` ou `tamanho`)**:
-  - Reduza `SAFE_MAX_BYTES` e `SAFE_MAX_WORDS` no `.env` (por exemplo, `150000000` bytes e `400000` palavras) e execute novamente com `--force` para redividir os arquivos em partes menores.
+- **Publicação parcial**. Consulte o log e execute novamente para recuperar os IDs e continuar as etapas pendentes. Em caso de ambiguidade, preserve o estado para investigar os candidatos.
+- **Capacidade insuficiente**. Compare o pico informado no log com a capacidade real da conta ou reduza o número de fontes da tarefa ajustando `moduleRoots` e `targetSourceWords`.

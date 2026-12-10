@@ -4,8 +4,8 @@
     "maxFileSize": 52428800
   },
   "output": {
-    "filePath": "_repomix-full.md",
-    "style": "markdown",
+    "filePath": "_repomix-selection.json",
+    "style": "json",
     "filePathStyle": "target-relative",
     "parsableStyle": false,
     "fileSummary": true,
@@ -16,7 +16,7 @@
     "compress": false,
     "topFilesLength": 10,
     "showLineNumbers": false,
-    "truncateBase64": true,
+    "truncateBase64": false,
     "copyToClipboard": false,
     "includeFullDirectoryStructure": true,
     "tokenCountTree": true,
@@ -51,7 +51,7 @@
       ".codegraph/**",
       ".codegraphrc.json",
       "repomix.config.json",
-      "_repomix-full.md",
+      "_repomix-selection.json",
       "*-graph.txt",
       "*-graph-*.txt",
       "*-codegraph-part*.txt",

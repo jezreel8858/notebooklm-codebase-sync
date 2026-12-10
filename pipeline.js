@@ -3,11 +3,13 @@
 const fs = require('fs');
 const path = require('path');
 const { spawn } = require('child_process');
-const { createHash, randomUUID } = require('node:crypto');
 const { finished } = require('node:stream/promises');
 const { loadEnvFile, maskSecrets, parseBool } = require('./src/_lib_env');
 const { loadPipelineConfig, hashIdentity } = require('./src/_lib_config');
-const { formatMB, validateFileForNotebookLM } = require('./src/_lib_limits');
+const { captureSnapshot, resolveGitSnapshot, sha256 } = require('./src/_lib_snapshot');
+const { evidenceProfile, generateArtifacts, generationMetadata, readManifest, cleanupArtifacts, selectCode } = require('./src/_lib_artifacts');
+const { readGraph } = require('./src/_dump_codegraph_db');
+const { STATE_VERSION, isPublished, notebookClient, publish } = require('./src/_lib_notebook');
 const { acquireLock, commandEnvironment, commandInvocation, gitAuthEnvironment, resolvePipelineExecutable, writeJsonAtomic } = require('./src/_lib_runtime');
 
 // ===================== PARSER DE ARGUMENTOS CLI =====================
@@ -156,14 +158,6 @@ function fmtDuration(ms) {
     return `${(ms / 1000).toFixed(1)}s`;
 }
 
-function sleep(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-function escapeRegex(str) {
-    return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
-}
-
 function isProcessAlive(pid) {
     if (!Number.isInteger(pid) || pid <= 0) return false;
     try {
@@ -252,14 +246,13 @@ async function main() {
     }
 
     // 2. Carrega e valida pipeline.config.ts
-    const { config, tasks, allTasks, warnings } = await loadPipelineConfig(cli.configPath, cli);
+    const { config, tasks, warnings } = await loadPipelineConfig(cli.configPath, cli);
 
     const reposDir = path.join(config.baseDir, 'repos');
     const configsDir = path.join(config.baseDir, 'configs');
     const logsDir = path.join(config.baseDir, 'logs');
     const lockFile = path.join(config.baseDir, 'pipeline.lock');
-    const jsDumpScript = path.join(__dirname, './src/_dump_codegraph_db.js');
-    const jsSplitScript = path.join(__dirname, './src/_split_repomix_md.js');
+    const artifactsDir = path.join(reposDir, '.artifacts');
 
     const resolveProfileFile = (filename) => {
         if (path.isAbsolute(filename)) return filename;
@@ -284,7 +277,7 @@ async function main() {
                 if (!contents || typeof contents !== 'object' || Array.isArray(contents)) {
                     throw new Error('esperado um objeto JSON');
                 }
-                data[tool] = contents;
+                data[tool] = tool === 'repomix' ? evidenceProfile(contents) : contents;
             } catch (err) {
                 throw new Error(`Perfil ${task.profile} (${tool}, ${filename || 'caminho ausente'}): ${err.message}`);
             }
@@ -331,7 +324,11 @@ async function main() {
     let logDone;
     let releaseLock;
     let interrupted = false;
-    const onSignal = () => { interrupted = true; };
+    const abort = new AbortController();
+    const onSignal = () => {
+        interrupted = true;
+        abort.abort();
+    };
 
     const logSecrets = [
         ...envInfo.secrets,
@@ -353,47 +350,52 @@ async function main() {
         logStream.write(sanitizeLog(chunk));
     }
 
-    function runCmd(tool, cmdArgs, { cwd = config.baseDir, env = {}, echoToConsole = false } = {}) {
-        if (interrupted) return Promise.resolve({ code: 130, stdout: '', stderr: 'Execucao interrompida.', ms: 0 });
+    function runCmd(tool, cmdArgs, { cwd = config.baseDir, env = {}, binary = false, quiet = false, timeout } = {}) {
+        if (interrupted) return Promise.resolve({ code: 130, stdout: '', notStarted: true });
         const cmd = tool === 'node' ? process.execPath : executables[tool];
-        if (!cmd) return Promise.resolve({ code: 1, stdout: '', stderr: 'Executavel nao encontrado.', ms: 0 });
+        if (!cmd) return Promise.resolve({ code: 1, stdout: '', notStarted: true });
         const invocation = commandInvocation(cmd, cmdArgs);
         return new Promise((resolve) => {
             const start = Date.now();
-            logRawToFile(`\n>>> CMD (${cwd}): ${cmd} ${cmdArgs.join(' ')}\n`);
+            logRawToFile(`\n>>> CMD (${cwd}): ${cmd} ${quiet ? cmdArgs.slice(0, 2).join(' ') : cmdArgs.join(' ')}\n`);
 
             const child = spawn(invocation.executable, invocation.args, {
                 cwd,
                 shell: false,
                 env: { ...commandEnvironment(tool), ...env },
                 windowsHide: true,
+                signal: timeout ? AbortSignal.any([abort.signal, AbortSignal.timeout(timeout)]) : abort.signal,
                 ...invocation.options,
             });
 
-            let stdoutBuf = '';
-            let stderrBuf = '';
+            const chunks = [];
+            let notStarted = false;
 
             child.stdout.on('data', (data) => {
-                const text = data.toString('utf8');
-                stdoutBuf += text;
-                logRawToFile(text);
-                if (echoToConsole || cli.verbose) process.stdout.write(sanitizeLog(text));
+                chunks.push(data);
+                if (!quiet && !binary) {
+                    const text = data.toString('utf8');
+                    logRawToFile(text);
+                    if (cli.verbose) process.stdout.write(sanitizeLog(text));
+                }
             });
 
             child.stderr.on('data', (data) => {
-                const text = data.toString('utf8');
-                stderrBuf += text;
-                logRawToFile(text);
-                if (echoToConsole || cli.verbose) process.stderr.write(sanitizeLog(text));
+                if (!quiet && !binary) {
+                    const text = data.toString('utf8');
+                    logRawToFile(text);
+                    if (cli.verbose) process.stderr.write(sanitizeLog(text));
+                }
             });
 
             child.on('error', (err) => {
+                notStarted = err.name !== 'AbortError' && !child.pid;
                 logRawToFile(`[SPAWN ERROR] ${err.message}\n`);
-                resolve({ code: 1, stdout: stdoutBuf, stderr: err.message, ms: Date.now() - start });
             });
 
             child.on('close', (code) => {
-                resolve({ code: code ?? 1, stdout: stdoutBuf, stderr: stderrBuf, ms: Date.now() - start });
+                const output = Buffer.concat(chunks);
+                resolve({ code: code ?? 1, stdout: binary ? output : output.toString('utf8'), notStarted, ms: Date.now() - start });
             });
         });
     }
@@ -407,7 +409,7 @@ async function main() {
                 return state;
             }
         } catch (err) {
-            log(`Falha ao ler state file (${err.message}); iniciando estado limpo.`, 'AVISO');
+            throw new Error(`Falha ao ler o estado de publicação: ${err instanceof SyntaxError ? 'JSON inválido' : err.message}`);
         }
         return {};
     }
@@ -424,245 +426,67 @@ async function main() {
         });
     }
 
-    // ===================== HELPERS DE ARTEFATOS E NOTEBOOKLM =====================
-    function cleanupOldArtifacts(repoPath, sourceName) {
-        const esc = escapeRegex(sourceName);
-        const files = fs.readdirSync(repoPath);
-        const patterns = [
-            /^_repomix-full\.md$/i,
-            new RegExp(`^${esc}(\\.\\d+)?\\.md$`, 'i'),
-            new RegExp(`^${esc}-graph(-\\d+)?\\.txt$`, 'i'),
-            new RegExp(`^${esc}-codegraph-part\\d+\\.txt$`, 'i'),
-            new RegExp(`^${esc}.*\\.dot$`, 'i'),
-        ];
-
-        for (const f of files) {
-            if (patterns.some((rx) => rx.test(f))) {
-                fs.rmSync(path.join(repoPath, f), { force: true });
-            }
-        }
-        fs.rmSync(path.join(repoPath, '.codegraph'), { recursive: true, force: true });
-    }
-
-    function collectUploadFiles(repoPath, sourceName) {
-        const esc = escapeRegex(sourceName);
-        const files = fs.readdirSync(repoPath);
-        const mdSingle = new RegExp(`^${esc}\\.md$`, 'i');
-        const mdPart = new RegExp(`^${esc}\\.(\\d+)\\.md$`, 'i');
-        const graphSingle = new RegExp(`^${esc}-graph\\.txt$`, 'i');
-        const graphPart = new RegExp(`^${esc}-graph-(\\d+)\\.txt$`, 'i');
-
-        const matched = files.filter(
-            (f) => mdSingle.test(f) || mdPart.test(f) || graphSingle.test(f) || graphPart.test(f)
-        );
-        matched.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
-        return matched.map((f) => path.join(repoPath, f));
-    }
-
-    function isSourceFromRepo(sourceTitle, sourceName) {
-        if (!sourceTitle) return false;
-        const title = sourceTitle.trim();
-        const esc = escapeRegex(sourceName);
-        const patterns = [
-            new RegExp(`^${esc}(?:\\.\\d+)?(?:\\.md)?$`, 'i'),
-            new RegExp(`^${esc}-graph(?:-\\d+)?(?:\\.txt)?$`, 'i'),
-            new RegExp(`^${esc}-codegraph-part\\d+(?:\\.txt)?$`, 'i'),
-        ];
-        return patterns.some((rx) => rx.test(title));
-    }
-
-    function parseSourcesJson(rawOutput) {
-        const trimmed = (rawOutput || '').trim();
-        if (!trimmed) throw new Error('resposta vazia');
-
-        let parsed = null;
-        try {
-            parsed = JSON.parse(trimmed);
-        } catch (_) {
-            const firstBracket = trimmed.indexOf('[');
-            const firstBrace = trimmed.indexOf('{');
-            let start = -1;
-            let end = -1;
-            if (firstBracket !== -1 && (firstBrace === -1 || firstBracket < firstBrace)) {
-                start = firstBracket;
-                end = trimmed.lastIndexOf(']');
-            } else if (firstBrace !== -1) {
-                start = firstBrace;
-                end = trimmed.lastIndexOf('}');
-            }
-            if (start !== -1 && end > start) {
-                parsed = JSON.parse(trimmed.slice(start, end + 1));
-            }
-        }
-
-        const list = Array.isArray(parsed)
-            ? parsed
-            : Array.isArray(parsed?.sources)
-                ? parsed.sources
-                : Array.isArray(parsed?.data)
-                    ? parsed.data
-                    : null;
-        if (!list) throw new Error('formato de lista desconhecido');
-        return list.map((item) => {
-            const id = item?.id || item?.source_id || item?.sourceId;
-            const title = item?.title || item?.name || item?.display_name || item?.displayName;
-            if (typeof id !== 'string' || !id || typeof title !== 'string' || !title.trim()) {
-                throw new Error('fonte sem ID ou titulo valido');
-            }
-            return { id, title: title.trim() };
-        });
-    }
-
-    async function listNotebookSources(notebookId, tag) {
-        const res = await runCmd('nlm', ['source', 'list', notebookId, '--json']);
-        if (res.code !== 0) {
-            log(`${tag} [6/6 UPLOAD] Falha ao listar fontes do NotebookLM (exit ${res.code}).`, 'AVISO');
-            return null;
-        }
-        try {
-            return parseSourcesJson(res.stdout);
-        } catch (err) {
-            log(`${tag} [6/6 UPLOAD] Falha ao interpretar JSON de 'nlm source list': ${err.message}`, 'AVISO');
-            return null;
-        }
-    }
-
     const notebookPublishMutex = createKeyedMutex();
     const globalUploadSemaphore = createSemaphore(config.runtime.uploadConcurrency);
-
-    function matchingReceipt(source, receipt) {
-        if (!receipt) return false;
-        const title = source.title.toLowerCase();
-        return title === receipt.toLowerCase() || title === receipt.slice(0, -path.extname(receipt).length).toLowerCase();
+    const client = notebookClient((args) => runCmd('nlm', args, {
+        quiet: true, timeout: args[1] === 'add' ? 600_000 : 30_000,
+    }));
+    const generators = [
+        __filename, require.resolve('./src/_lib_snapshot'), require.resolve('./src/_lib_artifacts'),
+        require.resolve('./src/_dump_codegraph_db'), require.resolve('./src/_lib_limits'),
+        require.resolve('./src/_lib_config'), require.resolve('./src/_lib_notebook'),
+        require.resolve('./src/_lib_runtime'),
+    ];
+    const generator = hashIdentity(generators.map((file) => sha256(fs.readFileSync(file))));
+    const versionProbes = new Map();
+    async function toolVersions(task) {
+        const names = [
+            ...(!cli.skipGit ? ['git'] : []), ...(task.enableRepomix ? ['repomix'] : []),
+            ...(task.enableCodegraph ? ['codegraph'] : []), ...(task.enableUpload && !cli.dryRun ? ['nlm'] : []),
+        ];
+        const versions = await Promise.all(names.map((tool) => {
+            if (!versionProbes.has(tool)) {
+                versionProbes.set(tool, runCmd(tool, ['--version'], { quiet: true, timeout: 20_000 }).then((res) => {
+                    const version = res.stdout.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '').trim().split(/\r?\n/)[0];
+                    if (res.code || !version) throw new Error(`Versão efetiva de ${tool} indisponível.`);
+                    return [tool, version];
+                }));
+            }
+            return versionProbes.get(tool);
+        }));
+        return { node: process.version, ...Object.fromEntries(versions) };
     }
 
-    async function uploadSingleFile(task, filePath, stagingDir, owner, tag) {
-        const file = path.parse(filePath);
-        for (let attempt = 1; attempt <= task.uploadRetries + 1; attempt++) {
-            if (interrupted) break;
-            const receipt = `${file.name}--sync-${owner}-${randomUUID().replaceAll('-', '')}${file.ext}`;
-            const stagedFile = path.join(stagingDir, receipt);
-            fs.copyFileSync(filePath, stagedFile);
-            const upRes = await runCmd('nlm', [
-                'source',
-                'add',
-                task.notebookId,
-                '--file',
-                stagedFile,
-                '--wait',
-            ]);
-
-            if (upRes.code === 0) {
-                log(`${tag} [6/6 UPLOAD] [OK] Enviado: ${file.base} (${fmtDuration(upRes.ms)})`);
-                return receipt;
+    async function analyzeGraph(work, snapshot, profile) {
+        const configPath = path.join(work, 'codegraph-profile.json');
+        const graphPath = path.join(work, 'graph.db');
+        writeJsonAtomic(configPath, profile);
+        // Project configs have precedence over --user-config. Keep tracked originals
+        // available to Repomix and citations, while running CodeGraph with the task profile.
+        const hidden = [];
+        try {
+            for (const name of ['.codegraphrc.json', '.codegraphrc', 'codegraph.config.json']) {
+                if (snapshot.inventory.get(name)?.reason !== null) continue;
+                fs.renameSync(path.join(snapshot.root, name), path.join(work, name));
+                hidden.push(name);
             }
-
-            log(
-                `${tag} [6/6 UPLOAD] [AVISO] Tentativa ${attempt} falhou para ${file.base} (exit ${upRes.code}).`,
-                'AVISO'
-            );
-            if (attempt <= task.uploadRetries) {
-                await sleep(task.uploadRetryDelayMs);
-            }
-        }
-
-        log(`${tag} [6/6 UPLOAD] [ERRO] Falha definitiva ao enviar ${file.base}.`, 'ERRO');
-        return null;
-    }
-
-    async function publish(task, files, record, tag, summary) {
-        const owner = hashIdentity(task.stateKey).slice(0, 16);
-        const ownedTitle = new RegExp(`--sync-${owner}-[a-f0-9]{32}(?:\\.(?:md|txt))?$`, 'i');
-        const previous = stateData[task.stateKey];
-        const canResume = previous?.status === 'PARCIAL' &&
-            previous.fingerprint === record.fingerprint && previous.manifest === record.manifest;
-        let legacyIds = previous?.legacyIds;
-        const receipts = new Map();
-        const savePending = () => saveTaskState(task.stateKey, {
-            ...record, status: 'PARCIAL', legacyIds, receipts: Object.fromEntries(receipts),
-        });
-        const before = await listNotebookSources(task.notebookId, tag);
-        if (!before) {
-            summary.errors++;
-            await saveTaskState(task.stateKey, {
-                ...record, status: 'PARCIAL', legacyIds, receipts: canResume ? previous.receipts : {},
+            const result = await runCmd('codegraph', ['--user-config', configPath, 'build', snapshot.root, '--db', graphPath], {
+                cwd: snapshot.root, quiet: true, env: { CODEGRAPH_REGISTRY_PATH: path.join(work, 'codegraph-registry.json') },
             });
-            return;
+            if (result.code || !fs.existsSync(graphPath)) throw new Error(`Falha ao gerar graph.db (exit ${result.code}).`);
+        } finally {
+            for (const name of hidden) fs.renameSync(path.join(work, name), path.join(snapshot.root, name));
         }
+        return graphPath;
+    }
 
-        if (!Array.isArray(legacyIds)) {
-            legacyIds = before.filter(({ title }) =>
-                isSourceFromRepo(title, task.sourceName) &&
-                !allTasks.some((other) => other !== task && other.enableUpload &&
-                    other.notebookId === task.notebookId && isSourceFromRepo(title, other.sourceName))
-            ).map(({ id }) => id);
-        }
-        if (canResume) {
-            for (const [name, receipt] of Object.entries(previous.receipts || {})) {
-                if (typeof receipt === 'string' && ownedTitle.test(receipt) &&
-                    before.filter((source) => matchingReceipt(source, receipt)).length === 1) {
-                    receipts.set(name, receipt);
-                }
-            }
-        }
-        await savePending();
-
-        const pendingFiles = files.filter((file) => !receipts.has(path.basename(file)));
-        if (pendingFiles.length > 0) {
-            const stagingDir = fs.mkdtempSync(path.join(reposDir, '.upload-'));
-            try {
-                const results = await Promise.allSettled(pendingFiles.map((file) =>
-                    globalUploadSemaphore(() => uploadSingleFile(task, file, stagingDir, owner, tag))
-                ));
-                for (const [index, result] of results.entries()) {
-                    if (result.status === 'fulfilled' && result.value) {
-                        receipts.set(path.basename(pendingFiles[index]), result.value);
-                    } else {
-                        summary.errors++;
-                        if (result.status === 'rejected') log(`${tag} Falha ao preparar upload: ${result.reason.message}`, 'ERRO');
-                    }
-                }
-                await savePending();
-            } finally {
-                for (const name of fs.readdirSync(stagingDir)) fs.unlinkSync(path.join(stagingDir, name));
-                fs.rmdirSync(stagingDir);
-            }
-        }
-        if (summary.errors || interrupted) return;
-
-        const after = pendingFiles.length ? await listNotebookSources(task.notebookId, tag) : before;
-        if (!after) {
-            summary.errors++;
-            return;
-        }
-        const confirmedIds = new Set();
-        for (const file of files) {
-            const name = path.basename(file);
-            const matches = after.filter((source) => matchingReceipt(source, receipts.get(name)));
-            if (matches.length !== 1 || confirmedIds.has(matches[0].id)) {
-                log(`${tag} [6/6 UPLOAD] Nao foi possivel confirmar a fonte ${name}. Fontes anteriores preservadas.`, 'ERRO');
-                summary.errors++;
-                continue;
-            }
-            confirmedIds.add(matches[0].id);
-        }
-        summary.uploaded = confirmedIds.size;
-        if (summary.errors || interrupted) return;
-
-        const previousIds = new Set(legacyIds);
-        for (const source of after.filter((item) => !confirmedIds.has(item.id) &&
-            (previousIds.has(item.id) || ownedTitle.test(item.title)))) {
-            const result = await runCmd('nlm', ['source', 'delete', source.id, '--confirm']);
-            if (result.code === 0) {
-                summary.removed++;
-                log(`${tag} [6/6 UPLOAD] Removida fonte anterior: ${source.title}`);
-            } else {
-                summary.errors++;
-                log(`${tag} [6/6 UPLOAD] Falha ao remover ${source.title} (exit ${result.code}).`, 'ERRO');
-            }
-        }
-        if (!summary.errors && !interrupted) {
-            await saveTaskState(task.stateKey, { ...record, status: 'OK', legacyIds: [] });
+    function checkTitles(task, artifacts) {
+        const titles = new Set(artifacts.map(({ displayTitle }) => displayTitle.normalize('NFC').toLowerCase()));
+        for (const [key, other] of Object.entries(stateData)) {
+            if (key === task.stateKey || other.notebookId !== task.notebookId || other.state_version !== STATE_VERSION) continue;
+            const managed = [...Object.values(other.active ?? {}), ...Object.values(other.pending?.intents ?? {})];
+            const collision = managed.find(({ displayTitle }) => titles.has(displayTitle.normalize('NFC').toLowerCase()));
+            if (collision) throw new Error(`Colisão de configuração no notebook: ${collision.displayTitle} pertence a outra tarefa.`);
         }
     }
 
@@ -701,8 +525,7 @@ async function main() {
             return finish('ERRO_CONFIG');
         }
 
-        const readOrigin = (directory) => runCmd('git', ['-C', directory, 'config', '--local', '--get', 'remote.origin.url']);
-        const readCommit = () => runCmd('git', ['-C', repoPath, 'rev-parse', '--verify', 'HEAD']);
+        const readOrigin = (directory) => runCmd('git', ['-C', directory, 'config', '--local', '--get', 'remote.origin.url'], { quiet: true });
         const sameOrigin = (configured, actual) => {
             const normalize = (url) => {
                 if (/^(?:[a-z][a-z0-9+.-]*:\/\/|[^/\\]+@[^/\\]+:)/i.test(url)) return url;
@@ -751,7 +574,7 @@ async function main() {
             if (task.gitShallowClone) cloneArgs.push('--depth', '1');
             cloneArgs.push('--', task.url, repoPath);
 
-            const res = await runCmd('git', cloneArgs, { env: gitAuthEnv });
+            const res = await runCmd('git', cloneArgs, { env: gitAuthEnv, quiet: true });
             if (res.code !== 0) {
                 log(`${tag} [1/6 GIT] Falha ao clonar (exit ${res.code}). Pulando.`, 'ERRO');
                 return finish('ERRO_GIT');
@@ -765,7 +588,7 @@ async function main() {
             log(`${tag} [1/6 GIT] Atualizando branch ${task.branch}...`);
             const trackingRef = `refs/remotes/origin/${task.branch}`;
             const fetchArgs = ['-C', repoPath, 'fetch', '-q', '--', 'origin', `+refs/heads/${task.branch}:${trackingRef}`];
-            const fetchRes = await runCmd('git', fetchArgs, { env: gitAuthEnv });
+            const fetchRes = await runCmd('git', fetchArgs, { env: gitAuthEnv, quiet: true });
             if (fetchRes.code !== 0) {
                 log(`${tag} [1/6 GIT] Falha no git fetch (exit ${fetchRes.code}). Pulando.`, 'ERRO');
                 return finish('ERRO_GIT');
@@ -784,190 +607,116 @@ async function main() {
             }
         }
 
-        const revision = await readCommit();
-        const validRevision = revision.code === 0 && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i.test(revision.stdout.trim());
-        if (!cli.skipGit && !validRevision) {
-            log(`${tag} [1/6 GIT] Nao foi possivel identificar o commit local.`, 'ERRO');
-            return finish('ERRO_GIT');
-        }
-        const currentCommit = validRevision ? revision.stdout.trim() : 'local';
-        const record = {
-            commit: currentCommit,
-            branch: task.branch,
-            profile: task.profile,
-            notebookId: task.notebookId,
-            fingerprint: hashIdentity([
-                currentCommit, task.sourceName, task.branch, task.profile, task.notebookId, profiles,
-                task.enableCodegraph, task.enableRepomix, task.enableUpload, task.limits, task.repomixMaxOldSpaceMb,
-            ]),
+        if (!task.enableRepomix && !task.enableCodegraph) return finish('SEM_ARQUIVOS');
+        const versions = await toolVersions(task);
+        const git = (args, options) => runCmd('git', args, { ...options, quiet: true });
+        const gitMetadata = cli.skipGit ? null : await resolveGitSnapshot({ task, baseDir: config.baseDir, repoPath, run: git });
+        const effective = { ...profiles,
+            ...(task.enableCodegraph ? { codegraph_environment: commandEnvironment('codegraph').CODEGRAPH_ENGINE ?? 'auto' } : {}),
+            ...(task.enableRepomix ? { repomix_memory_mb: task.repomixMaxOldSpaceMb } : {}),
         };
-        const prevState = stateData[task.stateKey];
-        if (!cli.skipGit && !cli.force && !cli.dryRun && task.enableUpload &&
-            prevState?.status === 'OK' && prevState.fingerprint === record.fingerprint) {
-            log(`${tag} [1/6 GIT] Commit e configuracao iguais aos do ultimo envio concluido.`);
+        const metadata = (snapshot) => generationMetadata(snapshot, task, effective, versions, generator);
+        const fingerprint = (meta) => hashIdentity([meta.generation_id, task.notebookId]);
+        const previous = stateData[task.stateKey];
+        const canSkip = (meta) => !cli.force && !cli.dryRun && task.enableUpload && isPublished(previous, fingerprint(meta));
+        const skip = () => {
+            log(`${tag} Snapshot, ferramentas e configuração iguais à publicação concluída.`);
             return finish('PULADO');
+        };
+        const gitGeneration = gitMetadata && metadata({ meta: gitMetadata });
+        if (gitGeneration && canSkip(gitGeneration)) return skip();
+        const territory = path.join(artifactsDir, hashIdentity(task.stateKey).slice(0, 16));
+        for (const dir of [reposDir, artifactsDir, territory]) {
+            fs.mkdirSync(dir, { recursive: true });
+            if (!fs.lstatSync(dir).isDirectory()) throw new Error(`Diretório gerenciado inválido: ${dir}`);
         }
+        const work = fs.mkdtempSync(path.join(territory, '.work-'));
+        try {
+            const root = fs.mkdirSync(path.join(work, 'snapshot'), { recursive: true });
+            const snapshot = await captureSnapshot({
+                task, baseDir: config.baseDir, repoPath, root, local: cli.skipGit, git: executables.git,
+                run: git, signal: abort.signal, gitMetadata,
+            });
+            const meta = gitGeneration ?? metadata(snapshot);
+            if (!gitGeneration && canSkip(meta)) return skip();
+            const record = {
+                generationId: meta.generation_id, snapshotId: meta.snapshot_id, commit: meta.commit,
+                branch: task.branch, profile: task.profile, notebookId: task.notebookId,
+                fingerprint: fingerprint(meta),
+            };
 
-        // ETAPA 2/6: PERFIL E LIMPEZA
-        log(`${tag} [2/6 CONFIG] Aplicando perfil "${task.profile}" e limpando artefatos antigos...`);
-        cleanupOldArtifacts(repoPath, task.sourceName);
-
-        if (task.enableCodegraph) {
-            fs.writeFileSync(path.join(repoPath, '.codegraphrc.json'), JSON.stringify(profiles.codegraph, null, 2));
-        }
-
-        if (task.enableRepomix) {
-            const rmConfig = profiles.repomix;
-            rmConfig.output = rmConfig.output || {};
-            rmConfig.output.filePath = '_repomix-full.md';
-            delete rmConfig.output.splitOutput;
-            rmConfig.output.git = rmConfig.output.git || {};
-            rmConfig.output.git.sortByChanges = false;
-
-            rmConfig.ignore = rmConfig.ignore || {};
-            rmConfig.ignore.customPatterns = Array.from(
-                new Set([
-                    ...(rmConfig.ignore.customPatterns || []),
-                    '*-graph.txt',
-                    '*-graph-*.txt',
-                    '*-codegraph-part*.txt',
-                    `${task.sourceName}.md`,
-                    `${task.sourceName}.*.md`,
-                ])
-            );
-
-            fs.writeFileSync(path.join(repoPath, 'repomix.config.json'), JSON.stringify(rmConfig, null, 2));
-        }
-
-        // ETAPA 3/6 & 4/6: CODEGRAPH + DB DUMP
-        if (task.enableCodegraph) {
-            log(`${tag} [3/6 CODEGRAPH] Executando codegraph build...`);
-            const cgRes = await runCmd('codegraph', ['build', '.'], { cwd: repoPath });
-            if (cgRes.code !== 0) {
-                log(`${tag} [3/6 CODEGRAPH] Falha no codegraph build (exit ${cgRes.code}, ${fmtDuration(cgRes.ms)}).`, 'ERRO');
-                summary.status = 'ERRO_CODEGRAPH';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
+            let selected = new Map();
+            if (task.enableRepomix) {
+                const selection = path.join(work, 'repomix-selection.json');
+                const profilePath = path.join(work, 'repomix-profile.json');
+                writeJsonAtomic(profilePath, { ...profiles.repomix, output: { ...profiles.repomix.output, filePath: selection } });
+                const result = await runCmd('repomix', [root, '--config', profilePath], {
+                    cwd: root, quiet: true, env: { NODE_OPTIONS: `--max-old-space-size=${task.repomixMaxOldSpaceMb}` },
+                });
+                if (result.code || !fs.existsSync(selection)) throw new Error(`Falha ao gerar seleção do Repomix (exit ${result.code}).`);
+                let json;
+                try { json = JSON.parse(fs.readFileSync(selection, 'utf8')); }
+                catch { throw new Error('JSON intermediário do Repomix inválido.'); }
+                selected = selectCode(snapshot, json);
             }
-            log(`${tag} [3/6 CODEGRAPH] Concluido em ${fmtDuration(cgRes.ms)}.`);
+            const graph = task.enableCodegraph
+                ? readGraph(await analyzeGraph(work, snapshot, profiles.codegraph), snapshot, task.enableRepomix ? selected : null)
+                : null;
 
-            const graphDbPath = path.join(repoPath, '.codegraph', 'graph.db');
-            if (fs.existsSync(graphDbPath)) {
-                log(`${tag} [4/6 DBDUMP] Exportando graph.db...`);
-                const dumpRes = await runCmd(
-                     'node',
-                    [
-                        jsDumpScript,
-                        path.join('.codegraph', 'graph.db'),
-                        `${task.sourceName}-graph`,
-                        String(task.limits.dbMaxBytes),
-                        task.sourceName,
-                        String(task.limits.dbMaxWords),
-                        task.branch,
-                    ],
-                    { cwd: repoPath, echoToConsole: true }
-                );
-                if (dumpRes.code !== 0) {
-                    log(`${tag} [4/6 DBDUMP] Falha no dump do graph.db (exit ${dumpRes.code}).`, 'ERRO');
-                    return finish('ERRO_DBDUMP');
+            const draft = path.join(work, 'output');
+            fs.mkdirSync(draft);
+            const generated = generateArtifacts({ task, directory: draft, meta, snapshot, selected, graph });
+            const directory = path.join(territory, meta.generation_id);
+            if (!fs.existsSync(directory)) fs.renameSync(draft, directory);
+            const manifest = readManifest(directory);
+            if (hashIdentity(manifest.artifacts) !== hashIdentity(generated.artifacts)) {
+                throw new Error('Artefatos divergentes para a mesma identidade de geração.');
+            }
+            summary.files = manifest.artifacts.length;
+            if (!task.enableUpload || cli.dryRun) {
+                log(`${tag} ${summary.files} artefato(s) e manifesto em ${directory}.`);
+                return finish(cli.dryRun ? 'SIMULADO' : 'LOCAL_OK');
+            }
+
+            await notebookPublishMutex(task.notebookId, async () => {
+                const staging = path.join(work, 'upload');
+                fs.mkdirSync(staging);
+                const send = (publicationRecord, payload, from) => publish({
+                    task, record: publicationRecord, manifest: payload, directory: from, staging,
+                    previous: stateData[task.stateKey], client, save: (state) => saveTaskState(task.stateKey, state),
+                    transmit: globalUploadSemaphore, signal: abort.signal,
+                    checkTitles: (artifacts) => checkTitles(task, artifacts),
+                    log: (message) => log(`${tag} ${message}`, 'AVISO'),
+                });
+                const state = stateData[task.stateKey];
+                const pendingId = state?.state_version === STATE_VERSION && state.pending?.generationId;
+                if (pendingId && pendingId !== meta.generation_id && Object.keys(state.pending.intents).length) {
+                    const pendingDirectory = path.join(territory, pendingId);
+                    if (!/^[a-f0-9]{64}$/.test(pendingId)) throw new Error('Identidade pendente inválida.');
+                    const { active, pending, status, state_version, ...pendingRecord } = state;
+                    const recovered = await send(pendingRecord, readManifest(pendingDirectory), pendingDirectory);
+                    if (recovered.status !== 'OK') {
+                        summary.errors++;
+                        return;
+                    }
+                    summary.removed += recovered.removed;
+                } else if (pendingId && pendingId !== meta.generation_id) {
+                    // No intent means there is no creation or cleanup to resume.
+                    await saveTaskState(task.stateKey, { ...state, pending: undefined });
                 }
-            } else {
-                log(`${tag} [4/6 DBDUMP] Arquivo .codegraph/graph.db nao encontrado.`, 'ERRO');
-                return finish('ERRO_DBDUMP');
-            }
-        } else {
-            log(`${tag} [3-4/6 CODEGRAPH] Desabilitado para este repositorio.`);
-        }
-
-        // ETAPA 5/6: REPOMIX + SPLIT
-        if (task.enableRepomix) {
-            log(`${tag} [5/6 REPOMIX] Gerando _repomix-full.md...`);
-            const rmRes = await runCmd('repomix', [], {
-                cwd: repoPath,
-                env: { NODE_OPTIONS: `--max-old-space-size=${task.repomixMaxOldSpaceMb}` },
+                const result = await send(record, manifest, directory);
+                Object.assign(summary, { uploaded: result.uploaded, removed: summary.removed + result.removed });
+                if (result.status !== 'OK') summary.errors++;
+                else cleanupArtifacts(territory, meta.generation_id, (message) => log(`${tag} ${message}`, 'AVISO'));
             });
-            const fullMdPath = path.join(repoPath, '_repomix-full.md');
-            if (rmRes.code !== 0 || !fs.existsSync(fullMdPath)) {
-                log(`${tag} [5/6 REPOMIX] Falha ao gerar _repomix-full.md (exit ${rmRes.code}, ${fmtDuration(rmRes.ms)}).`, 'ERRO');
-                summary.status = 'ERRO_REPOMIX';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
+            return finish(summary.errors || interrupted ? 'PARCIAL' : 'OK');
+        } finally {
+            // Work is a fresh child created by this task, never part of the checkout.
+            if (path.dirname(fs.realpathSync(work)) !== fs.realpathSync(territory)) {
+                throw new Error('Diretório de trabalho fora do território gerenciado.');
             }
-            log(`${tag} [5/6 REPOMIX] Concluido em ${fmtDuration(rmRes.ms)}. Iniciando split...`);
-
-            const splitRes = await runCmd(
-                'node',
-                [
-                    jsSplitScript,
-                    '_repomix-full.md',
-                    task.sourceName,
-                    String(task.limits.rmMaxBytes),
-                    task.sourceName,
-                    String(task.limits.rmMaxWords),
-                    task.branch,
-                ],
-                { cwd: repoPath, echoToConsole: true }
-            );
-
-            if (splitRes.code !== 0) {
-                log(`${tag} [5/6 SPLIT] Falha ao dividir _repomix-full.md (exit ${splitRes.code}).`, 'ERRO');
-                summary.status = 'ERRO_SPLIT';
-                summary.duration = fmtDuration(Date.now() - startTime);
-                return summary;
-            }
-            fs.rmSync(fullMdPath, { force: true });
-        } else {
-            log(`${tag} [5/6 REPOMIX] Desabilitado para este repositorio.`);
+            fs.rmSync(work, { recursive: true, force: true });
         }
-
-        // ETAPA 6/6: VALIDACAO PRE-UPLOAD + LIMPEZA REMOTA + UPLOAD PARALELO NOTEBOOKLM
-        const uploadFiles = collectUploadFiles(repoPath, task.sourceName);
-        summary.files = uploadFiles.length;
-
-        if (uploadFiles.length === 0) {
-            log(`${tag} [6/6 UPLOAD] Nenhum artefato gerado.`, 'AVISO');
-            return finish(task.enableRepomix || task.enableCodegraph ? 'ERRO_ARTEFATOS' : 'SEM_ARQUIVOS');
-        }
-
-        const checksums = [];
-        for (const filePath of uploadFiles) {
-            const fileName = path.basename(filePath);
-            const isDump = path.extname(filePath).toLowerCase() === '.txt';
-            const check = await validateFileForNotebookLM(filePath, {
-                maxBytes: isDump ? task.limits.dbMaxBytes : task.limits.rmMaxBytes,
-                maxWords: isDump ? task.limits.dbMaxWords : task.limits.rmMaxWords,
-                checksum: task.enableUpload && !cli.dryRun,
-            });
-            if (!check.ok) {
-                log(`${tag} [6/6 UPLOAD] [BLOQUEADO] ${fileName}: ${check.reason}`, 'ERRO');
-                summary.errors++;
-            } else {
-                log(
-                    `${tag} [6/6 UPLOAD] Validado: ${fileName} (${formatMB(check.bytes)} MB | ${check.words.toLocaleString('pt-BR')} palavras)`
-                );
-                checksums.push([fileName, check.checksum]);
-            }
-        }
-
-        if (summary.errors > 0) {
-            log(`${tag} [6/6 UPLOAD] Lote invalido. Fontes antigas preservadas.`, 'ERRO');
-            return finish('ERRO_VALIDACAO');
-        }
-
-        if (!task.enableUpload) {
-            log(`${tag} [6/6 UPLOAD] Upload desabilitado (--skip-upload ou configuracao). Artefatos mantidos em ${repoPath}.`);
-            return finish('LOCAL_OK');
-        }
-
-        if (cli.dryRun) {
-            for (const file of uploadFiles) log(`${tag} [6/6 UPLOAD] [DRY-RUN] Enviaria ${path.basename(file)} antes de remover fontes antigas.`);
-            return finish('SIMULADO');
-        }
-
-        record.manifest = hashIdentity(checksums);
-        record.updatedAt = new Date().toISOString();
-        await notebookPublishMutex(task.notebookId, () => publish(task, uploadFiles, record, tag, summary));
-        return finish(summary.errors || interrupted ? 'PARCIAL' : 'OK');
     }
 
     // ===================== EXECUCAO COM POOL DE CONCORRENCIA =====================
@@ -1014,13 +763,6 @@ async function main() {
         const needsCodegraph = tasks.some((t) => t.enableCodegraph);
         const needsRepomix = tasks.some((t) => t.enableRepomix);
         const needsUpload = tasks.some((t) => t.enableUpload);
-
-        if (needsCodegraph && !fs.existsSync(jsDumpScript)) {
-            throw new Error(`Script obrigatorio nao encontrado: ${jsDumpScript}`);
-        }
-        if (needsRepomix && !fs.existsSync(jsSplitScript)) {
-            throw new Error(`Script obrigatorio nao encontrado: ${jsSplitScript}`);
-        }
 
         const requiredTools = [];
         if (!cli.skipGit) requiredTools.push('git');

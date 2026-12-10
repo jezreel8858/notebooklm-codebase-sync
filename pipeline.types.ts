@@ -55,6 +55,9 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;
+    targetSourceWords?: ConfigurableNumber;
+    notebookSourceLimit?: ConfigurableNumber;
+    moduleRoots?: string[];
     limits?: PipelineLimitsConfig;
 }
 
@@ -80,6 +83,9 @@ export interface RepoObjectConfig<TProfile extends string = string> {
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;
+    targetSourceWords?: ConfigurableNumber;
+    notebookSourceLimit?: ConfigurableNumber;
+    moduleRoots?: string[];
     limits?: PipelineLimitsConfig;
 }
 
@@ -110,6 +116,9 @@ export interface RepoGroupConfig<TProfile extends string = string> {
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;
+    targetSourceWords?: ConfigurableNumber;
+    notebookSourceLimit?: ConfigurableNumber;
+    moduleRoots?: string[];
     limits?: PipelineLimitsConfig;
     repos: RepoEntry<TProfile>[];
 }

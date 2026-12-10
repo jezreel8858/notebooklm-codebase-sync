@@ -22,10 +22,12 @@ const installPackages = {
     nlm: 'notebooklm-mcp-cli==0.16.9',
 };
 const capabilities = {
-    codegraph: [[['build'], 'graph.db']],
+    codegraph: [[['build'], '--db', 'graph.db'], [[], '--user-config']],
     nlm: [
         [['source', 'list'], '--json'],
-        [['source', 'add'], '--file', '--wait'],
+        [['source', 'add'], '--file', '--json'],
+        [['source', 'get'], '--json'],
+        [['source', 'rename'], '--notebook'],
         [['source', 'delete'], '--confirm'],
     ],
 };

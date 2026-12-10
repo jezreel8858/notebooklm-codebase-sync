@@ -1,0 +1,223 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const test = require('node:test');
+const { hashIdentity } = require('../src/_lib_config');
+const { notebookClient, publish, STATE_VERSION } = require('../src/_lib_notebook');
+const { sha256 } = require('../src/_lib_snapshot');
+
+function setup(t, { count = 1, limit = 50, state, remote = [] } = {}) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-fixture-'));
+    const staging = fs.mkdirSync(path.join(directory, 'upload'), { recursive: true });
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const task = { notebookId: 'notebook', notebookSourceLimit: limit, sourceName: 'repo2', stateKey: 'owner fixture', uploadRetries: 0 };
+    const artifacts = ['codigo', 'grafo', 'indice'].slice(0, count).map((kind) => {
+        const localPath = `repo2-${kind}.md`;
+        const payload = `# ${kind}\n\nCanonical payload\n`;
+        fs.writeFileSync(path.join(directory, localPath), payload);
+        return { artifactKey: hashIdentity(kind), displayTitle: localPath, localPath, digest: sha256(payload) };
+    });
+    const manifest = { snapshot_id: 'a'.repeat(64), generation_id: 'b'.repeat(64), artifacts };
+    const record = { fingerprint: 'fp', notebookId: task.notebookId, generationId: manifest.generation_id };
+    const log = [];
+    const events = [];
+    const hook = {};
+    let clock = 0;
+    let sequence = 0;
+    let saved = state;
+    const ok = (output) => ({ code: 0, stdout: JSON.stringify(output) });
+    const run = async (args) => {
+        const [, command, id] = args;
+        events.push(args);
+        if (command === 'list') {
+            await hook.list?.();
+            return ok(remote.map(({ content, ...source }) => source));
+        }
+        if (command === 'add') {
+            assert.deepEqual(args.slice(0, 4), ['source', 'add', 'notebook', '--file']);
+            assert.deepEqual(args.slice(5), ['--json']);
+            const title = path.basename(args[4]);
+            assert(artifacts.some(({ displayTitle }) => displayTitle === title));
+            const content = fs.readFileSync(args[4], 'utf8');
+            const intent = Object.values(saved.pending.intents).find(({ displayTitle }) => displayTitle === title);
+            assert(content.includes(intent.operationId));
+            assert.equal(sha256(content.slice(content.indexOf('\n\n') + 2)), intent.digest);
+            const source = { id: `new-${++sequence}`, title: title.slice(0, -3), content, status: 2 };
+            remote.push(source);
+            return await hook.add?.(source) ?? ok({ source_type: 'file', source_id: source.id, title: source.title });
+        }
+        const source = remote.find((item) => item.id === id);
+        if (command === 'get') return await hook.get?.(source) ?? ok({ content: source?.content });
+        if (command === 'rename') {
+            assert.equal(source.status, 2);
+            assert.deepEqual(args.slice(4), ['--notebook', 'notebook']);
+            const result = await hook.rename?.(source);
+            if (result) return result;
+            source.title = args[3];
+            return ok(null);
+        }
+        if (command === 'delete') {
+            assert.deepEqual(args.slice(3), ['--confirm']);
+            assert(Object.values(saved.pending.intents).every(({ phase }) => phase === 'confirmed'));
+            assert(saved.pending.cleanupIds.includes(id));
+            remote.splice(remote.indexOf(source), 1);
+            if (hook.delete) await hook.delete();
+            return ok(null);
+        }
+        throw new Error('Unexpected command');
+    };
+    const send = (extra = {}) => publish({
+        task, record, manifest, directory, staging, previous: saved, client: notebookClient(run),
+        save: async (value) => { saved = JSON.parse(JSON.stringify(value)); },
+        transmit: (action) => action(), now: () => clock,
+        wait: async (ms) => { clock += ms; }, log: (message) => log.push(message), ...extra,
+    });
+    return { task, manifest, send, state: () => saved, remote, events, log, hook, clock: () => clock };
+}
+
+const commands = (f, name) => f.events.filter(([, command]) => command === name);
+const owned = (task, tail = '') => `repo2${tail}--sync-${hashIdentity(task.stateKey).slice(0, 16)}-${'a'.repeat(32)}`;
+
+test('clean basename, persist ID before polling, batch readiness 1/5/2 then rename and confirm by ID', async (t) => {
+    const f = setup(t, { count: 3 });
+    let listing = 0;
+    f.hook.add = (source) => { source.status = 1; };
+    f.hook.list = () => {
+        const status = [1, 5, 2][listing++ - 1];
+        if (!f.remote.length) return;
+        assert.equal(Object.values(f.state().pending.intents).filter(({ sourceId }) => sourceId).length, 3);
+        if (status) for (const source of f.remote) source.status = status;
+    };
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 3, removed: 0 });
+    assert.equal(f.clock(), 6000);
+    assert.equal(commands(f, 'add').length, 3);
+    assert.equal(commands(f, 'rename').length, 3);
+    assert.equal(commands(f, 'get').length, 3);
+    assert(Object.values(f.state().active).every(({ sourceId, phase }) => /^new-/.test(sourceId) && phase === 'confirmed'));
+    assert.equal(f.state().state_version, STATE_VERSION);
+});
+
+test('failed, missing and unknown processing states preserve previous sources', async (t) => {
+    for (const status of [3, 1, 17, 'missing']) {
+        const f = setup(t);
+        f.remote.push({ id: 'old', title: owned(f.task, '.1') + '.md', status: 2 });
+        f.hook.add = (source) => { source.status = status; };
+        if (status === 'missing') f.hook.list = () => {
+            const index = f.remote.findIndex(({ id }) => id === 'new-1');
+            if (index !== -1) f.remote.splice(index, 1);
+        };
+        assert.equal((await f.send()).status, 'PARCIAL');
+        assert.equal(f.state().pending.intents[f.manifest.artifacts[0].artifactKey].sourceId, 'new-1');
+        assert(f.remote.some(({ id }) => id === 'old'));
+        assert.equal(commands(f, 'delete').length, 0);
+        assert.equal(f.clock(), status === 3 ? 0 : 600_000);
+    }
+});
+
+test('rename exit failure and unchanged title are resumed without repeating add', async (t) => {
+    for (const code of [0, 1]) {
+        const f = setup(t);
+        f.hook.rename = () => ({ code });
+        assert.equal((await f.send()).status, 'PARCIAL');
+        assert.equal(commands(f, 'add').length, 1);
+        assert.equal(f.remote[0].title, 'repo2-codigo');
+        delete f.hook.rename;
+        assert.equal((await f.send()).status, 'OK');
+        assert.equal(commands(f, 'add').length, 1);
+        assert.equal(f.remote[0].title, 'repo2-codigo.md');
+    }
+});
+
+test('migration deletes only exact namespace and keeps homonyms and unproven legacy IDs', async (t) => {
+    const f = setup(t, { state: { status: 'PARCIAL', legacyIds: ['manual', 'bare', 'other-owner'] } });
+    f.remote.push(
+        { id: 'manual', title: 'repo2-codigo.md', status: 2 },
+        { id: 'bare', title: 'repo2.md', status: 2 },
+        { id: 'other-owner', title: `repo2--sync-${'0'.repeat(16)}-${'a'.repeat(32)}.md`, status: 2 },
+        { id: 'wrong-prefix', title: 'other-' + owned(f.task) + '.md', status: 2 },
+        { id: 'wrong-extension', title: owned(f.task) + '.txt', status: 2 },
+        { id: 'legacy-code', title: owned(f.task, '.1'), status: 2 },
+        { id: 'legacy-graph', title: owned(f.task, '-graph-2') + '.txt', status: 2 },
+    );
+    assert.equal((await f.send()).removed, 2);
+    assert.deepEqual(commands(f, 'delete').map(([, , id]) => id), ['legacy-code', 'legacy-graph']);
+    assert.equal(f.remote.filter(({ title }) => title === 'repo2-codigo.md').length, 2);
+    assert(f.log.some((message) => message.includes('preservada')));
+});
+
+test('lost creation response recovers the existing ID by marker after restart', async (t) => {
+    const f = setup(t);
+    f.hook.add = () => { throw new Error('interrupted after creation'); };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    const intent = Object.values(f.state().pending.intents)[0];
+    assert.equal(intent.sourceId, undefined);
+    f.remote.push({ id: 'manual', title: 'repo2-codigo', status: 2, content: 'arquivo manual' });
+    assert.equal((await f.send()).status, 'OK');
+    assert.equal(Object.values(f.state().active)[0].sourceId, 'new-1');
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(commands(f, 'delete').length, 0);
+});
+
+test('ambiguous or unavailable recovery stays partial without deleting candidates', async (t) => {
+    for (const unavailable of [false, true]) {
+        const f = setup(t);
+        f.remote.push({ id: 'old', title: owned(f.task), status: 2 });
+        f.hook.add = () => ({ code: 0, stdout: JSON.stringify({ source_id: 'console-only' }) });
+        assert.equal((await f.send()).status, 'PARCIAL');
+        f.remote.push({ ...f.remote.at(-1), id: 'ambiguous', content: unavailable ? '' : f.remote.at(-1).content });
+        assert.equal((await f.send()).status, 'PARCIAL');
+        assert.equal(commands(f, 'add').length, 1);
+        assert.equal(commands(f, 'delete').length, 0);
+        assert.equal(f.remote.length, 3);
+    }
+});
+
+test('crash after delete is reconciled by confirming absence; active IDs remain durable', async (t) => {
+    const f = setup(t, { count: 2, state: { state_version: STATE_VERSION, active: { old: { sourceId: 'old' } } },
+        remote: [{ id: 'old', title: 'old.md', status: 2 }] });
+    f.hook.delete = () => { throw new Error('interrupted after deletion'); };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.deepEqual(f.state().pending.cleanupIds, ['old']);
+    delete f.hook.delete;
+    assert.equal((await f.send()).status, 'OK');
+    assert.equal(commands(f, 'delete').length, 1);
+    assert.equal(commands(f, 'add').length, 2);
+    assert.equal(Object.keys(f.state().active).length, 2);
+});
+
+test('capacity counts the entire new batch and leaves existing sources untouched', async (t) => {
+    const f = setup(t, { count: 3, limit: 3, remote: [{ id: 'old', title: 'old.md', status: 2 }] });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.deepEqual(commands(f, 'add'), []);
+    assert.match(f.log.join(), /atuais=1, pico=4, limite=3/);
+    assert.equal(f.remote.length, 1);
+});
+
+test('concurrent adds persist each result before the other transmissions complete', async (t) => {
+    const f = setup(t, { count: 2 });
+    const unblock = Promise.withResolvers();
+    const firstSaved = Promise.withResolvers();
+    f.hook.add = async ({ id }) => { if (id === 'new-2') await unblock.promise; };
+    const run = f.send({ save: async (state) => {
+        if (Object.values(state.pending?.intents ?? {}).some(({ sourceId }) => sourceId === 'new-1')) firstSaved.resolve(state);
+    }, client: notebookClient(async (args) => {
+        const command = args[1];
+        if (command === 'list') return { code: 0, stdout: JSON.stringify(f.remote) };
+        if (command === 'add') {
+            const file = args[4];
+            const id = `new-${f.remote.length + 1}`;
+            const title = path.basename(file);
+            f.remote.push({ id, title, status: 2, content: fs.readFileSync(file, 'utf8') });
+            await f.hook.add({ id });
+            return { code: 0, stdout: JSON.stringify({ source_type: 'file', source_id: id, title }) };
+        }
+        return { code: 0, stdout: JSON.stringify(f.remote.find(({ id }) => id === args[2])) };
+    }) });
+    const partial = await firstSaved.promise;
+    assert.equal(Object.values(partial.pending.intents).filter(({ sourceId }) => sourceId).length, 1);
+    unblock.resolve();
+    assert.deepEqual(await run, { status: 'OK', uploaded: 2, removed: 0 });
+});
