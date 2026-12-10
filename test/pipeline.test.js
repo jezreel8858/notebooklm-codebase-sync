@@ -311,6 +311,33 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert.match(replacement.content, /L000003 \| const fixture = true;/);
 });
 
+test('resumes a partial publication with a valid older manifest before starting the new generation', (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    const [prior] = f.readState();
+    const [oldSource] = Object.values(prior.active);
+
+    f.saveRemote({ failDelete: true });
+    writeJson(f.profile, { output: { topFilesLength: 12 } });
+    expectExit(f.pipeline(), 1);
+    const [{ pending }] = f.readState();
+    const [pendingSource] = Object.values(pending.intents);
+    assert.deepEqual(pending.cleanupIds, [oldSource.sourceId]);
+
+    f.saveRemote({ failDelete: false, events: [] });
+    writeJson(f.profile, { output: { topFilesLength: 13 } });
+    expectExit(f.pipeline(), 0);
+    const [published] = f.readState();
+    const [newSource] = Object.values(published.active);
+    assert.equal(published.status, 'OK');
+    assert.equal(published.pending, undefined);
+    assert.deepEqual(f.readRemote().events, [
+        ['get', pendingSource.sourceId], ['delete', oldSource.sourceId],
+        ['add', 'sample.md'], ['rename', newSource.sourceId], ['get', newSource.sourceId],
+        ['delete', pendingSource.sourceId],
+    ]);
+});
+
 test('empty Repomix selection fails before publication and preserves active sources', (t) => {
     const f = fixture(t);
     expectExit(f.pipeline(), 0);
@@ -326,6 +353,125 @@ test('empty Repomix selection fails before publication and preserves active sour
     assert.deepEqual(fs.readFileSync(f.stateFile), state);
 });
 
+async function fixtureWithMissingPending(t) {
+    const f = fixture(t);
+    const { tasks: [task] } = await loadPipelineConfig(f.configPath);
+    const oldSources = ['codigo', 'indice'].map((kind) => ({ id: `old-${kind}`, title: `sample-${kind}.md`, status: 2 }));
+    const manual = { id: 'homonym', title: 'sample.md', status: 2 };
+    const sources = [...f.readRemote().sources, ...oldSources, manual];
+    f.saveRemote({ sources });
+
+    const generationId = 'b'.repeat(64);
+    const pending = { generationId, baselineSourceIds: sources.map(({ id }) => id), legacyOwnedIds: [], intents: {} };
+    const active = Object.fromEntries(oldSources.map(({ id, title }) => [
+        hashIdentity(title), { sourceId: id, displayTitle: title, phase: 'confirmed' },
+    ]));
+    const state = { state_version: 2, status: 'PARCIAL', generationId, snapshotId: 'a'.repeat(64),
+        notebookId: task.notebookId, fingerprint: 'old-fingerprint', active, pending };
+    const saveState = () => writeJson(f.stateFile, { [task.stateKey]: state });
+    const manifestFile = path.join(artifactTerritory(f.dir, task), generationId, 'manifest.json');
+    assert.equal(fs.existsSync(path.dirname(manifestFile)), false);
+    return { ...f, state, pending, oldSources, manual, saveState, manifestFile };
+}
+
+function expectPendingPreserved(f, diagnostic) {
+    f.saveState();
+    const before = fs.readFileSync(f.stateFile);
+    const remote = f.readRemote();
+    const failed = f.pipeline();
+    expectExit(failed, 1);
+    const output = failed.stdout + failed.stderr;
+    assert.match(output, diagnostic);
+    assert.match(output, /Fontes anteriores e estado preservados/);
+    assert.deepEqual(fs.readFileSync(f.stateFile), before);
+    assert.deepEqual(f.readRemote(), remote);
+    return output;
+}
+
+test('missing pending manifest without intents resumes publication', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    f.saveState();
+    const result = f.pipeline();
+    expectExit(result, 0);
+
+    const remote = f.readRemote();
+    const [published] = f.readState();
+    assert.equal(published.state_version, 2);
+    assert.equal(published.status, 'OK');
+    assert.equal(published.pending, undefined);
+    assert.notEqual(published.generationId, f.pending.generationId);
+    assert.match(result.stdout, /Pendência anterior sem efeitos remotos substituída pela nova geração\./);
+    assert(result.stdout.includes(`Anterior=${f.pending.generationId}, nova=${published.generationId}`));
+    const [source] = Object.values(published.active);
+    assert.equal(source.displayTitle, 'sample.md');
+    assert.equal(source.phase, 'confirmed');
+    assert.deepEqual(remote.events, [
+        ['add', 'sample.md'], ['rename', source.sourceId], ['get', source.sourceId],
+        ...f.oldSources.map(({ id }) => ['delete', id]),
+    ]);
+    assert.deepEqual(remote.sources.find(({ id }) => id === f.manual.id), f.manual);
+    assert.match(remote.sources.find(({ id }) => id === source.sourceId).content, /L000003 \| const fixture = true;/);
+
+    const before = fs.readFileSync(f.stateFile);
+    const skipped = f.pipeline();
+    expectExit(skipped, 0);
+    assert.match(skipped.stdout, /PULADO/);
+    assert.deepEqual(f.readRemote(), remote);
+    assert.deepEqual(fs.readFileSync(f.stateFile), before);
+});
+
+test('missing pending manifest with intents preserves state', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    const artifactKey = hashIdentity('pending-artifact');
+    const intent = { artifactKey, displayTitle: 'sample.md', generationId: f.pending.generationId, phase: 'creating' };
+    f.saveRemote({ sources: [...f.readRemote().sources, { id: 'pending-upload', title: 'sample', status: 2 }] });
+    await t.test('known source ID', () => {
+        f.pending.intents[artifactKey] = { ...intent, sourceId: 'pending-upload', phase: 'processing' };
+        const output = expectPendingPreserved(f, /intenções=1, IDs de upload conhecidos=1, limpezas pendentes=0/);
+        assert(output.includes(f.manifestFile));
+        assert.match(output, /ENOENT/);
+    });
+    await t.test('indeterminate creation without a source ID', () => {
+        f.pending.intents[artifactKey] = intent;
+        const output = expectPendingPreserved(f, /intenções=1, IDs de upload conhecidos=0, limpezas pendentes=0/);
+        assert(output.includes(f.manifestFile));
+        assert.match(output, /ENOENT/);
+    });
+});
+
+test('missing pending manifest with cleanup preserves state', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    await t.test('remaining cleanup IDs', () => {
+        f.pending.cleanupIds = [f.oldSources[0].id];
+        const output = expectPendingPreserved(f, /intenções=0, IDs de upload conhecidos=0, limpezas pendentes=1, registro de limpeza=presente/);
+        assert(output.includes(f.manifestFile));
+        assert.match(output, /ENOENT/);
+    });
+    await t.test('empty cleanup record', () => {
+        f.pending.cleanupIds = [];
+        const output = expectPendingPreserved(f, /intenções=0, IDs de upload conhecidos=0, limpezas pendentes=0, registro de limpeza=presente/);
+        assert(output.includes(f.manifestFile));
+        assert.match(output, /ENOENT/);
+    });
+});
+
+test('malformed pending state is not treated as empty', async (t) => {
+    const f = await fixtureWithMissingPending(t);
+    await t.test('missing intents', () => {
+        delete f.pending.intents;
+        expectPendingPreserved(f, /Estado de publicação pendente inválido/);
+    });
+    await t.test('array instead of an intents record', () => {
+        f.pending.intents = [];
+        expectPendingPreserved(f, /Estado de publicação pendente inválido/);
+    });
+    await t.test('missing generation identity', () => {
+        f.pending.intents = {};
+        delete f.pending.generationId;
+        expectPendingPreserved(f, /Identidade pendente inválida/);
+    });
+});
+
 test('empty pending generation is rejected without remote mutations', async (t) => {
     const f = fixture(t);
     expectExit(f.pipeline(), 0);
@@ -337,6 +483,7 @@ test('empty pending generation is rejected without remote mutations', async (t) 
     assert.equal(partial.status, 'PARCIAL');
     assert.equal(Object.values(partial.active).filter(({ sourceId }) => sourceId).length, 1);
     assert(Object.values(partial.pending.intents).some(({ sourceId }) => sourceId));
+    assert.equal(partial.pending.cleanupIds.length, 1);
     const { generationId } = partial.pending;
     const directory = path.join(artifactTerritory(f.dir, task), generationId);
     const manifestFile = path.join(directory, 'manifest.json');

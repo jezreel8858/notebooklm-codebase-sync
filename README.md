@@ -290,7 +290,7 @@ npm test           # Executa testes locais com Git e uma CLI NotebookLM simulada
 | `--dry-run` | Gera e valida os arquivos localmente e descreve a publicação, sem acessar o NotebookLM nem gravar o estado incremental. |
 | `--validate-only` | Verifica o plano e o JSON dos perfis habilitados sem executar as ferramentas externas. Retorna código de erro se um perfil for inválido ou se a seleção estiver vazia. |
 | `--include-disabled` | Inclui grupos e repositórios marcados com `"enabled": false`. |
-| `--skip-git` | Não executa `git fetch/reset`; processa o código já presente em `repos/`. |
+| `--skip-git` | Pula `clone`, `fetch` e `reset`. Exige que a cópia local do projeto já exista em `repos/`. |
 | `--skip-codegraph` | Pula a geração e exportação do grafo de dependências. |
 | `--skip-repomix` | Pula a geração e divisão do arquivo Markdown do código-fonte. |
 | `--skip-upload` | Gera os artefatos localmente sem enviá-los ao NotebookLM. |
@@ -376,5 +376,5 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 - **Sessão expirada ou notebook inacessível**. Execute `npm run setup -- --login` e confira se a conta autenticada tem acesso ao ID configurado.
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.
-- **Publicação parcial**. Consulte o log e execute novamente para recuperar os IDs e continuar as etapas pendentes. Em caso de ambiguidade, preserve o estado para investigar os candidatos.
+- **Publicação parcial**. Consulte o log e preserve `.pipeline-state.json`. Se o estado comprovar que a pendência está sem intenções de upload e sem registro de limpeza, uma nova geração válida pode substituí-la mesmo que o manifesto anterior tenha desaparecido. Se houver intenção de upload (inclusive sem ID confirmado) ou registro de limpeza, a retomada exige um manifesto anterior válido. Se ele estiver ausente ou inválido, a pipeline preserva o estado e as fontes e interrompe a publicação daquele projeto.
 - **Capacidade insuficiente**. Compare o pico informado no log com a capacidade real da conta. O notebook precisa comportar temporariamente o lote novo junto das fontes existentes.
