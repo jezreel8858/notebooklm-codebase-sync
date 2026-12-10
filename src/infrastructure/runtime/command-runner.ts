@@ -1,6 +1,7 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { ToolName } from '../../domain/config.ts';
-import { commandEnvironment, commandInvocation } from './runtime.ts';
+import { commandEnvironment, commandInvocation, type CommandInvocation } from './runtime.ts';
+import { boundedDiagnostic, createDiagnosticSanitizer, formatProcessFailure } from './process-diagnostics.ts';
 
 export interface CommandOptions {
     cwd?: string;
@@ -14,6 +15,8 @@ export interface ProcessResult<T = string> {
     stdout: T;
     notStarted: boolean;
     ms?: number;
+    stderr?: string;
+    failure?: string;
 }
 export interface ProcessRunner {
     (
@@ -59,24 +62,56 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
         args: string[],
         { cwd = baseDir, env = {}, binary = false, quiet = false, timeout }: CommandOptions = {},
     ): Promise<ProcessResult<string | Buffer>> {
+        const sanitizeDiagnostic = createDiagnosticSanitizer([], { ...process.env, ...env });
+        const sanitize = (text: string): string => sanitizeDiagnostic(sanitizeLog(text));
         const empty = binary ? Buffer.alloc(0) : '';
-        if (isInterrupted()) return Promise.resolve({ code: 130, stdout: empty, notStarted: true });
+        if (isInterrupted() || signal.aborted) {
+            return Promise.resolve({ code: 130, stdout: empty, notStarted: true });
+        }
         const executable = tool === 'node' ? process.execPath : executables[tool];
-        if (!executable) return Promise.resolve({ code: 1, stdout: empty, notStarted: true });
-        const invocation = commandInvocation(executable, args);
+        const failedToStart = (error: unknown): ProcessResult<string | Buffer> => {
+            const failure = formatProcessFailure(executable || tool, { error }, { sanitize });
+            logRaw(`[COMMAND ERROR] ${failure}\n`);
+            return { code: 1, stdout: empty, notStarted: true, failure };
+        };
+        if (!executable) {
+            const error = Object.assign(new Error(`Executável ${tool} indisponível.`), { code: 'ENOENT' });
+            return Promise.resolve(failedToStart(error));
+        }
+        let invocation: CommandInvocation;
+        try {
+            invocation = commandInvocation(executable, args);
+        } catch (error) {
+            return Promise.resolve(failedToStart(error));
+        }
         return new Promise((resolve) => {
             const start = Date.now();
-            logRaw(`\n>>> CMD (${cwd}): ${executable} ${quiet ? args.slice(0, 2).join(' ') : args.join(' ')}\n`);
-            const child = spawn(invocation.executable, invocation.args, {
-                cwd,
-                shell: false,
-                env: { ...commandEnvironment(tool), ...env },
-                windowsHide: true,
-                signal: timeout ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : signal,
-                ...invocation.options,
-            });
+            logRaw(
+                sanitize(`\n>>> CMD (${cwd}): ${executable} ${quiet ? args.slice(0, 2).join(' ') : args.join(' ')}\n`),
+            );
+            const timeoutSignal = timeout ? AbortSignal.timeout(timeout) : undefined;
+            const childSignal = timeoutSignal ? AbortSignal.any([signal, timeoutSignal]) : signal;
+            let child: ChildProcessWithoutNullStreams;
+            try {
+                child = spawn(invocation.executable, invocation.args, {
+                    cwd,
+                    shell: false,
+                    env: commandEnvironment(tool, env),
+                    windowsHide: true,
+                    signal: childSignal,
+                    ...invocation.options,
+                });
+            } catch (error) {
+                resolve(failedToStart(error));
+                return;
+            }
             const chunks: Buffer[] = [];
+            const stderrChunks: Buffer[] = [];
+            const stderrLimit = 64 * 1024;
+            let stderrBytes = 0;
+            let stderrOverflow = false;
             let notStarted = false;
+            let spawnError: Error | undefined;
             child.stdout.on('data', (data: Buffer) => {
                 chunks.push(data);
                 if (!quiet && !binary) {
@@ -86,6 +121,16 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
                 }
             });
             child.stderr.on('data', (data: Buffer) => {
+                if (!stderrOverflow) {
+                    stderrBytes += data.length;
+                    if (stderrBytes <= stderrLimit) stderrChunks.push(data);
+                    else {
+                        // Do not expose a partial credential at the capture boundary.
+                        // Oversized diagnostics are omitted, but the pipe is still drained.
+                        stderrOverflow = true;
+                        stderrChunks.length = 0;
+                    }
+                }
                 if (!quiet && !binary) {
                     const text = data.toString('utf8');
                     logRaw(text);
@@ -94,15 +139,45 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
             });
             child.on('error', (error) => {
                 notStarted = error.name !== 'AbortError' && !child.pid;
-                logRaw(`[SPAWN ERROR] ${error.message}\n`);
+                spawnError = error;
             });
-            child.on('close', (code) => {
+            child.on('close', (code, exitSignal) => {
                 const output = Buffer.concat(chunks);
+                const timedOut = timeoutSignal?.aborted && childSignal.reason === timeoutSignal.reason;
+                const failed = code !== 0 || spawnError !== undefined || timedOut;
+                let diagnostics: Pick<ProcessResult, 'stderr' | 'failure'> = {};
+                if (failed) {
+                    const stderr = boundedDiagnostic(
+                        stderrOverflow
+                            ? '[stderr excedeu 64 KiB; conteúdo omitido]'
+                            : Buffer.concat(stderrChunks).toString('utf8'),
+                        sanitize,
+                    );
+                    const error = timedOut
+                        ? Object.assign(new Error('Tempo limite excedido.'), { code: 'ETIMEDOUT' })
+                        : spawnError?.name === 'AbortError'
+                          ? undefined
+                          : spawnError;
+                    const failure = formatProcessFailure(
+                        executable,
+                        {
+                            status: code,
+                            signal: exitSignal ?? (spawnError?.name === 'AbortError' ? 'SIGTERM' : null),
+                            error,
+                            stderr,
+                        },
+                        { sanitize, ...(timeout === undefined ? {} : { timeoutMs: timeout }) },
+                    );
+                    diagnostics = { failure, ...(stderr ? { stderr } : {}) };
+                    logRaw(`[COMMAND ERROR] ${failure}\n`);
+                    if (verbose) process.stderr.write(`${failure}\n`);
+                }
                 resolve({
-                    code: code ?? 1,
+                    code: failed && code === 0 ? 1 : (code ?? 1),
                     stdout: binary ? output : output.toString('utf8'),
                     notStarted,
                     ms: Date.now() - start,
+                    ...diagnostics,
                 });
             });
         });

@@ -4,7 +4,7 @@ import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process';
 import { parseArgs } from 'node:util';
 import { loadPipelineConfig } from '../../infrastructure/config/config.ts';
-import { loadEnvFile, maskSecrets } from '../../infrastructure/config/environment.ts';
+import { loadEnvFile } from '../../infrastructure/config/environment.ts';
 import {
     commandEnvironment,
     commandInvocation,
@@ -12,6 +12,7 @@ import {
     resolveExecutable,
     resolvePipelineExecutable,
 } from '../../infrastructure/runtime/runtime.ts';
+import { createDiagnosticSanitizer, formatProcessFailure } from '../../infrastructure/runtime/process-diagnostics.ts';
 import type { ToolName } from '../../domain/config.ts';
 import { projectRoot } from '../../shared/project-root.ts';
 import { errorMessage, hasErrorCode, isRecord } from '../../shared/validation.ts';
@@ -22,6 +23,19 @@ type Capability = [command: string[], ...markers: string[]];
 type ToolCheck =
     | { executable: string; version: string; issue?: never }
     | { issue: string; executable?: never; version?: never };
+interface ProbeOptions {
+    timeoutMs: number | undefined;
+    sanitize: (text: string) => string;
+}
+
+function parseProbeTimeout(value: string | undefined): number | undefined {
+    if (value === undefined) return undefined;
+    const timeout = Number(value);
+    if (!/^[1-9]\d*$/.test(value) || !Number.isSafeInteger(timeout) || timeout > 600_000) {
+        throw new Error('--probe-timeout-ms deve ser um inteiro entre 1 e 600000 milissegundos.');
+    }
+    return timeout;
+}
 
 function minimumNodeVersion(): string {
     const metadata: unknown = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'));
@@ -68,29 +82,47 @@ function run(
     });
 }
 
-function probe(tool: ToolName, executable: string, args: readonly string[]): string {
-    const result = run(executable, args, {
-        env: { ...commandEnvironment(tool), NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1', COLUMNS: '120' },
-        timeout: 20_000,
-    });
-    if (result.error) throw result.error;
-    if (result.status !== 0) throw new Error(`exit ${result.status ?? result.signal}`);
+function probe(tool: ToolName, executable: string, args: readonly string[], options: ProbeOptions): string {
+    const timeoutMs = options.timeoutMs ?? (tool === 'nlm' ? 60_000 : 20_000);
+    const command = [tool, ...args].join(' ');
+    let result: SpawnSyncReturns<string>;
+    try {
+        result = run(executable, args, {
+            env: { ...commandEnvironment(tool), NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1', COLUMNS: '120' },
+            timeout: timeoutMs,
+        });
+    } catch (error) {
+        throw new Error(formatProcessFailure(command, { error }, { sanitize: options.sanitize }), { cause: error });
+    }
+    if (result.error || result.status !== 0) {
+        const message = formatProcessFailure(command, result, {
+            timeoutMs,
+            sanitize: options.sanitize,
+            includeStdout: args.includes('--help') || args.includes('--version'),
+        });
+        const hint = hasErrorCode(result.error, 'ETIMEDOUT')
+            ? '\nPara ampliar o diagnóstico, execute npm run doctor -- --probe-timeout-ms 120000.'
+            : '';
+        throw new Error(message + hint);
+    }
     return (result.stdout + result.stderr).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
 }
 
-function checkTool(tool: ToolName, bin: string, baseDir: string): ToolCheck {
+function checkTool(tool: ToolName, bin: string, baseDir: string, options: ProbeOptions): ToolCheck {
     const executable = resolvePipelineExecutable(tool, bin, baseDir);
     if (!executable) return { issue: `comando "${bin}" não encontrado` };
 
     try {
-        const version = probe(tool, executable, ['--version']).trim().split(/\r?\n/)[0] ?? '';
+        const version = probe(tool, executable, ['--version'], options).trim().split(/\r?\n/)[0] ?? '';
         for (const [command, ...markers] of capabilities[tool] ?? []) {
-            const help = probe(tool, executable, [...command, '--help']);
-            const options: string[] = help.match(/--[\w-]+/g) ?? [];
+            const help = probe(tool, executable, [...command, '--help'], options);
+            const helpOptions: string[] = help.match(/--[\w-]+/g) ?? [];
             const supported = markers.every((marker) =>
-                marker.startsWith('--') ? options.includes(marker) : help.includes(marker),
+                marker.startsWith('--') ? helpOptions.includes(marker) : help.includes(marker),
             );
-            if (!supported) throw new Error(`interface incompatível em "${tool} ${command.join(' ')}"`);
+            if (!supported) {
+                throw new Error(`interface incompatível em "${[tool, ...command, '--help'].join(' ')}"`);
+            }
         }
         return { executable, version };
     } catch (err) {
@@ -135,13 +167,15 @@ function installTool(tool: InstallableTool, installerEnv: NodeJS.ProcessEnv): vo
 }
 
 function printHelp(): void {
-    console.log(`npm run setup [-- --local-only | --login]
-npm run doctor [-- --local-only]
+    console.log(`npm run setup [-- --local-only | --login] [--probe-timeout-ms <ms>]
+npm run doctor [-- --local-only] [--probe-timeout-ms <ms>]
 
 setup        Cria os arquivos locais e instala as ferramentas que faltam.
 doctor       Verifica as ferramentas habilitadas e a interface dos comandos.
 --local-only Ignora o NotebookLM para preparar uma execução local.
 --login      Abre o login do Google após o setup.
+--probe-timeout-ms <ms> Limite de cada verificação, de 1 a 600000 ms.
+             Padrão: 60000 ms para nlm e 20000 ms para as demais ferramentas.
 --help       Exibe esta ajuda.`);
 }
 
@@ -152,11 +186,13 @@ export async function runSetup(argv: readonly string[] = process.argv.slice(2)):
         options: {
             'local-only': { type: 'boolean' },
             login: { type: 'boolean' },
+            'probe-timeout-ms': { type: 'string' },
             help: { type: 'boolean', short: 'h' },
         },
     });
     if (values.help) return printHelp();
     if (mode !== 'install' && mode !== 'doctor') throw new Error('Use npm run setup ou npm run doctor.');
+    const probeTimeoutMs = parseProbeTimeout(values['probe-timeout-ms']);
     const installing = mode === 'install';
     if (values.login && (!installing || values['local-only'])) {
         throw new Error('--login requer npm run setup com o NotebookLM habilitado.');
@@ -187,7 +223,9 @@ export async function runSetup(argv: readonly string[] = process.argv.slice(2)):
 
     const configPath = path.join(root, 'pipeline.config.ts');
     if (!fs.existsSync(configPath)) throw new Error('Execute npm run setup para criar pipeline.config.ts.');
-    loadEnvFile(path.join(root, '.env'));
+    const envResult = loadEnvFile(path.join(root, '.env'));
+    const sanitize = createDiagnosticSanitizer(envResult.secrets);
+    const probeOptions: ProbeOptions = { timeoutMs: probeTimeoutMs, sanitize };
     const { config, tasks } = await loadPipelineConfig(configPath, {
         dryRun: true,
         skipUpload: values['local-only'] ?? false,
@@ -206,11 +244,11 @@ export async function runSetup(argv: readonly string[] = process.argv.slice(2)):
         const needed = required[tool];
         if (!needed) continue;
         const bin = config.runtime.binaries[tool];
-        let result = checkTool(tool, bin, config.baseDir);
+        let result = checkTool(tool, bin, config.baseDir, probeOptions);
         if (result.issue && installing && bin === tool && tool !== 'git') {
             try {
                 installTool(tool, installerEnv);
-                result = checkTool(tool, bin, config.baseDir);
+                result = checkTool(tool, bin, config.baseDir, probeOptions);
             } catch (err) {
                 result = { issue: errorMessage(err) };
             }
@@ -222,22 +260,24 @@ export async function runSetup(argv: readonly string[] = process.argv.slice(2)):
                     : installing
                       ? ` Confira runtime.binaries.${tool} e o README.md.`
                       : ' Execute npm run setup ou confira o binário configurado.';
-            console.error(maskSecrets(`[ERRO] ${tool} — ${result.issue}.${hint}`));
+            const diagnosticHint = tool === 'nlm' ? ' Diagnóstico manual: npm run nlm -- --version.' : '';
+            console.error(sanitize(`[ERRO] ${tool} — ${result.issue}.${hint}${diagnosticHint}`));
             process.exitCode = 1;
             continue;
         }
         if (tool === 'nlm') nlm = result.executable;
-        console.log(maskSecrets(`[OK] ${tool} — ${result.version} (${result.executable})`));
+        console.log(sanitize(`[OK] ${tool} — ${result.version} (${result.executable})`));
     }
     if (process.exitCode) return;
 
     if (values.login) {
         if (!nlm) throw new Error('Executável nlm indisponível para login.');
         const result = run(nlm, ['login'], { env: commandEnvironment('nlm'), stdio: 'inherit' });
-        if (result.error) throw result.error;
-        if (result.status !== 0) throw new Error(`nlm login terminou com código ${result.status ?? result.signal}.`);
+        if (result.error || result.status !== 0) {
+            throw new Error(formatProcessFailure('nlm login', result, { sanitize }));
+        }
     } else if (installing && nlm) {
-        console.log('Para autenticar sua conta Google, execute npm run setup -- --login.');
+        console.log('Para autenticar sua conta Google, execute npm run nlm -- login.');
     }
     if (installing) console.log('Revise .env e pipeline.config.ts. Depois, execute npm run validate.');
 }

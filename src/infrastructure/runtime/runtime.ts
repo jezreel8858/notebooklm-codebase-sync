@@ -21,15 +21,40 @@ const toolEnvironment: Readonly<Record<string, RegExp>> = {
     repomix: /^REPOMIX_/i,
 };
 
-export function commandEnvironment(tool: string): NodeJS.ProcessEnv {
+function environmentValue(environment: NodeJS.ProcessEnv, name: string): string | undefined {
+    if (!windows) return environment[name];
+    const key = Object.keys(environment).find((candidate) => candidate.toUpperCase() === name.toUpperCase());
+    return key === undefined ? undefined : environment[key];
+}
+
+export function commandEnvironment(tool: string, overrides: NodeJS.ProcessEnv = {}): NodeJS.ProcessEnv {
     const toolPattern = toolEnvironment[tool];
-    return Object.fromEntries(
+    const environment: NodeJS.ProcessEnv = Object.fromEntries(
         Object.entries(process.env).filter(
             ([key]) =>
                 (systemEnvironment.test(key) || toolPattern?.test(key)) &&
                 (tool === 'nlm' || !/TOKEN|SECRET|PASSWORD|COOKIE/i.test(key)),
         ),
     );
+    Object.assign(environment, overrides);
+    if (windows) {
+        // Node passes only one spelling of PATH to Windows children. Honor an explicit
+        // override even when the parent and caller use different key casing.
+        const pathKey = Object.keys(overrides).find((key) => key.toUpperCase() === 'PATH');
+        const pathValue = pathKey === undefined ? environmentValue(environment, 'PATH') : overrides[pathKey];
+        for (const key of Object.keys(environment)) {
+            if (key.toUpperCase() === 'PATH') delete environment[key];
+        }
+        if (pathValue !== undefined) environment.PATH = pathValue;
+    }
+    if (tool === 'nlm') {
+        // The Python CLI can otherwise select a legacy Windows codepage for piped
+        // output. These settings belong to nlm, not the other repository tools.
+        environment.PYTHONUTF8 = '1';
+        environment.PYTHONIOENCODING = 'utf-8';
+        environment.PYTHONUNBUFFERED = '1';
+    }
+    return environment;
 }
 
 export function gitAuthEnvironment(repoUrl: string, enabled: boolean): NodeJS.ProcessEnv {
@@ -47,15 +72,26 @@ export function gitAuthEnvironment(repoUrl: string, enabled: boolean): NodeJS.Pr
     };
 }
 
+function unquotePath(value: string): string {
+    const quote = value[0];
+    return value.length >= 2 && (quote === '"' || quote === "'") && value.at(-1) === quote ? value.slice(1, -1) : value;
+}
+
+function executablePath(value: string): string {
+    const unquoted = unquotePath(value);
+    // Git Bash drive paths are unambiguous. Do not reinterpret arbitrary POSIX
+    // paths such as /usr/bin or shell expressions as Windows commands.
+    return windows ? unquoted.replace(/^\/([a-z])(?:\/|$)/i, '$1:/') : unquoted;
+}
+
 export function resolveExecutable(bin: string, baseDir: string): string | null {
+    bin = executablePath(bin);
+    if (!bin) return null;
     const extensions = windows && !path.extname(bin) ? ['.exe', '.com', '.cmd', '.bat', ''] : [''];
     const directories =
         /[\\/]/.test(bin) || path.isAbsolute(bin)
             ? [baseDir]
-            : (process.env.PATH || '')
-                  .split(path.delimiter)
-                  .filter(Boolean)
-                  .map((dir) => dir.replace(/^"|"$/g, ''));
+            : (environmentValue(process.env, 'PATH') || '').split(path.delimiter).filter(Boolean).map(executablePath);
     for (const directory of directories) {
         for (const extension of extensions) {
             const candidate = path.resolve(directory, bin + extension);
@@ -80,6 +116,7 @@ const managedToolPaths: Readonly<Record<string, readonly string[]>> = {
 };
 
 export function resolvePipelineExecutable(tool: string, bin: string, baseDir: string): string | null {
+    bin = executablePath(bin);
     const managed = managedToolPaths[tool];
     if (bin === tool && managed) {
         const executable = resolveExecutable(path.join(projectToolsDir, ...managed), baseDir);
@@ -89,6 +126,7 @@ export function resolvePipelineExecutable(tool: string, bin: string, baseDir: st
 }
 
 export function commandInvocation(executable: string, args: readonly string[]): CommandInvocation {
+    executable = executablePath(executable);
     if (!windows || !/\.(cmd|bat)$/i.test(executable)) {
         return { executable, args: [...args], options: {} };
     }
@@ -98,7 +136,9 @@ export function commandInvocation(executable: string, args: readonly string[]): 
     }
     const command = values.map((value) => `"${value}"`).join(' ');
     return {
-        executable: process.env.ComSpec || path.join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'cmd.exe'),
+        executable:
+            environmentValue(process.env, 'COMSPEC') ||
+            path.join(environmentValue(process.env, 'SYSTEMROOT') || 'C:\\Windows', 'System32', 'cmd.exe'),
         args: ['/d', '/v:off', '/s', '/c', `"${command}"`],
         options: { windowsVerbatimArguments: true },
     };

@@ -1,0 +1,331 @@
+import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import type { SpawnSyncReturns } from 'node:child_process';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { TestContext } from 'node:test';
+import { projectRoot } from '../src/shared/project-root.ts';
+
+interface Terminal {
+    name: string;
+    kind: 'bash' | 'cmd';
+    executable: string | null;
+}
+
+interface Fixture {
+    root: string;
+    cwd: string;
+    env: NodeJS.ProcessEnv;
+}
+
+interface Capture {
+    identity: string;
+    args: string[];
+    cwd: string;
+    python: (string | null)[];
+    dotenv: string | null;
+    gitToken: string | null;
+    path: string;
+}
+
+const windows = process.platform === 'win32';
+
+function environmentValue(name: string): string | undefined {
+    return Object.entries(process.env).find(([key]) => key.toUpperCase() === name.toUpperCase())?.[1];
+}
+
+function gitBash(): string | null {
+    const found = spawnSync('where.exe', ['git'], { encoding: 'utf8', windowsHide: true });
+    const roots = (found.stdout || '')
+        .split(/\r?\n/)
+        .filter(Boolean)
+        .flatMap((git) => {
+            const directory = path.dirname(git);
+            return [directory, path.dirname(directory), path.resolve(directory, '../..')];
+        });
+    for (const variable of ['ProgramFiles', 'ProgramFiles(x86)', 'LOCALAPPDATA']) {
+        const directory = environmentValue(variable);
+        if (directory) roots.push(path.join(directory, 'Git'), path.join(directory, 'Programs', 'Git'));
+    }
+    // Deliberately find Git for Windows, not System32/bash.exe (which starts WSL).
+    for (const root of new Set(roots)) {
+        for (const relative of ['bin/bash.exe', 'usr/bin/bash.exe']) {
+            const candidate = path.join(root, relative);
+            if (fs.existsSync(candidate)) return candidate;
+        }
+    }
+    return null;
+}
+
+const terminals: Terminal[] = windows
+    ? [
+          { name: 'Git Bash', kind: 'bash', executable: gitBash() },
+          {
+              name: 'CMD',
+              kind: 'cmd',
+              executable:
+                  environmentValue('ComSpec') ||
+                  path.join(environmentValue('SystemRoot') || 'C:\\Windows', 'System32', 'cmd.exe'),
+          },
+      ]
+    : [{ name: 'Bash', kind: 'bash', executable: fs.existsSync('/bin/bash') ? '/bin/bash' : null }];
+
+function fixture(t: TestContext): Fixture {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nlm shell ação '));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    for (const file of ['package.json', 'nlm.ts', 'pipeline.types.ts']) {
+        fs.copyFileSync(path.join(projectRoot, file), path.join(root, file));
+    }
+    // Node 22.18's native recursive-copy fast path corrupts Unicode Windows
+    // destinations (nodejs/node#61950). A filter selects its JS copy path while
+    // retaining Unicode in the fixture that the actual wrapper must execute.
+    fs.cpSync(path.join(projectRoot, 'src'), path.join(root, 'src'), { recursive: true, filter: () => true });
+    assert(fs.existsSync(path.join(root, 'src', 'application', 'setup', 'nlm.ts')), 'Fixture NLM não foi copiado.');
+    const cwd = path.join(root, 'arquivos do usuário');
+    fs.mkdirSync(cwd);
+    const env: NodeJS.ProcessEnv = Object.fromEntries(
+        Object.entries(process.env).filter(
+            ([key]) => !/^(?:PATH$|NLM_|NOTEBOOKLM_|GIT_TOKEN$|PYTHON|NODE_OPTIONS$)/i.test(key),
+        ),
+    );
+    env.PATH = [path.dirname(process.execPath), environmentValue('PATH') || ''].join(path.delimiter);
+    env.NLM_TEST_NODE = process.execPath;
+    env.GIT_TOKEN = 'unrelated-git-secret';
+    fs.writeFileSync(path.join(root, '.env'), 'NLM_TEST_DOTENV="configuração local"\n');
+    return { root, cwd, env };
+}
+
+function quoteBash(value: string): string {
+    return `'${value.replaceAll("'", "'\\''")}'`;
+}
+
+function fakeCli(directory: string, name: string, identity: string): string {
+    fs.mkdirSync(directory, { recursive: true });
+    const script = path.join(directory, 'capture.cjs');
+    fs.writeFileSync(
+        script,
+        `const args = process.argv.slice(2);
+const capture = {
+    identity: ${JSON.stringify(identity)},
+    args,
+    cwd: process.cwd(),
+    python: [process.env.PYTHONUTF8 ?? null, process.env.PYTHONIOENCODING ?? null, process.env.PYTHONUNBUFFERED ?? null],
+    dotenv: process.env.NLM_TEST_DOTENV ?? null,
+    gitToken: process.env.GIT_TOKEN ?? null,
+    path: process.env.PATH || process.env.Path || '',
+};
+process.stdout.write(JSON.stringify(capture) + '\\n');
+process.stderr.write('diagnóstico: ação concluída\\n');
+process.exitCode = Number(args.find((arg) => arg.startsWith('--fake-exit='))?.split('=')[1] || 0);
+`,
+    );
+    const executable = path.join(directory, name + (windows ? '.cmd' : ''));
+    fs.writeFileSync(
+        executable,
+        windows
+            ? '@echo off\r\n"%NLM_TEST_NODE%" "%~dp0capture.cjs" %*\r\n'
+            : `#!/bin/sh\nexec ${quoteBash(process.execPath)} ${quoteBash(script)} "$@"\n`,
+        { mode: 0o700 },
+    );
+    return executable;
+}
+
+function runTerminal(terminal: Terminal, fixture: Fixture, args: readonly string[]): SpawnSyncReturns<string> {
+    assert(terminal.executable);
+    const command =
+        terminal.kind === 'bash'
+            ? `exec ${args.map(quoteBash).join(' ')}`
+            : `"${args.map((value) => `"${value}"`).join(' ')}"`;
+    return spawnSync(
+        terminal.executable,
+        terminal.kind === 'bash' ? ['--noprofile', '--norc', '-c', command] : ['/d', '/v:off', '/s', '/c', command],
+        {
+            cwd: fixture.cwd,
+            env: fixture.env,
+            encoding: 'utf8',
+            timeout: 30000,
+            windowsHide: true,
+            windowsVerbatimArguments: terminal.kind === 'cmd',
+        },
+    );
+}
+
+function wrapperArgs(fixture: Fixture, args: readonly string[]): string[] {
+    // Forward slashes are accepted by Windows Node and executable by Git Bash.
+    return [process.execPath, path.join(fixture.root, 'nlm.ts')]
+        .map((value) => value.replaceAll('\\', '/'))
+        .concat(args);
+}
+
+function captured(result: SpawnSyncReturns<string>, status = 0): Capture {
+    assert.ifError(result.error);
+    assert.equal(result.status, status, result.stdout + result.stderr);
+    assert.match(result.stderr, /diagnóstico: ação concluída/);
+    return JSON.parse(result.stdout.trim()) as Capture;
+}
+
+function runWrapper(app: Fixture, args: readonly string[] = []): SpawnSyncReturns<string> {
+    return spawnSync(process.execPath, [path.join(app.root, 'nlm.ts'), ...args], {
+        cwd: app.cwd,
+        env: app.env,
+        encoding: 'utf8',
+        timeout: 30000,
+        windowsHide: true,
+    });
+}
+
+function expectFailure(result: SpawnSyncReturns<string>): void {
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.equal(result.stdout, '');
+    assert.match(result.stderr, /\[ERRO\]/);
+}
+
+function requireTerminal(t: TestContext, terminal: Terminal): boolean {
+    if (terminal.executable) return true;
+    if (process.env.NLM_REQUIRE_SHELL_TESTS === '1') {
+        assert.fail(`${terminal.name} precisa estar instalado no runner para validar os terminais reais.`);
+    }
+    t.skip(`${terminal.name} indisponível neste ambiente.`);
+    return false;
+}
+
+for (const terminal of terminals) {
+    test(`${terminal.name}: NLM configurado preserva argumentos, diretório e UTF-8`, (t) => {
+        if (!requireTerminal(t, terminal)) return;
+        const app = fixture(t);
+        const toolsDirectory = path.join(app.root, 'ferramentas ação');
+        const configured = fakeCli(toolsDirectory, 'nlm falso', 'configured');
+        fs.appendFileSync(
+            path.join(app.root, '.env'),
+            `NLM_TEST_CLI='./${path.basename(configured)}'\nNLM_BIN='nao-deve-ser-utilizado'\n`,
+        );
+        fs.writeFileSync(
+            path.join(app.root, 'pipeline.config.ts'),
+            `export default ${JSON.stringify({
+                baseDir: 'ferramentas ação',
+                runtime: { binaries: { nlm: '${NLM_TEST_CLI}' } },
+                groups: [{ id: 'fixture', repos: [] }],
+            })};\n`,
+        );
+        const args = [
+            'source',
+            'add',
+            'notebook-id',
+            '--title',
+            'ação & (revisão) ! ^ | < > $HOME $(echo injected)',
+            '--file',
+            'pasta com espaço/código.ts',
+        ];
+        const result = captured(runTerminal(terminal, app, wrapperArgs(app, args)));
+        assert.equal(result.identity, 'configured');
+        assert.deepEqual(result.args, args);
+        assert.equal(result.cwd, app.cwd);
+        assert.deepEqual(result.python, ['1', 'utf-8', '1']);
+        assert.equal(result.dotenv, 'configuração local');
+        assert.equal(result.gitToken, null);
+    });
+
+    test(`${terminal.name}: NLM local tem prioridade sem alterar PATH e preserva exit code`, (t) => {
+        if (!requireTerminal(t, terminal)) return;
+        const app = fixture(t);
+        const managedDirectory = path.join(app.root, '.pipeline-tools', 'bin');
+        fakeCli(managedDirectory, 'nlm', 'managed');
+        const globalDirectory = path.join(app.root, 'global bin');
+        fakeCli(globalDirectory, 'nlm', 'global');
+        app.env.PATH = globalDirectory + path.delimiter + app.env.PATH;
+        const args = ['login', '--profile', 'conta de teste', '--fake-exit=23'];
+        const result = captured(runTerminal(terminal, app, wrapperArgs(app, args)), 23);
+        assert.equal(result.identity, 'managed');
+        assert.deepEqual(result.args, args);
+        assert(!result.path.split(path.delimiter).includes(managedDirectory));
+    });
+
+    test(`${terminal.name}: npm run nlm e nlm:login funcionam com o NLM definido no .env`, (t) => {
+        if (!requireTerminal(t, terminal)) return;
+        const app = fixture(t);
+        const configured = fakeCli(path.join(app.root, 'NLM personalizado'), 'nlm teste', 'dotenv');
+        fs.appendFileSync(path.join(app.root, '.env'), `NLM_BIN='${configured}'\n`);
+        app.cwd = app.root;
+        let npmCommand = 'npm';
+        if (terminal.kind === 'cmd') {
+            const located = spawnSync('where.exe', ['npm.cmd'], {
+                env: app.env,
+                encoding: 'utf8',
+                windowsHide: true,
+            });
+            assert.ifError(located.error);
+            // CMD's quoted bare "npm" loses the batch script directory in %~dp0.
+            // Resolve npm.cmd explicitly, just as a normal PATH invocation does.
+            npmCommand = (located.stdout || '').split(/\r?\n/).find((candidate) => path.isAbsolute(candidate)) || '';
+            assert(npmCommand, 'npm.cmd precisa estar no PATH do terminal de teste.');
+        }
+        for (const [script, args] of [
+            ['nlm', ['login', '--profile', 'conta local']],
+            ['nlm:login', ['--profile', 'conta local']],
+        ] as const) {
+            const result = captured(runTerminal(terminal, app, [npmCommand, '--silent', 'run', script, '--', ...args]));
+            assert.equal(result.identity, 'dotenv');
+            assert.deepEqual(result.args, ['login', '--profile', 'conta local']);
+        }
+    });
+}
+
+test('NLM configurado inexistente falha sem substituir a escolha por .env, managed ou PATH', (t) => {
+    const app = fixture(t);
+    const managedDirectory = path.join(app.root, '.pipeline-tools', 'bin');
+    fakeCli(managedDirectory, 'nlm', 'managed');
+    const globalDirectory = path.join(app.root, 'global bin');
+    const global = fakeCli(globalDirectory, 'nlm', 'global');
+    app.env.PATH = globalDirectory + path.delimiter + app.env.PATH;
+    fs.appendFileSync(path.join(app.root, '.env'), `NLM_BIN='${global}'\n`);
+    fs.writeFileSync(
+        path.join(app.root, 'pipeline.config.ts'),
+        `export default ${JSON.stringify({
+            runtime: { binaries: { nlm: './inexistente/nlm' } },
+            groups: [{ id: 'fixture', repos: [] }],
+        })};\n`,
+    );
+    const result = runWrapper(app, ['login']);
+    expectFailure(result);
+    assert.match(result.stderr, /nlm não encontrado/);
+    assert.match(result.stderr, /npm run setup/);
+    assert.match(result.stderr, /runtime\.binaries\.nlm/);
+});
+
+test('erro da configuração é diagnosticado sem expor segredo carregado do .env', (t) => {
+    const app = fixture(t);
+    const secret = 'segredo-local-nao-publicar';
+    fs.appendFileSync(path.join(app.root, '.env'), `NLM_TEST_TOKEN='${secret}'\n`);
+    fs.writeFileSync(
+        path.join(app.root, 'pipeline.config.ts'),
+        "throw new Error('configuração inválida: ' + process.env.NLM_TEST_TOKEN);\nexport default {};\n",
+    );
+    const result = runWrapper(app, ['--help']);
+    expectFailure(result);
+    assert.match(result.stderr, /configuração inválida: \*\*\*/);
+    assert(!result.stderr.includes(secret));
+});
+
+test('erro ao iniciar executável resolvido não produz sucesso nem oculta o diagnóstico', (t) => {
+    const app = fixture(t);
+    const directory = path.join(app.root, 'inicialização inválida');
+    const executable = fakeCli(directory, 'nlm falso', 'must-not-run');
+    if (windows) {
+        // The .cmd exists, but its configured interpreter does not. This reaches
+        // the asynchronous spawn error after successful executable resolution.
+        for (const key of Object.keys(app.env)) {
+            if (key.toUpperCase() === 'COMSPEC') delete app.env[key];
+        }
+        app.env.ComSpec = path.join(directory, 'cmd-inexistente.exe');
+    } else {
+        fs.writeFileSync(executable, '#!/interpreter-that-does-not-exist\n', { mode: 0o700 });
+    }
+    fs.appendFileSync(path.join(app.root, '.env'), `NLM_BIN='${executable}'\n`);
+    const result = runWrapper(app, ['login']);
+    expectFailure(result);
+    assert.match(result.stderr, /comando "nlm"/);
+    assert.match(result.stderr, /ENOENT|não encontrado|indisponível/);
+});
