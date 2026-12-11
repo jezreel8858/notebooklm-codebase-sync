@@ -26,7 +26,6 @@ import type { ArtifactManifest, TransportIdentity } from '../src/domain/artifact
 import type { IntegrationCatalog } from '../src/domain/integration.ts';
 import type { ProfileConfig, PipelineIntegrationConfig } from '../pipeline.types.ts';
 import { required } from './helpers/required.ts';
-import { integrationCachePath } from '../src/infrastructure/integration/cache.ts';
 
 type AssertModule = typeof assert;
 type FsModule = typeof fs;
@@ -1997,9 +1996,12 @@ test('ten projects reconcile the last HTTP and RabbitMQ caller with the first pr
         for (const relation of relations) assert(body.includes(relation.id));
     }
     const initialRemote = f.readRemote();
-    expectExit(tracked.run(0), 0);
+    const repeated = tracked.run(10);
+    expectExit(repeated, 0);
     expectReadOnlyRemote(initialRemote, f.readRemote());
-    assert(!tracked.events().some(({ kind }) => kind === 'selection-start'));
+    assert.equal(tracked.events().filter(({ kind }) => kind === 'selection-start').length, 10);
+    assert.equal((repeated.stdout.match(/Descoberta executada no snapshot selecionado/g) ?? []).length, 10);
+    assert.deepEqual(states(), initialStates);
 
     fs.writeFileSync(path.join(f.gitRepo, 'Publisher.java'), '\n' + publisher);
     git(f.gitRepo, 'add', '.');
@@ -2013,7 +2015,7 @@ test('ten projects reconcile the last HTTP and RabbitMQ caller with the first pr
         '-m',
         'move publisher evidence',
     );
-    expectExit(tracked.run(1), 0);
+    expectExit(tracked.run(10), 0);
     const changed = states();
     assert.equal(required(changed[first.stateKey]).snapshotId, required(initialStates[first.stateKey]).snapshotId);
     assert.notEqual(required(changed[first.stateKey]).fingerprint, required(initialStates[first.stateKey]).fingerprint);
@@ -2027,7 +2029,7 @@ test('ten projects reconcile the last HTTP and RabbitMQ caller with the first pr
         required(relations.find(({ protocol }) => protocol === 'amqp')).source.commit,
     );
 
-    const failed = tracked.run(0, last.localDirName);
+    const failed = tracked.run(9, last.localDirName);
     expectExit(failed, 1);
     assert(!tracked.events().some(({ kind, repo }) => kind === 'snapshot' && repo === last.localDirName));
     assert.deepEqual(states()[last.stateKey], changed[last.stateKey]);
@@ -2142,7 +2144,7 @@ test('integration pipeline reconciles all projects before upload and refreshes t
     const beforeRepeat = f.readRemote();
     const repeated = f.pipeline();
     expectExit(repeated, 0);
-    assert.match(repeated.stdout, /Fatos do snapshot recuperados do cache/);
+    assert.equal((repeated.stdout.match(/Descoberta executada no snapshot selecionado/g) ?? []).length, 2);
     assert.match(repeated.stdout, /PULADO/);
     expectReadOnlyRemote(beforeRepeat, f.readRemote());
 
@@ -2169,10 +2171,113 @@ test('integration pipeline reconciles all projects before upload and refreshes t
     assert.equal(updatedRelation.source.commit, relation.source.commit);
 
     const tasks = (await loadPipelineConfig(f.configPath)).tasks;
-    fs.writeFileSync(integrationCachePath(artifactTerritory(f.dir, required(tasks[0]))), '{broken');
+    const legacyCache = path.join(f.dir, 'repos', '.integration-cache');
+    fs.mkdirSync(legacyCache, { recursive: true });
+    fs.writeFileSync(
+        path.join(legacyCache, `${path.basename(artifactTerritory(f.dir, required(tasks[0])))}.json`),
+        '{broken',
+    );
     const beforeRepair = f.readRemote();
     expectExit(f.pipeline(), 0);
     expectReadOnlyRemote(beforeRepair, f.readRemote());
+});
+
+test('SOAP pipeline joins HTTP headers, selected WSDL and a Java payload handler without redundant uploads on rediscovery', (t) => {
+    const f = integrationPipelineFixture(t);
+    fs.writeFileSync(
+        path.join(f.gitRepo, 'client.ts'),
+        [
+            'import { HttpClient } from "@angular/common/http";',
+            'export class OrdersClient {',
+            '  constructor(private readonly http: HttpClient) {}',
+            '  read() {',
+            '    return this.http.post("https://orders.example.test/service", "<Envelope/>", { headers: {',
+            '      "Content-Type": "text/xml; charset=utf-8",',
+            '      SOAPAction: "urn:orders/read"',
+            '    } });',
+            '  }',
+            '}',
+        ].join('\n'),
+    );
+    fs.writeFileSync(
+        path.join(f.backend, 'OrdersEndpoint.java'),
+        [
+            'import org.springframework.ws.server.endpoint.annotation.Endpoint;',
+            'import org.springframework.ws.server.endpoint.annotation.PayloadRoot;',
+            '@Endpoint',
+            'public class OrdersEndpoint {',
+            '  @PayloadRoot(namespace = "urn:orders", localPart = "ReadOrderRequest")',
+            '  public void read(Object request) {}',
+            '}',
+        ].join('\n'),
+    );
+    fs.writeFileSync(
+        path.join(f.backend, 'orders.wsdl'),
+        [
+            '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"',
+            '  xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:tns="urn:orders"',
+            '  xmlns:xs="http://www.w3.org/2001/XMLSchema" targetNamespace="urn:orders">',
+            '  <wsdl:types><xs:schema targetNamespace="urn:orders">',
+            '    <xs:element name="ReadOrderRequest" type="xs:string"/>',
+            '  </xs:schema></wsdl:types>',
+            '  <wsdl:message name="ReadOrderInput">',
+            '    <wsdl:part name="payload" element="tns:ReadOrderRequest"/>',
+            '  </wsdl:message>',
+            '  <wsdl:portType name="OrdersPort">',
+            '    <wsdl:operation name="ReadOrder"><wsdl:input message="tns:ReadOrderInput"/></wsdl:operation>',
+            '  </wsdl:portType>',
+            '  <wsdl:binding name="OrdersBinding" type="tns:OrdersPort">',
+            '    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>',
+            '    <wsdl:operation name="ReadOrder">',
+            '      <soap:operation soapAction="urn:orders/read"/>',
+            '      <wsdl:input><soap:body use="literal"/></wsdl:input>',
+            '    </wsdl:operation>',
+            '  </wsdl:binding>',
+            '  <wsdl:service name="OrdersService"><wsdl:port name="OrdersPort" binding="tns:OrdersBinding">',
+            '    <soap:address location="https://orders.example.test/service"/>',
+            '  </wsdl:port></wsdl:service>',
+            '</wsdl:definitions>',
+        ].join('\n'),
+    );
+    writeJson(path.join(f.dir, 'backend-profile.json'), { fixtureFiles: ['OrdersEndpoint.java', 'orders.wsdl'] });
+    for (const repository of [f.gitRepo, f.backend]) {
+        git(repository, 'add', '.');
+        git(
+            repository,
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.invalid',
+            'commit',
+            '-m',
+            'SOAP fixture',
+        );
+    }
+    expectExit(f.pipeline(), 0);
+    const catalog = required(f.catalogs()[0]).catalog;
+    assert.equal(catalog.relations.length, 1);
+    const relation = required(catalog.relations[0]);
+    assert.equal(relation.protocol, 'soap');
+    assert.equal(relation.resolution, 'resolved');
+    assert.equal(relation.transport.destinationBasis, 'code');
+    assert.equal(relation.targets[0]?.sourceName, 'orders');
+    for (const filename of ['client.ts', 'orders.wsdl', 'OrdersEndpoint.java'])
+        assert(relation.evidence.some(({ path: source, excerpt }) => source === filename && excerpt.length > 0));
+    assert(
+        relation.evidence.some(
+            ({ path: source, first, last }) => source === 'OrdersEndpoint.java' && first <= 5 && last >= 5,
+        ),
+    );
+    const remote = f.readRemote();
+    const published = remote.sources.filter(({ title }) => ['sample.md', 'orders.md'].includes(title));
+    assert.equal(published.length, 2);
+    for (const source of published) assert(required(source.content).includes(relation.id));
+    const states = f.readState();
+    const repeated = f.pipeline();
+    expectExit(repeated, 0);
+    assert.equal((repeated.stdout.match(/Descoberta executada no snapshot selecionado/g) ?? []).length, 2);
+    expectReadOnlyRemote(remote, f.readRemote());
+    assert.deepEqual(f.readState(), states);
 });
 
 test('integration pipeline keeps remote completeness false after a partial upload and resumes without duplicate sources', (t) => {

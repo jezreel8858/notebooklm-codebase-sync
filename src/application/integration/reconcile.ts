@@ -15,6 +15,10 @@ import type {
     IntegrationReference,
     IntegrationRelation,
     ReconciledIntegrations,
+    SoapCallFact,
+    SoapEndpointFact,
+    SoapQName,
+    SoapSignature,
     UnavailableIntegrationProject,
 } from '../../domain/integration.ts';
 import { hashIdentity } from '../../shared/identity.ts';
@@ -81,7 +85,7 @@ function dependency(project: IntegrationProjectFacts): IntegrationDependency {
 }
 
 function relation(
-    source: Owned<HttpCallFact | AmqpPublisherFact>,
+    source: Owned<HttpCallFact | AmqpPublisherFact | SoapCallFact>,
     fields: Omit<IntegrationRelation, 'id' | 'source'>,
 ): IntegrationRelation {
     const body = {
@@ -104,7 +108,10 @@ function url(value: string): URL | null {
     }
 }
 
-function publicRoutes(call: HttpCallFact, projects: IntegrationProjectFacts[]): ServiceRoute[] {
+function publicRoutes(
+    call: Pick<HttpCallFact, 'url' | 'targetService'>,
+    projects: IntegrationProjectFacts[],
+): ServiceRoute[] {
     if (call.url === null) return [];
     const absolute = url(call.url);
     const targets = call.targetService
@@ -373,6 +380,174 @@ function http(source: Owned<HttpCallFact>, projects: IntegrationProjectFacts[]):
     });
 }
 
+function sameQName(left: SoapQName | null, right: SoapQName | null): boolean {
+    return !!left && !!right && left.namespace === right.namespace && left.localName === right.localName;
+}
+
+/** A method name alone is not a SOAP identity. Known contradictory selectors always reject a match. */
+function soapSignatureMatch(left: SoapSignature, right: SoapSignature): Match {
+    for (const key of ['soapAction', 'operation', 'port', 'soapVersion'] as const)
+        if (left[key] !== null && right[key] !== null && left[key] !== right[key]) return 'no';
+    for (const key of ['portType', 'payload', 'service'] as const)
+        if (left[key] !== null && right[key] !== null && !sameQName(left[key], right[key])) return 'no';
+    if (
+        (left.soapAction && left.soapAction === right.soapAction) ||
+        sameQName(left.payload, right.payload) ||
+        (left.operation && left.operation === right.operation && sameQName(left.portType, right.portType))
+    )
+        return 'yes';
+    return 'unknown';
+}
+
+function soapAddress(value: string | null): string | null {
+    const address = value === null ? null : url(value);
+    return address && !address.hash ? address.href : null;
+}
+
+interface SoapCandidate extends Owned<SoapEndpointFact> {
+    configuredBy: string[];
+    corroboration: IntegrationEvidence[];
+    limitations: string[];
+}
+
+function soap(source: Owned<SoapCallFact>, projects: IntegrationProjectFacts[]): IntegrationRelation {
+    const call = source.fact;
+    const transport = {
+        url: call.url,
+        soapAction: call.soapAction,
+        operation: call.operation,
+        portType: call.portType ? JSON.stringify(call.portType) : null,
+        payload: call.payload ? JSON.stringify(call.payload) : null,
+        service: call.service ? JSON.stringify(call.service) : null,
+        port: call.port,
+        soapVersion: call.soapVersion,
+        targetService: call.targetService,
+        sourceBasis: call.basis,
+    };
+    const base = { protocol: 'soap' as const, transport, configuredBy: [], evidence: [] };
+    if (!call.url || call.limitations.length || !(call.soapAction || call.payload || (call.operation && call.portType)))
+        return relation(source, {
+            ...base,
+            resolution: 'unresolved',
+            targets: [],
+            rule: 'soap.incomplete-call',
+            limitations: [
+                ...call.limitations,
+                'SOAP exige endereço e SOAPAction, QName do payload ou operação com QName de portType resolvidos.',
+            ],
+        });
+
+    const routes = publicRoutes(call, projects);
+    const owners = new Map(
+        routes.map((route) => [route.project.projectKey, { project: route.project, configuredBy: route.configuredBy }]),
+    );
+    const address = soapAddress(call.url);
+    // A WSDL can be a client's copied contract. Its address alone never establishes repository ownership.
+    if (address)
+        for (const project of projects) {
+            if (call.targetService && project.settings.serviceId !== call.targetService) continue;
+            if (
+                project.facts.some(
+                    (fact) =>
+                        fact.kind === 'soap_endpoint' &&
+                        fact.basis === 'code' &&
+                        !fact.limitations.length &&
+                        soapAddress(fact.url) === address,
+                ) &&
+                !owners.has(project.projectKey)
+            )
+                owners.set(project.projectKey, { project, configuredBy: [] });
+        }
+    if (!owners.size)
+        return relation(source, {
+            ...base,
+            resolution: 'unresolved',
+            targets: [],
+            rule: 'soap.unknown-service',
+            limitations: [
+                'Destino sem base pública configurada ou endereço de implementação comprovado; um WSDL isolado não identifica o provedor.',
+            ],
+        });
+
+    const candidates: SoapCandidate[] = [];
+    for (const { project, configuredBy } of owners.values()) {
+        for (const fact of project.facts) {
+            if (fact.kind !== 'soap_endpoint') continue;
+            if (fact.url !== null && (!address || soapAddress(fact.url) !== address)) continue;
+            if (soapSignatureMatch(call, fact) !== 'yes') continue;
+            candidates.push({
+                project,
+                fact,
+                configuredBy: [...configuredBy],
+                corroboration: [],
+                limitations: [...fact.limitations],
+            });
+        }
+    }
+
+    // Connect SOAPAction in a binding to a code handler's payload QName, preserving the contract evidence.
+    const expanded = candidates.flatMap((candidate): SoapCandidate[] => {
+        if (candidate.fact.basis !== 'contract') return [candidate];
+        const implementations = candidate.project.facts.filter(
+            (fact): fact is SoapEndpointFact =>
+                fact.kind === 'soap_endpoint' &&
+                fact.basis === 'code' &&
+                (fact.url === null || (address !== null && soapAddress(fact.url) === address)) &&
+                soapSignatureMatch(candidate.fact, fact) === 'yes' &&
+                soapSignatureMatch(call, fact) !== 'no',
+        );
+        return implementations.length
+            ? implementations.map((fact) => ({
+                  ...candidate,
+                  fact,
+                  corroboration: candidate.fact.evidence,
+                  limitations: [...candidate.limitations, ...fact.limitations],
+              }))
+            : [candidate];
+    });
+    const merged = new Map<string, SoapCandidate>();
+    for (const candidate of sortByIdentity(expanded)) {
+        const key = identity([
+            candidate.project.projectKey,
+            candidate.fact.basis,
+            candidate.fact.basis === 'code'
+                ? (candidate.fact.implementationId ?? candidate.fact.id)
+                : candidate.fact.id,
+        ]);
+        const previous = merged.get(key);
+        if (previous) {
+            previous.corroboration.push(...candidate.fact.evidence, ...candidate.corroboration);
+            previous.limitations.push(...candidate.limitations);
+            previous.configuredBy.push(...candidate.configuredBy);
+        } else
+            merged.set(key, {
+                ...candidate,
+                configuredBy: [...candidate.configuredBy],
+                corroboration: [...candidate.corroboration],
+                limitations: [...candidate.limitations],
+            });
+    }
+    const targets = [...merged.values()];
+    const one = targets.length === 1 ? targets[0] : undefined;
+    const resolution = targets.length > 1 ? 'ambiguous' : one && !one.limitations.length ? 'resolved' : 'unresolved';
+    const declared = one?.fact.basis === 'contract';
+    return relation(source, {
+        protocol: 'soap',
+        resolution,
+        targets: targets.map(({ project, fact }) => reference(project, fact)),
+        rule: `soap.service-address-signature${declared ? '.declared-contract' : one?.corroboration.some((item) => item.kind === 'contract') ? '.contract-corroborated' : ''}`,
+        transport: { ...transport, destinationBasis: one?.fact.basis ?? (targets.length ? 'multiple' : null) },
+        evidence: targets.flatMap(({ fact, corroboration }) => [...fact.evidence, ...corroboration]),
+        configuredBy: [...owners.values()].flatMap(({ configuredBy }) => configuredBy),
+        limitations: [
+            ...targets.flatMap(({ limitations }) => limitations),
+            ...(targets.length > 1 ? ['Há mais de uma operação SOAP compatível; o destino não é único.'] : []),
+            ...(!targets.length ? ['Nenhuma operação SOAP compatível comprovada na cobertura analisada.'] : []),
+            ...(declared ? ['Destino declarado em contrato; implementação e implantação não comprovadas.'] : []),
+        ],
+    });
+}
+
 /** RabbitMQ topic matching: '*' consumes one word; '#' consumes zero or more words. */
 export function matchesTopic(binding: string, routingKey: string): boolean {
     const pattern = binding.split('.');
@@ -574,6 +749,7 @@ export function reconcileIntegrations(
             for (const fact of project.facts) {
                 if (fact.kind === 'http_call') relations.push(http({ project, fact }, scopedProjects));
                 if (fact.kind === 'amqp_publisher') relations.push(amqp({ project, fact }, scopedProjects));
+                if (fact.kind === 'soap_call') relations.push(soap({ project, fact }, scopedProjects));
             }
         }
         const ordered = distinct(relations);

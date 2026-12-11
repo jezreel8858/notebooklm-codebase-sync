@@ -4,8 +4,7 @@ import { hashIdentity, sha256 } from '../../shared/identity.ts';
 import { projectRoot } from '../../shared/project-root.ts';
 
 /** Track every operational module; source refactors deliberately invalidate stale generations. */
-export function generatorFingerprint(): string {
-    const sourceRoot = path.join(projectRoot, 'src');
+export function generatorFingerprint(sourceRoot = path.join(projectRoot, 'src')): string {
     const files = fs
         .readdirSync(sourceRoot, { recursive: true, withFileTypes: true })
         .filter((entry) => entry.isFile() && entry.name.endsWith('.ts'))

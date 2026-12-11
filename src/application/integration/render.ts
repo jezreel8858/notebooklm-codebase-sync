@@ -110,6 +110,19 @@ function factFields(fact: IntegrationFact): Record<string, unknown> {
             };
         case 'http_endpoint':
             return { Método: fact.method, Rota: fact.path, Restrições: fact.constraints };
+        case 'soap_call':
+        case 'soap_endpoint':
+            return {
+                URL: fact.url,
+                SOAPAction: fact.soapAction,
+                Operação: fact.operation,
+                'Port type (QName)': fact.portType,
+                'Payload (QName)': fact.payload,
+                'Serviço WSDL (QName)': fact.service,
+                'Porta WSDL': fact.port,
+                'Versão SOAP': fact.soapVersion,
+                ...(fact.kind === 'soap_call' ? { 'Serviço de destino': fact.targetService } : {}),
+            };
         case 'amqp_publisher':
             return {
                 Broker: fact.broker,
