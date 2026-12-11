@@ -17,6 +17,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - name: Diagnóstico temporário de formatação da consulta
+        if: failure()
+        run: |
+          npx --no-install prettier --write test/consultation-client.test.ts
+          git diff -- test/consultation-client.test.ts
   test:
     runs-on: ${{ matrix.os }}
     strategy:
