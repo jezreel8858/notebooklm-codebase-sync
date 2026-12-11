@@ -26,6 +26,22 @@ export function validateNlmVersion(value: string): string {
     return value;
 }
 
+/** Compare accepted stable versions numerically, with a final release before its .post0 revision. */
+export function compareNlmVersions(left: string, right: string): number {
+    const leftParts = validateNlmVersion(left).replace('.post', '.').split('.');
+    const rightParts = validateNlmVersion(right).replace('.post', '.').split('.');
+    for (let index = 0; index < Math.max(leftParts.length, rightParts.length); index++) {
+        const leftPart = leftParts[index];
+        const rightPart = rightParts[index];
+        if (leftPart === undefined) return -1;
+        if (rightPart === undefined) return 1;
+        const leftNumber = BigInt(leftPart);
+        const rightNumber = BigInt(rightPart);
+        if (leftNumber !== rightNumber) return leftNumber < rightNumber ? -1 : 1;
+    }
+    return 0;
+}
+
 export const managedNlmManifestPath = (toolsDir: string): string => path.join(toolsDir, 'nlm-active.json');
 
 export function managedNlmReleasePaths(toolsDir: string, releaseId: string) {

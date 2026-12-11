@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { spawnSync } from 'node:child_process';
 import type { ManagedNlmCandidate } from '../../infrastructure/runtime/managed-nlm.ts';
 import {
+    compareNlmVersions,
     managedNlmManifestPath,
     managedNlmReleasePaths,
     readManagedNlmRelease,
@@ -182,6 +183,13 @@ export async function updateManagedNlm({
         const installedVersion = validateNlmVersion(await verify(candidate, probeEnv));
         if (version !== undefined && installedVersion !== version) {
             throw new Error('A versão instalada diverge da versão solicitada. A instalação anterior foi preservada.');
+        }
+        if (previous && version === undefined && compareNlmVersions(installedVersion, previous.version) < 0) {
+            throw new Error(
+                `A versão candidata ${installedVersion} é inferior à versão ativa ${previous.version}. ` +
+                    'Atualização automática recusada; instalação anterior preservada. ' +
+                    `Para selecionar essa versão deliberadamente, use npm run update -- --version ${installedVersion}.`,
+            );
         }
         const manifestPath = managedNlmManifestPath(toolsDir);
         if (previous?.version === installedVersion) {

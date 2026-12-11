@@ -143,7 +143,7 @@ Com `uv` disponível no `PATH`, execute na raiz do projeto:
 npm run update
 ```
 
-O comando busca a versão estável mais recente de `notebooklm-mcp-cli`. Esse único pacote fornece os executáveis `nlm` e `notebooklm-mcp`; ambos são instalados e verificados juntos. A atualização não exige login, um notebook acessível ou repositórios habilitados. O comando também pode ser usado antes do setup, sem criar `.env` ou `pipeline.config.ts`.
+O comando busca a versão estável mais recente de `notebooklm-mcp-cli` disponível no índice Python configurado. Esse único pacote fornece os executáveis `nlm` e `notebooklm-mcp`; ambos são instalados e verificados juntos. A atualização não exige login, um notebook acessível ou repositórios habilitados. O comando também pode ser usado antes do setup, sem criar `.env` ou `pipeline.config.ts`.
 
 Para selecionar uma versão específica ou ampliar os tempos de espera:
 
@@ -153,7 +153,7 @@ npm run update -- --probe-timeout-ms 120000 --install-timeout-ms 1800000
 npm run update -- --help
 ```
 
-`--probe-timeout-ms` limita cada verificação a 60 segundos por padrão, com máximo de 600 segundos. `--install-timeout-ms` limita a instalação a 15 minutos por padrão, com máximo de uma hora. `--version` aceita uma versão estável do pacote; omiti-lo seleciona a versão estável mais recente.
+`--probe-timeout-ms` limita cada verificação a 60 segundos por padrão, com máximo de 600 segundos. `--install-timeout-ms` limita a instalação a 15 minutos por padrão, com máximo de uma hora. `--version` aceita uma versão estável do pacote; omiti-lo seleciona a versão estável mais recente. Se o índice oferecer uma versão inferior à instalação gerenciada ativa, o update sem `--version` recusa a troca e mantém a versão atual. Para escolher deliberadamente uma versão anterior, informe-a com `--version`.
 
 Cada tentativa usa uma nova instalação em `.pipeline-tools/nlm-releases/`. Depois de conferir a versão, as opções da CLI utilizadas pela pipeline e a ajuda do servidor MCP, o projeto ativa a instalação por meio de `.pipeline-tools/nlm-active.json`. Se a instalação ou uma verificação falhar, a versão anterior continua selecionada. As instalações anteriores permanecem no disco, permitindo que processos já iniciados terminem normalmente. Duas atualizações simultâneas são impedidas por um lock próprio.
 

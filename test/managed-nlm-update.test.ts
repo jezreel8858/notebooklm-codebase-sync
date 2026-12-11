@@ -7,6 +7,7 @@ import type { TestContext } from 'node:test';
 import { isolatedNlmProbeOverrides, updateManagedNlm } from '../src/application/setup/update-managed-nlm.ts';
 import type { UpdateManagedNlmOptions } from '../src/application/setup/update-managed-nlm.ts';
 import {
+    compareNlmVersions,
     managedNlmManifestPath,
     managedNlmReleasePaths,
     readManagedNlmRelease,
@@ -322,4 +323,47 @@ test('oversized installer diagnostics are omitted rather than exposing a partial
         },
     );
     assert.equal(fs.readFileSync(managedNlmManifestPath(f.toolsDir), 'utf8'), before);
+});
+
+test('an older default candidate is rejected without changing the active release or retaining the candidate', async (t) => {
+    const f = fixture(t);
+    const previous = f.seed('0.18.3');
+    const manifest = managedNlmManifestPath(f.toolsDir);
+    const before = fs.readFileSync(manifest, 'utf8');
+    await assert.rejects(f.update(), /0\.18\.2.*inferior.*0\.18\.3/);
+    assert.equal(fs.readFileSync(manifest, 'utf8'), before);
+    assert(fs.existsSync(path.join(previous.binDir, executableName('nlm'))));
+    assert(fs.existsSync(path.join(previous.binDir, executableName('notebooklm-mcp'))));
+    assert.deepEqual(fs.readdirSync(path.join(f.toolsDir, 'nlm-releases')), [oldReleaseId]);
+    assert.equal(fs.existsSync(path.join(f.toolsDir, 'nlm-update.lock')), false);
+});
+
+test('an explicitly requested older version can replace the active selection while preserving the newer installation', async (t) => {
+    const f = fixture(t);
+    const previous = f.seed('0.18.3');
+    const result = await f.update({ version: '0.18.2' });
+    assert.equal(result.changed, true);
+    assert.equal(result.version, '0.18.2');
+    assert.equal(readManagedNlmRelease(f.toolsDir)?.releaseId, result.releaseId);
+    assert(fs.existsSync(previous.releaseDir));
+    assert.equal(fs.readdirSync(path.join(f.toolsDir, 'nlm-releases')).length, 2);
+});
+
+test('stable version ordering is numeric, preserves .post ordering and does not lose large integer precision', () => {
+    const orderedPairs = [
+        ['0.9.9', '0.10.0'],
+        ['0.18.2', '0.18.2.post0'],
+        ['0.18.2.post0', '0.18.2.post1'],
+        ['0.18.2.post2', '0.18.2.post10'],
+        ['0.18.2.post999', '0.18.3'],
+        ['9007199254740992.0.0', '9007199254740993.0.0'],
+        ['1.9007199254740992.0', '1.9007199254740993.0'],
+        ['1.0.9007199254740992', '1.0.9007199254740993'],
+        ['1.0.0.post9007199254740992', '1.0.0.post9007199254740993'],
+    ] as const;
+    for (const [before, after] of orderedPairs) {
+        assert.equal(compareNlmVersions(before, after), -1);
+        assert.equal(compareNlmVersions(after, before), 1);
+        assert.equal(compareNlmVersions(before, before), 0);
+    }
 });
