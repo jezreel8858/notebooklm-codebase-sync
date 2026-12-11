@@ -10,7 +10,6 @@ import {
     commandInvocation,
     projectToolsDir,
     resolveExecutable,
-    resolvePipelineExecutable,
 } from '../../infrastructure/runtime/runtime.ts';
 import { createDiagnosticSanitizer, formatProcessFailure } from '../../infrastructure/runtime/process-diagnostics.ts';
 import type { ToolName } from '../../domain/config.ts';
@@ -21,17 +20,12 @@ import {
     prepareNlmStorage,
     resolveNlmStorage,
 } from '../../infrastructure/runtime/nlm-storage.ts';
+import { checkTool } from './tool-probe.ts';
+import type { ProbeOptions } from './tool-probe.ts';
+import { managedNlmManifestPath } from '../../infrastructure/runtime/managed-nlm.ts';
 
 const root = projectRoot;
 type InstallableTool = Exclude<ToolName, 'git'>;
-type Capability = [command: string[], ...markers: string[]];
-type ToolCheck =
-    | { executable: string; version: string; issue?: never }
-    | { issue: string; executable?: never; version?: never };
-interface ProbeOptions {
-    timeoutMs: number | undefined;
-    sanitize: (text: string) => string;
-}
 
 function parseProbeTimeout(value: string | undefined): number | undefined {
     if (value === undefined) return undefined;
@@ -59,19 +53,6 @@ const installPackages: Record<InstallableTool, string> = {
     repomix: 'repomix@1.19.0',
     nlm: 'notebooklm-mcp-cli==0.16.9',
 };
-const capabilities: Partial<Record<ToolName, Capability[]>> = {
-    codegraph: [
-        [['build'], '--db', 'graph.db'],
-        [[], '--user-config'],
-    ],
-    nlm: [
-        [['source', 'list'], '--json'],
-        [['source', 'add'], '--file', '--json'],
-        [['source', 'get'], '--json'],
-        [['source', 'rename'], '--notebook'],
-        [['source', 'delete'], '--confirm'],
-    ],
-};
 
 function run(
     executable: string,
@@ -85,54 +66,6 @@ function run(
         ...invocation.options,
         ...options,
     });
-}
-
-function probe(tool: ToolName, executable: string, args: readonly string[], options: ProbeOptions): string {
-    const timeoutMs = options.timeoutMs ?? (tool === 'nlm' ? 60_000 : 20_000);
-    const command = [tool, ...args].join(' ');
-    let result: SpawnSyncReturns<string>;
-    try {
-        result = run(executable, args, {
-            env: { ...commandEnvironment(tool), NO_COLOR: '1', NO_UPDATE_NOTIFIER: '1', COLUMNS: '120' },
-            timeout: timeoutMs,
-        });
-    } catch (error) {
-        throw new Error(formatProcessFailure(command, { error }, { sanitize: options.sanitize }), { cause: error });
-    }
-    if (result.error || result.status !== 0) {
-        const message = formatProcessFailure(command, result, {
-            timeoutMs,
-            sanitize: options.sanitize,
-            includeStdout: args.includes('--help') || args.includes('--version'),
-        });
-        const hint = hasErrorCode(result.error, 'ETIMEDOUT')
-            ? '\nPara ampliar o diagnóstico, execute npm run doctor -- --probe-timeout-ms 120000.'
-            : '';
-        throw new Error(message + hint);
-    }
-    return (result.stdout + result.stderr).replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, '');
-}
-
-function checkTool(tool: ToolName, bin: string, baseDir: string, options: ProbeOptions): ToolCheck {
-    const executable = resolvePipelineExecutable(tool, bin, baseDir);
-    if (!executable) return { issue: `comando "${bin}" não encontrado` };
-
-    try {
-        const version = probe(tool, executable, ['--version'], options).trim().split(/\r?\n/)[0] ?? '';
-        for (const [command, ...markers] of capabilities[tool] ?? []) {
-            const help = probe(tool, executable, [...command, '--help'], options);
-            const helpOptions: string[] = help.match(/--[\w-]+/g) ?? [];
-            const supported = markers.every((marker) =>
-                marker.startsWith('--') ? helpOptions.includes(marker) : help.includes(marker),
-            );
-            if (!supported) {
-                throw new Error(`interface incompatível em "${[tool, ...command, '--help'].join(' ')}"`);
-            }
-        }
-        return { executable, version };
-    } catch (err) {
-        return { issue: `falha em "${executable}" (${errorMessage(err)})` };
-    }
 }
 
 function prepareInstallerDirectory(directory: string): void {
@@ -200,9 +133,11 @@ function installTool(tool: InstallableTool, installerEnv: NodeJS.ProcessEnv): vo
 function printHelp(): void {
     console.log(`npm run setup [-- --local-only | --login] [--probe-timeout-ms <ms>]
 npm run doctor [-- --local-only] [--probe-timeout-ms <ms>]
+npm run update [-- --help]
 
 setup        Cria os arquivos locais e instala as ferramentas que faltam.
 doctor       Verifica as ferramentas habilitadas e a interface dos comandos.
+update       Atualiza o pacote gerenciado de nlm e notebooklm-mcp.
 --local-only Ignora o NotebookLM para preparar uma execução local.
 --login      Abre o login do Google após o setup.
 --probe-timeout-ms <ms> Limite de cada verificação, de 1 a 600000 ms.
@@ -283,7 +218,8 @@ export async function runSetup(argv: readonly string[] = process.argv.slice(2)):
         if (!needed) continue;
         const bin = config.runtime.binaries[tool];
         let result = checkTool(tool, bin, config.baseDir, probeOptions);
-        if (result.issue && installing && bin === tool && tool !== 'git') {
+        const managedNlm = tool === 'nlm' && fs.existsSync(managedNlmManifestPath(projectToolsDir));
+        if (result.issue && installing && bin === tool && tool !== 'git' && !managedNlm) {
             try {
                 installTool(tool, installerEnv);
                 result = checkTool(tool, bin, config.baseDir, probeOptions);
@@ -295,9 +231,11 @@ export async function runSetup(argv: readonly string[] = process.argv.slice(2)):
             const hint =
                 tool === 'git'
                     ? ' Instale ou configure o Git. https://git-scm.com/downloads'
-                    : installing
-                      ? ` Confira runtime.binaries.${tool} e o README.md.`
-                      : ' Execute npm run setup ou confira o binário configurado.';
+                    : managedNlm
+                      ? ' Execute npm run update para reparar a instalação gerenciada.'
+                      : installing
+                        ? ` Confira runtime.binaries.${tool} e o README.md.`
+                        : ' Execute npm run setup ou confira o binário configurado.';
             const diagnosticHint = tool === 'nlm' ? ' Diagnóstico manual: npm run nlm -- --version.' : '';
             console.error(sanitize(`[ERRO] ${tool} — ${result.issue}.${hint}${diagnosticHint}`));
             process.exitCode = 1;
