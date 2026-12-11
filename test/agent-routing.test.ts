@@ -187,7 +187,10 @@ test('every agent declares essential and phase-specific instructions with existi
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const { essential, conditional } = prefetchPaths(entry.profile);
         assert(essential.includes('AGENTS.md'), id);
-        assert(essential.some((target) => target.endsWith('/SKILL.md')), id);
+        assert(
+            essential.some((target) => target.endsWith('/SKILL.md')),
+            id,
+        );
         const all = [...essential, ...conditional];
         assert.equal(new Set(all).size, all.length, `Repeated Pre-fetch: ${id}`);
         if (entry.role === 'orchestrator') {
