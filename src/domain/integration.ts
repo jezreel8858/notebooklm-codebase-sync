@@ -97,6 +97,37 @@ export interface HttpCallFact extends IntegrationFactBase {
     constraints?: HttpConstraints;
 }
 
+/** Expanded XML names are compared by namespace URI and local name, never by prefix. */
+export interface SoapQName {
+    namespace: string;
+    localName: string;
+}
+
+export type SoapVersion = '1.1' | '1.2';
+
+/** WSDL operation names and request payload elements have distinct identities. */
+export interface SoapSignature {
+    url: string | null;
+    soapAction: string | null;
+    operation: string | null;
+    portType: SoapQName | null;
+    payload: SoapQName | null;
+    service: SoapQName | null;
+    port: string | null;
+    soapVersion: SoapVersion | null;
+}
+
+export interface SoapCallFact extends IntegrationFactBase, SoapSignature {
+    kind: 'soap_call';
+    targetService: string | null;
+}
+
+export interface SoapEndpointFact extends IntegrationFactBase, SoapSignature {
+    kind: 'soap_endpoint';
+    /** Alternative mappings of one concrete handler share its source identity, including overload position. */
+    implementationId?: string;
+}
+
 interface AmqpLocation {
     broker: string | null;
     virtualHost: string | null;
@@ -136,6 +167,8 @@ export interface AmqpBindingFact extends IntegrationFactBase, AmqpLocation {
 export type IntegrationFact =
     | HttpEndpointFact
     | HttpCallFact
+    | SoapCallFact
+    | SoapEndpointFact
     | AmqpPublisherFact
     | AmqpConsumerFact
     | AmqpExchangeFact
@@ -171,7 +204,7 @@ export type IntegrationResolution = 'resolved' | 'ambiguous' | 'unresolved' | 'u
 
 export interface IntegrationRelation {
     id: string;
-    protocol: 'http' | 'amqp';
+    protocol: 'http' | 'amqp' | 'soap';
     resolution: IntegrationResolution;
     source: IntegrationReference;
     targets: IntegrationReference[];

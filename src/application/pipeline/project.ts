@@ -8,8 +8,7 @@ import type { Snapshot } from '../../domain/snapshot.ts';
 import type { GenerationMetadata, ManifestDocument, SelectedFile } from '../../domain/artifact.ts';
 import type { IntegrationInput, IntegrationProjectFacts, IntegrationProjection } from '../../domain/integration.ts';
 import { collectIntegrationFacts } from '../integration/collect.ts';
-import { decodeIntegrationProjectFacts, validateIntegrationEvidence } from '../integration/validate.ts';
-import { readIntegrationCache, writeIntegrationCache } from '../../infrastructure/integration/cache.ts';
+import { validateIntegrationEvidence } from '../integration/validate.ts';
 import type { NotebookClient, Transmit } from '../../domain/ports.ts';
 import type { StateRepository } from '../../domain/state-repository.ts';
 import type { Exclusive } from '../../shared/concurrency.ts';
@@ -448,42 +447,25 @@ export function createProjectProcessor(
                     selected,
                 });
                 try {
-                    let baseMeta = gitGeneration;
                     let preparedSnapshotMeta = gitMetadata;
                     let facts: IntegrationProjectFacts | null = null;
-                    if (integrationEnabled && baseMeta && !cli.force) {
-                        facts = decodeIntegrationProjectFacts(
-                            readIntegrationCache(territory, baseMeta.generation_id, task.stateKey),
-                        );
-                    }
-                    if (!facts && !deferredCache) {
+                    if (!deferredCache) {
                         const { snapshot, selected } = await materialize();
                         preparedSnapshotMeta = snapshot.meta;
-                        baseMeta = metadata(snapshot);
                         if (integrationEnabled) {
-                            if (!cli.force)
-                                facts = decodeIntegrationProjectFacts(
-                                    readIntegrationCache(territory, baseMeta.generation_id, task.stateKey),
-                                );
-                            if (facts) validateIntegrationEvidence([input(snapshot, selected)], [facts]);
-                            else {
-                                facts = collectIntegrationFacts(input(snapshot, selected));
-                                writeIntegrationCache(territory, baseMeta.generation_id, facts);
-                            }
+                            facts = collectIntegrationFacts(input(snapshot, selected));
                         }
-                    } else if (facts) {
-                        log(`${tag} [INTEGRAÇÕES LOCAIS] Fatos do snapshot recuperados do cache local.`);
                     } else {
                         log(`${tag} Artefatos em cache; verificação remota agendada após a reconciliação global.`);
                     }
-                    if (!baseMeta) throw new Error('Identidade da preparação indisponível.');
                     if (!preparedSnapshotMeta) throw new Error('Snapshot preparado indisponível.');
                     const immutableSnapshotMeta = preparedSnapshotMeta;
                     // Keep only facts and the frozen files across the barrier, not every source line in memory.
                     materials = null;
                     if (facts)
                         log(
-                            `${tag} [INTEGRAÇÕES LOCAIS] ${facts.facts.length} fato(s), ${facts.diagnostics.length} diagnóstico(s).`,
+                            `${tag} [INTEGRAÇÕES LOCAIS] Descoberta executada no snapshot selecionado: ` +
+                                `${facts.facts.length} fato(s), ${facts.diagnostics.length} diagnóstico(s).`,
                         );
                     return {
                         task,

@@ -59,6 +59,23 @@ function constraints(value: unknown): boolean {
     );
 }
 
+function qname(value: unknown): boolean {
+    return value === null || (isRecord(value) && text(value.namespace) && name(value.localName));
+}
+
+function soapSignature(value: Record<string, unknown>): boolean {
+    return (
+        nullableText(value.url) &&
+        nullableText(value.soapAction) &&
+        nullableText(value.operation) &&
+        qname(value.portType) &&
+        qname(value.payload) &&
+        qname(value.service) &&
+        nullableText(value.port) &&
+        (value.soapVersion === null || value.soapVersion === '1.1' || value.soapVersion === '1.2')
+    );
+}
+
 function fact(value: unknown): boolean {
     if (
         !isRecord(value) ||
@@ -81,6 +98,9 @@ function fact(value: unknown): boolean {
             nullableText(value.targetService) &&
             constraints(value.constraints)
         );
+    if (value.kind === 'soap_endpoint')
+        return soapSignature(value) && (value.implementationId === undefined || name(value.implementationId));
+    if (value.kind === 'soap_call') return soapSignature(value) && nullableText(value.targetService);
     if (!nullableText(value.broker) || !nullableText(value.virtualHost)) return false;
     const exchangeType =
         value.exchangeType === null || (text(value.exchangeType) && exchangeTypes.has(value.exchangeType));
@@ -109,7 +129,7 @@ function settings(value: unknown): boolean {
     );
 }
 
-/** Cached facts are untrusted JSON. Invalid caches cause extraction, never a publication bypass. */
+/** Serialized facts are untrusted JSON; validate every field consumed by reconciliation. */
 export function decodeIntegrationProjectFacts(value: unknown): IntegrationProjectFacts | null {
     if (
         !isRecord(value) ||

@@ -30,7 +30,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 A pipeline processa repositórios em paralelo e serializa a publicação por `notebookId`. Um limite global controla os envios simultâneos.
 
 1. **Repositórios.** A pipeline conclui a clonagem ou atualização de todos os projetos selecionados, confere o `origin` e fixa as referências Git que serão analisadas. Com `--skip-git`, verifica as cópias locais. Essa fase termina antes da extração de fatos de qualquer projeto.
-2. **Fatos locais.** Materializa snapshots privados e usa o JSON do Repomix para autorizar os arquivos de código. Extratores coletam fatos HTTP/AMQP e configuração de cada snapshot; fatos compatíveis podem vir do cache. Aguarda todas as preparações antes de cruzar as referências.
+2. **Fatos locais.** Em cada execução, materializa snapshots privados e usa o JSON do Repomix para autorizar os arquivos de código. Extratores coletam novamente fatos HTTP/SOAP/AMQP e configuração de cada snapshot. Aguarda todas as preparações antes de cruzar as referências.
 3. **Reconciliação global.** Relaciona os fatos do conjunto preparado, separando os projetos por notebook e ambiente. As projeções finais registram evidências de cada ponta e os projetos indisponíveis.
 4. **Artefatos e publicação.** O CodeGraph fornece símbolos e relações internas. A pipeline consolida integrações, código, grafo e índice em um Markdown por projeto e branch enquanto o conteúdo couber. Depois verifica capacidade, persiste cada ID retornado e confirma o lote do projeto antes de retirar seus IDs antigos gerenciados. A reconciliação remota de gerações em cache também ocorre nesta fase.
 
@@ -59,7 +59,7 @@ As dependências de publicação são recebidas por interfaces: `NotebookClient`
 - **Configuração orientada a `.env`**: Interpolação nativa de `${VAR}` e `${VAR:-padrao}` (além de acesso direto a `process.env`), com mascaramento automático de tokens e senhas nos logs.
 - **Proteção contra rejeição no NotebookLM**: Garante que nenhum arquivo ultrapasse os limites rígidos de **200 MB** e **500.000 palavras** (usando margem segura padrão de 190 MB / 490.000 palavras).
 - **Concorrência em dois níveis**. Cada fase usa um pool de até `concurrency` repositórios e espera sua conclusão antes de avançar. `uploadConcurrency` limita os envios simultâneos; as etapas remotas de cada publicação são serializadas por notebook.
-- **Mapa de integrações com evidências**. Relaciona padrões suportados de Angular/Spring HTTP e Spring AMQP, com contexto de configuração, linhas originais e revisões de cada ponta. Registra relações ambíguas, desconhecidas e não suportadas, além das resolvidas estaticamente.
+- **Mapa de integrações com evidências**. Relaciona padrões suportados de Angular/Spring HTTP, SOAP/Spring-WS/JAX-WS, contratos WSDL e Spring AMQP, com contexto de configuração, linhas originais e revisões de cada ponta. Registra relações ambíguas, desconhecidas e não suportadas, além das resolvidas estaticamente.
 
 ---
 
@@ -526,7 +526,7 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 
 ## Integrações entre Projetos
 
-O mapa é habilitado por padrão quando há seleção de código (`enableRepomix`). Ele usa TypeScript Compiler API, CST Java e AST YAML/JSON para coletar fatos sem executar as aplicações. A reconciliação ocorre somente entre projetos do mesmo `notebookId` e `integrations.environment`. A relação publicada inclui regra de resolução, configuração utilizada e evidências literais das pontas: repositório, snapshot, commit quando disponível, arquivo, linhas físicas e hash original.
+O mapa é habilitado por padrão quando há seleção de código (`enableRepomix`). Ele usa TypeScript Compiler API, CST Java, AST YAML/JSON e análise XML com namespaces para coletar fatos sem executar as aplicações. A reconciliação ocorre somente entre projetos do mesmo `notebookId` e `integrations.environment`. A relação publicada inclui regra de resolução, configuração utilizada e evidências literais das pontas: repositório, snapshot, commit quando disponível, arquivo, linhas físicas e hash original.
 
 ### Ordem de execução e concorrência
 
@@ -536,7 +536,7 @@ Para dez repositórios com `concurrency: 4`, a pipeline primeiro sincroniza os d
 npm start -- --concurrency 4
 ```
 
-Os logs identificam as quatro fases e suas conclusões. As mensagens de fatos locais indicam extração ou recuperação do cache de um projeto; o resumo de relações globais aparece após concluir a preparação do conjunto. O limite de concorrência controla quantos projetos trabalham ao mesmo tempo dentro de cada fase.
+Os logs identificam as quatro fases e suas conclusões. A mensagem `[INTEGRAÇÕES LOCAIS] Descoberta executada no snapshot selecionado` registra a nova extração de cada projeto; o resumo de relações globais aparece após concluir a preparação do conjunto. O limite de concorrência controla quantos projetos trabalham ao mesmo tempo dentro de cada fase.
 
 As referências Git são fixadas individualmente na fase de sincronização e utilizadas na preparação posterior. Isso registra quais revisões foram analisadas; não representa uma transação Git simultânea entre origens independentes. Com `--skip-git`, os snapshots registram os arquivos locais capturados na preparação.
 
@@ -551,7 +551,7 @@ O objeto `integrations` herda valores de `defaults`, grupo e repositório, nessa
 | `enabled` | `true` | Desabilite com `false` para publicar somente código/grafo/índice. |
 | `environment` | `'default'` | Um perfil explícito por tarefa, por exemplo `'homolog'`. Separa conjuntos e seleciona configurações de ambiente suportadas. Não significa ambiente de produção descoberto. |
 | `serviceId` | Slug do repositório | Identidade lógica para clientes como Feign; informe o nome efetivamente usado pelo código. |
-| `httpBaseUrls` | `[]` | Origens/prefixos públicos atribuídos ao serviço, sem credenciais, query ou fragmento. O prefixo configurado é retirado antes da comparação com o endpoint. |
+| `httpBaseUrls` | `[]` | Origens/prefixos públicos atribuídos ao serviço, sem credenciais, query ou fragmento. Em HTTP, o prefixo é retirado antes de comparar a rota. Em SOAP, identifica o projeto provedor antes de comparar endereço e assinatura da operação. |
 | `properties` | `{}` | Overrides explícitos de propriedades não secretas usadas pelos extratores. Valores dinâmicos não resolvidos permanecem lacunas. |
 | `rabbitmq.broker` | `null` | Identidade comum do broker, quando não comprovada pela configuração selecionada. Não abre conexão com RabbitMQ. |
 | `rabbitmq.virtualHost` | `null` | Virtual host explícito. Ausência não é assumida como `'/'`. |
@@ -575,7 +575,7 @@ integrations: {
 
 Nesse exemplo, `https://api.example.invalid/orders-service/orders` pode corresponder ao endpoint `/orders` daquele serviço se método e restrições forem compatíveis. Caminhos iguais em projetos distintos, sozinhos, não comprovam uma integração. Bases relativas, gateways com reescrita não declarada e identidades ambíguas ficam sem resolução afirmativa. Os aliases configurados manualmente aparecem como configuração explícita; não recebem linhas fictícias de um arquivo de aplicação.
 
-O extrator lê somente arquivos autorizados pelo Repomix. Para aproveitar contratos e configuração, inclua explicitamente os arquivos relevantes no perfil: `application*.yml`, `.properties`, `angular.json`, ambientes Angular e contratos OpenAPI/AsyncAPI, conforme o projeto. Os perfis existentes não são ampliados automaticamente. Mantenha as verificações de segurança e exclusões de segredos. O extrator não usa variáveis do computador para preencher silenciosamente placeholders da aplicação, não busca referências remotas e não executa SpEL. O `pipeline.config.ts` continua com sua interpolação de configuração já existente.
+O extrator lê somente arquivos autorizados pelo Repomix. Para aproveitar contratos e configuração, inclua explicitamente os arquivos relevantes no perfil: `application*.yml`, `.properties`, `angular.json`, ambientes Angular e contratos OpenAPI/AsyncAPI/WSDL, conforme o projeto. Os perfis de backend Spring Boot e EJB fornecidos incluem `**/*.wsdl`; perfis personalizados precisam incluir seus próprios contratos. Mantenha as verificações de segurança e exclusões de segredos. O extrator não usa variáveis do computador para preencher silenciosamente placeholders da aplicação, não busca referências remotas e não executa SpEL. O `pipeline.config.ts` continua com sua interpolação de configuração já existente.
 
 ### Cobertura e significado das relações
 
@@ -585,18 +585,44 @@ O extrator lê somente arquivos autorizados pelo Repomix. Para aproveitar contra
 | Spring HTTP | Mappings de classe/método, Feign e chamadas identificáveis de `RestTemplate`; método, rota e restrições declaradas. | WebClient, Kotlin, reflexão, mappings herdados e expressões não suportadas são lacunas; não há execução do contexto Spring. |
 | Spring AMQP | Publicações, filas, exchanges, bindings e listeners; reconciliação `direct`, `topic`, `fanout` e exchange padrão. | Exige broker/vhost conhecidos. `headers`, topologia dinâmica e factories customizadas não são tratados como rotas comprovadas. |
 | OpenAPI/AsyncAPI | Declarações de interfaces/operações, referências locais e configuração compatível. | A base permanece `contract`: contrato não comprova implementação, publicação de mensagem nem execução remota. |
+| Spring-WS | Endpoints com `@PayloadRoot`/`@SoapAction` e chamadas identificáveis de `WebServiceTemplate`/`WebServiceOperations`, com URL e callback de ação comprovados. | URI padrão, wrappers e callbacks dinâmicos exigem evidência adicional; expressões não resolvidas permanecem lacunas. |
+| JAX-WS legado e Jakarta | Metadados `javax`/`jakarta` de `@WebService`, `@WebMethod`, wrappers e bindings; interfaces são contratos e classes concretas são código. Chamadas tipadas à interface selecionada conservam a evidência da invocação. | O endereço do cliente exige configuração direta de `BindingProvider` imediatamente antes da chamada. A presença de um cliente gerado, de `wsdlLocation` ou de um nome de método não comprova uma chamada. |
+| Clientes SOAP legados dinâmicos | Chamadas SAAJ `SOAPConnection.call` conservam o endereço comprovado; Axis/CXF/JAX-RPC/Dispatch reconhecidos recebem diagnóstico explícito. | Payloads, callbacks, reflexão e contratos dinâmicos não são adivinhados. Esses casos ficam sem resolução afirmativa quando falta evidência da operação. |
+| SOAP sobre HTTP | Chamadas HTTP selecionadas com `SOAPAction` e `text/xml`, ou `application/soap+xml` com parâmetro `action`, preservando URL, headers e linhas originais. | XML genérico não é classificado como SOAP. Ações conflitantes, opções dinâmicas e métodos não suportados ficam sem resolução afirmativa. |
+| WSDL 1.1 | Bindings SOAP 1.1/1.2, endereço de porta, operação, ação, serviço, portType e QName de entrada `document/literal` com uma parte `element`. | Contratos têm base `contract`. Referências importadas, DTD, WSDL 2.0, RPC/encoded e payloads não suportados são lacunas explícitas; não há busca remota nem execução de entidades. |
 
 `resolved` significa correspondência estática dentro do escopo analisado. `ambiguous` indica candidatos conflitantes; `unresolved`, evidência insuficiente; `unsupported`, uma regra ou construção ainda não suportada. Uma rota RabbitMQ representa destino potencial. Consumidores da mesma fila podem competir; não se afirma que todos receberam uma mensagem. O código original e suas coordenadas continuam disponíveis para o modelo conferir cada conclusão.
 
+### SOAP e serviços legados
+
+Para atribuir um endpoint SOAP ao projeto provedor, configure sua base pública. Exemplo no repositório que oferece o serviço:
+
+```typescript
+integrations: {
+    serviceId: 'legacy-orders',
+    httpBaseUrls: ['https://legacy.example.invalid/services/orders'],
+},
+```
+
+A correspondência exige uma ação SOAP, um QName de payload ou a combinação de operação e QName de portType. QNames com o mesmo nome local e namespaces diferentes são identidades diferentes; prefixos XML não definem a identidade. Campos conhecidos que se contradizem, como ação, versão SOAP ou endereço, impedem uma resolução afirmativa. Nomes de métodos semelhantes não ligam projetos automaticamente.
+
+Um WSDL copiado em um cliente não transforma esse cliente no provedor. Quando endereço e assinatura correspondem a um provedor explicitamente configurado, a relação pode apontar a um contrato declarado, mantendo essa distinção. Se o contrato também corresponde a um handler selecionado, suas evidências corroboram o código — por exemplo, ligando `SOAPAction` ao `@PayloadRoot` por meio do QName do elemento de entrada.
+
+As regras seguem os conceitos de [binding, operação e endereço do WSDL 1.1](https://www.w3.org/TR/wsdl.html), dos [mappings de Spring-WS](https://docs.spring.io/spring-ws/docs/current/reference/html/) e dos [metadados Jakarta XML Web Services](https://jakarta.ee/specifications/xml-web-services/4.0/jakarta-xml-ws-spec-4.0). Tecnologias legadas fora dos padrões reconhecidos, como integrações JMS, EJB remoto, JNDI ou mainframe específicas da aplicação, continuam exigindo extratores próprios; a ausência de uma relação não comprova ausência de integração.
+
 ### Atualizações, cache e publicação parcial
 
-Os fatos locais são reutilizados quando snapshot, configuração e extratores permanecem compatíveis. O cache descartável fica em `repos/.integration-cache/`, separado dos diretórios de gerações canônicas. A reconciliação ocorre antes de decidir se o upload pode ser pulado: mudar somente B pode alterar a projeção e o artefato de A quando A depende de B. Cache inválido é descartado; a publicação continua validando as evidências e os documentos canônicos.
+Cada execução refaz a descoberta de integrações dos projetos habilitados e selecionados, mesmo quando os clones já existem e o commit não mudou. A pipeline captura o snapshot, aplica novamente a seleção e a verificação de segurança do Repomix, executa os extratores e reconcilia o conjunto antes de decidir se pode reutilizar a geração. `--skip-git` também refaz a análise, usando as cópias locais disponíveis; ele apenas dispensa a sincronização Git.
+
+O cache de fatos de versões anteriores, em `repos/.integration-cache/`, deixou de ser consultado. Clones, estado de publicação e artefatos canônicos continuam reaproveitáveis. Quando fatos, projeções e demais entradas permanecem iguais e as fontes remotas já estão reconciliadas, não há novo upload nem remoção de fontes. A verificação remota continua podendo reparar fontes ausentes ou duplicatas comprovadas. Mudar somente B pode atualizar o artefato de A quando a relação de A depende de B. A descoberta consome novamente processamento local de seleção e análise; `concurrency` continua limitando esse trabalho.
+
+O fingerprint do gerador inclui todos os módulos TypeScript operacionais; configurações, versões e dependências também participam da identidade da geração. Ao atualizar um extrator, o próximo `npm start` usa suas regras atuais e pode gerar artefatos com novos achados mesmo com os mesmos commits dos repositórios. Não é necessário `--force` para reconhecer essa evolução. A identidade dos artefatos é determinística e não inclui o horário da execução.
 
 O catálogo fica em `repos/.integrations/<conjunto>/catalog.json` e o recibo local da publicação em `publication.json`. Esses JSON não são enviados ao notebook. As integrações entram no Markdown do próprio projeto e contam nos mesmos limites de palavras, bytes e transporte. Não há fonte adicional por protocolo, diretório ou integração.
 
 A confirmação e a recuperação continuam organizadas por projeto, com retomada de pendências e preservação das fontes antigas até confirmar as novas. As fontes podem ficar visíveis progressivamente durante o envio; não existe transação remota envolvendo todos os projetos. O recibo só marca `complete: true` quando todas as publicações participantes estão confirmadas e nenhum projeto do conjunto ficou indisponível. Execuções filtradas, projetos com análise desabilitada, falhas de preparação e `--skip-upload` mantêm esse recibo parcial ou local. Consulte o estado e os logs antes de concluir que todas as revisões referenciadas já chegaram ao notebook.
 
-Se a sincronização de um projeto falhar, a pipeline registra a falha e preserva as fontes anteriores desse projeto. Os demais podem concluir com cobertura explicitamente parcial. Uma cópia antiga ou um cache de fatos do projeto que falhou não é usado para declarar que a sincronização foi concluída. Falhas e interrupções ficam visíveis nos resultados por projeto e no recibo do conjunto.
+Se a sincronização de um projeto falhar, a pipeline registra a falha e preserva as fontes anteriores desse projeto. Os demais podem concluir com cobertura explicitamente parcial. Uma cópia antiga do projeto que falhou não é usada para declarar que a sincronização foi concluída. Falhas e interrupções ficam visíveis nos resultados por projeto e no recibo do conjunto.
 
 Depois de atualizar, execute `npm ci` para instalar os parsers fixados. A nova identidade do gerador pode republicar uma vez as fontes existentes. Preserve `.pipeline-state.json` e `repos/.artifacts/` para retomada. Para inspecionar o resultado antes de publicar:
 

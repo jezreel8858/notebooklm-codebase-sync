@@ -11,6 +11,9 @@ import type {
     IntegrationFact,
     IntegrationInput,
     ResolvedIntegrationValue,
+    SoapEndpointFact,
+    SoapQName,
+    SoapSignature,
 } from '../../domain/integration.ts';
 import { hashIdentity } from '../../shared/identity.ts';
 import { compare } from '../../domain/paths.ts';
@@ -85,6 +88,8 @@ interface JavaContext {
     annotations: JavaAnnotation[];
     fields: Map<string, JavaField>;
     methods: JavaMethod[];
+    selectedTypeNames: Set<string>;
+    localTypeNames: Set<string>;
     result: IntegrationExtraction;
 }
 
@@ -611,6 +616,624 @@ function receiverType(context: JavaContext, method: JavaMethod, receiver: string
     return method.parameters.get(receiver) ?? context.fields.get(receiver)?.type ?? null;
 }
 
+const SPRING_WS_ENDPOINT = 'org.springframework.ws.server.endpoint.annotation.';
+const SPRING_WS_SOAP = 'org.springframework.ws.soap.server.endpoint.annotation.';
+const WEB_SERVICE_TEMPLATE = 'org.springframework.ws.client.core.WebServiceTemplate';
+const SOAP_ACTION_CALLBACK = 'org.springframework.ws.soap.client.core.SoapActionCallback';
+
+function soapSignature(): SoapSignature {
+    return {
+        url: null,
+        soapAction: null,
+        operation: null,
+        portType: null,
+        payload: null,
+        service: null,
+        port: null,
+        soapVersion: null,
+    };
+}
+
+/** A selected local type shadows wildcard framework imports; only qualified framework identities count. */
+function soapImported(context: JavaContext, name: string, expected: string): boolean {
+    if (name === expected) return true;
+    if (name.includes('.')) return false;
+    if (context.localTypeNames.has(name)) return false;
+    const explicit = context.unit.imports.get(name);
+    if (explicit) return explicit === expected;
+    const samePackage = [context.unit.packageName, name].filter(Boolean).join('.');
+    if (context.selectedTypeNames.has(samePackage)) return samePackage === expected;
+    const competingWildcard = [...context.unit.wildcardImports].some(
+        (namespace) => `${namespace}.${name}` !== expected && context.selectedTypeNames.has(`${namespace}.${name}`),
+    );
+    return !competingWildcard && isImported(context.unit, name, expected);
+}
+
+function soapImplementationId(context: JavaContext, method: JavaMethod): string {
+    return hashIdentity([
+        context.input.projectKey,
+        context.path,
+        context.symbol,
+        method.name,
+        method.node.location.startOffset,
+        method.node.location.endOffset,
+    ]);
+}
+
+function soapAnnotation(context: JavaContext, items: JavaAnnotation[], names: readonly string[]) {
+    return items.find((annotation) => names.some((name) => soapImported(context, annotation.name, name)));
+}
+
+function annotationValue(context: JavaContext, annotation: JavaAnnotation, key: string, fallback?: string) {
+    return annotation.arguments.has(key)
+        ? evaluate(context, annotation.arguments.get(key))
+        : fallback === undefined
+          ? literal('')
+          : literal(fallback);
+}
+
+function soapQName(namespace: ResolvedIntegrationValue, name: ResolvedIntegrationValue): SoapQName | null {
+    return namespace.value !== null && name.value !== null && name.value.trim()
+        ? { namespace: namespace.value, localName: name.value }
+        : null;
+}
+
+function jaxAnnotation(context: JavaContext, items: JavaAnnotation[], name: string, ws = false) {
+    return soapAnnotation(context, items, [
+        `javax.${ws ? 'xml.ws' : 'jws'}.${name}`,
+        `jakarta.${ws ? 'xml.ws' : 'jws'}.${name}`,
+    ]);
+}
+
+function soapMappings(context: JavaContext): SoapEndpointFact[] {
+    const found: SoapEndpointFact[] = [];
+    const add = (fact: Omit<SoapEndpointFact, 'id'>) => {
+        const emitted = addFact(context, fact);
+        if (emitted.kind === 'soap_endpoint') found.push(emitted);
+    };
+    const endpoint = soapAnnotation(context, context.annotations, [`${SPRING_WS_ENDPOINT}Endpoint`]);
+    if (endpoint) {
+        for (const method of context.methods) {
+            const payloadRoots = method.annotations.filter((annotation) =>
+                soapImported(context, annotation.name, `${SPRING_WS_ENDPOINT}PayloadRoot`),
+            );
+            const container = soapAnnotation(context, method.annotations, [`${SPRING_WS_ENDPOINT}PayloadRoots`]);
+            if (container) {
+                payloadRoots.push(
+                    ...descendants(container.node, new Set(['annotation']))
+                        .map((node) => annotationFromNode(context.unit, node))
+                        .filter(
+                            (annotation): annotation is JavaAnnotation =>
+                                annotation !== undefined &&
+                                soapImported(context, annotation.name, `${SPRING_WS_ENDPOINT}PayloadRoot`),
+                        ),
+                );
+            }
+            const action = soapAnnotation(context, method.annotations, [`${SPRING_WS_SOAP}SoapAction`]);
+            const basis: IntegrationEvidence['kind'] =
+                method.body && firstNode(method.body, 'block') ? 'code' : 'contract';
+            const baseEvidence = [evidence(context, endpoint.node), evidence(context, method.node)];
+            const spans = (items: IntegrationEvidence[]): IntegrationEvidence[] =>
+                items.map((item) => (basis === 'contract' && item.kind === 'code' ? { ...item, kind: basis } : item));
+            for (const root of payloadRoots) {
+                const namespace = annotationValue(context, root, 'namespace', '');
+                const localName = annotationValue(context, root, 'localPart');
+                const payload = soapQName(namespace, localName);
+                add({
+                    ...soapSignature(),
+                    kind: 'soap_endpoint',
+                    basis,
+                    ...(basis === 'code' ? { implementationId: soapImplementationId(context, method) } : {}),
+                    symbol: `${context.symbol}.${method.name}`,
+                    payload,
+                    evidence: spans([
+                        ...baseEvidence,
+                        evidence(context, root.node),
+                        ...namespace.evidence,
+                        ...localName.evidence,
+                    ]),
+                    limitations: [
+                        ...namespace.unresolved,
+                        ...localName.unresolved,
+                        ...(!payload ? ['QName de PayloadRoot não resolvido.'] : []),
+                    ],
+                });
+            }
+            // Spring's payload and SOAPAction endpoint mappings are alternatives, not conjunctive conditions.
+            if (action) {
+                const value = annotationValue(context, action, 'value');
+                add({
+                    ...soapSignature(),
+                    kind: 'soap_endpoint',
+                    basis,
+                    ...(basis === 'code' ? { implementationId: soapImplementationId(context, method) } : {}),
+                    symbol: `${context.symbol}.${method.name}`,
+                    soapAction: value.value,
+                    evidence: spans([...baseEvidence, evidence(context, action.node), ...value.evidence]),
+                    limitations: [...value.unresolved],
+                });
+            }
+        }
+    }
+    const webService = jaxAnnotation(context, context.annotations, 'WebService');
+    if (!webService) return found;
+    const namespace = annotationValue(context, webService, 'targetNamespace');
+    const name = annotationValue(context, webService, 'name', context.className);
+    const endpointInterface = annotationValue(context, webService, 'endpointInterface');
+    const serviceName = annotationValue(context, webService, 'serviceName');
+    const portName = annotationValue(context, webService, 'portName');
+    const interfaceDeclaration = context.declaration.name === 'interfaceDeclaration';
+    const hasExplicitNamespace = webService.arguments.has('targetNamespace') && namespace.value !== null;
+    const portType = hasExplicitNamespace && endpointInterface.value === '' ? soapQName(namespace, name) : null;
+    const service =
+        !interfaceDeclaration && hasExplicitNamespace && serviceName.value ? soapQName(namespace, serviceName) : null;
+    const binding = jaxAnnotation(context, context.annotations, 'BindingType', true);
+    let soapVersion: SoapSignature['soapVersion'] = null;
+    const bindingEvidence: IntegrationEvidence[] = [];
+    const bindingLimitations: string[] = [];
+    if (binding) {
+        const tokens = binding.arguments.get('value') ?? [];
+        const value = evaluate(context, tokens);
+        const expression = textOf(tokens);
+        const lastDot = expression.lastIndexOf('.');
+        const type = expression.slice(0, lastDot);
+        const constant = expression.slice(lastDot + 1);
+        const soapBinding = ['javax.xml.ws.soap.SOAPBinding', 'jakarta.xml.ws.soap.SOAPBinding'].some((expected) =>
+            soapImported(context, type, expected),
+        );
+        if (
+            value.value === 'http://www.w3.org/2004/08/wsdl/http' ||
+            (constant === 'HTTP_BINDING' &&
+                ['javax.xml.ws.http.HTTPBinding', 'jakarta.xml.ws.http.HTTPBinding'].some((expected) =>
+                    soapImported(context, type, expected),
+                ))
+        ) {
+            diagnostic(
+                context,
+                'java_xml_http_binding',
+                'BindingType XML/HTTP identificado; não é endpoint SOAP.',
+                binding.node,
+            );
+            return found;
+        }
+        if (
+            (soapBinding && ['SOAP11HTTP_BINDING', 'SOAP11HTTP_MTOM_BINDING'].includes(constant)) ||
+            [
+                'http://schemas.xmlsoap.org/wsdl/soap/http',
+                'http://schemas.xmlsoap.org/wsdl/soap/http?mtom=true',
+            ].includes(value.value ?? '')
+        )
+            soapVersion = '1.1';
+        else if (
+            (soapBinding && ['SOAP12HTTP_BINDING', 'SOAP12HTTP_MTOM_BINDING'].includes(constant)) ||
+            [
+                'http://www.w3.org/2003/05/soap/bindings/HTTP/',
+                'http://www.w3.org/2003/05/soap/bindings/HTTP/?mtom=true',
+            ].includes(value.value ?? '')
+        )
+            soapVersion = '1.2';
+        else bindingLimitations.push('BindingType não reconhecido como binding SOAP suportado.');
+        bindingEvidence.push(evidence(context, binding.node), ...value.evidence);
+    }
+    for (const method of context.methods) {
+        const annotation = jaxAnnotation(context, method.annotations, 'WebMethod');
+        const modifiers = childNodes(method.node)
+            .filter((node) => ['methodModifier', 'interfaceMethodModifier'].includes(node.name))
+            .flatMap((node) => nodeTokens(context.unit, node).map(({ image }) => image));
+        if (modifiers.some((modifier) => ['private', 'protected', 'static', 'final'].includes(modifier))) continue;
+        if (!interfaceDeclaration && !modifiers.includes('public')) continue;
+        const exclusion = annotation?.arguments.get('exclude');
+        if (exclusion && textOf(exclusion) !== 'false') {
+            if (textOf(exclusion) !== 'true')
+                diagnostic(
+                    context,
+                    'java_soap_dynamic_exclusion',
+                    'WebMethod.exclude não resolvido.',
+                    annotation!.node,
+                );
+            continue;
+        }
+        const operation = annotation
+            ? annotationValue(context, annotation, 'operationName', method.name)
+            : literal(method.name);
+        const action = annotation ? annotationValue(context, annotation, 'action') : literal('');
+        const wrapper = jaxAnnotation(context, method.annotations, 'RequestWrapper', true);
+        const wrapperNamespace = wrapper?.arguments.has('targetNamespace')
+            ? evaluate(context, wrapper.arguments.get('targetNamespace'))
+            : portType
+              ? literal(portType.namespace)
+              : unresolved('Namespace do RequestWrapper depende da SEI não resolvida.');
+        const wrapperName = wrapper?.arguments.has('localName')
+            ? evaluate(context, wrapper.arguments.get('localName'))
+            : operation;
+        const payload = wrapper ? soapQName(wrapperNamespace, wrapperName) : null;
+        const basis = interfaceDeclaration || !method.body || !firstNode(method.body, 'block') ? 'contract' : 'code';
+        const methodEvidence = [
+            evidence(context, webService.node),
+            evidence(context, method.node),
+            ...namespace.evidence,
+            ...name.evidence,
+            ...serviceName.evidence,
+            ...portName.evidence,
+            ...endpointInterface.evidence,
+            ...operation.evidence,
+            ...action.evidence,
+            ...bindingEvidence,
+            ...(wrapper
+                ? [evidence(context, wrapper.node), ...wrapperNamespace.evidence, ...wrapperName.evidence]
+                : []),
+        ];
+        add({
+            ...soapSignature(),
+            kind: 'soap_endpoint',
+            basis,
+            ...(basis === 'code' ? { implementationId: soapImplementationId(context, method) } : {}),
+            symbol: `${context.symbol}.${method.name}`,
+            operation: operation.value === '' ? method.name : operation.value,
+            soapAction: action.value || null,
+            portType,
+            payload,
+            service,
+            port: portName.value || null,
+            soapVersion,
+            evidence: methodEvidence.map((item) =>
+                basis === 'contract' && item.kind === 'code' ? { ...item, kind: basis } : item,
+            ),
+            limitations: [
+                ...namespace.unresolved,
+                ...name.unresolved,
+                ...serviceName.unresolved,
+                ...portName.unresolved,
+                ...operation.unresolved,
+                ...action.unresolved,
+                ...endpointInterface.unresolved,
+                ...bindingLimitations,
+                ...(endpointInterface.value
+                    ? ['Contrato endpointInterface externo não herdado automaticamente da implementação.']
+                    : []),
+                ...(wrapper ? [...wrapperNamespace.unresolved, ...wrapperName.unresolved] : []),
+            ],
+        });
+    }
+    return found;
+}
+
+interface JavaInvocation {
+    receiver: IToken[];
+    name: string;
+    args: IToken[][];
+}
+
+/** Only a terminal invocation is accepted; chained receiver expressions retain their syntax. */
+function invocation(raw: readonly IToken[]): JavaInvocation | null {
+    const tokens = stripParentheses(raw);
+    for (let index = 0; index < tokens.length; index++) {
+        if (tokens[index]?.image !== '(') continue;
+        const close = matchingClose(tokens, index);
+        if (close === tokens.length - 1 && index >= 3 && tokens[index - 2]?.image === '.') {
+            return {
+                receiver: tokens.slice(0, index - 2),
+                name: tokens[index - 1]!.image,
+                args: splitTokens(tokens.slice(index + 1, close)),
+            };
+        }
+        index = close;
+    }
+    return null;
+}
+
+function directStatements(method: JavaMethod): CstNode[] {
+    const block = method.body && childNodes(method.body).find((node) => node.name === 'block');
+    const statements = block && childNodes(block).find((node) => node.name === 'blockStatements');
+    return statements ? childNodes(statements).filter((node) => node.name === 'blockStatement') : [];
+}
+
+function soapReceiverType(context: JavaContext, method: JavaMethod, receiver: string, offset: number): string | null {
+    const ordinary = receiverType(context, method, receiver);
+    if (ordinary || !method.body || receiver.includes('.')) return ordinary;
+    const declarations = descendants(method.body, new Set(['variableDeclarator'])).filter((node) => {
+        const identifier = firstNode(node, 'variableDeclaratorId');
+        return identifier && textOf(nodeTokens(context.unit, identifier)) === receiver;
+    });
+    if (declarations.length !== 1) return null;
+    const declaration = declarations[0]!;
+    if (declaration.location.endOffset >= offset) return null;
+    const statement = directStatements(method).find(
+        (node) =>
+            node.location.startOffset <= declaration.location.startOffset &&
+            node.location.endOffset >= declaration.location.endOffset,
+    );
+    const local = statement && childNodes(statement).find((node) => node.name === 'localVariableDeclarationStatement');
+    const type = local && firstNode(local, 'localVariableType');
+    return type ? textOf(nodeTokens(context.unit, type)) : null;
+}
+
+interface SoapContract {
+    context: JavaContext;
+    method: JavaMethod;
+    fact: SoapEndpointFact;
+}
+
+function selectedSoapContracts(context: JavaContext, type: string, contracts: SoapContract[]): SoapContract[] {
+    const explicit = context.unit.imports.get(type);
+    const samePackage = [context.unit.packageName, type].filter(Boolean).join('.');
+    const qualified = type.includes('.')
+        ? type
+        : context.localTypeNames.has(type)
+          ? samePackage
+          : (explicit ?? (context.selectedTypeNames.has(samePackage) ? samePackage : null));
+    const wildcard = qualified
+        ? []
+        : [...context.unit.wildcardImports]
+              .map((namespace) => `${namespace}.${type}`)
+              .filter((name) => context.selectedTypeNames.has(name));
+    const resolvedType = qualified ?? (wildcard.length === 1 ? wildcard[0] : null);
+    const candidates = contracts.filter(({ context: target }) => target.symbol === resolvedType);
+    const identities = new Set(candidates.map(({ context: target }) => `${target.path}:${target.symbol}`));
+    return identities.size === 1 ? candidates : [];
+}
+
+function bindingProviderReceiver(context: JavaContext, raw: readonly IToken[]): string | null {
+    const tokens = stripParentheses(raw);
+    if (tokens[0]?.image !== '(') return null;
+    const close = matchingClose(tokens, 0);
+    const type = textOf(tokens.slice(1, close));
+    if (
+        !['javax.xml.ws.BindingProvider', 'jakarta.xml.ws.BindingProvider'].some((name) =>
+            soapImported(context, type, name),
+        )
+    )
+        return null;
+    const receiver = tokens.slice(close + 1);
+    if (
+        receiver.length === 1 ||
+        (receiver.length === 3 && receiver[0]?.image === 'this' && receiver[1]?.image === '.')
+    ) {
+        return textOf(receiver);
+    }
+    return null;
+}
+
+/** No flow analysis: only an immediately preceding direct request-context address assignment is proven. */
+function soapRuntimeUrl(
+    context: JavaContext,
+    method: JavaMethod,
+    receiver: string,
+    tokens: readonly IToken[],
+): ResolvedIntegrationValue {
+    const statements = directStatements(method);
+    const at = statements.findIndex(
+        (node) =>
+            node.location.startOffset <= tokens[0]!.startOffset && node.location.endOffset >= tokens.at(-1)!.endOffset!,
+    );
+    const statement = statements[at];
+    const previous = statements[at - 1];
+    const simpleStatement =
+        statement && (firstNode(statement, 'expressionStatement') ?? firstNode(statement, 'returnStatement'));
+    const statementTokens = statement ? nodeTokens(context.unit, statement) : [];
+    // A call inside a condition/loop/lambda does not inherit an outer assignment as runtime proof.
+    if (
+        !simpleStatement ||
+        ['if', 'for', 'while', 'switch', 'try', 'synchronized', '{'].includes(statementTokens[0]?.image ?? '') ||
+        statementTokens.some((token) => token.image === '->') ||
+        !previous
+    ) {
+        return unresolved('Endereço SOAP de BindingProvider não comprovado no bloco direto da chamada.');
+    }
+    const priorTokens = nodeTokens(context.unit, previous);
+    if (priorTokens.at(-1)?.image === ';') priorTokens.pop();
+    const write = invocation(priorTokens);
+    const requestContext = write && invocation(write.receiver);
+    if (
+        !write ||
+        write.name !== 'put' ||
+        write.args.length !== 2 ||
+        requestContext?.name !== 'getRequestContext' ||
+        requestContext.args.some((arg) => arg.length) ||
+        bindingProviderReceiver(context, requestContext.receiver) !== receiver
+    ) {
+        return unresolved('Endereço SOAP exige BindingProvider explícito imediatamente antes da chamada.');
+    }
+    const key = textOf(write.args[0] ?? []);
+    const dot = key.lastIndexOf('.');
+    const type = key.slice(0, dot);
+    if (
+        key.slice(dot + 1) !== 'ENDPOINT_ADDRESS_PROPERTY' ||
+        !['javax.xml.ws.BindingProvider', 'jakarta.xml.ws.BindingProvider'].some((name) =>
+            soapImported(context, type, name),
+        )
+    ) {
+        return unresolved('Propriedade de endereço BindingProvider não reconhecida.');
+    }
+    const url = evaluate(context, write.args[1]);
+    const actionOverrides = callTokens(context, method).filter((candidate) => {
+        if (candidate[0]!.startOffset >= tokens[0]!.startOffset) return false;
+        const change = invocation(candidate);
+        const target = change && invocation(change.receiver);
+        if (
+            !change ||
+            target?.name !== 'getRequestContext' ||
+            bindingProviderReceiver(context, target.receiver) !== receiver
+        )
+            return false;
+        if (change.name === 'putAll') return true;
+        if (change.name !== 'put') return false;
+        const keyTokens = change.args[0] ?? [];
+        const property = textOf(keyTokens);
+        const keyValue = evaluate(context, keyTokens).value;
+        return (
+            property.endsWith('.SOAPACTION_URI_PROPERTY') ||
+            property.endsWith('.SOAPACTION_USE_PROPERTY') ||
+            keyValue?.endsWith('.soapaction.uri') === true ||
+            keyValue?.endsWith('.soapaction.use') === true
+        );
+    });
+    return {
+        ...url,
+        evidence: [
+            ...url.evidence,
+            evidence(context, previous),
+            ...actionOverrides.flatMap((candidate) => tokenEvidence(context, candidate)),
+        ],
+        unresolved: [
+            ...url.unresolved,
+            ...(actionOverrides.length
+                ? ['SOAPAction sobrescrita no BindingProvider; ação declarada na SEI não comprova valor efetivo.']
+                : []),
+        ],
+    };
+}
+
+function soapClientCalls(context: JavaContext, contracts: SoapContract[]): void {
+    for (const method of context.methods) {
+        for (const tokens of callTokens(context, method)) {
+            const call = invocation(tokens);
+            if (!call) continue;
+            const receiver = textOf(call.receiver);
+            const type = soapReceiverType(context, method, receiver, tokens[0]!.startOffset);
+            if (!type) continue;
+            const symbol = `${context.symbol}.${method.name}`;
+            const callEvidence = tokenEvidence(context, tokens);
+            const field = receiver.startsWith('this.')
+                ? context.fields.get(receiver.slice(5))
+                : method.parameters.has(receiver) || method.shadowed.has(receiver)
+                  ? undefined
+                  : context.fields.get(receiver);
+            const writes = field?.writes ?? [];
+            const receiverLimitations =
+                writes.length || method.writtenNames.has(receiver)
+                    ? ['Receptor SOAP reatribuído; configuração efetiva não comprovada.']
+                    : [];
+            const commonEvidence = [...callEvidence, ...writes.map((node) => evidence(context, node))];
+            if (
+                [WEB_SERVICE_TEMPLATE, 'org.springframework.ws.client.core.WebServiceOperations'].some((name) =>
+                    soapImported(context, type, name),
+                ) &&
+                call.name === 'marshalSendAndReceive'
+            ) {
+                const { args } = call;
+                const last = args.at(-1) ?? [];
+                const callback = constructor(last);
+                const callbackType =
+                    callback?.type ?? soapReceiverType(context, method, textOf(last), tokens[0]!.startOffset);
+                const knownCallback =
+                    callbackType !== null &&
+                    callbackType !== undefined &&
+                    [
+                        SOAP_ACTION_CALLBACK,
+                        'org.springframework.ws.soap.addressing.client.ActionCallback',
+                        'org.springframework.ws.client.core.WebServiceMessageCallback',
+                    ].some((name) => soapImported(context, callbackType, name));
+                const explicitUri = args.length === 3;
+                const url = explicitUri
+                    ? evaluate(context, args[0])
+                    : unresolved(
+                          'URI padrão de WebServiceTemplate não resolvida; configurar URI explícita na chamada.',
+                      );
+                const hasCallback = args.length === 3 || (args.length === 2 && knownCallback);
+                const action =
+                    hasCallback &&
+                    callback &&
+                    soapImported(context, callback.type, SOAP_ACTION_CALLBACK) &&
+                    callback.args.length === 1
+                        ? evaluate(context, callback.args[0])
+                        : literal('');
+                const limitations = [...receiverLimitations, ...url.unresolved, ...action.unresolved];
+                if (hasCallback && !(callback && soapImported(context, callback.type, SOAP_ACTION_CALLBACK)))
+                    limitations.push('Callback SOAP dinâmico ou WS-Addressing: SOAPAction não comprovada.');
+                if (!hasCallback)
+                    limitations.push('Payload QName e SOAPAction não resolvidos para esta sobrecarga Spring-WS.');
+                addFact(context, {
+                    ...soapSignature(),
+                    kind: 'soap_call',
+                    basis: 'code',
+                    symbol,
+                    targetService: null,
+                    url: url.value,
+                    soapAction: action.value || null,
+                    evidence: [...commonEvidence, ...url.evidence, ...action.evidence],
+                    limitations,
+                });
+                continue;
+            }
+            const selected = selectedSoapContracts(context, type, contracts);
+            const methods = selected.filter(
+                ({ method: contractMethod }) =>
+                    contractMethod.name === call.name &&
+                    contractMethod.parameters.size === call.args.filter((arg) => arg.length).length,
+            );
+            if (methods.length > 1) {
+                diagnostic(
+                    context,
+                    'java_soap_ambiguous_overload',
+                    'Sobrecarga da SEI SOAP não identificada pelos argumentos estáticos.',
+                    method.node,
+                );
+                continue;
+            }
+            if (methods.length === 1) {
+                const contract = methods[0]!.fact;
+                const url = soapRuntimeUrl(context, method, receiver, tokens);
+                addFact(context, {
+                    ...soapSignature(),
+                    kind: 'soap_call',
+                    basis: 'code',
+                    symbol,
+                    targetService: null,
+                    url: url.value,
+                    soapAction: contract.soapAction,
+                    operation: contract.operation,
+                    portType: contract.portType,
+                    payload: contract.payload,
+                    soapVersion: contract.soapVersion,
+                    evidence: [...commonEvidence, ...contract.evidence, ...url.evidence],
+                    limitations: [...contract.limitations, ...receiverLimitations, ...url.unresolved],
+                });
+                continue;
+            }
+            if (
+                ['javax.xml.soap.SOAPConnection', 'jakarta.xml.soap.SOAPConnection'].some((name) =>
+                    soapImported(context, type, name),
+                ) &&
+                call.name === 'call' &&
+                call.args.length === 2
+            ) {
+                const url = evaluate(context, call.args[1]);
+                addFact(context, {
+                    ...soapSignature(),
+                    kind: 'soap_call',
+                    basis: 'code',
+                    symbol,
+                    targetService: null,
+                    url: url.value,
+                    evidence: [...commonEvidence, ...url.evidence],
+                    limitations: [
+                        ...receiverLimitations,
+                        ...url.unresolved,
+                        'Mensagem SAAJ dinâmica: payload QName e SOAPAction não resolvidos.',
+                    ],
+                });
+            } else if (
+                [
+                    'org.apache.axis.client.Call',
+                    'javax.xml.rpc.Call',
+                    'org.apache.cxf.endpoint.Client',
+                    'javax.xml.ws.Dispatch',
+                    'jakarta.xml.ws.Dispatch',
+                ].some((name) => soapImported(context, type.split('<')[0]!, name)) &&
+                ['invoke', 'invokeOneWay', 'invokeAsync'].includes(call.name)
+            ) {
+                diagnostic(
+                    context,
+                    'java_soap_dynamic_client_unsupported',
+                    'Cliente SOAP Axis/CXF/JAX-RPC/Dispatch dinâmico identificado; endereço, binding e contrato não comprovados.',
+                    method.node,
+                );
+            }
+        }
+    }
+}
+
 function clientCalls(context: JavaContext): void {
     for (const method of context.methods) {
         for (const tokens of callTokens(context, method)) {
@@ -1058,6 +1681,8 @@ function listeners(context: JavaContext): void {
 /** Extract only selected Java syntax. Does not load classes, run SpEL, or evaluate application code. */
 export function extractJava(input: IntegrationInput, configuration: IntegrationConfiguration): IntegrationExtraction {
     const result: IntegrationExtraction = { facts: [], diagnostics: [], filesAnalyzed: [], filesUnsupported: [] };
+    const contexts: JavaContext[] = [];
+    const selectedTypeNames = new Set<string>();
     for (const [path, file] of [...input.selected].sort(([left], [right]) => compare(left, right))) {
         if (/\.kt$/i.test(path)) {
             result.filesUnsupported.push(path);
@@ -1082,7 +1707,31 @@ export function extractJava(input: IntegrationInput, configuration: IntegrationC
             continue;
         }
         result.filesAnalyzed.push(path);
-        for (const declaration of descendants(unit.tree, TYPE_DECLARATIONS)) {
+        const declarations = descendants(unit.tree, TYPE_DECLARATIONS);
+        const localTypeNames = new Set<string>();
+        for (const declaration of declarations) {
+            const declaredType = childNodes(declaration).find((node) =>
+                [
+                    'normalClassDeclaration',
+                    'normalInterfaceDeclaration',
+                    'recordDeclaration',
+                    'annotationInterfaceDeclaration',
+                    'enumDeclaration',
+                ].includes(node.name),
+            );
+            const identifier = declaredType && childNodes(declaredType).find((node) => node.name === 'typeIdentifier');
+            if (!identifier) continue;
+            const name = textOf(nodeTokens(unit, identifier));
+            localTypeNames.add(name);
+            const nested = declarations.some(
+                (other) =>
+                    other !== declaration &&
+                    other.location.startOffset < declaration.location.startOffset &&
+                    other.location.endOffset >= declaration.location.endOffset,
+            );
+            if (!nested) selectedTypeNames.add([unit.packageName, name].filter(Boolean).join('.'));
+        }
+        for (const declaration of declarations) {
             const normal = childNodes(declaration).find((node) =>
                 ['normalClassDeclaration', 'normalInterfaceDeclaration', 'recordDeclaration'].includes(node.name),
             );
@@ -1105,6 +1754,8 @@ export function extractJava(input: IntegrationInput, configuration: IntegrationC
                 ),
                 fields: readFields(unit, declaration),
                 methods: readMethods(unit, declaration),
+                selectedTypeNames,
+                localTypeNames,
                 result,
             };
             markFieldWrites(context);
@@ -1112,8 +1763,32 @@ export function extractJava(input: IntegrationInput, configuration: IntegrationC
             clientCalls(context);
             beans(context);
             listeners(context);
+            contexts.push(context);
         }
     }
+    const contracts: SoapContract[] = [];
+    for (const context of contexts) {
+        const mappings = soapMappings(context);
+        if (
+            context.declaration.name !== 'interfaceDeclaration' ||
+            !jaxAnnotation(context, context.annotations, 'WebService')
+        )
+            continue;
+        for (const method of context.methods) {
+            const fact = mappings.find(
+                (mapping) =>
+                    mapping.symbol === `${context.symbol}.${method.name}` &&
+                    mapping.evidence.some(
+                        (item) =>
+                            item.path === context.path &&
+                            item.first === method.node.location.startLine &&
+                            item.last === method.node.location.endLine,
+                    ),
+            );
+            if (fact) contracts.push({ context, method, fact });
+        }
+    }
+    for (const context of contexts) soapClientCalls(context, contracts);
     result.facts = [...new Map(result.facts.map((fact) => [fact.id, fact])).values()].sort((left, right) =>
         compare(left.id, right.id),
     );
