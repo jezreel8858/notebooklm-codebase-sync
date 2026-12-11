@@ -232,7 +232,8 @@ A seleção do navegador continua sendo responsabilidade da CLI. Se a empresa fo
 | Comando da integração | Uso na pipeline |
 | :--- | :--- |
 | `nlm source list <notebook-id> --json` | Lê IDs e títulos das fontes para confirmar a publicação e identificar as versões anteriores. |
-| `nlm source add <notebook-id> --file <arquivo> --wait` | Envia cada parte e aguarda o processamento. |
+| `nlm source get <source-id> --json` | Lê o conteúdo remoto para verificar os marcadores e a integridade da fonte. |
+| `nlm source add <notebook-id> --file <arquivo> --json` | Envia cada parte e obtém seu ID. A confirmação do conteúdo acontece nas leituras posteriores. |
 | `nlm source delete <source-id> --confirm` | Remove fontes anteriores após confirmar o lote novo. |
 
 O pacote usa interfaces internas do NotebookLM. Ao atualizar o `nlm`, rode `npm run doctor` e confirme a listagem no notebook de destino antes de publicar. [Referência de comandos](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/src/notebooklm_tools/data/references/command_reference.md)
@@ -257,6 +258,7 @@ O pacote usa interfaces internas do NotebookLM. Ao atualizar o `nlm`, rode `npm 
 | `PIPELINE_MAX_LOGS` | `30` | Número máximo de arquivos `.log` mantidos em `logs/` (rotação automática). |
 | `UPLOAD_RETRIES` | `2` | Retentativas quando a pipeline confirma que o processo de upload nem chegou a iniciar. |
 | `UPLOAD_RETRY_DELAY_MS` | `3000` | Tempo de espera (ms) entre tentativas de upload. |
+| `NLM_READ_*` | Política descrita abaixo | Timeout, número de tentativas e orçamento das [leituras do NotebookLM](#leituras-do-notebooklm). Independentes das retentativas de upload. |
 | `REPOMIX_MAX_OLD_SPACE_MB` | `4096` | Limite de memória heap (`--max-old-space-size`) alocado para o Repomix. |
 | `FORCE_BUILD` | `0` | Se `1`, força reconstrução mesmo sem novos commits; a publicação reconcilia e reutiliza documentos idênticos. |
 | `GIT_BIN` / `NLM_BIN` / `CODEGRAPH_BIN` / `REPOMIX_BIN` | nomes padrão | Caminho customizado para os executáveis caso não estejam no `PATH`. |
@@ -352,6 +354,42 @@ export default config;
 | `maxLogFiles` | `30` | Quantidade máxima de arquivos de log preservados na pasta `logs/`. |
 | `stateFile` | `.pipeline-state.json` | Arquivo de controle de estado incremental por grupo/repositório. |
 | `binaries` | `git`, `nlm`, `codegraph`, `repomix` | Mapa de caminhos/comandos dos binários externos utilizados. |
+| `nlm` | Política descrita abaixo | Configura as [leituras do NotebookLM](#leituras-do-notebooklm) executadas pela pipeline. |
+
+### Leituras do NotebookLM
+
+A pipeline aplica a política abaixo a cada chamada de `nlm source list` e `nlm source get`. Por padrão, cada tentativa tem até **120 segundos**, com **até três tentativas** e um orçamento de **360 segundos por chamada**, incluindo as esperas. O limite da última tentativa é reduzido ao tempo restante. O encerramento e a limpeza de um processo interrompido podem acrescentar um breve período de finalização a esse orçamento; uma tentativa nova só começa depois que a anterior terminou.
+
+| Propriedade em `runtime.nlm` | Variável de ambiente | Padrão | Faixa aceita |
+| :--- | :--- | :--- | :--- |
+| `readTimeoutMs` | `NLM_READ_TIMEOUT_MS` | `120000` ms | `1` a `600000` ms |
+| `readMaxAttempts` | `NLM_READ_MAX_ATTEMPTS` | `3`, incluindo a primeira tentativa | `1` a `5` |
+| `readRetryDelayMs` | `NLM_READ_RETRY_DELAY_MS` | `1000` ms | `0` a `60000` ms |
+| `readRetryMaxDelayMs` | `NLM_READ_RETRY_MAX_DELAY_MS` | `10000` ms | `0` a `60000` ms |
+| `readTotalTimeoutMs` | `NLM_READ_TOTAL_TIMEOUT_MS` | `360000` ms | `1` a `1800000` ms |
+
+Os valores devem ser inteiros. O orçamento total precisa ser maior ou igual ao timeout por tentativa, e o atraso máximo precisa ser maior ou igual ao atraso inicial. As esperas crescem exponencialmente, com variação aleatória dentro do limite configurado para reduzir retentativas simultâneas.
+
+A precedência, para cada propriedade, é **valor explícito em `runtime.nlm` → variável de ambiente → padrão**. Configurações existentes recebem os novos padrões e aceitam as variáveis de ambiente mesmo sem incluir `runtime.nlm` ou placeholders. Valores explícitos inválidos causam erro de configuração.
+
+Para permitir até três minutos por tentativa e dez minutos por chamada, adicione ao seu `.env`:
+
+```dotenv
+NLM_READ_TIMEOUT_MS=180000
+NLM_READ_TOTAL_TIMEOUT_MS=600000
+```
+
+Esses valores funcionam em Bash, CMD e PowerShell, pois são lidos pelo projeto como configuração. Se essas propriedades já estiverem definidas explicitamente em `runtime.nlm`, ajuste-as ali ou remova os valores explícitos para usar o `.env`. O projeto não reescreve o arquivo do usuário.
+
+As retentativas tratam somente falhas transitórias reconhecidas: timeout, interrupções de rede, limite de requisições e indisponibilidade temporária do serviço. Erros de autenticação, permissão, configuração, JSON inválido ou cancelamento encerram a leitura sem novas tentativas. O log informa a tentativa, o motivo, a espera e o orçamento restante. `readMaxAttempts=1` desativa as retentativas.
+
+Essa política não repete `source add`, `source rename` ou `source delete`. `UPLOAD_RETRIES` continua limitado aos uploads cujo processo comprovadamente não chegou a iniciar. Uma listagem que falhou nunca é interpretada como um notebook vazio: a publicação preserva o journal e não usa a falta de resposta como autorização para criar ou remover fontes.
+
+**Há dois limites de tempo distintos.** `readTimeoutMs` controla o processo da CLI iniciado pela pipeline. Nas versões verificadas, **0.16.9 e 0.18.2**, o cliente HTTP interno do NLM usa **30 segundos** para as operações de conexão, leitura, escrita e obtenção de conexão do pool; esse valor não é um orçamento total da chamada HTTP. Aumentar `readTimeoutMs` não altera esse timeout interno. Consulte a [configuração HTTP da CLI 0.18.2](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/core/base.py#L656-L677), a [implementação na 0.16.9](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.16.9/src/notebooklm_tools/core/base.py#L654-L675) e os [tipos de timeout do HTTPX](https://www.python-httpx.org/advanced/timeouts/).
+
+`source list` não oferece `--timeout` nessas versões: veja suas opções na [0.16.9](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.16.9/src/notebooklm_tools/cli/commands/source.py#L20-L56) e na [0.18.2](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/cli/commands/source.py#L20-L56). A configuração de consultas [`NOTEBOOKLM_QUERY_TIMEOUT`](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/mcp/server.py#L212-L233) e a opção [`source add --wait-timeout`](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/cli/commands/source.py#L59-L81), usada na espera pelo processamento de uma fonte, não alteram o tempo de `source list`.
+
+A política de leitura pertence à pipeline. O comando manual `npm run nlm -- ...` continua encaminhando os argumentos à CLI, e o timeout dos probes de `npm run doctor` continua sendo configurado por `--probe-timeout-ms`.
 
 ### Propriedades Suportadas em Grupos e Repositórios
 
@@ -674,6 +712,7 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
 - **`WinError 123` com `$(cygpath ...)` no caminho**. O valor é texto de shell que chegou literalmente à CLI. O projeto reconhece esse formato na variável legada e usa o diretório local com um aviso. Configure `NLM_DATA_DIR=.pipeline-runtime/notebooklm` no `.env` para tornar a escolha explícita e execute `npm run doctor`.
 - **Permissão de escrita negada no diretório NLM**. Configure `NLM_DATA_DIR` para um diretório gravável. O caminho relativo padrão acompanha o volume do projeto e não exige escrita no perfil de usuário do sistema. O doctor apresenta o diretório efetivo e identifica a falha antes de executar ou reinstalar a CLI.
 - **NLM localizado, mas `doctor` retorna timeout ou código de erro**. O diagnóstico informa o subcomando que falhou, o tipo da falha e o final da saída de erro com credenciais mascaradas. Cada probe do NLM tem 60 segundos por padrão; os demais executáveis têm 20 segundos. Para uma inicialização lenta, use `npm run doctor -- --probe-timeout-ms 120000`; o valor se aplica a cada probe. Para observar a execução interativa da versão, use `npm run nlm -- --version`. Um timeout ou `exit 1` depois de localizar o executável exige analisar essa saída; não equivale a ausência do comando no `PATH`.
+- **Timeout em `nlm source list` ou `source get` durante a pipeline**. As leituras têm 120 segundos por tentativa e retentativas transitórias com orçamento total de 360 segundos por chamada. Para ajustar esses valores, consulte [Leituras do NotebookLM](#leituras-do-notebooklm). Um erro de processo com `tempo limite excedido (30000 ms)` identifica o limite antigo da pipeline; uma mensagem `httpx.ReadTimeout` pode indicar o timeout HTTP interno da CLI, que é independente. Preserve o journal e confira o motivo no log antes de repetir a execução. `source list` não aceita a opção `--timeout` nas versões verificadas.
 - **Sessão expirada ou notebook inacessível**. Execute `npm run nlm -- login` e confira se a conta autenticada tem acesso ao ID configurado.
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.

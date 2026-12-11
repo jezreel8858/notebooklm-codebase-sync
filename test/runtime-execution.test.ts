@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
+import { setTimeout as delay } from 'node:timers/promises';
 import { createCommandRunner } from '../src/infrastructure/runtime/command-runner.ts';
 import { commandEnvironment, commandInvocation, resolveExecutable } from '../src/infrastructure/runtime/runtime.ts';
 
@@ -25,14 +26,22 @@ function withEnvironment(t: TestContext, values: NodeJS.ProcessEnv): void {
     });
 }
 
-function runner(baseDir: string, executable = process.execPath, signal = new AbortController().signal) {
+function runner(
+    baseDir: string,
+    executable = process.execPath,
+    signal = new AbortController().signal,
+    onLog?: (text: string) => void,
+) {
     const logs: string[] = [];
     const run = createCommandRunner({
         baseDir,
         executables: { git: executable, nlm: executable, codegraph: executable, repomix: executable },
         signal,
         isInterrupted: () => false,
-        logRaw: (text) => logs.push(text),
+        logRaw: (text) => {
+            logs.push(text);
+            onLog?.(text);
+        },
         sanitizeLog: (text) => text,
         verbose: false,
     });
@@ -260,6 +269,8 @@ test('timeout identifies the actual cause and keeps a started process distinguis
     const result = await run('nlm', [script], { quiet: true, timeout: 1000 });
     assert.notEqual(result.code, 0);
     assert.equal(result.notStarted, false);
+    assert.equal(result.timedOut, true);
+    assert.notEqual(result.aborted, true);
     assert.match(result.failure ?? '', /tempo limite excedido \(1000 ms\)/);
     assert.match(logs.join(''), /tempo limite excedido/);
 });
@@ -277,7 +288,97 @@ test('missing executables and an already aborted invocation are reported as not 
     const interrupted = await runner(directory, process.execPath, controller.signal).run('nlm', ['--version']);
     assert.equal(interrupted.notStarted, true);
     assert.equal(interrupted.code, 130);
+    assert.equal(interrupted.aborted, true);
+    assert.notEqual(interrupted.timedOut, true);
 });
+
+test('NLM cancellation closes descendant streams before returning even when SIGTERM is ignored', async (t) => {
+    const directory = temporaryDirectory(t);
+    const script = path.join(directory, 'parent.cjs');
+    const child = path.join(directory, 'child.cjs');
+    fs.writeFileSync(
+        child,
+        'process.on("SIGTERM", () => {}); console.log("NLM_CHILD_READY"); setTimeout(() => process.exit(0), 8000);',
+    );
+    fs.writeFileSync(
+        script,
+        `require('node:child_process').spawn(process.execPath, [${JSON.stringify(child)}], { stdio: 'inherit' });
+        process.on('SIGTERM', () => {});
+        setTimeout(() => process.exit(0), 8000);`,
+    );
+    const launcher = path.join(directory, 'nlm.cmd');
+    if (windows) fs.writeFileSync(launcher, `@echo off\r\n"${process.execPath}" "${script}"\r\n`);
+    const controller = new AbortController();
+    let abortedAt = 0;
+    const { run } = runner(directory, windows ? launcher : process.execPath, controller.signal, (text) => {
+        if (text.includes('NLM_CHILD_READY') && !controller.signal.aborted) {
+            abortedAt = performance.now();
+            controller.abort();
+        }
+    });
+    const result = await run('nlm', windows ? [] : [script], { timeout: 12000 });
+    assert(abortedAt > 0, 'the child must be running before cancellation');
+    assert.equal(result.code, 130);
+    assert.equal(result.aborted, true);
+    assert.notEqual(result.timedOut, true);
+    assert.equal(result.notStarted, false);
+    assert(performance.now() - abortedAt < 6000, 'cancellation must not wait for the child natural exit');
+});
+
+test(
+    'NLM cancellation kills descendants that close their streams before the launcher exits',
+    { skip: windows },
+    async (t) => {
+        const directory = temporaryDirectory(t);
+        const script = path.join(directory, 'launcher.cjs');
+        const child = path.join(directory, 'detached-streams.cjs');
+        const heartbeat = path.join(directory, 'heartbeat');
+        const pidFile = path.join(directory, 'child.pid');
+        fs.writeFileSync(
+            child,
+            `const fs = require('node:fs');
+        process.on('SIGTERM', () => {});
+        fs.writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+        let ticks = 0;
+        const tick = () => fs.writeFileSync(${JSON.stringify(heartbeat)}, String(++ticks));
+        tick();
+        setInterval(tick, 20);
+        process.send('ready');
+        setTimeout(() => process.exit(0), 8000);`,
+        );
+        fs.writeFileSync(
+            script,
+            `const child = require('node:child_process').spawn(process.execPath, [${JSON.stringify(child)}],
+            { stdio: ['ignore', 'ignore', 'ignore', 'ipc'] });
+        child.on('message', () => console.log('NLM_CHILD_READY'));
+        setTimeout(() => process.exit(0), 8000);`,
+        );
+        const controller = new AbortController();
+        const { run } = runner(directory, process.execPath, controller.signal, (text) => {
+            if (text.includes('NLM_CHILD_READY')) controller.abort();
+        });
+        try {
+            const result = await run('nlm', [script], { timeout: 12000 });
+            assert.equal(result.aborted, true);
+            assert.equal(result.code, 130);
+            const finalHeartbeat = fs.readFileSync(heartbeat, 'utf8');
+            await delay(200);
+            assert.equal(
+                fs.readFileSync(heartbeat, 'utf8'),
+                finalHeartbeat,
+                'no descendant may keep running after return',
+            );
+        } finally {
+            if (fs.existsSync(pidFile)) {
+                try {
+                    process.kill(Number(fs.readFileSync(pidFile, 'utf8')), 'SIGKILL');
+                } catch {
+                    // The successful path has already terminated the child.
+                }
+            }
+        }
+    },
+);
 
 test('successful quiet commands keep JSON stdout intact and do not publish stderr warnings', async (t) => {
     const directory = temporaryDirectory(t);

@@ -11,6 +11,7 @@ import { isRecord } from '../../shared/validation.ts';
 import type { CliOptions, LoadedPipelineConfig, ResolvedLimits, ResolvedTask } from '../../domain/config.ts';
 import type { ProfileConfig } from '../../../pipeline.types.ts';
 import { integrationSettings } from './integrations.ts';
+import { nlmReadPolicy } from './nlm.ts';
 
 export { hashIdentity } from '../../shared/identity.ts';
 
@@ -338,6 +339,7 @@ export async function loadPipelineConfig(
         uploadConcurrency: Math.max(1, parseIntSafe(cli.uploadConcurrency ?? cfg.runtime?.uploadConcurrency, 3)),
         maxLogFiles: Math.max(1, parseIntSafe(cfg.runtime?.maxLogFiles, 30)),
         stateFile: path.resolve(baseDir, cfg.runtime?.stateFile || '.pipeline-state.json'),
+        nlm: nlmReadPolicy(cfg.runtime?.nlm),
         binaries: {
             git: cfg.runtime?.binaries?.git || 'git',
             nlm: cfg.runtime?.binaries?.nlm || 'nlm',

@@ -7,6 +7,8 @@ import type { TestContext } from 'node:test';
 import { artifactTitle, transportMarker } from '../src/application/generation/artifacts.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { notebookClient } from '../src/infrastructure/notebooklm/client.ts';
+import { createNlmCommandRunner } from '../src/infrastructure/notebooklm/resilient-runner.ts';
+import { DEFAULT_NLM_READ_POLICY } from '../src/domain/nlm.ts';
 import { publish, STATE_VERSION } from '../src/application/publication/publisher.ts';
 import type { PublishOptions, PublicationTask } from '../src/application/publication/publisher.ts';
 import type { CommandResult, NlmCommandRunner } from '../src/domain/ports.ts';
@@ -61,7 +63,7 @@ interface RemoteSource {
 }
 
 interface Hooks {
-    list?: () => void | Promise<void>;
+    list?: () => CommandResult | void | Promise<CommandResult | void>;
     add?: (source: RemoteSource) => CommandResult | void | Promise<CommandResult | void>;
     get?: (source: RemoteSource | undefined) => CommandResult | void | Promise<CommandResult | void>;
     rename?: (source: RemoteSource) => CommandResult | void | Promise<CommandResult | void>;
@@ -73,9 +75,13 @@ interface FixtureOptions {
     limit?: number;
     state?: unknown;
     remote?: RemoteSource[];
+    resilientReads?: boolean;
 }
 
-function setup(t: TestContext, { count = 1, limit = 50, state, remote = [] }: FixtureOptions = {}) {
+function setup(
+    t: TestContext,
+    { count = 1, limit = 50, state, remote = [], resilientReads = false }: FixtureOptions = {},
+) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'publish-fixture-'));
     const staging = path.join(directory, 'upload');
     fs.mkdirSync(staging, { recursive: true });
@@ -124,6 +130,7 @@ function setup(t: TestContext, { count = 1, limit = 50, state, remote = [] }: Fi
     };
     const log: string[] = [];
     const events: string[][] = [];
+    const retryWaits: number[] = [];
     const hook: Hooks = {};
     let clock = 0;
     let sequence = 0;
@@ -136,8 +143,7 @@ function setup(t: TestContext, { count = 1, limit = 50, state, remote = [] }: Fi
         const id = required(args[2]);
         events.push(args);
         if (command === 'list') {
-            await hook.list?.();
-            return ok(remote.map(({ content: _content, ...source }) => source));
+            return (await hook.list?.()) ?? ok(remote.map(({ content: _content, ...source }) => source));
         }
         if (command === 'add') {
             assert.deepEqual(args.slice(0, 4), ['source', 'add', 'notebook', '--file']);
@@ -197,6 +203,23 @@ function setup(t: TestContext, { count = 1, limit = 50, state, remote = [] }: Fi
         }
         throw new Error('Unexpected command');
     };
+    const commandRunner = resilientReads
+        ? createNlmCommandRunner({
+              run: async (args, timeoutMs) => {
+                  const result = await run(args);
+                  if (result.timedOut) clock += timeoutMs;
+                  return result;
+              },
+              policy: DEFAULT_NLM_READ_POLICY,
+              now: () => clock,
+              wait: async (ms) => {
+                  retryWaits.push(ms);
+                  clock += ms;
+              },
+              random: () => 0.5,
+              log: (message) => log.push(message),
+          })
+        : run;
     const send = (extra: Partial<PublishOptions> = {}) =>
         publish({
             task,
@@ -205,7 +228,7 @@ function setup(t: TestContext, { count = 1, limit = 50, state, remote = [] }: Fi
             directory,
             staging,
             previous: saved,
-            client: notebookClient(run),
+            client: notebookClient(commandRunner),
             save: async (value) => {
                 published = structuredClone(value);
                 saved = published;
@@ -227,6 +250,7 @@ function setup(t: TestContext, { count = 1, limit = 50, state, remote = [] }: Fi
         remote,
         events,
         log,
+        retryWaits,
         hook,
         clock: () => clock,
     };
@@ -242,6 +266,12 @@ function deferred<T>() {
 
 type Fixture = ReturnType<typeof setup>;
 const commands = (f: Fixture, name: string): string[][] => f.events.filter(([, command]) => command === name);
+const readTimeoutResult = (): CommandResult => ({
+    code: 1,
+    stdout: '',
+    timedOut: true,
+    failure: 'tempo limite excedido durante a leitura do NotebookLM',
+});
 const owned = (task: PublicationTask, tail = ''): string =>
     `repo2${tail}--sync-${hashIdentity(task.stateKey).slice(0, 16)}-${'a'.repeat(32)}`;
 
@@ -320,6 +350,104 @@ test('clean basename, persist ID before polling, batch readiness 1/5/2 then rena
         Object.values(f.state().active).every(({ sourceId, phase }) => /^new-/.test(sourceId) && phase === 'confirmed'),
     );
     assert.equal(f.state().state_version, STATE_VERSION);
+});
+
+test('read resilience retries a transient list failure and publishes the artifact only once', async (t) => {
+    const f = setup(t, { resilientReads: true });
+    let attempts = 0;
+    f.hook.list = () => (++attempts === 1 ? readTimeoutResult() : undefined);
+
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 1, removed: 0 });
+    assert.equal(f.retryWaits.length, 1);
+    assert.deepEqual(
+        f.events.slice(0, 2).map(([, command]) => command),
+        ['list', 'list'],
+    );
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(commands(f, 'delete').length, 0);
+    assert.equal(f.remote.length, 1);
+    assert.equal(required(Object.values(f.state().active)[0]).sourceId, 'new-1');
+    assert.equal(f.state().pending, undefined);
+});
+
+test('read resilience exhausts list attempts without changing pending uploads or existing sources', async (t) => {
+    const f = setup(t, {
+        resilientReads: true,
+        state: { state_version: STATE_VERSION, active: { old: { sourceId: 'old' } } },
+        remote: [{ id: 'old', title: 'old.md', status: 2 }],
+    });
+    f.hook.rename = () => ({ code: 1, stdout: '' });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(commands(f, 'add').length, 1);
+    delete f.hook.rename;
+    const active = structuredClone(f.state().active);
+    const pending = structuredClone(required(f.state().pending));
+    const remote = structuredClone(f.remote);
+    f.events.length = 0;
+    f.retryWaits.length = 0;
+    f.hook.list = readTimeoutResult;
+
+    assert.deepEqual(await f.send(), { status: 'PARCIAL', uploaded: 0, removed: 0 });
+    assert.equal(commands(f, 'list').length, DEFAULT_NLM_READ_POLICY.readMaxAttempts);
+    assert.equal(f.retryWaits.length, DEFAULT_NLM_READ_POLICY.readMaxAttempts - 1);
+    assert(f.events.every(([, command]) => command === 'list'));
+    assert.deepEqual(f.state().active, active);
+    assert.deepEqual(f.state().pending, pending);
+    assert.deepEqual(f.remote, remote);
+});
+
+test('read resilience preserves a created source through get timeouts and resumes without another add', async (t) => {
+    for (const lostResponse of [false, true]) {
+        await t.test(
+            lostResponse ? 'recover an indeterminate creation' : 'confirm a persisted source ID',
+            async (child) => {
+                const f = setup(child, {
+                    resilientReads: true,
+                    state: { state_version: STATE_VERSION, active: { old: { sourceId: 'old' } } },
+                    remote: [{ id: 'old', title: 'old.md', status: 2 }],
+                });
+                f.task.uploadRetries = 5;
+                if (lostResponse) {
+                    f.hook.add = readTimeoutResult;
+                    assert.equal((await f.send()).status, 'PARCIAL');
+                    assert.equal(commands(f, 'add').length, 1);
+                    assert.equal(required(Object.values(required(f.state().pending).intents)[0]).sourceId, undefined);
+                    delete f.hook.add;
+                }
+                f.hook.get = (source) => {
+                    assert.equal(source?.id, 'new-1');
+                    const intent = required(Object.values(required(f.state().pending).intents)[0]);
+                    assert.equal(intent.sourceId, lostResponse ? undefined : 'new-1');
+                    return readTimeoutResult();
+                };
+
+                assert.deepEqual(await f.send(), { status: 'PARCIAL', uploaded: 0, removed: 0 });
+                assert.equal(commands(f, 'get').length, DEFAULT_NLM_READ_POLICY.readMaxAttempts);
+                assert.equal(commands(f, 'add').length, 1);
+                assert.equal(commands(f, 'delete').length, 0);
+                assert.deepEqual(
+                    f.remote.map(({ id }) => id),
+                    ['old', 'new-1'],
+                );
+                const pending = required(Object.values(required(f.state().pending).intents)[0]);
+                assert.equal(pending.sourceId, lostResponse ? undefined : 'new-1');
+
+                delete f.hook.get;
+                assert.equal((await f.send()).status, 'OK');
+                assert.equal(commands(f, 'add').length, 1);
+                assert.equal(commands(f, 'delete').length, 1);
+                assert.deepEqual(
+                    f.remote.map(({ id }) => id),
+                    ['new-1'],
+                );
+                const active = required(Object.values(f.state().active)[0]);
+                assert.equal(active.sourceId, 'new-1');
+                assert.equal(active.operationId, pending.operationId);
+                assert.equal(active.phase, 'confirmed');
+                assert.equal(f.state().pending, undefined);
+            },
+        );
+    }
 });
 
 test('failed, missing and unknown processing states preserve previous sources', async (t) => {

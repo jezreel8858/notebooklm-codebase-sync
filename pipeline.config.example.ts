@@ -10,6 +10,14 @@ export default defineConfig<ExampleProfile>({
         uploadConcurrency: '${UPLOAD_CONCURRENCY:-3}',
         maxLogFiles: '${PIPELINE_MAX_LOGS:-30}',
         stateFile: '.pipeline-state.json',
+        // Opcional: sem este bloco, NLM_READ_* do .env e os padrões já são aplicados.
+        nlm: {
+            readTimeoutMs: '${NLM_READ_TIMEOUT_MS:-120000}',
+            readMaxAttempts: '${NLM_READ_MAX_ATTEMPTS:-3}',
+            readRetryDelayMs: '${NLM_READ_RETRY_DELAY_MS:-1000}',
+            readRetryMaxDelayMs: '${NLM_READ_RETRY_MAX_DELAY_MS:-10000}',
+            readTotalTimeoutMs: '${NLM_READ_TOTAL_TIMEOUT_MS:-360000}',
+        },
         binaries: {
             git: '${GIT_BIN:-git}',
             nlm: '${NLM_BIN:-nlm}',
