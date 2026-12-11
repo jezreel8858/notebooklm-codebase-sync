@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { consultNotebook, normalizeReply, parseRequest } from '../tools/consultation-client.ts';
+import { consultNotebook, consultationOutput, normalizeReply, parseRequest } from '../tools/consultation-client.ts';
 import type { ConsultationResult } from '../tools/consultation-client.ts';
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 
@@ -45,6 +45,29 @@ test('MCP result supports structured and text envelopes, preserves references an
     );
     const longReply = { structuredContent: { ...payload, answer: 'x'.repeat(12001) } };
     assert.equal(normalizeReply(longReply, notebookId, (value) => value).status, 'PARCIAL');
+});
+
+test('receipt-only output preserves status and omissions without returning the stored answer or evidence', () => {
+    const result: ConsultationResult = {
+        status: 'PARCIAL',
+        notebookId,
+        answer: 'private answer',
+        conversationId: 'conversation',
+        evidence: 'private evidence',
+        truncated: true,
+    };
+    assert.deepEqual(consultationOutput(result, true), {
+        status: 'PARCIAL',
+        truncated: true,
+        answerChars: result.answer.length,
+        evidenceChars: result.evidence.length,
+    });
+    assert.deepEqual(consultationOutput(result, false), result);
+    assert.equal(result.answer, 'private answer');
+    for (const status of ['BLOQUEADO', 'PENDENTE'] as const) {
+        const failure: ConsultationResult = { status, code: 'TEST', message: 'limited diagnostic' };
+        assert.deepEqual(consultationOutput(failure, true), failure);
+    }
 });
 
 test('MCP errors do not return sensitive raw diagnostics or fabricate an answer', () => {

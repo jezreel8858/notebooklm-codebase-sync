@@ -30,7 +30,7 @@ Para elaborar soluções de demandas Jira com validação independente em repos/
 5. Autentique previamente pelo wrapper `npm run nlm -- login`, no mesmo diretório de dados NLM usado pelo servidor. A consulta usa o perfil ativo/default do MCP; não troca perfil automaticamente. Confira a conta pelo comando documentado `npm run nlm -- auth storage status`. Sessão expirada é bloqueio, não falha transitória.
 6. Crie a pasta .pipeline-runtime/consultations na raiz, se ainda não existir (por exemplo, pelo IntelliJ). Solicite: "Investigue o fluxo de autenticação entre frontend e backend e cite as evidências das duas pontas." O agente escreve um pedido JSON novo nessa pasta e executa o helper.
 
-O MCP é iniciado localmente via seu executável gerenciado; não é necessário expor uma porta HTTP ou configurar um segundo servidor na IDE. Para outros usos diretos do MCP, mantenha a configuração existente.
+Para manter o contexto do Copilot pequeno, configure o MCP opcional [Context Mode](context-mode.md). Não é o servidor NotebookLM; a consulta continua passando pelo helper de terminal. Com Context Mode disponível, o consultor usa --receipt-only e lê seletivamente o resultado persistido. O MCP NotebookLM é iniciado localmente via seu executável gerenciado; não é necessário expor uma porta HTTP ou configurar um segundo servidor na IDE. Para outros usos diretos do MCP, mantenha a configuração existente.
 
 ## Sem tool-calling loop
 
