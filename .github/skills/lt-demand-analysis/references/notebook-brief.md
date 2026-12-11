@@ -4,7 +4,7 @@ Somente para briefing com `workflow: TECHNICAL_LEAD`. Reuse as skills notebook-g
 
 ## Prompt ao Gemini
 
-Compacte requisitos, aceites e restrições autorizados. Preserve seus IDs; não envie item Jira integral, comentários desnecessários, credenciais ou código local adicional. Peça uma solução candidata em Markdown, adaptada ao tipo do work item, com:
+Use apenas o intake normalizado pelo host. Não acesse Jira nem solicite a repetição das consultas. Compacte requisitos, aceites e restrições autorizados, com IDs e lacunas relevantes de cobertura; não envie item Jira integral, JSON de ferramenta, comentários desnecessários, credenciais ou código local adicional. Preserve o significado de condições/exceções e requisitos decisivos; se não couber no prompt, devolva a necessidade de recorte ao host. Peça uma solução candidata em Markdown, adaptada ao tipo do work item, com:
 - situação atual: afirmações falsificáveis A01... de como o sistema funciona, fronteiras, contratos, regras e dependências, cada uma com evidências E01... reais;
 - alternativas viáveis e menor solução completa recomendada, com a razão, trade-offs e premissas; se não houver evidência para decidir, declare a lacuna;
 - projetos, caminhos e símbolos afetados, distinguindo EXISTING (existência citada) e NEW/PROPOSED (a criar), sem inventar caminho atual; interfaces, dados/migração, integrações, segurança, falhas e compatibilidade quando pertinentes;

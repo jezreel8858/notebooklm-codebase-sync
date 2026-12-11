@@ -2,7 +2,7 @@
 
 ## Origem Jira
 
-No MCP Atlassian configurado no Copilot, prefira a ferramenta read-only `mcp-atlassian/jira_get_issue` com a chave exata. Use `mcp-atlassian/jira_search` apenas se necessário para filhos ou dependências diretamente pertinentes, com JQL restrita ao item/projeto autorizado, campos mínimos e limite inicial de 20 itens; informe se houver paginação não lida. Consulte o esquema real da ferramenta; aliases variam por cliente. Sem MCP, solicite o texto da demanda ou use o que o usuário forneceu. Não execute chamadas HTTP por terminal, não procure tokens e não escreva comentários, transições ou novos itens.
+A [skill jira-mcp-usage](../../jira-mcp-usage/SKILL.md) é a regra canônica de coleta remota. Use o item exato e projeção explícita, somente quando necessária. Sem MCP seguro/disponível, utilize o texto do LT. Não execute chamadas HTTP por terminal, não procure tokens e não escreva comentários, transições ou novos itens.
 
 Não assuma que Enabler é um tipo nativo ou uma hierarquia universal do Jira. Use tipo e vínculo reais da squad. Capture critérios explícitos, inclusive campos customizados quando retornados, e identifique critérios propostos separadamente.
 
@@ -16,15 +16,22 @@ work_item:
   title: "Título informado"
   source: USER_TEXT
   updated_at: null
+jira_retrieval:
+  status: NOT_NEEDED
+  calls: 0
+  items_read: []
+  missing_or_omitted: []
 objective: "Resultado de negócio/técnico"
 requirements:
   - id: R01
     description: "Requisito fornecido, sem acrescentar regra"
     origin: USER_TEXT
+    origin_ref: null
 acceptance:
   - id: AC01
     description: "Critério informado"
     origin: USER_TEXT
+    origin_ref: null
 constraints: []
 out_of_scope: []
 related_items: []
@@ -37,7 +44,15 @@ assumptions: []
 open_questions: []
 ```
 
-Campos desconhecidos são null/omitidos, nunca preenchidos com hipótese apresentada como fato. As chaves R/AC são locais para rastreabilidade, não IDs reais de Jira. Uma proposta de requisito ou aceite precisa marcar origin: PROPOSED. Use EARS ou Given/When/Then para critérios complexos, se ajudar, preservando o significado original.
+Campos desconhecidos são null/omitidos, nunca preenchidos com hipótese apresentada como fato. As chaves R/AC são locais para rastreabilidade, não IDs reais de Jira. Para conteúdo Jira, use origin: JIRA e origin_ref com chave/campo e, quando disponível, versão/data observada (ex.: SQUAD-123:description); para comentários decisivos, identifique data/ID se retornados. Uma proposta de requisito ou aceite precisa marcar origin: PROPOSED. Use EARS ou Given/When/Then para critérios complexos, se ajudar, preservando o significado original.
+
+## Recibo compacto de coleta Jira
+
+- jira_retrieval.status: NOT_NEEDED (texto suficiente), COMPLETE_FOR_SCOPE (recorte necessário obtido), PARTIAL (faltas, paginação ou resultados insuficientes), BLOCKED (falha sem dados suficientes). COMPLETE_FOR_SCOPE não significa cobertura de todo o backlog.
+- calls: quantidade real de chamadas ao MCP Jira nesta demanda/recorte, inclusive falhas. items_read: chaves, updated observado e campos relevantes efetivamente lidos; diferencie item apenas listado de detalhe lido.
+- missing_or_omitted: critérios/campos ausentes, cobertura desconhecida, paginação/itens não lidos e motivo. Preserve a diferença entre campo não pedido, não retornado e retornado vazio. Não transforme ausência de aceite em requisito inexistente.
+- Reuse as informações observadas no recorte atual, sem reread durante a delegação. Se o LT solicitar nova revisão do ticket ou houver atualização conhecida, obtenha somente os campos necessários e registre a revisão atual. Não reutilize silenciosamente dados antigos de outra instância ou demanda.
+- Repasse apenas o intake, origem e lacunas ao validador; ao Gemini, compacte o mínimo autorizado de R/AC e restrições. Não carregue o payload Jira bruto no handoff. A meta do intake é concisão, não truncamento de requisito crítico; delimite o recorte quando não couber.
 
 ## Ajuste por tipo de trabalho
 

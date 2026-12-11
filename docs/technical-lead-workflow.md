@@ -14,7 +14,7 @@ Jira / texto do LT
     → lt-root (entrega para revisão humana)
 ```
 
-Dois novos perfis, um consultor compartilhado, três novas skills. O fluxo de suporte continua com agent-root. Nenhum agente específico por tipo de Jira. Carregue referências apenas por fase e risco; contexto bruto do Gemini e código permanecem no especialista competente.
+Dois novos perfis, um consultor compartilhado, quatro novas skills. O fluxo de suporte continua com agent-root. Nenhum agente específico por tipo de Jira. Carregue referências apenas por fase e risco; contexto bruto do Gemini e código permanecem no especialista competente.
 
 | Perfil | Modelo solicitado no frontmatter | Responsabilidade |
 | --- | --- | --- |
@@ -28,11 +28,19 @@ Os modelos são solicitados no frontmatter, não uma garantia da execução efet
 
 ## Configuração
 
-1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Os aliases Jira do perfil seguem o exemplo do deep-agents-copilot; configure o MCP Jira **somente leitura** conforme sua organização e ajuste os aliases do perfil pelo Configure Tools se necessário. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
+1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Os aliases Jira do perfil seguem o exemplo do deep-agents-copilot; configure o MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
 2. Mantenha .env e pipeline.config.ts locais com NOTEBOOK_ID autorizado, configuração dos clones e autenticação NLM. Verifique `npm run doctor`; se necessário, `npm run nlm -- login`. Não envie credenciais nem conteúdo corporativo fora do notebook autorizado.
 3. Use clones previamente sincronizados pela pipeline. Não execute a pipeline simultaneamente à investigação. O helper só lê repositórios configurados e não faz fetch/reset/checkout. Crie pelo editor as pastas ignoradas .pipeline-runtime/consultations e .pipeline-runtime/lt se necessário.
 4. Selecione lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
 5. O root solicita a consulta única pelo mecanismo do PR #19, aguarda e despacha o validador. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
+
+## Controle de contexto do Jira
+
+A coleta Jira pertence exclusivamente ao lt-root e só ocorre quando necessária. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
+
+Uma demanda simples tem como alvo uma chamada e teto de três. Épicos/relações complexas têm teto de oito chamadas por recorte, até duas buscas de dez registros cada, três complementos de detalhes e uma descoberta focal de campo. São limites instrucionais, não enforcement do runtime. O agente interrompe a coleta antes se os requisitos bastarem; limites esgotados, filtros indisponíveis, falha ou cobertura parcial são explicitados. Não repete páginas e não reabre tickets já lidos para repassar informações.
+
+O contrato de intake preserva chaves, campos, atualização, requisitos R/AC e lacunas de coleta. Somente esse recorte é repassado às fases seguintes. O Gemini não recebe respostas brutas do Jira; o validador recebe os requisitos normalizados e confronta a proposta com o código. Isso reduz o contexto sem transformar informação ausente em fato.
 
 ## Evidência local
 
@@ -42,6 +50,7 @@ O ledger diferencia confirmação, refutação, revisão antiga, não verificáv
 
 ## Skills e referências
 
+- [jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md): filtros de origem, uso seguro do Jira, paginação e orçamento de contexto.
 - [lt-demand-analysis](../.github/skills/lt-demand-analysis/SKILL.md): intake, tipos Jira e extensão do prompt.
 - [lt-code-validation](../.github/skills/lt-code-validation/SKILL.md): conferência local, semântica, contraprovas e ledger.
 - [lt-solution-design](../.github/skills/lt-solution-design/SKILL.md): alternativas, arquitetura, contratos, riscos, plano e aceite.
