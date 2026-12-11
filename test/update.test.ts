@@ -56,8 +56,9 @@ const quote = value => "'" + value.replaceAll("'", "'\\''") + "'";
 function launcher(directory, name, installed) {
     fs.mkdirSync(directory, {recursive: true});
     const destination = path.join(directory, name + (process.platform === 'win32' ? '.cmd' : ''));
+    const relativeScript = path.relative(directory, __filename);
     const contents = process.platform === 'win32'
-        ? '@echo off\r\n"' + process.execPath + '" "' + __filename + '" ' + name + ' ' + installed + ' %*\r\n'
+        ? '@echo off\r\n"' + process.execPath + '" "%~dp0' + relativeScript + '" ' + name + ' ' + installed + ' %*\r\n'
         : '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(__filename) + ' ' + name + ' ' + installed + ' "$@"\n';
     fs.writeFileSync(destination, contents, {mode: 0o700});
 }
@@ -87,10 +88,11 @@ if (tool === 'uv') {
     const bin = path.join(root, 'mock bin');
     fs.mkdirSync(bin);
     const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
+    // CMD reads batch text using its codepage; expand the Unicode root through %~dp0 instead.
     fs.writeFileSync(
         path.join(bin, process.platform === 'win32' ? 'uv.cmd' : 'uv'),
         process.platform === 'win32'
-            ? `@echo off\r\n"${process.execPath}" "${mock}" uv unused %*\r\n`
+            ? `@echo off\r\n"${process.execPath}" "%~dp0${path.relative(bin, mock)}" uv unused %*\r\n`
             : `#!/bin/sh\nexec ${quote(process.execPath)} ${quote(mock)} uv unused "$@"\n`,
         { mode: 0o700 },
     );
