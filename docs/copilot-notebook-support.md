@@ -17,11 +17,15 @@ Usuário → agent-root → notebooklm-consultant
 
 Dois agentes são suficientes. O host não carrega o corpus; o especialista carrega duas skills, suas referências pertinentes e o briefing. Não há um agente de polling ou um roteador adicional. O helper determinístico reaproveita a resolução de executável, ambiente, armazenamento e cancelamento da pipeline. Não usa uma nova dependência de produção. O transporte mínimo é específico da ferramenta notebook_query e negocia a família de versões MCP com handshake utilizada pelo pacote testado 0.18.2; não é um cliente MCP genérico.
 
+## Frente de liderança técnica
+
+Para elaborar soluções de demandas Jira com validação independente em repos/, use o perfil [lt-root](../.github/agents/lt-root.agent.md) e o [guia de liderança técnica](technical-lead-workflow.md). O fluxo de suporte desta página continua usando agent-root e notebooklm-consultant; o consultor é compartilhado entre os fluxos.
+
 ## IntelliJ / JetBrains
 
-1. Abra este repositório como workspace, com Copilot atualizado. No chat, selecione Configure Agents / Workspace e confirme os dois perfis de .github/agents.
+1. Abra este repositório como workspace, com Copilot atualizado. No chat, selecione Configure Agents / Workspace e confirme os dois perfis de suporte em .github/agents.
 2. Nas configurações avançadas do chat, habilite subagents. Confirme no Configure Tools que o host tem run_subagent e o especialista tem read_file, create_file e run_in_terminal (os nomes podem variar por versão; utilize a seleção efetiva da IDE).
-3. Selecione agent-root. Os perfis não fixam modelo; escolha um disponível na IDE. As skills são lidas explicitamente para não depender de descoberta automática.
+3. Selecione agent-root. O agent-root de suporte continua sem modelo fixo; o consultor compartilhado tem modelo econômico definido no frontmatter. Confira a disponibilidade no seu IDE. As skills são lidas explicitamente para não depender de descoberta automática.
 4. Configure NOTEBOOK_ID no .env local com o UUID autorizado do notebook que contém os projetos, ou informe outro UUID no pedido. Não publique IDs reais ou dados corporativos.
 5. Autentique previamente pelo wrapper `npm run nlm -- login`, no mesmo diretório de dados NLM usado pelo servidor. A consulta usa o perfil ativo/default do MCP; não troca perfil automaticamente. Confira a conta pelo comando documentado `npm run nlm -- auth storage status`. Sessão expirada é bloqueio, não falha transitória.
 6. Crie a pasta .pipeline-runtime/consultations na raiz, se ainda não existir (por exemplo, pelo IntelliJ). Solicite: "Investigue o fluxo de autenticação entre frontend e backend e cite as evidências das duas pontas." O agente escreve um pedido JSON novo nessa pasta e executa o helper.
