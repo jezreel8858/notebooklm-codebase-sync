@@ -168,6 +168,47 @@ As próximas execuções da pipeline, de `npm run nlm` e do wrapper MCP usam a i
 
 O atualizador gerencia somente as ferramentas locais deste projeto. Se `NLM_BIN` ou `runtime.binaries.nlm` selecionar um executável personalizado, ele interrompe a operação antes da instalação. Para usar as versões gerenciadas, mantenha `NLM_BIN=nlm` e `runtime.binaries.nlm: 'nlm'` — o modelo de configuração já usa esse padrão. Executáveis instalados globalmente ou selecionados diretamente por outros programas permanecem sob o controle desses programas.
 
+### Git Credential Manager via navegador
+
+Para HTTPS com Git Credential Manager (GCM), mantenha o executável Git já configurado,
+o helper e as permissões do sistema. Não é necessário informar PAT ou usar SSH.
+Em `pipeline.config.ts`, configure `gitAuthFromEnv: false` nos repositórios/grupos
+que devem usar exclusivamente o helper nativo (ou em `defaults` se for o caso).
+A opção impede a injeção de `GIT_TOKEN`, mesmo que exista no ambiente.
+
+Para selecionar explicitamente OAuth via navegador do GCM para GitHub, acrescente ao
+`.env`:
+
+```dotenv
+GCM_GITHUB_AUTHMODES=browser
+GCM_INTERACTIVE=true
+GCM_GUI_PROMPT=true
+GIT_TIMEOUT_MS=300000
+```
+
+A pipeline repassa as configurações não secretas do GCM ao Git, sem modificar o
+`.gitconfig` global nem remover credenciais. Quando o modo browser é selecionado,
+a fase Git de repositórios HTTPS que não usam o cabeçalho Basic da pipeline é
+serializada para evitar prompts concorrentes; as fases seguintes e os demais modos
+mantêm a concorrência configurada. O GCM reutiliza credenciais válidas e abre
+o navegador quando precisa autenticar. O login, acesso ao repositório e eventuais
+políticas SSO continuam sob responsabilidade do Git/GCM e do provedor.
+
+Cada comando Git iniciado pelo executor da pipeline tem prazo de cinco minutos
+por padrão, configurável em milissegundos por `GIT_TIMEOUT_MS` (1 a 1800000).
+Esse prazo inclui a espera pela autenticação. Clone e fetch registram progresso
+a cada 30 segundos e falhas exibem diagnóstico limitado e mascarado. Em caso de
+timeout/interrupção, o executor tenta encerrar a árvore de processos e registra
+a falha da tarefa; não repete autenticação nem apaga credenciais automaticamente.
+Um clone incompleto deve ser inspecionado antes de reutilizar a pasta.
+As operações Git locais executadas diretamente fora do executor (como cat-file
+da captura de snapshot) não são abrangidas por esse prazo.
+
+Teste com `npm run dry-run -- --repo nome-do-repositorio --concurrency 1 --verbose`
+antes de publicar. Se o Git direto também falhar, confira o acesso e o GCM com o
+mesmo executável configurado na pipeline. Não desative a validação TLS nem altere
+as políticas corporativas para contornar falhas de autenticação.
+
 ## Integração com o NotebookLM
 
 A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. O servidor MCP incluído no pacote é opcional e a pipeline funciona com a CLI. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)

@@ -5,7 +5,13 @@ import type { CliOptions, ToolName } from '../../domain/config.ts';
 import type { LogLevel, TaskSummary } from '../../domain/pipeline.ts';
 import { loadEnvFile, maskSecrets, parseBool } from '../../infrastructure/config/environment.ts';
 import { loadPipelineConfig } from '../../infrastructure/config/config.ts';
-import { acquireLock, resolvePipelineExecutable, writeJsonAtomic } from '../../infrastructure/runtime/runtime.ts';
+import {
+    acquireLock,
+    gitBrowserAuthRequested,
+    gitCommandTimeout,
+    resolvePipelineExecutable,
+    writeJsonAtomic,
+} from '../../infrastructure/runtime/runtime.ts';
 import { createCommandRunner } from '../../infrastructure/runtime/command-runner.ts';
 import { generatorFingerprint } from '../../infrastructure/runtime/generator-fingerprint.ts';
 import { notebookClient } from '../../infrastructure/notebooklm/client.ts';
@@ -34,6 +40,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
 
     // 2. Carrega e valida pipeline.config.ts
     const { config, tasks, allTasks, warnings } = await loadPipelineConfig(cli.configPath, cli);
+    const gitTimeoutMs = gitCommandTimeout();
 
     const reposDir = path.join(config.baseDir, 'repos');
     const logsDir = path.join(config.baseDir, 'logs');
@@ -121,6 +128,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         logRaw: logRawToFile,
         sanitizeLog,
         verbose: cli.verbose,
+        gitTimeoutMs,
     });
     const repository = createStateRepository(config.runtime.stateFile);
     const client = notebookClient(
@@ -218,6 +226,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
             `Flags: force=${cli.force}, dryRun=${cli.dryRun}, verbose=${cli.verbose}, concurrency=${config.runtime.concurrency}, uploadConcurrency=${config.runtime.uploadConcurrency}, groups=${cli.onlyGroups.join(',') || 'todos'}, repos=${cli.onlyRepos.join(',') || 'todos'}`,
         );
         log(`Log completo: ${logFile}`);
+        log(`Git: timeout por comando=${gitTimeoutMs} ms | modo GCM browser explícito=${gitBrowserAuthRequested()}.`);
         const reads = config.runtime.nlm;
         log(
             `NLM leituras: timeout por tentativa=${reads.readTimeoutMs} ms | tentativas=${reads.readMaxAttempts} | ` +

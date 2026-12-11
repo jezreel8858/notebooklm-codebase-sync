@@ -11,9 +11,14 @@ import { collectIntegrationFacts } from '../integration/collect.ts';
 import { validateIntegrationEvidence } from '../integration/validate.ts';
 import type { NotebookClient, Transmit } from '../../domain/ports.ts';
 import type { StateRepository } from '../../domain/state-repository.ts';
-import type { Exclusive } from '../../shared/concurrency.ts';
+import { createKeyedMutex, type Exclusive } from '../../shared/concurrency.ts';
 import type { CommandOptions, ProcessRunner } from '../../infrastructure/runtime/command-runner.ts';
-import { commandEnvironment, gitAuthEnvironment, writeJsonAtomic } from '../../infrastructure/runtime/runtime.ts';
+import {
+    commandEnvironment,
+    gitAuthEnvironment,
+    gitBrowserAuthRequested,
+    writeJsonAtomic,
+} from '../../infrastructure/runtime/runtime.ts';
 import { captureSnapshot, resolveGitSnapshot, withRepomixBoundary } from '../../infrastructure/git/snapshot.ts';
 import { readGraph } from '../../infrastructure/codegraph/graph.ts';
 import { analyzeGraph } from '../../infrastructure/codegraph/analyzer.ts';
@@ -84,6 +89,7 @@ export function createProjectProcessor(
     const reposDir = path.join(config.baseDir, 'repos');
     const artifactsDir = path.join(reposDir, '.artifacts');
     const versionProbes = new Map<ToolName, Promise<readonly [ToolName, string]>>();
+    const interactiveGit = createKeyedMutex();
     async function toolVersions(task: ResolvedTask): Promise<Record<string, string>> {
         const names: ToolName[] = [
             ...(!cli.skipGit ? ['git' as const] : []),
@@ -190,6 +196,21 @@ export function createProjectProcessor(
             return finish('ERRO_GIT');
         }
 
+        const runRemoteGit = async (operation: string, args: string[]) => {
+            const start = Date.now();
+            const heartbeat = setInterval(() => {
+                log(
+                    `${tag} [1/6 GIT] ${operation} em andamento há ${fmtDuration(Date.now() - start)}; confira o navegador se houver autenticação pendente.`,
+                );
+            }, 30_000);
+            heartbeat.unref();
+            try {
+                return await runCmd('git', args, { env: gitAuthEnv, quiet: true });
+            } finally {
+                clearInterval(heartbeat);
+            }
+        };
+
         // ETAPA 1/6: GIT
         if (cli.skipGit) {
             if (!fs.existsSync(repoPath)) {
@@ -203,9 +224,9 @@ export function createProjectProcessor(
             if (task.gitShallowClone) cloneArgs.push('--depth', '1');
             cloneArgs.push('--', task.url, repoPath);
 
-            const res = await runCmd('git', cloneArgs, { env: gitAuthEnv, quiet: true });
+            const res = await runRemoteGit('clone', cloneArgs);
             if (res.code !== 0) {
-                log(`${tag} [1/6 GIT] Falha ao clonar (exit ${res.code}). Pulando.`, 'ERRO');
+                log(`${tag} [1/6 GIT] Falha ao clonar (exit ${res.code}). ${res.failure ?? ''} Pulando.`, 'ERRO');
                 return finish('ERRO_GIT');
             }
         } else {
@@ -225,21 +246,27 @@ export function createProjectProcessor(
                 'origin',
                 `+refs/heads/${task.branch}:${trackingRef}`,
             ];
-            const fetchRes = await runCmd('git', fetchArgs, { env: gitAuthEnv, quiet: true });
+            const fetchRes = await runRemoteGit('fetch', fetchArgs);
             if (fetchRes.code !== 0) {
-                log(`${tag} [1/6 GIT] Falha no git fetch (exit ${fetchRes.code}). Pulando.`, 'ERRO');
+                log(
+                    `${tag} [1/6 GIT] Falha no git fetch (exit ${fetchRes.code}). ${fetchRes.failure ?? ''} Pulando.`,
+                    'ERRO',
+                );
                 return finish('ERRO_GIT');
             }
 
             const checkoutRes = await runCmd('git', ['-C', repoPath, 'checkout', '-q', '-B', task.branch, trackingRef]);
             if (checkoutRes.code !== 0) {
-                log(`${tag} [1/6 GIT] Falha no git checkout -B ${task.branch} (exit ${checkoutRes.code}).`, 'ERRO');
+                log(
+                    `${tag} [1/6 GIT] Falha no git checkout -B ${task.branch} (exit ${checkoutRes.code}). ${checkoutRes.failure ?? ''}`,
+                    'ERRO',
+                );
                 return finish('ERRO_GIT');
             }
 
             const resetRes = await runCmd('git', ['-C', repoPath, 'reset', '-q', '--hard', trackingRef]);
             if (resetRes.code !== 0) {
-                log(`${tag} [1/6 GIT] Falha no git reset (exit ${resetRes.code}).`, 'ERRO');
+                log(`${tag} [1/6 GIT] Falha no git reset (exit ${resetRes.code}). ${resetRes.failure ?? ''}`, 'ERRO');
                 return finish('ERRO_GIT');
             }
         }
@@ -567,5 +594,19 @@ export function createProjectProcessor(
         };
     }
 
-    return processTask;
+    return async (task, index, total) => {
+        // Checkout can also invoke credential helpers (e.g. Git LFS).
+        if (
+            !cli.skipGit &&
+            /^https:\/\//i.test(task.url) &&
+            gitBrowserAuthRequested() &&
+            Object.keys(gitAuthEnvironment(task.url, task.gitAuthFromEnv)).length === 0
+        ) {
+            log(
+                `[${index}/${total} ${task.groupId}/${task.repoSlug}] [1/6 GIT] Aguardando vez na sincronização GCM browser.`,
+            );
+            return interactiveGit('browser', () => processTask(task, index, total));
+        }
+        return processTask(task, index, total);
+    };
 }
