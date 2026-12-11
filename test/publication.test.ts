@@ -523,7 +523,10 @@ test('pending ID resumes after readiness and still requires ownership proof', as
             assert.equal(result.status, divergent ? 'PARCIAL' : 'OK');
             assert.equal(commands(f, 'add').length, 1);
             assert.equal(commands(f, 'delete').length, divergent ? 0 : 1);
-            assert.equal(f.remote.some(({ id }) => id === 'old'), divergent);
+            assert.equal(
+                f.remote.some(({ id }) => id === 'old'),
+                divergent,
+            );
         });
     }
 });
