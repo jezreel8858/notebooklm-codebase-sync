@@ -1,7 +1,7 @@
 import { execFile, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 
-/** Finish cancellation of this command's owned tree before another attempt may start. */
+/** Cancel the owned Git/NLM command tree before another attempt may start. */
 export function watchNlmCancellation(child: ChildProcess, signal: AbortSignal): () => Promise<void> {
     let escalation: ReturnType<typeof setTimeout> | undefined;
     let cancellation = Promise.resolve();
@@ -9,7 +9,7 @@ export function watchNlmCancellation(child: ChildProcess, signal: AbortSignal): 
     const kill = (kind: NodeJS.Signals) => {
         if (!child.pid || closed) return;
         try {
-            // POSIX NLM commands are started in their own process group by the runner.
+            // POSIX Git and NLM commands are started in their own process group by the runner.
             if (process.platform !== 'win32') process.kill(-child.pid, kind);
             else child.kill(kind);
         } catch {
