@@ -256,6 +256,23 @@ test('invalid JSON, invalid source shapes and missing content remain parser fail
     assert.equal(f.calls.length, 1);
 });
 
+test('empty NLM fulltext responses retry within the existing read policy', async () => {
+    const empty: CommandResult = {
+        code: 0,
+        stdout: JSON.stringify({ title: 'source', content: '', char_count: 0 }),
+    };
+    const ready: CommandResult = { code: 0, stdout: JSON.stringify({ content: 'indexed source', char_count: 14 }) };
+    const recovered = fixture([empty, ready]);
+    assert.equal(await notebookClient(recovered.runner).get('source'), 'indexed source');
+    assert.deepEqual(recovered.waits, [10]);
+    assert.match(recovered.logs.join(), /conteúdo remoto vazio/);
+
+    const exhausted = fixture([empty, empty, empty]);
+    await assert.rejects(notebookClient(exhausted.runner).get('source'), /conteúdo remoto vazio/);
+    assert.equal(exhausted.calls.length, 3);
+    assert.deepEqual(exhausted.waits, [10, 20]);
+});
+
 test('mutating commands retain one-shot outcomes, existing timeouts and indeterminate upload semantics', async (t) => {
     for (const [operation, timeout] of [
         ['add', 600_000],
