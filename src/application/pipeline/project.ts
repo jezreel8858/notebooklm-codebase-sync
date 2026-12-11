@@ -226,10 +226,7 @@ export function createProjectProcessor(
 
             const res = await runRemoteGit('clone', cloneArgs);
             if (res.code !== 0) {
-                log(
-                    `${tag} [1/6 GIT] Falha ao clonar (exit ${res.code}). ${res.failure ?? ''} Pulando.`,
-                    'ERRO',
-                );
+                log(`${tag} [1/6 GIT] Falha ao clonar (exit ${res.code}). ${res.failure ?? ''} Pulando.`, 'ERRO');
                 return finish('ERRO_GIT');
             }
         } else {
@@ -269,10 +266,7 @@ export function createProjectProcessor(
 
             const resetRes = await runCmd('git', ['-C', repoPath, 'reset', '-q', '--hard', trackingRef]);
             if (resetRes.code !== 0) {
-                log(
-                    `${tag} [1/6 GIT] Falha no git reset (exit ${resetRes.code}). ${resetRes.failure ?? ''}`,
-                    'ERRO',
-                );
+                log(`${tag} [1/6 GIT] Falha no git reset (exit ${resetRes.code}). ${resetRes.failure ?? ''}`, 'ERRO');
                 return finish('ERRO_GIT');
             }
         }
