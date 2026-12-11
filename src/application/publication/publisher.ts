@@ -722,7 +722,13 @@ export async function publish({
                     `Falha de indexação no NotebookLM (status 3): ${details}. Recibos preservados para recuperação.`,
                 );
             }
-            const statuses = JSON.stringify(batch.map(({ remoteStatus }) => remoteStatus));
+            // A present source without a status is different from an ID missing from this notebook.
+            const statuses = JSON.stringify(
+                batch.map(({ sourceId }) => {
+                    const source = byId.get(sourceId);
+                    return source ? [source.status ?? null] : null;
+                }),
+            );
             const progress = statuses !== lastStatuses;
             interval = progress ? POLL_INITIAL_MS : Math.min(POLL_MAX_MS, interval * 2);
             lastStatuses = statuses;
@@ -731,15 +737,35 @@ export async function publish({
             if (progress || tick - lastProgress >= 60_000) {
                 const seconds = Math.max(0, Math.ceil(remaining / 1000));
                 const ready = batch.length - waiting.length;
-                log(`Indexação: ${ready}/${batch.length} fonte(s) pronta(s); prazo restante=${seconds}s.`, 'INFO');
+                let processing = 0;
+                let preparing = 0;
+                let missing = 0;
+                let unknown = 0;
+                for (const { sourceId } of waiting) {
+                    const source = byId.get(sourceId);
+                    if (!source) missing++;
+                    else if (source.status === 1) processing++;
+                    else if (source.status === 5) preparing++;
+                    else unknown++;
+                }
+                log(
+                    `Indexação: ${ready}/${batch.length} fonte(s) pronta(s); prazo restante=${seconds}s; ` +
+                        `processando=${processing}; preparando=${preparing}; ` +
+                        `ausentes=${missing}; status desconhecido=${unknown}.`,
+                    'INFO',
+                );
                 lastProgress = tick;
             }
             if (remaining <= 0) {
                 for (const intent of waiting) intent.phase = 'processing_timeout';
                 const details = waiting
-                    .map(({ displayTitle, remoteStatus }) => {
-                        const status = typeof remoteStatus === 'number' ? remoteStatus : 'indisponível';
-                        return `${displayTitle} (status=${status})`;
+                    .map(({ displayTitle, sourceId, remoteStatus }) => {
+                        const status = !byId.has(sourceId)
+                            ? 'ausente'
+                            : typeof remoteStatus === 'number'
+                              ? remoteStatus
+                              : 'indisponível';
+                        return `${displayTitle} (id=${sourceId}, status=${status})`;
                     })
                     .join(', ');
                 throw new Error(`Tempo de indexação esgotado ou ID/status ainda indisponível: ${details}.`);

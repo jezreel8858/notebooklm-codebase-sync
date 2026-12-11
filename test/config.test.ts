@@ -222,3 +222,40 @@ test('configuration validation rejects malformed external values before expansio
         await assert.rejects(loadPipelineConfig(file), diagnostic);
     }
 });
+
+test('notebook configuration interpolates the default and preserves group and repository overrides', async (t) => {
+    const directory = configurationDirectory(t);
+    const previous = process.env.NOTEBOOK_ID;
+    process.env.NOTEBOOK_ID = 'env-notebook';
+    t.after(() => {
+        if (previous === undefined) delete process.env.NOTEBOOK_ID;
+        else process.env.NOTEBOOK_ID = previous;
+    });
+    const source = {
+        defaults: { enableCodegraph: false, enableRepomix: false, enableUpload: true, notebookId: '${NOTEBOOK_ID}' },
+        profiles: {},
+        groups: [
+            { id: 'default', repos: [{ name: 'one', url: 'https://example.invalid/one.git' }] },
+            {
+                id: 'override',
+                notebookId: 'group-notebook',
+                repos: [
+                    { name: 'two', url: 'https://example.invalid/two.git' },
+                    { name: 'three', url: 'https://example.invalid/three.git', notebookId: 'repo-notebook' },
+                ],
+            },
+        ],
+    };
+    const file = writeSource(directory, 'config.ts', `export default ${JSON.stringify(source)};`);
+    const { tasks } = await loadPipelineConfig(file);
+    assert.deepEqual(
+        tasks.map(({ notebookId }) => notebookId),
+        ['env-notebook', 'group-notebook', 'repo-notebook'],
+    );
+    const invalid = writeSource(
+        directory,
+        'invalid.ts',
+        `export default ${JSON.stringify({ ...source, defaults: { ...source.defaults, notebookId: '--json' } })};`,
+    );
+    await assert.rejects(loadPipelineConfig(invalid), /notebookId.*válido/);
+});

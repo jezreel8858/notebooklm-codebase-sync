@@ -3,7 +3,7 @@ import type { NotebookSource } from '../../domain/publication.ts';
 import { isRecord } from '../../shared/validation.ts';
 import { boundedDiagnostic, createDiagnosticSanitizer } from '../runtime/process-diagnostics.ts';
 
-import { validId } from '../../domain/publication.ts';
+import { validId, validNotebookTarget } from '../../domain/publication.ts';
 export { validId } from '../../domain/publication.ts';
 
 function commandError(message: string, result: CommandResult): Error {
@@ -32,6 +32,12 @@ export function parseSourcesJson(stdout: string): NotebookSource[] {
     });
 }
 
+function requireNotebookTarget(notebook: string): void {
+    if (!validNotebookTarget(notebook)) {
+        throw new Error('notebookId inválido: informe o ID ou alias do notebook resolvido pela configuração.');
+    }
+}
+
 export function notebookClient(run: NlmCommandRunner): NotebookClient {
     async function json(args: string[]): Promise<unknown> {
         const result = await run(args);
@@ -40,11 +46,13 @@ export function notebookClient(run: NlmCommandRunner): NotebookClient {
     }
     return {
         async list(notebook, readBudgetMs) {
+            requireNotebookTarget(notebook);
             const result = await run(['source', 'list', notebook, '--json'], readBudgetMs);
             if (result.code !== 0) throw commandError(`nlm source list falhou (exit ${result.code}).`, result);
             return parseSourcesJson(result.stdout);
         },
         async add(notebook, file) {
+            requireNotebookTarget(notebook);
             const result = await run(['source', 'add', notebook, '--file', file, '--json']);
             if (result.notStarted) return null;
             if (result.code !== 0)
@@ -74,6 +82,7 @@ export function notebookClient(run: NlmCommandRunner): NotebookClient {
             return result.content;
         },
         async rename(notebook, id, title) {
+            requireNotebookTarget(notebook);
             const result = await run(['source', 'rename', id, title, '--notebook', notebook]);
             return result.code === 0;
         },

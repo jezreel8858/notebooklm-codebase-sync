@@ -3,6 +3,18 @@ import type { TransportIdentity } from './artifact.ts';
 export const STATE_VERSION = 2;
 export const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,255}$/i.test(id);
 
+/** Accept explicit notebook IDs and CLI aliases, including spaces, but never options or unresolved placeholders. */
+export function validNotebookTarget(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        value.length > 0 &&
+        value === value.trim() &&
+        !value.startsWith('-') &&
+        !value.includes('${') &&
+        !/[\x00-\x1f\x7f]/.test(value)
+    );
+}
+
 export type UploadPhase =
     | 'creating'
     | 'processing'

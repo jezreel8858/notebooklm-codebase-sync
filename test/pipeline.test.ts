@@ -49,6 +49,7 @@ interface RemoteFixture {
     badList?: boolean;
     transientListFailures?: number;
     listAttempts?: number;
+    expectedNotebookId?: string;
 }
 
 interface FixtureSettings {
@@ -259,6 +260,15 @@ function fakeTool(): void {
         const remote = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as RemoteFixture;
         const write = () => fs.writeFileSync(stateFile, JSON.stringify(remote));
         const command = args[1];
+        if (remote.expectedNotebookId !== undefined) {
+            if (command === 'list') {
+                assert.deepEqual(args, ['source', 'list', remote.expectedNotebookId, '--json']);
+            } else if (command === 'add') {
+                assert.equal(args[2], remote.expectedNotebookId);
+            } else if (command === 'rename') {
+                assert.equal(args[args.indexOf('--notebook') + 1], remote.expectedNotebookId);
+            }
+        }
         if (command === 'list') {
             if (remote.transientListFailures !== undefined) {
                 remote.listAttempts = (remote.listAttempts ?? 0) + 1;
@@ -484,6 +494,29 @@ function multipartFixture(t: TestContext) {
     writeJson(f.configPath, f.config);
     return f;
 }
+
+test('publication passes the notebook resolved from .env and records the list target without source bodies', (t) => {
+    const f = fixture(t, { NOTEBOOK_ID: undefined });
+    const notebookId = '11223344-5566-4788-99aa-bbccddeeff00';
+    fs.writeFileSync(path.join(f.dir, 'unused.env'), `NOTEBOOK_ID=${notebookId}\n`);
+    f.config.defaults.notebookId = '${NOTEBOOK_ID}';
+    writeJson(f.configPath, f.config);
+    f.saveRemote({
+        expectedNotebookId: notebookId,
+        sources: [{ id: 'manual', title: 'manual.md', content: 'PRIVATE_NOTEBOOK_SOURCE_BODY' }],
+    });
+    expectExit(f.pipeline(), 0);
+    assert.equal(required(f.readState()[0]).notebookId, notebookId);
+    const directory = path.join(f.dir, 'logs');
+    const log = fs
+        .readdirSync(directory)
+        .filter((name) => name.endsWith('.log'))
+        .map((name) => fs.readFileSync(path.join(directory, name), 'utf8'))
+        .join('\n');
+    assert(log.includes(`source list "${notebookId}" --json`));
+    assert.doesNotMatch(log, /PRIVATE_NOTEBOOK_SOURCE_BODY|nlm-fixture|git-fixture/);
+    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 1);
+});
 
 test('validation rejects unreadable or invalid profiles and empty selections', (t) => {
     const f = fixture(t);
