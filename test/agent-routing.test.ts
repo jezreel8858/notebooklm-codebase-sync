@@ -152,3 +152,62 @@ test('synthetic routing cases cover all canonical routes and preserve their expe
     }
     assert.deepEqual([...covered].sort(), Object.keys(catalog.routes).sort());
 });
+
+function prefetchPaths(profilePath: string): { essential: string[]; conditional: string[] } {
+    const content = read(profilePath).replace(/\r\n/g, '\n');
+    const sections = content.split('\n## Pre-fetch\n');
+    assert.equal(sections.length, 2, `Expected one Pre-fetch in ${profilePath}`);
+    const section = sections[1]?.split(/\n## /)[0];
+    assert(section, profilePath);
+    const essential = section.split('\n### Essencial\n')[1];
+    assert(essential, `Missing essential instructions in ${profilePath}`);
+    const groups = essential.split('\n### Condicional\n');
+
+    function links(markdown: string): string[] {
+        return [...markdown.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)].map((match) => {
+            const target = match[1];
+            assert(target, profilePath);
+            assert(!target.includes('*') && !target.includes('#') && !target.includes('\\'), target);
+            const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(profilePath), target));
+            assert(
+                resolved === 'AGENTS.md' ||
+                    resolved === '.github/agents/catalog.yaml' ||
+                    /^\.github\/skills\/[a-z0-9-]+\/(?:SKILL\.md|references\/[a-z0-9-]+\.md)$/.test(resolved),
+                `Invalid Pre-fetch destination: ${resolved}`,
+            );
+            assert(read(resolved).trim(), resolved);
+            return resolved;
+        });
+    }
+
+    return { essential: links(groups[0] ?? ''), conditional: links(groups[1] ?? '') };
+}
+
+test('every agent declares essential and phase-specific instructions with existing canonical paths', () => {
+    for (const [id, entry] of Object.entries(catalog.agents)) {
+        const { essential, conditional } = prefetchPaths(entry.profile);
+        assert(essential.includes('AGENTS.md'), id);
+        assert(essential.some((target) => target.endsWith('/SKILL.md')), id);
+        const all = [...essential, ...conditional];
+        assert.equal(new Set(all).size, all.length, `Repeated Pre-fetch: ${id}`);
+        if (entry.role === 'orchestrator') {
+            assert(essential.includes('.github/agents/catalog.yaml'), id);
+            assert(essential.includes('.github/skills/agent-orchestration/references/execution.md'), id);
+            assert(conditional.includes('.github/skills/agent-orchestration/references/continuity.md'), id);
+            assert(!all.includes('.github/skills/agent-orchestration/references/routing.md'), id);
+        } else if (entry.role === 'router') {
+            assert.deepEqual(essential.sort(), [
+                '.github/agents/catalog.yaml',
+                '.github/skills/agent-orchestration/SKILL.md',
+                '.github/skills/agent-orchestration/references/routing.md',
+                'AGENTS.md',
+            ]);
+            assert.deepEqual(conditional, []);
+        } else {
+            assert(entry.contract && all.includes(entry.contract), id);
+            assert(!all.includes('.github/agents/catalog.yaml'), id);
+            assert(!all.some((target) => target.startsWith('.github/skills/agent-orchestration/')), id);
+        }
+    }
+    assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
+});

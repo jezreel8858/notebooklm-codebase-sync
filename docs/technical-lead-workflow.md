@@ -15,7 +15,7 @@ Jira / texto do LT
     → raiz (entrega para revisão humana)
 ```
 
-Os fluxos compartilham source-discovery e notebooklm-consultant. Ambas as raízes usam o contrato único de orquestração; agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Carregue referências somente por fase e risco; dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa. O lt-root é preferência de entrada, não outro workflow.
+Os fluxos compartilham source-discovery e notebooklm-consultant. Ambas as raízes usam o contrato único de orquestração; agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Siga o Pre-fetch de cada perfil e carregue referências somente por fase e risco, conforme [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva); dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa. O lt-root é preferência de entrada, não outro workflow.
 
 | Perfil | Modelo solicitado no frontmatter | Responsabilidade |
 | --- | --- | --- |

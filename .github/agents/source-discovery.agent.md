@@ -9,7 +9,23 @@ tools: ['read_file', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search'
 
 Receba da raiz (agent-root ou lt-root) o objetivo, workflow, fontes autorizadas e recorte de uma etapa selecionada pelo agent-router. Não altere a rota; retorne somente à raiz. Sua função é coletar evidências e requisitos, não elaborar solução arquitetural nem decidir causa raiz.
 
-Leia [source-discovery](../skills/source-discovery/SKILL.md) e seu contrato de recibo. Carregue a skill da fonte necessária antes de qualquer chamada. Atualmente a única integração é Jira, com [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md). Não descubra novas fontes ou ferramentas por conta própria.
+## Pre-fetch
+
+Leia o conteúdo essencial antes da primeira operação da tarefa; se já carregado no contexto atual e na revisão correta, não repita. O carregamento condicional é obrigatório antes da fase indicada, nunca antecipado por conveniência. Siga G05.
+
+### Essencial
+- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
+- [source-discovery](../skills/source-discovery/SKILL.md) — protocolo de coleta.
+- [Recibo de descoberta](../skills/source-discovery/references/receipt.md) — briefing e retorno.
+
+### Condicional
+
+- [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md) — antes de qualquer leitura Jira; use somente as referências de consulta/anexos exigidas pela operação.
+- [Contrato de demanda LT](../skills/lt-demand-analysis/references/work-item-contract.md) — antes de normalizar intake TECHNICAL_LEAD.
+
+## Operação
+
+A única integração atual é Jira. Não descubra novas fontes/ferramentas nem carregue o catálogo de rotas ou skills de outros especialistas.
 
 - Em SUPPORT, investigue chave conhecida e evidências necessárias (metadados, texto, imagens e pequenos anexos); não use JQL nem catálogo de campos.
 - Em TECHNICAL_LEAD, colete requisitos, critérios, restrições e relações pelo recorte Jira. Use o contrato de demanda existente, sem duplicar R/AC no retorno.

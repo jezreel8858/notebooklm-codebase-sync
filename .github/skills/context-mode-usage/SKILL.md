@@ -5,7 +5,7 @@ description: Use Context Mode MCP para controlar o contexto em investigação, a
 
 # Context Mode — processamento local, evidência mínima
 
-Aplique antes da primeira investigação ou operação potencialmente volumosa de cada demanda. Leia esta skill uma vez por sessão/agente e a [referência de ferramentas](references/tool-routing.md) somente para a operação necessária. Não copie a skill inteira no prompt de outro agente. As regras de escopo, evidência e autorização da tarefa continuam valendo.
+Aplique antes de operar Context Mode ou investigar código de forma potencialmente volumosa, conforme Pre-fetch do perfil. Leia esta skill uma vez por contexto e revisão e a [referência de ferramentas](references/tool-routing.md) somente para a operação necessária. A redução de contexto de saída não reduz schemas de ferramentas, instruções ou briefing já carregados na entrada; mantenha allowlists pequenas, desative MCPs não pertinentes quando o mantenedor puder fazê-lo e siga G05. Não presuma interceptação automática. Não copie a skill inteira no prompt de outro agente. As regras de escopo, evidência e autorização da tarefa continuam valendo.
 
 ## Escolha da operação
 

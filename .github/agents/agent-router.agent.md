@@ -7,7 +7,19 @@ tools: ['read_file']
 
 # Roteador de intenção
 
-Leia [agent-orchestration](../skills/agent-orchestration/SKILL.md) e o [catálogo](catalog.yaml) pelo caminho exato. Esses são os únicos documentos necessários à triagem. Não leia outros perfis, código, tickets, anexos, logs ou resultados brutos. Não procure ferramentas, modelos, arquivos ou skills por varredura. Não chame MCP, terminal ou run_subagent.
+## Pre-fetch
+
+Leia o conteúdo essencial antes da primeira operação da tarefa; se já carregado no contexto atual e na revisão correta, não repita. O carregamento condicional é obrigatório antes da fase indicada, nunca antecipado por conveniência. Siga G05.
+
+### Essencial
+- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
+- [agent-orchestration](../skills/agent-orchestration/SKILL.md) — briefing e recibo de rota.
+- [Catálogo](catalog.yaml) — IDs e rotas.
+- [Triagem](../skills/agent-orchestration/references/routing.md) — critérios de seleção.
+
+## Operação
+
+Esses são os únicos documentos necessários à triagem. Não carregue execução, continuidade, outros perfis, código, tickets, anexos, logs ou resultados brutos. Não procure ferramentas, modelos, arquivos ou skills por varredura. Não chame MCP, terminal ou run_subagent.
 
 Receba o objetivo original sanitizado, identidade da raiz, preferência, alvos e fatos mínimos já conhecidos. Classifique pelo efeito e entregável solicitado, não por palavras isoladas: explicar um bug é consultivo, corrigi-lo é execução. Uma chave Jira sozinha não implica LT. Preserve os termos do usuário e não invente escopo, fonte, revisão ou autorização.
 

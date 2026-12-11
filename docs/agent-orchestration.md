@@ -39,8 +39,26 @@ Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já 
 
 Router First vale para nova demanda técnica ou mudança material (intenção, efeito, escopo, revisão ou entregável). Saudações, reformatação do mesmo conteúdo e retomada explícita de uma consulta já identificada não exigem nova triagem. Não há retorno obrigatório ao router depois de cada especialista. Em falha, a raiz preserva estado, informa lacuna e não assume o papel. O custo extra de uma triagem é compensado quando evita coleta, reenvio ou validação indevidos; medir, não prometer economia.
 
+## Instruções globais e descoberta progressiva
+
+[AGENTS.md](../AGENTS.md) contém as garantias globais; [CLAUDE.md](../CLAUDE.md) apenas importa esse arquivo, seguindo o [mecanismo documentado pelo Claude Code](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools). O [copilot-instructions.md](../.github/copilot-instructions.md) é o adaptador do host. Não replique regras globais em perfis e skills.
+
+Três níveis: (1) regras globais, metadados e identificação do papel; (2) perfil e skills essenciais do Pre-fetch; (3) referências e skills condicionais, carregadas antes da fase que depende delas. Cada perfil declara seu próprio Pre-fetch, com caminhos exatos. Uma referência não implica carregar todas as dependências de uma skill; siga o gatilho e leia somente as referências pertinentes. Uma leitura obrigatória ausente bloqueia a fase. Reuse conteúdo integral já disponível na revisão atual; após compactação ou mudança de revisão, recarregue apenas o que deixou de ser confiável. Não confunda contexto do root com o contexto do filho.
+
+| Perfil | Base de operação | Condicional |
+| --- | --- | --- |
+| agent-root / lt-root | Núcleo de orquestração, catálogo, execução | Continuidade; contratos da etapa e intake LT quando aplicável. |
+| agent-router | Núcleo, catálogo, referência de triagem | Nenhuma investigação do domínio. |
+| source-discovery | Skill e recibo de descoberta | Skill da fonte antes do acesso; intake LT quando necessário; mídia só quando pertinente. |
+| notebooklm-consultant | Terminal e contrato/política de evidências | Grounding e modo para pergunta nova; Context Mode para processamento focal; extensão LT. |
+| lt-code-validator | Validação local e Context Mode | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
+
+A skill [agent-orchestration](../.github/skills/agent-orchestration/SKILL.md) contém o núcleo e o recibo comum. [routing.md](../.github/skills/agent-orchestration/references/routing.md) pertence ao router, [execution.md](../.github/skills/agent-orchestration/references/execution.md) às raízes e [continuity.md](../.github/skills/agent-orchestration/references/continuity.md) somente à retomada/mudança material. O catálogo não duplica listas de skills; os perfis são a fonte canônica de Pre-fetch e frontmatter.
+
+A otimização de entrada (instruções, schemas de ferramentas e briefing) complementa a de saída (projeção Jira, Context Mode e recibos). Não habilite MCPs desnecessários apenas para ler instruções. Não crie outro agente, índice de skills ou carregador runtime para esta escala. Esta é uma política de carregamento explícita, não uma garantia de injeção automática da IDE. Antes de criar/alterar skill, verifique responsabilidade existente, dependências reais, consumidores, referências e regressões no mesmo PR.
+
 ## Compatibilidade e validação
 
 O IntelliJ pode fazer subagentes herdarem modelo e ferramentas da sessão principal: consulte [subagents JetBrains](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) e [custom agents JetBrains](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-custom-agents?tool=jetbrains). Confirme o ID efetivo, contexto separado e capacidades por etapa em Configure Agents/Tools; use os aliases realmente expostos. Não adicione wildcard, não tente ler o perfil para simular o agente e não prometa enforcement do catálogo. Se a IDE não suportar o despacho nomeado/capacidades exigidas, execute a etapa em sessão própria com o briefing/recibo, ou utilize dados fornecidos, conforme o contrato; a raiz não fará discovery em fallback.
 
-A verificação estática `node --test test/agent-routing.test.ts` confere cobertura do catálogo, referências de perfis, fronteiras de ferramentas e sequências dos casos de referência. Não executa agentes nem prova acurácia semântica. Os [cenários de homologação](../eval/agent-routing/README.md) testam a classificação e a execução reais, com evidências sintéticas e sem consultas desnecessárias ao Jira/Gemini. O CI preserva os testes existentes. Nenhuma alteração no código da pipeline ou dependências.
+A verificação estática `node --test test/agent-routing.test.ts` confere cobertura do catálogo, referências de perfis, fronteiras de ferramentas, Pre-fetch e sequências dos casos de referência. Não executa agentes nem prova acurácia semântica. Os [cenários de homologação](../eval/agent-routing/README.md) testam a classificação e a execução reais, com evidências sintéticas e sem consultas desnecessárias ao Jira/Gemini. O CI preserva os testes existentes. Nenhuma alteração no código da pipeline ou dependências.

@@ -9,15 +9,25 @@ tools: ['read_file', 'create_file', 'run_in_terminal', 'context-mode/ctx_execute
 
 Receba da raiz (agent-root ou lt-root) o briefing e workflow da etapa selecionada pelo agent-router. Não altere a rota; devolva somente à raiz, nunca ao validador diretamente. Não implemente código, não delegue e não altere fontes, notebooks, perfis ou configuração.
 
-Antes da consulta, leia explicitamente as skills, mesmo se a IDE não carregar skills automaticamente:
+## Pre-fetch
 
-- `.github/skills/notebook-grounding/SKILL.md`: composição da pergunta e qualidade das evidências.
-- `.github/skills/notebook-terminal/SKILL.md`: despacho único, espera e recuperação segura.
-- `.github/skills/context-mode-usage/SKILL.md`: redução de saída e leitura focal do resultado local; não execute consultas ou comandos adicionais pelo MCP.
+Leia o conteúdo essencial antes da primeira operação da tarefa; se já carregado no contexto atual e na revisão correta, não repita. O carregamento condicional é obrigatório antes da fase indicada, nunca antecipado por conveniência. Siga G05.
+
+### Essencial
+- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
+- [notebook-terminal](../skills/notebook-terminal/SKILL.md) — procedimento de consulta/recuperação antes de qualquer operação.
+- [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — campos e classificação do recibo.
+- [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — sustentação e normalização, inclusive em recuperação.
+
+### Condicional
+
+- [notebook-grounding](../skills/notebook-grounding/SKILL.md) — antes de formular nova pergunta; siga a política de evidências e apenas o modo pertinente. Em recuperação, use o contrato e a política já previstos, sem preparar outra pergunta.
+- [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes de usar Context Mode; carregue somente a referência de resultado local aplicável.
+- [Extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md) — em TECHNICAL_LEAD, antes de formular a pergunta ou normalizar resultado recuperado.
 
 ## Fluxo
 
-Se o briefing trouxer `workflow: TECHNICAL_LEAD`, carregue também [a extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md). Nesse fluxo, preserve as propostas e as premissas que o validador precisa contestar; não tente validar o código local. No fluxo de suporte existente, mantenha o contrato original.
+Em TECHNICAL_LEAD, preserve as propostas e as premissas que o validador precisa contestar; não tente validar o código local. No fluxo de suporte existente, mantenha o contrato original.
 
 Em recuperação explícita da mesma consulta pendente, aplique exclusivamente a seção de recuperação de notebook-terminal. Aguarde a mesma sessão ou leia o resultado existente, devolva o recibo e encerre. Não siga os passos de criação abaixo.
 

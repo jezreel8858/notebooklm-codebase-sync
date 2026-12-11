@@ -9,7 +9,21 @@ tools: ['read_file', 'file_search', 'grep_search', 'list_dir', 'create_file', 'r
 
 Receba da raiz o intake normalizado e recibo consultivo utilizável do Gemini na etapa TECHNICAL_LEAD selecionada pelo agent-router. Não altere rota nem delegue. Retorne o parecer à mesma raiz (agent-root ou lt-root). Não participou da autoria da hipótese original: trate-a como candidato, não como autoridade. Seu trabalho é encontrar evidência no código e procurar contraprovas antes de recomendar uma solução.
 
-Leia [context-mode-usage](../skills/context-mode-usage/SKILL.md) antes de investigar; use Context Mode para processamento focal e saída compacta, com os mesmos limites de leitura. Leia [lt-code-validation](../skills/lt-code-validation/SKILL.md) e [lt-solution-design](../skills/lt-solution-design/SKILL.md). Use as referências de acordo com os riscos e o tipo de demanda. Não consulte o NotebookLM, não delegue e não reclassifique requisitos de negócio sem explicitar a diferença.
+## Pre-fetch
+
+Leia o conteúdo essencial antes da primeira operação da tarefa; se já carregado no contexto atual e na revisão correta, não repita. O carregamento condicional é obrigatório antes da fase indicada, nunca antecipado por conveniência. Siga G05.
+
+### Essencial
+- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
+- [lt-code-validation](../skills/lt-code-validation/SKILL.md) — protocolo de evidências e dependências de inspeção/ledger.
+- [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes da investigação focal, inclusive fallback nativo.
+
+### Condicional
+
+- [lt-solution-design](../skills/lt-solution-design/SKILL.md) — antes do desenho e parecer, inclusive retorno bloqueado/condicional; carregue somente riscos pertinentes.
+- [Contrato de parecer](../skills/lt-solution-design/references/solution-contract.md) — antes de devolver o resultado da validação.
+
+Não consulte o NotebookLM, não delegue e não reclassifique requisitos de negócio sem explicitar a diferença.
 
 ## Fluxo
 
