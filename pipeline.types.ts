@@ -10,6 +10,19 @@ export interface PipelineBinaryConfig {
     repomix?: string;
 }
 
+export interface PipelineNlmRuntimeConfig {
+    /** Limite de cada tentativa de leitura source list/get, em milissegundos. */
+    readTimeoutMs?: ConfigurableNumber;
+    /** Total de tentativas de leitura, incluindo a primeira. */
+    readMaxAttempts?: ConfigurableNumber;
+    /** Atraso inicial entre tentativas de leitura, em milissegundos. */
+    readRetryDelayMs?: ConfigurableNumber;
+    /** Teto do atraso entre tentativas de leitura, em milissegundos. */
+    readRetryMaxDelayMs?: ConfigurableNumber;
+    /** Prazo total de uma leitura, incluindo tentativas e esperas, em milissegundos. */
+    readTotalTimeoutMs?: ConfigurableNumber;
+}
+
 export interface PipelineRuntimeConfig {
     /** Quantidade de repositorios processados simultaneamente no worker pool. */
     concurrency?: ConfigurableNumber;
@@ -21,6 +34,8 @@ export interface PipelineRuntimeConfig {
     stateFile?: string;
     /** Caminhos ou nomes dos executaveis externos. */
     binaries?: PipelineBinaryConfig;
+    /** Política de leitura do NotebookLM; operações de escrita não são repetidas por esta política. */
+    nlm?: PipelineNlmRuntimeConfig;
 }
 
 export interface PipelineLimitsConfig {

@@ -1,5 +1,6 @@
 import type { ProfileConfig } from '../../pipeline.types.ts';
 import type { IntegrationSettings } from './integration.ts';
+import type { NlmReadPolicy } from './nlm.ts';
 
 export type ToolName = 'git' | 'nlm' | 'codegraph' | 'repomix';
 
@@ -64,6 +65,7 @@ export interface ResolvedRuntime {
     maxLogFiles: number;
     stateFile: string;
     binaries: Record<ToolName, string>;
+    nlm: NlmReadPolicy;
 }
 
 export interface ResolvedConfig {

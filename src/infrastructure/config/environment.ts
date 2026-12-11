@@ -9,9 +9,11 @@ export interface EnvLoadResult {
 
 const SECRET_KEY_PATTERN = /(TOKEN|SECRET|PASSWORD|PASS|KEY|AUTH|COOKIE)/i;
 
-/** These NLM settings describe paths or storage modes, never authentication material. */
+/** These NLM settings describe paths, storage modes and bounded read policy, never authentication material. */
 export function isPublicNlmConfigurationKey(key: string): boolean {
-    return /^(?:NLM_DATA_DIR|NOTEBOOKLM_MCP_CLI_PATH|NLM_AUTH_STORAGE)$/i.test(key);
+    return /^(?:NLM_DATA_DIR|NOTEBOOKLM_MCP_CLI_PATH|NLM_AUTH_STORAGE|NLM_READ_(?:TIMEOUT_MS|MAX_ATTEMPTS|RETRY_DELAY_MS|RETRY_MAX_DELAY_MS|TOTAL_TIMEOUT_MS))$/i.test(
+        key,
+    );
 }
 
 /**

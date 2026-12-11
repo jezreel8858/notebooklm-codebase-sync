@@ -46,6 +46,8 @@ interface RemoteFixture {
     failGet?: string;
     failDelete?: boolean;
     badList?: boolean;
+    transientListFailures?: number;
+    listAttempts?: number;
 }
 
 interface FixtureSettings {
@@ -242,6 +244,17 @@ function fakeTool(): void {
     const write = () => fs.writeFileSync(stateFile, JSON.stringify(remote));
     const command = args[1];
     if (command === 'list') {
+        if (remote.transientListFailures !== undefined) {
+            remote.listAttempts = (remote.listAttempts ?? 0) + 1;
+            if (remote.transientListFailures > 0) {
+                remote.transientListFailures--;
+                write();
+                console.log(JSON.stringify({ status: 'error', error: 'API error (code 8): RESOURCE_EXHAUSTED' }));
+                process.exitCode = 1;
+                return;
+            }
+            write();
+        }
         console.log(JSON.stringify(remote.badList ? {} : remote.sources));
     } else if (command === 'add') {
         if (process.env.GIT_TOKEN || process.env.NLM_TEST_TOKEN !== 'nlm-fixture') {
@@ -1524,6 +1537,33 @@ test('consolidated projects sharing a notebook preserve each other’s sources',
         remote.events.slice(beforeChange.events.length).filter(([action]) => action === 'add'),
         [['add', 'sample.md']],
     );
+});
+
+test('pipeline applies environment read resilience and preserves source IDs when a repeated listing recovers', (t) => {
+    const f = fixture(t, {
+        NLM_READ_TIMEOUT_MS: '12000',
+        NLM_READ_MAX_ATTEMPTS: '3',
+        NLM_READ_RETRY_DELAY_MS: '1',
+        NLM_READ_RETRY_MAX_DELAY_MS: '1',
+        NLM_READ_TOTAL_TIMEOUT_MS: '36000',
+    });
+    f.saveRemote({ transientListFailures: 1 });
+    const first = f.pipeline();
+    expectExit(first, 0);
+    assert.match(first.stdout, /NLM leituras: timeout por tentativa=12000 ms/);
+    assert.match(first.stdout + first.stderr, /NLM source list: tentativa 1\/3 falhou \(limite de requisições\)/);
+    assert((f.readRemote().listAttempts ?? 0) >= 2);
+    const sources = f.readRemote().sources;
+    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 1);
+    const active = required(f.readState()[0]).active;
+    f.saveRemote({ transientListFailures: 1 });
+    const repeated = f.pipeline();
+    expectExit(repeated, 0);
+    assert.match(repeated.stdout + repeated.stderr, /NLM source list: tentativa 1\/3 falhou/);
+    assert.match(repeated.stdout, /PULADO/);
+    assert.deepEqual(f.readRemote().sources, sources);
+    assert.deepEqual(required(f.readState()[0]).active, active);
+    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 1);
 });
 
 test('treats an invalid source list as pending and supports an offline dry run', (t) => {

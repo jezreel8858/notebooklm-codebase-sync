@@ -6,6 +6,10 @@ export interface CommandResult {
     stderr?: string;
     failure?: string;
     notStarted?: boolean;
+    /** The pipeline's subprocess deadline expired, independently of the CLI's HTTP timeout. */
+    timedOut?: boolean;
+    /** User/pipeline cancellation takes precedence over retryable failures. */
+    aborted?: boolean;
 }
 
 /** The NotebookLM adapter only consumes UTF-8 command output. */

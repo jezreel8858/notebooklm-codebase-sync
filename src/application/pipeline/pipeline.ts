@@ -9,6 +9,7 @@ import { acquireLock, resolvePipelineExecutable, writeJsonAtomic } from '../../i
 import { createCommandRunner } from '../../infrastructure/runtime/command-runner.ts';
 import { generatorFingerprint } from '../../infrastructure/runtime/generator-fingerprint.ts';
 import { notebookClient } from '../../infrastructure/notebooklm/client.ts';
+import { createNlmCommandRunner } from '../../infrastructure/notebooklm/resilient-runner.ts';
 import { createStateRepository } from '../../infrastructure/persistence/state-repository.ts';
 import { createKeyedMutex, createSemaphore } from '../../shared/concurrency.ts';
 import { errorMessage, isRecord } from '../../shared/validation.ts';
@@ -122,10 +123,12 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         verbose: cli.verbose,
     });
     const repository = createStateRepository(config.runtime.stateFile);
-    const client = notebookClient((args) =>
-        runCmd('nlm', args, {
-            quiet: true,
-            timeout: args[1] === 'add' ? 600_000 : 30_000,
+    const client = notebookClient(
+        createNlmCommandRunner({
+            run: (args, timeoutMs) => runCmd('nlm', args, { quiet: true, timeout: timeoutMs }),
+            policy: config.runtime.nlm,
+            signal: abort.signal,
+            log: (message) => log(message, 'AVISO'),
         }),
     );
     const processTask = createProjectProcessor({
@@ -181,6 +184,11 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
             `Flags: force=${cli.force}, dryRun=${cli.dryRun}, verbose=${cli.verbose}, concurrency=${config.runtime.concurrency}, uploadConcurrency=${config.runtime.uploadConcurrency}, groups=${cli.onlyGroups.join(',') || 'todos'}, repos=${cli.onlyRepos.join(',') || 'todos'}`,
         );
         log(`Log completo: ${logFile}`);
+        const reads = config.runtime.nlm;
+        log(
+            `NLM leituras: timeout por tentativa=${reads.readTimeoutMs} ms | tentativas=${reads.readMaxAttempts} | ` +
+                `orçamento total=${reads.readTotalTimeoutMs} ms | espera inicial=${reads.readRetryDelayMs} ms | teto de espera=${reads.readRetryMaxDelayMs} ms.`,
+        );
 
         for (const w of warnings) {
             log(w, 'AVISO');

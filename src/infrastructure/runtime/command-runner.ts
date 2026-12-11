@@ -4,6 +4,7 @@ import { commandEnvironment, commandInvocation, type CommandInvocation } from '.
 import { boundedDiagnostic, createDiagnosticSanitizer, formatProcessFailure } from './process-diagnostics.ts';
 import { prepareNlmStorage, resolveNlmStorage } from './nlm-storage.ts';
 import { projectRoot } from '../../shared/project-root.ts';
+import { watchNlmCancellation } from './nlm-process-cancellation.ts';
 
 export interface CommandOptions {
     cwd?: string;
@@ -19,6 +20,8 @@ export interface ProcessResult<T = string> {
     ms?: number;
     stderr?: string;
     failure?: string;
+    timedOut?: boolean;
+    aborted?: boolean;
 }
 export interface ProcessRunner {
     (
@@ -70,7 +73,7 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
         const sanitize = (text: string): string => sanitizeDiagnostic(sanitizeLog(text));
         const empty = binary ? Buffer.alloc(0) : '';
         if (isInterrupted() || signal.aborted) {
-            return Promise.resolve({ code: 130, stdout: empty, notStarted: true });
+            return Promise.resolve({ code: 130, stdout: empty, notStarted: true, aborted: true });
         }
         const executable = tool === 'node' ? process.execPath : executables[tool];
         const failedToStart = (error: unknown): ProcessResult<string | Buffer> => {
@@ -114,13 +117,14 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
                     shell: false,
                     env: commandEnvironment(tool, env),
                     windowsHide: true,
-                    signal: childSignal,
+                    ...(tool === 'nlm' ? { detached: process.platform !== 'win32' } : { signal: childSignal }),
                     ...invocation.options,
                 });
             } catch (error) {
                 resolve(failedToStart(error));
                 return;
             }
+            const stopWatching = tool === 'nlm' ? watchNlmCancellation(child, childSignal) : async () => {};
             const chunks: Buffer[] = [];
             const stderrChunks: Buffer[] = [];
             const stderrLimit = 64 * 1024;
@@ -157,10 +161,12 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
                 notStarted = error.name !== 'AbortError' && !child.pid;
                 spawnError = error;
             });
-            child.on('close', (code, exitSignal) => {
+            child.on('close', async (code, exitSignal) => {
+                await stopWatching();
                 const output = Buffer.concat(chunks);
                 const timedOut = timeoutSignal?.aborted && childSignal.reason === timeoutSignal.reason;
-                const failed = code !== 0 || spawnError !== undefined || timedOut;
+                const aborted = signal.aborted || isInterrupted();
+                const failed = code !== 0 || spawnError !== undefined || timedOut || aborted;
                 let diagnostics: Pick<ProcessResult, 'stderr' | 'failure'> = {};
                 if (failed) {
                     const stderr = boundedDiagnostic(
@@ -189,10 +195,12 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
                     if (verbose) process.stderr.write(`${failure}\n`);
                 }
                 resolve({
-                    code: failed && code === 0 ? 1 : (code ?? 1),
+                    code: aborted ? 130 : failed && code === 0 ? 1 : (code ?? 1),
                     stdout: binary ? output : output.toString('utf8'),
                     notStarted,
                     ms: Date.now() - start,
+                    ...(timedOut ? { timedOut: true } : {}),
+                    ...(aborted ? { aborted: true } : {}),
                     ...diagnostics,
                 });
             });
