@@ -17,6 +17,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - name: Show exact Prettier diff (diagnostic)
+        if: failure()
+        run: |
+          npm exec -- prettier --write test/publication.test.ts
+          git diff -- test/publication.test.ts
   test:
     runs-on: ${{ matrix.os }}
     strategy:
