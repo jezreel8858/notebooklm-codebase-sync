@@ -338,11 +338,19 @@ test('all profiles expose ordered operational sections and a numbered protocol',
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const profile = read(entry.profile).replace(/\r\n/g, '\n');
         assert(profile.includes(`# Perfil operacional — ${id}`), id);
-        assert.deepEqual([...profile.matchAll(/^## (.+)$/gm)].map((match) => match[1]), expected, id);
+        assert.deepEqual(
+            [...profile.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
+            expected,
+            id,
+        );
         const protocol = profile.split('\n## Protocolo operacional\n')[1]?.split('\n## ')[0] ?? '';
         const steps = [...protocol.matchAll(/^(\d+)\.\s+\S/gm)].map((match) => Number(match[1]));
         assert(steps.length >= 3, id);
-        assert.deepEqual(steps, steps.map((_, index) => index + 1), id);
+        assert.deepEqual(
+            steps,
+            steps.map((_, index) => index + 1),
+            id,
+        );
         if (entry.role === 'orchestrator') {
             assert(profile.includes('Router First obrigatório'), id);
             assert(profile.includes('run_subagent'), id);

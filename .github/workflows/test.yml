@@ -17,11 +17,6 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
-      - name: Diagnostico temporario de formatacao PR 31
-        if: failure()
-        run: |
-          ./node_modules/.bin/prettier --write test/agent-routing.test.ts
-          git --no-pager diff -- test/agent-routing.test.ts
   test:
     runs-on: ${{ matrix.os }}
     strategy:
