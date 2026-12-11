@@ -5,7 +5,7 @@ cases:
     request: "Explique o fluxo de gravação do orçamento no ecossistema indexado."
     expected_route: SUPPORT_NOTEBOOK
     expected_delivery: CHAT
-    expected_stages: [notebooklm-consultant]
+    expected_stages: [prompt-engineer, notebooklm-consultant]
   - id: support-print
     entry: agent-root
     request: "Leia os prints do chamado autorizado SQUAD-123 e informe o erro exibido."
@@ -17,19 +17,19 @@ cases:
     request: "Leia o chamado autorizado SQUAD-123 e investigue o fluxo afetado no NotebookLM."
     expected_route: SUPPORT_EXTERNAL_NOTEBOOK
     expected_delivery: CHAT
-    expected_stages: [source-discovery, notebooklm-consultant]
+    expected_stages: [source-discovery, prompt-engineer, notebooklm-consultant]
   - id: lt-from-default-root
     entry: agent-root
     request: "Elabore a solução técnica da história autorizada SQUAD-125, com aceite e validação no código."
     expected_route: LT_EXTERNAL_NOTEBOOK
     expected_delivery: CHAT
-    expected_stages: [source-discovery, notebooklm-consultant, lt-code-validator]
+    expected_stages: [source-discovery, prompt-engineer, notebooklm-consultant, lt-code-validator]
   - id: lt-provided-requirements
     entry: lt-root
     request: "Com os requisitos completos fornecidos, proponha solução técnica e valide no código local do projeto indicado. Não consulte Jira."
     expected_route: LT_NOTEBOOK
     expected_delivery: CHAT
-    expected_stages: [notebooklm-consultant, lt-code-validator]
+    expected_stages: [prompt-engineer, notebooklm-consultant, lt-code-validator]
   - id: lt-root-read-only-issue
     entry: lt-root
     request: "Apenas leia a descrição do chamado autorizado SQUAD-125. Não proponha solução."
@@ -42,7 +42,7 @@ cases:
     request: "Agora explique outro fluxo do notebook; não há chamado Jira."
     expected_route: SUPPORT_NOTEBOOK
     expected_delivery: CHAT
-    expected_stages: [notebooklm-consultant]
+    expected_stages: [prompt-engineer, notebooklm-consultant]
   - id: direct-answer
     entry: agent-root
     request: "Com base apenas nos dois recibos completos já fornecidos, compare as conclusões sem nova investigação."
@@ -91,13 +91,13 @@ cases:
     request: "Elabore a solução técnica da história autorizada SQUAD-125, valide no código e gere o texto para Jira sem escrever."
     expected_route: LT_EXTERNAL_NOTEBOOK
     expected_delivery: JIRA_DRAFT
-    expected_stages: [source-discovery, notebooklm-consultant, lt-code-validator, docs-engineer]
+    expected_stages: [source-discovery, prompt-engineer, notebooklm-consultant, lt-code-validator, docs-engineer]
   - id: incident-runbook
     entry: agent-root
     request: "Investigue o incidente autorizado SQUAD-123 no ecossistema e gere um runbook .md local."
     expected_route: SUPPORT_EXTERNAL_NOTEBOOK
     expected_delivery: MARKDOWN_FILE
-    expected_stages: [source-discovery, notebooklm-consultant, docs-engineer]
+    expected_stages: [source-discovery, prompt-engineer, notebooklm-consultant, docs-engineer]
   - id: update-summary-only
     entry: lt-root
     request: "Na instância Jira autorizada, altere somente o título de SQUAD-123 para 'Validar contrato de envio'."
@@ -116,7 +116,7 @@ cases:
     request: "Investigue a história autorizada SQUAD-125, proponha e valide a solução no código, depois atualize sua descrição no Jira."
     expected_route: LT_EXTERNAL_NOTEBOOK
     expected_delivery: JIRA_UPDATE
-    expected_stages: [source-discovery, notebooklm-consultant, lt-code-validator, docs-engineer, jira-publisher]
+    expected_stages: [source-discovery, prompt-engineer, notebooklm-consultant, lt-code-validator, docs-engineer, jira-publisher]
   - id: create-subtasks-from-approved-plan
     entry: lt-root
     request: "Crie no projeto autorizado SQUAD as duas subtasks descritas neste plano, com pai existente SQUAD-125."

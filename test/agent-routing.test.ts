@@ -94,7 +94,7 @@ test('only roots delegate and Jira collection and publication have isolated tool
         } else {
             assert(!tools.includes('run_subagent'));
         }
-        if (entry.role === 'router') {
+        if (entry.role === 'router' || id === 'prompt-engineer') {
             assert.deepEqual(tools, ['read_file']);
         }
         const jira = tools.filter((tool) => tool.startsWith('mcp-atlassian'));
@@ -153,6 +153,23 @@ test('routes dispatch only compatible specialists once and keep independent LT v
         } else {
             assert(!route.stages.includes('lt-code-validator'), id);
         }
+    }
+});
+
+test('every NotebookLM route refines the prompt immediately before its single consultation stage', () => {
+    for (const [id, route] of Object.entries(catalog.routes)) {
+        const index = route.stages.indexOf('notebooklm-consultant');
+        if (index === -1) {
+            assert(!route.stages.includes('prompt-engineer'), id);
+            continue;
+        }
+        assert(index > 0, id);
+        assert.equal(route.stages[index - 1], 'prompt-engineer', id);
+        assert.equal(route.stages.indexOf('prompt-engineer'), route.stages.lastIndexOf('prompt-engineer'), id);
+    }
+    for (const delivery of Object.values(catalog.deliveries)) {
+        assert(!delivery.stages.includes('prompt-engineer'));
+        assert(!delivery.stages.includes('notebooklm-consultant'));
     }
 });
 
@@ -272,4 +289,24 @@ test('every agent declares essential and phase-specific instructions with existi
         }
     }
     assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
+});
+
+test('prompt authoring and consultation load only their respective instructions', () => {
+    const synthesizer = catalog.agents['prompt-engineer'];
+    const consultant = catalog.agents['notebooklm-consultant'];
+    assert(synthesizer && consultant);
+    const author = prefetchPaths(synthesizer.profile);
+    const consumer = prefetchPaths(consultant.profile);
+    const contract = '.github/skills/prompt-engineering-patterns/references/prompt-contract.md';
+    const grounding = '.github/skills/notebook-grounding/SKILL.md';
+    const engineering = '.github/skills/prompt-engineering-patterns/SKILL.md';
+    const terminal = '.github/skills/notebook-terminal/SKILL.md';
+    assert(author.essential.includes(contract));
+    assert(author.essential.includes(grounding));
+    assert(author.essential.includes(engineering));
+    assert(![...author.essential, ...author.conditional].includes(terminal));
+    assert(consumer.essential.includes(terminal));
+    assert(consumer.conditional.includes(contract));
+    assert(![...consumer.essential, ...consumer.conditional].includes(grounding));
+    assert(![...consumer.essential, ...consumer.conditional].includes(engineering));
 });

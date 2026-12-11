@@ -22,12 +22,18 @@ agents:
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/source-discovery/references/receipt.md
     purpose: Coleta focal de fontes externas e normalização de evidências/requisitos; Jira atualmente.
+  prompt-engineer:
+    role: specialist
+    profile: .github/agents/prompt-engineer.agent.md
+    workflows: [SUPPORT, TECHNICAL_LEAD]
+    contract: .github/skills/prompt-engineering-patterns/references/prompt-contract.md
+    purpose: Refina o problema, resolve ambiguidades materiais por meio da raiz e compõe a pergunta única ao NotebookLM.
   notebooklm-consultant:
     role: specialist
     profile: .github/agents/notebooklm-consultant.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/notebook-grounding/references/response-contract.md
-    purpose: Consulta única ao NotebookLM autorizado; evidência consultiva.
+    purpose: Submete a pergunta consolidada sem reescrita ao NotebookLM autorizado; normaliza a evidência consultiva.
   lt-code-validator:
     role: specialist
     profile: .github/agents/lt-code-validator.agent.md
@@ -72,19 +78,19 @@ routes:
     purpose: Leitura de chamado, print ou pequeno anexo que basta ao objetivo de suporte.
   SUPPORT_NOTEBOOK:
     workflow: SUPPORT
-    stages: [notebooklm-consultant]
+    stages: [prompt-engineer, notebooklm-consultant]
     purpose: Explicar, mapear ou investigar tecnicamente o ecossistema com informação inicial suficiente.
   SUPPORT_EXTERNAL_NOTEBOOK:
     workflow: SUPPORT
-    stages: [source-discovery, notebooklm-consultant]
+    stages: [source-discovery, prompt-engineer, notebooklm-consultant]
     purpose: Investigação técnica que precisa tanto de evidência externa quanto do ecossistema.
   LT_NOTEBOOK:
     workflow: TECHNICAL_LEAD
-    stages: [notebooklm-consultant, lt-code-validator]
+    stages: [prompt-engineer, notebooklm-consultant, lt-code-validator]
     purpose: Solução técnica consultiva com requisitos e escopo já fornecidos.
   LT_EXTERNAL_NOTEBOOK:
     workflow: TECHNICAL_LEAD
-    stages: [source-discovery, notebooklm-consultant, lt-code-validator]
+    stages: [source-discovery, prompt-engineer, notebooklm-consultant, lt-code-validator]
     purpose: Solução técnica que exige coleta externa de requisitos antes da consulta e validação.
 
 # Composição: routes[route_id].stages + deliveries[delivery_mode].stages.

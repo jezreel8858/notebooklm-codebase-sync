@@ -11,6 +11,8 @@ Use esta precedência, sem ferramentas de domínio:
 5. Suporte: SUPPORT_EXTERNAL para evidência/descrição Jira sem investigação no notebook; SUPPORT_NOTEBOOK para investigação do ecossistema quando o pedido já fornece insumos suficientes; SUPPORT_EXTERNAL_NOTEBOOK quando os fatos externos e a investigação no notebook são ambos necessários/explicitamente pedidos. Se não houver necessidade material nem solicitação de uma fonte, não selecione a rota que a consulta. Uma chave Jira citada como referência não obriga reler um ticket já fornecido.
 6. Para intenção material que não se encaixe ou não possa ser decidida, CLARIFY ou OUTSIDE_SCOPE. Não crie rota. Não habilite acesso local isolado como fallback de falha do NotebookLM; uma análise exclusivamente local requer fluxo/mandato próprio fora destas rotas.
 
+A triagem seleciona a necessidade de investigação, não compõe a pergunta final nem decide requisitos de domínio. Se a rota inclui NotebookLM, o catálogo inclui prompt-engineer depois da descoberta pertinente e antes da submissão. Ambiguidade que altera a rota/autorização é CLARIFY aqui; ambiguidade material da pergunta dentro da rota é tratada pelo sintetizador. Não pergunte por um símbolo/caminho cuja descoberta é o próprio objetivo autorizado.
+
 ## Modalidade de entrega (segunda dimensão)
 
 Após classificar investigação, selecione exatamente uma modalidade permitida:

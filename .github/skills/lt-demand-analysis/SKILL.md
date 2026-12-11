@@ -16,10 +16,10 @@ Objetivo: preservar intenção e critérios de aceite antes de escolher soluçã
 
 ## Decisão de suficiência
 
-Identifique requisitos R01..., critérios AC01..., restrições, não escopo e perguntas. Uma lacuna é bloqueante se mudar substancialmente o objetivo, contratos, segurança ou viabilidade. Pergunte apenas o necessário, uma vez; lacunas não bloqueantes podem seguir como premissas explícitas. Não obrigue o LT a fornecer informação já disponível.
+Identifique requisitos R01..., critérios AC01..., restrições, não escopo e perguntas. Uma lacuna é bloqueante se mudar substancialmente o objetivo, contratos, segurança ou viabilidade. Preserve a lacuna para a etapa prompt-engineer conforme [contrato de prompt](../prompt-engineering-patterns/references/prompt-contract.md), sem resolver por suposição. A raiz trata esclarecimento de escopo/rota pelo router; lacunas de investigação não bloqueantes seguem explícitas. Não obrigue o LT a fornecer informação já disponível.
 
 ## Handoff
 
-Envie ao consultor compartilhado um briefing com `workflow: TECHNICAL_LEAD`, modo SOLUTION_ADVISORY, item/tipo, objetivo, requisitos, aceites, limites, notebook selecionado e recorte. Use [extensão de consulta LT](references/notebook-brief.md). O objetivo é obter candidatos de solução com premissas falsificáveis, não uma aprovação. Use o intake normalizado como fonte comum para as duas delegações, com proveniência R/AC e cobertura Jira; não replique JSON, descrições integrais redundantes ou resultados de busca. Preserve texto decisivo e declare material não coletado.
+Envie ao prompt-engineer um briefing com `workflow: TECHNICAL_LEAD`, modo SOLUTION_ADVISORY, item/tipo, objetivo, requisitos, aceites, limites, notebook selecionado e recorte. O prompt-engineer usa [extensão de consulta LT](references/notebook-brief.md) para compor question; o consultor recebe o recibo READY sem reescrita. O objetivo é obter candidatos de solução com premissas falsificáveis, não uma aprovação. Use o intake normalizado como fonte comum para síntese, consulta e validação, com proveniência R/AC e cobertura Jira; não replique JSON, descrições integrais redundantes ou resultados de busca. Preserve texto decisivo e declare material não coletado.
 
 Não faça nova consulta para responder à própria dúvida de formatação. A decisão arquitetural material só é recomendada depois da validação no código local.

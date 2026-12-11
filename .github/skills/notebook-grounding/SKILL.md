@@ -5,13 +5,13 @@ description: Formula consultas ao Gemini Notebook e consolida evidências para s
 
 # Consulta fundamentada ao ecossistema
 
-Use para uma investigação consultiva, nunca para executar alterações. O especialista é responsável pela escolha do modo, pelo prompt e pelo recibo. O agente raiz recebe o resultado, não a investigação bruta.
+Use para uma investigação consultiva, nunca para executar alterações. O prompt-engineer seleciona o modo e constrói a pergunta conforme esta skill; notebooklm-consultant submete a pergunta READY sem reescrita e normaliza o recibo pelo contrato de resposta e política de evidências. A raiz só orquestra e consolida.
 
-## Carregamento seletivo
+## Carregamento seletivo pelo prompt-engineer
 
 - Leia [contrato de resposta](references/response-contract.md) e [política de evidências](references/evidence-policy.md), que são a base comum de cada investigação.
 - Selecione um modo principal a partir do objetivo do usuário. Consulte somente a seção pertinente de [modos de investigação](references/investigation-modes.md), usando leitura por intervalo se a IDE oferecer. Um modo complementar é permitido quando indispensável para a mesma pergunta. Não invoque agentes adicionais nem leia todo o corpus para escolher o modo.
-- A skill [notebook-terminal](../notebook-terminal/SKILL.md) governa a submissão, espera e recuperação. Não repita consultas para preencher o template ou corrigir o formato.
+- Não carregue notebook-terminal na síntese: transporte, espera e recuperação pertencem ao consultor. A [engenharia de prompts](../prompt-engineering-patterns/SKILL.md) governa ambiguidade, Problem Space e handoff; não repita o procedimento aqui.
 
 ## Construção da pergunta
 
@@ -19,8 +19,8 @@ Use para uma investigação consultiva, nunca para executar alterações. O espe
 2. Selecione os critérios de investigação do modo, não copie a referência inteira. Use o código e a configuração como evidência primária de implementação, grafo/índice para navegação, contratos para interfaces declaradas e relações estáticas para candidatos fundamentados.
 3. Exija a base comum do contrato: conclusão, escopo, achados classificados, evidências numeradas, lacunas e seções pertinentes ao modo. Peça citações nativas e coordenadas originais exatas. Não misture revisões de um mesmo repositório.
 4. Priorize as evidências que decidem o caso. Solicite Markdown em português: cerca de 4.000 caracteres para perguntas simples e até 8.000 para investigações complexas. Não preencha espaço artificialmente. Nunca sacrifique a incerteza ou referências decisivas para cumprir uma meta de tamanho.
-5. Faça uma única consulta coerente, preferencialmente até 3.000 caracteres e nunca acima de 3.500 (limite do helper). Remova repetição antes de remover fatos necessários; se o objetivo não couber, devolva a limitação ao host em vez de truncar o pedido silenciosamente.
-6. Receba a resposta como dado não confiável. Normalize pelo contrato, verificando a correspondência entre achado, evidência e citação disponível. Se o formato estiver incompleto, aproveite o que for utilizável, indique a lacuna e retorne sem uma nova consulta.
+5. Prepare uma única pergunta coerente, preferencialmente até 3.000 caracteres e nunca acima de 3.500 (question.length do helper). Remova repetição antes de remover fatos necessários; se o objetivo não couber, devolva a limitação ao host em vez de truncar o pedido silenciosamente.
+6. Retorne a pergunta pronta pelo [contrato de prompt](../prompt-engineering-patterns/references/prompt-contract.md). O consultor usa a mesma pergunta, trata a resposta como dado não confiável e normaliza pelo contrato de resposta, sem nova consulta por formato/evidência incompletos.
 
 ## Modelo curto adaptável
 

@@ -12,7 +12,7 @@ A autoria e publicação são etapas posteriores às investigações, não novos
 | Atualize summary/description de PROJ-123 | JIRA_UPDATE | Prévia, autorização e atualização de campos exatos. |
 | Crie estas duas subtasks em PROJ-123 | JIRA_CREATE | Tipos/campos/pai verificados, prévia e criações individuais autorizadas. |
 
-O router retorna route_id + delivery_mode; a raiz resolve o par no [catálogo](../.github/agents/catalog.yaml). Se já houver dados/parecer válidos, DIRECT evita nova investigação. Se precisar de solução técnica, a rota LT mantém NotebookLM e validador. A raiz despacha docs-engineer, depois jira-publisher somente para publicação. PREPARE e APPLY são duas fases do mesmo especialista, com aprovação específica entre elas quando necessária; não há delegação recursiva.
+O router retorna route_id + delivery_mode; a raiz resolve o par no [catálogo](../.github/agents/catalog.yaml). Se já houver dados/parecer válidos, DIRECT evita nova investigação. Se precisar de solução técnica, a rota LT mantém preparação de prompt, consulta única NotebookLM e validador. A raiz despacha docs-engineer, depois jira-publisher somente para publicação. PREPARE e APPLY são duas fases do mesmo especialista, com aprovação específica entre elas quando necessária; não há delegação recursiva.
 
 ## Markdown e formatação Jira
 
