@@ -19,6 +19,17 @@ export type ConsultationResult =
       }
     | { status: 'BLOQUEADO' | 'PENDENTE'; code: string; message: string };
 
+/** Keep the full result durable while avoiding a second copy of its large fields in agent context. */
+export function consultationOutput(result: ConsultationResult, receiptOnly: boolean): object {
+    if (!receiptOnly || !('answer' in result)) return result;
+    return {
+        status: result.status,
+        truncated: result.truncated,
+        answerChars: result.answer.length,
+        evidenceChars: result.evidence.length,
+    };
+}
+
 function record(value: unknown): Record<string, unknown> | undefined {
     return typeof value === 'object' && value !== null && !Array.isArray(value)
         ? (value as Record<string, unknown>)

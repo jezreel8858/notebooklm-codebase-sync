@@ -5,22 +5,33 @@ import { prepareNlmStorage, resolveNlmStorage } from '../src/infrastructure/runt
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { commandEnvironment, resolvePipelineExecutable } from '../src/infrastructure/runtime/runtime.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
-import { blocked, consultNotebook, parseRequest, type ConsultationResult } from './consultation-client.ts';
+import {
+    blocked,
+    consultNotebook,
+    consultationOutput,
+    parseRequest,
+    type ConsultationResult,
+} from './consultation-client.ts';
 import { readLocalJson, runConsultationOnce } from './consultation-journal.ts';
 
-function output(result: ConsultationResult): void {
-    process.stdout.write(JSON.stringify(result, null, 2) + '\n');
+function output(result: ConsultationResult, receiptOnly = false): void {
+    process.stdout.write(JSON.stringify(consultationOutput(result, receiptOnly), null, 2) + '\n');
     process.exitCode = result.status === 'OK' || result.status === 'PARCIAL' ? 0 : 1;
 }
 
 async function main(): Promise<void> {
-    const name = process.argv[2];
-    if (name === '--help') {
-        console.log('npm run --silent consult -- <pedido>; leia docs/copilot-notebook-support.md.');
+    const [name, flag, ...extra] = process.argv.slice(2);
+    if (name === '--help' && flag === undefined) {
+        console.log('npm run --silent consult -- <pedido> [--receipt-only]; leia docs/copilot-notebook-support.md.');
         return;
     }
-    if (process.argv.length !== 3 || !name || !/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) {
-        throw new Error('Informe somente o identificador ASCII do pedido, sem extensão ou caminho.');
+    if (
+        !name ||
+        !/^[a-z0-9][a-z0-9-]{0,79}$/.test(name) ||
+        extra.length ||
+        (flag !== undefined && flag !== '--receipt-only')
+    ) {
+        throw new Error('Informe o identificador ASCII do pedido, sem caminho, e opcionalmente --receipt-only.');
     }
     const directory = path.join(projectRoot, '.pipeline-runtime', 'consultations');
     fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
@@ -67,7 +78,7 @@ async function main(): Promise<void> {
             process.removeListener('SIGTERM', abort);
         }
     });
-    output(result);
+    output(result, flag === '--receipt-only');
 }
 
 main().catch(() => {

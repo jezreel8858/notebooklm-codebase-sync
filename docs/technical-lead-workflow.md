@@ -34,6 +34,10 @@ Os modelos são solicitados no frontmatter, não uma garantia da execução efet
 4. Selecione lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
 5. O root solicita a consulta única pelo mecanismo do PR #19, aguarda e despacha o validador. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
 
+## Context Mode e orçamento de investigação
+
+Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validator usa processamento local focal e a skill compartilhada, sem alterar o papel do lt:evidence; o consultor reduz a saída inicial sem mudar o journal. O lt-root mantém projeção Jira e handoffs mínimos, sem scripts nem indexação de respostas brutas. Não dependa de hooks automáticos no IntelliJ.
+
 ## Controle de contexto do Jira
 
 A coleta Jira pertence exclusivamente ao lt-root e só ocorre quando necessária. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
