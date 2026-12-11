@@ -76,7 +76,8 @@ function contained(root: string, relative: string, file = false): string | null 
             const isFile = file && index === segments.length - 1;
             if (stat.isSymbolicLink() || (isFile ? !stat.isFile() : !stat.isDirectory())) return null;
         }
-        return samePath(fs.realpathSync.native(current), path.join(fs.realpathSync.native(root), ...segments)) ? current : null;
+        const expected = path.join(fs.realpathSync.native(root), ...segments);
+        return samePath(fs.realpathSync.native(current), expected) ? current : null;
     } catch {
         return null;
     }
