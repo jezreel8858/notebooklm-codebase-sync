@@ -38,7 +38,11 @@ async function main(): Promise<void> {
         console.log('lt:evidence -- inventory [notebookId] | verify <pedido>');
         return;
     }
-    if (extra.length || (operation !== 'inventory' && operation !== 'verify') || (operation === 'verify' && !argument)) {
+    if (
+        extra.length ||
+        (operation !== 'inventory' && operation !== 'verify') ||
+        (operation === 'verify' && !argument)
+    ) {
         throw new Error('Use inventory [notebookId] ou verify <pedido>.');
     }
     const env = loadEnvFile(path.join(projectRoot, '.env'));
@@ -89,5 +93,8 @@ async function main(): Promise<void> {
 
 main().catch(() => {
     // Config parsing and Git errors can contain private URLs/paths. Never dump raw exceptions.
-    output({ status: 'BLOQUEADO', message: 'Não foi possível conferir o escopo ou pedido. Consulte o guia LT.' }, false);
+    output(
+        { status: 'BLOQUEADO', message: 'Não foi possível conferir o escopo ou pedido. Consulte o guia LT.' },
+        false,
+    );
 });

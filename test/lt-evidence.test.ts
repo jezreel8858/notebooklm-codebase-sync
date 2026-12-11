@@ -85,7 +85,13 @@ test('local snapshot validates selected file bytes but never claims equivalence 
     fs.mkdirSync(clone, { recursive: true });
     const bytes = Buffer.from('\uFEFFfirst\r\nsecond\r\n');
     fs.writeFileSync(path.join(clone, 'service.ts'), bytes);
-    const directory = path.join(base, 'repos', '.artifacts', hashIdentity(configured.stateKey).slice(0, 16), generationId);
+    const directory = path.join(
+        base,
+        'repos',
+        '.artifacts',
+        hashIdentity(configured.stateKey).slice(0, 16),
+        generationId,
+    );
     fs.mkdirSync(directory, { recursive: true });
     fs.writeFileSync(
         path.join(directory, 'manifest.json'),
@@ -153,7 +159,10 @@ test('Git citations are checked against immutable blobs and historical revisions
     assert.equal(current.status, 'MATCHED');
     assert.equal(current.targetMatchesCheckout, true);
     assert.equal(verifyEvidence([repo], { ...head, excerpt: 'invented' }, git, identity).reason, 'EXCERPT_DIFFERS');
-    assert.equal(verifyEvidence([repo], { ...head, path: 'missing.ts' }, git, identity).reason, 'PATH_NOT_FOUND_AT_COMMIT');
+    assert.equal(
+        verifyEvidence([repo], { ...head, path: 'missing.ts' }, git, identity).reason,
+        'PATH_NOT_FOUND_AT_COMMIT',
+    );
     assert.equal(verifyEvidence([repo], { ...head, last: 3 }, git, identity).reason, 'LINE_RANGE_NOT_FOUND');
     assert.equal(verifyEvidence([repo, repo], head, git, identity).reason, 'REPOSITORY_NOT_UNIQUE');
     const inconsistent = parseEvidenceCheck({ ...historical, snapshotId });

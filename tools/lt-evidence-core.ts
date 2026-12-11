@@ -85,12 +85,14 @@ function contained(root: string, relative: string, file = false): string | null 
 function safeSourcePath(value: unknown): string {
     const result = relativePath(value);
     if (
-        result.split('/').some(
-            (segment) =>
-                /^(?:\.env(?:\.|$)|\.pipeline-|node_modules$|\.ssh$|\.aws$|\.gnupg$|credentials(?:\.|$)|secrets(?:\.|$)|id_(?:rsa|ed25519|ecdsa)(?:\.|$))/i.test(
-                    segment,
-                ) || /\.(?:pem|key|pfx|p12|jks|keystore)$/i.test(segment),
-        )
+        result
+            .split('/')
+            .some(
+                (segment) =>
+                    /^(?:\.env(?:\.|$)|\.pipeline-|node_modules$|\.ssh$|\.aws$|\.gnupg$|credentials(?:\.|$)|secrets(?:\.|$)|id_(?:rsa|ed25519|ecdsa)(?:\.|$))/i.test(
+                        segment,
+                    ) || /\.(?:pem|key|pfx|p12|jks|keystore)$/i.test(segment),
+            )
     ) {
         throw new Error('Caminho sensível ou fora do escopo de código.');
     }
@@ -196,7 +198,11 @@ function recordedGenerations(state: unknown, repo: LocalRepository): string[] {
     const item = isRecord(state) ? state[repo.task.stateKey] : null;
     if (!isRecord(item) || item.notebookId !== repo.task.notebookId) return [];
     const pending = isRecord(item.pending) ? item.pending.generationId : null;
-    return [...new Set([item.generationId, pending].filter((id): id is string => typeof id === 'string' && digest.test(id)))];
+    return [
+        ...new Set(
+            [item.generationId, pending].filter((id): id is string => typeof id === 'string' && digest.test(id)),
+        ),
+    ];
 }
 
 function loadManifest(repo: LocalRepository, generationId: string): Record<string, unknown> | null {
