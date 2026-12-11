@@ -1,5 +1,6 @@
 # Registro canônico de papéis, investigação e entrega. Modelos/tools pertencem ao frontmatter dos perfis.
 version: 1
+entry_stage: agent-router
 agents:
   agent-root:
     role: orchestrator
@@ -54,7 +55,8 @@ agents:
     contract: .github/skills/jira-mcp-usage/references/publication-contract.md
     purpose: Prepara, aplica e verifica criação/atualização textual autorizada no Jira.
 
-# Etapas de investigação; a modalidade permitida define a entrega posterior.
+# Toda nova solicitação começa por entry_stage, inclusive DIRECT e rotas terminais.
+# Estas etapas são posteriores à triagem; a modalidade permitida define a entrega.
 routes:
   DIRECT:
     workflow: NONE

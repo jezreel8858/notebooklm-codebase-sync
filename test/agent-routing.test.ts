@@ -27,6 +27,7 @@ interface Delivery {
 
 interface Catalog {
     version: number;
+    entry_stage: string;
     agents: Record<string, AgentEntry>;
     routes: Record<string, Route>;
     deliveries: Record<string, Delivery>;
@@ -39,12 +40,19 @@ interface Profile {
     tools: string[];
 }
 
+interface OutputRequirements {
+    format: string;
+    diagram_type?: string;
+    requirements: string[];
+}
+
 interface RoutingCase {
     id: string;
     entry: string;
     request: string;
     expected_route: string;
     expected_delivery: string;
+    expected_output_requirements?: OutputRequirements;
     expected_stages: string[];
 }
 
@@ -65,6 +73,8 @@ const scenarios = parse(read('eval/agent-routing/cases.yaml')) as { cases: Routi
 
 test('catalog covers every workspace agent exactly once with real profile and contract paths', () => {
     assert.equal(catalog.version, 1);
+    assert.equal(catalog.entry_stage, 'agent-router');
+    assert.equal(catalog.agents[catalog.entry_stage]?.role, 'router');
     const profiles = fs.readdirSync(agentsDir).filter((name) => name.endsWith('.agent.md'));
     const registered = Object.keys(catalog.agents).map((id) => id + '.agent.md');
     assert.deepEqual(profiles.sort(), registered.sort());
@@ -220,7 +230,11 @@ test('synthetic routing cases cover all canonical routes and delivery modes with
         const delivery = catalog.deliveries[scenario.expected_delivery];
         assert(delivery, `Unknown expected delivery: ${scenario.expected_delivery}`);
         assert(delivery.allowed_routes.includes(scenario.expected_route), scenario.id);
-        assert.deepEqual([...route.stages, ...delivery.stages], scenario.expected_stages, scenario.id);
+        assert.deepEqual(
+            [catalog.entry_stage, ...route.stages, ...delivery.stages],
+            scenario.expected_stages,
+            scenario.id,
+        );
         covered.add(scenario.expected_route);
         deliveries.add(scenario.expected_delivery);
     }
@@ -262,6 +276,7 @@ test('every agent declares essential and phase-specific instructions with existi
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const { essential, conditional } = prefetchPaths(entry.profile);
         assert(essential.includes('AGENTS.md'), id);
+        assert(essential.includes('.github/skills/agent-orchestration/references/handoff.md'), id);
         assert(
             essential.some((target) => target.endsWith('/SKILL.md')),
             id,
@@ -278,6 +293,7 @@ test('every agent declares essential and phase-specific instructions with existi
             assert.deepEqual(essential.sort(), [
                 '.github/agents/catalog.yaml',
                 '.github/skills/agent-orchestration/SKILL.md',
+                '.github/skills/agent-orchestration/references/handoff.md',
                 '.github/skills/agent-orchestration/references/routing.md',
                 'AGENTS.md',
             ]);
@@ -285,7 +301,8 @@ test('every agent declares essential and phase-specific instructions with existi
         } else {
             assert(entry.contract && all.includes(entry.contract), id);
             assert(!all.includes('.github/agents/catalog.yaml'), id);
-            assert(!all.some((target) => target.startsWith('.github/skills/agent-orchestration/')), id);
+            const orchestration = all.filter((target) => target.startsWith('.github/skills/agent-orchestration/'));
+            assert.deepEqual(orchestration, ['.github/skills/agent-orchestration/references/handoff.md'], id);
         }
     }
     assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
@@ -309,4 +326,83 @@ test('prompt authoring and consultation load only their respective instructions'
     assert(consumer.conditional.includes(contract));
     assert(![...consumer.essential, ...consumer.conditional].includes(grounding));
     assert(![...consumer.essential, ...consumer.conditional].includes(engineering));
+});
+
+test('all profiles expose ordered operational sections and a numbered protocol', () => {
+    const expected = [
+        'Escopo e não escopo',
+        'Pre-fetch',
+        'Contrato de entrada',
+        'Protocolo operacional',
+        'Contrato de saída',
+        'Condições de parada',
+        'Checklist de conclusão',
+    ];
+    for (const [id, entry] of Object.entries(catalog.agents)) {
+        const profile = read(entry.profile).replace(/\r\n/g, '\n');
+        assert(profile.includes(`# Perfil operacional — ${id}`), id);
+        assert.deepEqual(
+            [...profile.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
+            expected,
+            id,
+        );
+        const protocol = profile.split('\n## Protocolo operacional\n')[1]?.split('\n## ')[0] ?? '';
+        const steps = [...protocol.matchAll(/^(\d+)\.\s+\S/gm)].map((match) => Number(match[1]));
+        assert(steps.length >= 3, id);
+        assert.deepEqual(steps, steps.map((_, index) => index + 1), id);
+        if (entry.role === 'orchestrator') {
+            assert(profile.includes('Router First obrigatório'), id);
+            assert(profile.includes('run_subagent'), id);
+        }
+        const checklist = profile.split('\n## Checklist de conclusão\n')[1] ?? '';
+        assert.match(checklist, /^- \[ \] \S/m, id);
+    }
+});
+
+test('canonical login handoff and routing receipt preserve correlation, target and requested diagram', () => {
+    const source = read('.github/skills/agent-orchestration/SKILL.md');
+    const blocks = [...source.matchAll(/```yaml\r?\n([\s\S]*?)\r?\n```/g)].map((match) => parse(match[1] ?? ''));
+    assert.equal(blocks.length, 2);
+    interface RoutingHandoff {
+        id: string;
+        from: string;
+        to: string;
+        task: string;
+        payload: { request: string; output_requirements: OutputRequirements; scope: unknown };
+    }
+    interface RoutingReceipt {
+        id: string;
+        agent: string;
+        return_to: string;
+        task: string;
+        outcome: string;
+        result: {
+            router: string;
+            status: string;
+            route_id: string;
+            delivery_mode: string;
+            output_requirements: OutputRequirements;
+            scope: unknown;
+        };
+    }
+    const handoff = (blocks[0] as { handoff: RoutingHandoff }).handoff;
+    const receipt = (blocks[1] as { receipt: RoutingReceipt }).receipt;
+    const scenario = scenarios.cases.find(({ id }) => id === 'login-sequence-diagram');
+    assert(scenario);
+    assert.equal(handoff.from, scenario.entry);
+    assert.equal(handoff.to, catalog.entry_stage);
+    assert.equal(handoff.task, 'CLASSIFY_INTENT');
+    assert.equal(handoff.payload.request, scenario.request);
+    assert.equal(receipt.id, handoff.id);
+    assert.equal(receipt.agent, handoff.to);
+    assert.equal(receipt.return_to, handoff.from);
+    assert.equal(receipt.task, handoff.task);
+    assert.equal(receipt.outcome, 'completed');
+    assert.equal(receipt.result.router, handoff.to);
+    assert.equal(receipt.result.status, 'READY');
+    assert.equal(receipt.result.route_id, scenario.expected_route);
+    assert.equal(receipt.result.delivery_mode, scenario.expected_delivery);
+    assert.deepEqual(receipt.result.scope, handoff.payload.scope);
+    assert.deepEqual(handoff.payload.output_requirements, scenario.expected_output_requirements);
+    assert.deepEqual(receipt.result.output_requirements, handoff.payload.output_requirements);
 });

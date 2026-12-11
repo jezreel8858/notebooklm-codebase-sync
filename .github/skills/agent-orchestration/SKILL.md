@@ -1,50 +1,93 @@
 ---
 name: agent-orchestration
-description: Núcleo de orquestração consultiva e contrato de rota compartilhado por agent-root, lt-root e agent-router; carregue somente a referência correspondente ao papel e à fase.
+description: Núcleo compartilhado de Router First, briefing, decisão de rota e execução plana; carregue somente as referências do papel e da fase.
 ---
 
 # Orquestração consultiva
 
-Aplique as garantias de [AGENTS.md](../../../AGENTS.md). O [catálogo](../../agents/catalog.yaml) registra IDs, papéis, contratos, rotas de investigação e modalidades de entrega. Modelos/tools pertencem exclusivamente ao frontmatter; o catálogo não é runtime de autorização. Use o ID exato efetivamente exposto pela IDE, sem varredura de agentes/skills. Se catálogo ou contrato obrigatório estiver ausente/inconsistente, pare.
+Aplique [AGENTS.md](../../../AGENTS.md). O [catálogo](../../agents/catalog.yaml) é a fonte de IDs, papéis, contratos, rotas e modalidades. Modelos/tools pertencem ao frontmatter; o catálogo não é runtime de autorização. Todos os perfis aplicam o [handoff comum](references/handoff.md), sem carregar as demais referências de orquestração por conveniência.
 
 ## Carregamento por papel
 
-- Router: [routing.md](references/routing.md) para classificar. Não carregue execução, continuidade ou skills de domínio.
-- Raiz: [execution.md](references/execution.md) antes do despacho/avanço; [continuity.md](references/continuity.md) somente em retomada, mudança material ou lacuna de continuidade; [delivery.md](references/delivery.md) antes das etapas de entrega se a modalidade não for CHAT. Não carregue critérios internos de triagem.
-- Especialistas: somente perfil, Pre-fetch e contratos da própria etapa; não precisam carregar esta skill nem o catálogo.
+- Router: [routing.md](references/routing.md), somente triagem.
+- Raiz: [execution.md](references/execution.md) antes do despacho/avanço; [continuity.md](references/continuity.md) somente em continuidade, mudança material ou lacuna de estado; [delivery.md](references/delivery.md) antes da entrega não CHAT.
+- Especialistas: handoff comum, Pre-fetch e contrato de domínio; sem catálogo/triagem/execução da raiz.
 
-## Entrada e continuidade
+## Router First — obrigatório
 
-Em nova demanda técnica ou mudança material, a primeira delegação da raiz é agent-router. Saudações/agradecimentos e mera reapresentação do mesmo conteúdo no chat, sem novo artefato ou investigação, dispensam delegação. A retomada explícita da mesma tentativa identificada usa a referência de continuidade, sem nova triagem. Nova ação, alvo, revisão, fonte ou entregável exige reavaliação pelo router; não classifique no root.
+Toda nova solicitação humana dirigida a agent-root/lt-root, inclusive saudação, reapresentação, pedido simples ou follow-up com novo objetivo/efeito, requer triagem real. Após o Pre-fetch essencial, a primeira ação operacional é invocar o agent-router pela ferramenta nativa de subagentes, conforme o catálogo e handoff. A raiz não classifica nem responde por conta própria. Sem investigação necessária, o router seleciona DIRECT/CHAT.
+
+Única exceção: resposta humana ou retomada explicitamente vinculada à mesma etapa pendente, com estado íntegro e sem mudança de objetivo, escopo, revisão ou efeito, conforme continuidade. Retorno interno de especialista não é novo pedido. Se houver dúvida sobre vínculo, não reaplique efeito: faça triagem com o contexto pendente ou peça o identificador decisivo conforme continuidade.
 
 ## Briefing de rota
 
-Entrada mínima da raiz: identidade (agent-root/lt-root), preferência (AUTO/TECHNICAL_LEAD), pedido atual sanitizado, objetivo e formato solicitado, escopo literalmente informado (chave/fonte/projeto, notebook, ambiente e revisão quando conhecidos), fatos e referências já suficientes, lacunas e, quando relevante, resumo da rota anterior. Não envie anexos, corpo do Jira, recibos completos, segredos ou descrições redundantes.
+Envie um handoff CLASSIFY_INTENT (from: identidade da raiz, to: agent-router), com payload abaixo. Preserve texto original sanitizado e termos técnicos, não uma intenção já classificada. Objetivo/formato são os solicitados literalmente, não invenção do root. Use null para desconhecido; lista vazia não é comprovação de ausência. Exemplo fictício:
+
+```yaml
+handoff:
+  id: T01-01-01
+  from: agent-root
+  to: agent-router
+  task: CLASSIFY_INTENT
+  payload:
+    preference: AUTO
+    request: "Quero o Mermaid sequencial do login do frontend sistema-x, integrações, backend e banco."
+    objective: "Rastrear login até a persistência."
+    output_requirements:
+      format: mermaid
+      diagram_type: sequenceDiagram
+      requirements: ["frontend, integrações, backend e tabelas"]
+    scope:
+      sources: []
+      notebook_id: null
+      repositories: []
+      target_hints: ["frontend sistema-x"]
+      revision: null
+      environment: null
+      discover_integrations: true
+    known_facts: []
+    constraints: []
+    missing: []
+    previous_route: null
+```
+
+previous_route, quando pertinente, resume rota/modalidade, escopo, estado, pedido/recibo e efeito pendentes, sem histórico integral. Não envie payload bruto de fonte, anexos, segredos ou contratos inteiros. A ausência de classe, endpoint, tabela ou nome exato de repo a descobrir dentro do notebook autorizado não é motivo automático para CLARIFY.
 
 ## Recibo de rota
 
-O router retorna uma decisão YAML curta (alvo 2 KiB, sem suprimir alvos ou lacunas decisivas):
+O router devolve o envelope comum com a decisão em result. Alvo de 2 KiB, sem cortar condições materiais. Exemplo correspondente:
 
 ```yaml
-router: agent-router
-route_id: SUPPORT_EXTERNAL_NOTEBOOK
-delivery_mode: CHAT
-delivery_target: null
-objective: "Investigar o erro do chamado e localizar o fluxo afetado"
-reason: "Falta a evidência do chamado; há pedido de investigação técnica"
-scope:
-  sources:
-    - type: JIRA
-      reference: SQUAD-123
-      projects: [SQUAD]
-  notebook_id: null
-  repositories: []
-  revision: null
-  environment: null
-missing: []
-question: null
+receipt:
+  id: T01-01-01
+  agent: agent-router
+  return_to: agent-root
+  task: CLASSIFY_INTENT
+  outcome: completed
+  result:
+    router: agent-router
+    status: READY
+    route_id: SUPPORT_NOTEBOOK
+    delivery_mode: CHAT
+    delivery_target: null
+    objective: "Rastrear login até a persistência."
+    reason: "Investigação de fluxo existente no notebook, sem escrita ou Jira."
+    output_requirements:
+      format: mermaid
+      diagram_type: sequenceDiagram
+      requirements: ["frontend, integrações, backend e tabelas"]
+    scope:
+      sources: []
+      notebook_id: null
+      repositories: []
+      target_hints: ["frontend sistema-x"]
+      revision: null
+      environment: null
+      discover_integrations: true
+    missing: []
+    question: null
 ```
 
-Exemplo fictício. Use question apenas em CLARIFY, com uma questão que destrave o pedido; em OUTSIDE_SCOPE indique a incompatibilidade. Selecione delivery_mode e delivery_target (tipo documental/card, caminho ou instância/projeto/chave/pai, operação e campos, somente dados conhecidos; sem payload). Não repita a sequência do catálogo, que a raiz resolverá pelo par. A decisão seleciona uma rota, não é evidência de domínio, permissão de acesso, execução ou sucesso. Requisitos e aceites completos pertencem ao intake da etapa, não à triagem.
+READY significa decisão de roteamento válida, não investigação, execução ou autorização. CLARIFY/CHAT também é decisão válida e contém uma pergunta focal; OUTSIDE_SCOPE indica a incompatibilidade. delivery_target identifica tipo/caminho ou instância/projeto/chave/pai/campos solicitados, nunca payload de escrita. scope preserva identidades informadas e pistas separadas: discover_integrations permite investigar relações somente no notebook/território autorizado, não amplia acesso. output_requirements preserva formato solicitado e condições, inclusive Mermaid/sequenceDiagram; nenhum formato cria efeito de escrita por si só.
 
-A raiz valida o par e concatena as etapas da rota de investigação e modalidade permitida. DIRECT não investiga e pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF e OUTSIDE_SCOPE aceitam apenas CHAT e não despacham especialistas. O recibo não autoriza escrita; não invente execução, rota ou acesso.
+Não retorne etapas inventadas: a raiz resolve entry_stage e concatena routes[route_id].stages + deliveries[delivery_mode].stages. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF e OUTSIDE_SCOPE aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.

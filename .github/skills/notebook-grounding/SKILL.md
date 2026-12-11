@@ -15,7 +15,7 @@ Use para uma investigação consultiva, nunca para executar alterações. O prom
 
 ## Construção da pergunta
 
-1. Preserve o objetivo original, nomes técnicos, mensagens de erro não sensíveis e restrições. Delimite projetos, ambiente e revisão quando fornecidos; caso contrário, peça que a resposta declare o escopo encontrado. Não invente contexto.
+1. Preserve o objetivo original, nomes técnicos, mensagens de erro não sensíveis, restrições e output_requirements do router. Formato Mermaid/sequenceDiagram e cobertura solicitada pertencem à pergunta e à entrega. Delimite projetos, ambiente e revisão quando fornecidos; caso contrário, peça que a resposta declare o escopo encontrado. Não invente contexto.
 2. Selecione os critérios de investigação do modo, não copie a referência inteira. Use o código e a configuração como evidência primária de implementação, grafo/índice para navegação, contratos para interfaces declaradas e relações estáticas para candidatos fundamentados.
 3. Exija a base comum do contrato: conclusão, escopo, achados classificados, evidências numeradas, lacunas e seções pertinentes ao modo. Peça citações nativas e coordenadas originais exatas. Não misture revisões de um mesmo repositório.
 4. Priorize as evidências que decidem o caso. Solicite Markdown em português: cerca de 4.000 caracteres para perguntas simples e até 8.000 para investigações complexas. Não preencha espaço artificialmente. Nunca sacrifique a incerteza ou referências decisivas para cumprir uma meta de tamanho.

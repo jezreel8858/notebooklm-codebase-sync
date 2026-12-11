@@ -1,5 +1,7 @@
 # Contrato de autoria e entrega
 
+No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references/handoff.md): task AUTHOR_DELIVERABLE, entrada em handoff.payload e recibo deste domínio em receipt.result. Os exemplos e status abaixo descrevem o payload de domínio, não substituem o envelope. Preserve id, destinatário e estado sem duplicar o conteúdo.
+
 Receba da raiz: route_id, workflow, delivery_mode, objetivo, público, tipo de documento ou issue, destino/operação, fatos autorizados, requisitos R/AC, parecer utilizável, baseline, readiness e lacunas quando aplicáveis. Receba somente o recorte necessário, sem payloads brutos. Em DIRECT use conteúdo humano/recibos atuais suficientes, sem refazer consulta ou validação. A aprovação da arquitetura não é autorização de escrita.
 
 ## Retorno

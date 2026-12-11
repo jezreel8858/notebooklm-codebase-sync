@@ -1,5 +1,7 @@
 # Contrato de descoberta externa
 
+No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references/handoff.md): task DISCOVER, entrada em handoff.payload e recibo deste domínio em receipt.result. Os exemplos e status abaixo descrevem o payload de domínio, não substituem o envelope. Preserve id, destinatário e estado sem duplicar o conteúdo.
+
 ## Briefing do root
 
 Uma delegação quando a rota canônica contém source-discovery. Use apenas objetivo, fonte autorizada, recorte e informações humanas pertinentes. O root não carrega skills de consulta nem chama MCP.
@@ -57,4 +59,4 @@ Use os mesmos campos comuns workflow, status, objective, sources e limitations. 
 
 Alvo de até 4 KiB UTF-8 por recibo comum; até 8 KiB quando necessário a requisitos, aceites ou evidências decisivas. São metas instrucionais; nunca corte condição, exceção, requisito ou referência para atingir número. Se não couber, delimite e declare PARTIAL. Os limites de chamadas e mídia pertencem às skills de fonte e valem por demanda, inclusive erros e complementos, sem reinício por agente. Nenhuma garantia de economia de tokens sem medição.
 
-O root verifica aderência ao objetivo, escopo, origem, status, coerência e lacunas, sem reabrir a fonte. Reutilize apenas fatos necessários no briefing seguinte, mantendo D/R/AC e referências, sem anexos brutos. Não confunda a origem D com evidências E do NotebookLM ou V do código. Se PARTIAL/BLOCKED, avance apenas se fatos já disponíveis sustentarem a fase seguinte e explicite limites; caso contrário solicite ao usuário o dado decisivo. Sem nova consulta apenas por formato, sem chamada Jira direta em fallback, sem aprovação ou conclusão arquitetural pelo especialista.
+O root verifica aderência ao objetivo, escopo, origem, status, coerência e lacunas, sem reabrir a fonte. Reutilize apenas fatos necessários no briefing seguinte, mantendo D/R/AC e referências, sem anexos brutos. Não confunda a origem D com evidências E do NotebookLM ou V do código. Se PARTIAL, avance apenas se fatos já disponíveis sustentarem a fase seguinte, com aceitação explícita no tracking e limites preservados. BLOCKED interrompe; solicite ao usuário o dado decisivo por meio da raiz. Não promova um bloqueio a resultado suficiente. Sem nova consulta apenas por formato, sem chamada Jira direta em fallback, sem aprovação ou conclusão arquitetural pelo especialista.
