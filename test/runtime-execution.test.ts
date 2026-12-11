@@ -307,7 +307,8 @@ test('NLM cancellation closes descendant streams before returning even when SIGT
         setTimeout(() => process.exit(0), 8000);`,
     );
     const launcher = path.join(directory, 'nlm.cmd');
-    if (windows) fs.writeFileSync(launcher, `@echo off\r\n"${process.execPath}" "${script}"\r\n`);
+    // Keep batch contents ASCII: CMD otherwise decodes literal Unicode paths using its active code page.
+    if (windows) fs.writeFileSync(launcher, '@echo off\r\n"%NLM_FIXTURE_NODE%" %*\r\n');
     const controller = new AbortController();
     let abortedAt = 0;
     const { run } = runner(directory, windows ? launcher : process.execPath, controller.signal, (text) => {
@@ -316,8 +317,14 @@ test('NLM cancellation closes descendant streams before returning even when SIGT
             controller.abort();
         }
     });
-    const result = await run('nlm', windows ? [] : [script], { timeout: 12000 });
-    assert(abortedAt > 0, 'the child must be running before cancellation');
+    const result = await run('nlm', [script], {
+        timeout: 12000,
+        ...(windows ? { env: { NLM_FIXTURE_NODE: process.execPath } } : {}),
+    });
+    assert(
+        abortedAt > 0,
+        ['the child must be running before cancellation', result.failure, result.stdout].filter(Boolean).join('\n'),
+    );
     assert.equal(result.code, 130);
     assert.equal(result.aborted, true);
     assert.notEqual(result.timedOut, true);
