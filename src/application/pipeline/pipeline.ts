@@ -176,12 +176,14 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
                     );
                 });
                 const owner = owners[0];
-                const activeElsewhere = repository.entries().some(
-                    ([, state]) =>
-                        isRecord(state) &&
-                        isRecord(state.active) &&
-                        Object.values(state.active).some((source) => isRecord(source) && source.sourceId === id),
-                );
+                const activeElsewhere = repository
+                    .entries()
+                    .some(
+                        ([, state]) =>
+                            isRecord(state) &&
+                            isRecord(state.active) &&
+                            Object.values(state.active).some((source) => isRecord(source) && source.sourceId === id),
+                    );
                 if (!owner || owners.length !== 1 || !selected.has(owner[0]) || activeElsewhere) {
                     throw new Error(
                         `--recover-missing: ID ${id} não identifica uma única pendência não ativa no filtro selecionado.`,

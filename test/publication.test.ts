@@ -544,10 +544,7 @@ test('explicit recovery preserves absent upload receipts and healthy siblings', 
     assert.equal(commands(f, 'add').length, 3);
     assert.equal(required(f.state().unresolvedUploads?.['new-1']).operationId, receipt.operationId);
     assert(!commands(f, 'delete').some(([, , id]) => id === 'new-1'));
-    assert.deepEqual(
-        f.remote.map(({ id }) => id).sort(),
-        ['new-2', 'new-3'],
-    );
+    assert.deepEqual(f.remote.map(({ id }) => id).sort(), ['new-2', 'new-3']);
 
     // A late source may reappear with a different title. Its stored marker must be
     // verified before it becomes eligible for cleanup, after the replacement is confirmed.

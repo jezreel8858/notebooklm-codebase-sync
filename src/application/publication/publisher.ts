@@ -1122,7 +1122,8 @@ export async function publish({
                 sources = await list(readBudget);
             } catch (error) {
                 // Preserve the last valid observation when the polling budget itself expires.
-                if (!(error instanceof NotebookReadTimeoutError) || deadline - pollNow() >= MIN_POLL_READ_MS) throw error;
+                if (!(error instanceof NotebookReadTimeoutError) || deadline - pollNow() >= MIN_POLL_READ_MS)
+                    throw error;
                 log(`Leitura final da indexação interrompida: ${errorMessage(error)}`, 'AVISO');
                 readDeadlineReached = true;
             }

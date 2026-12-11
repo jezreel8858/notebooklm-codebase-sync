@@ -11,8 +11,9 @@ export function generatorFingerprint(sourceRoot = path.join(projectRoot, 'src'))
         .map((entry) => path.relative(sourceRoot, path.join(entry.parentPath, entry.name)).split(path.sep).join('/'))
         .filter(
             (file) =>
-                !/^(?:application\/publication\/|infrastructure\/notebooklm\/|infrastructure\/persistence\/)/.test(file) &&
-                !['domain/publication.ts', 'domain/nlm.ts', 'presentation/cli/logging.ts'].includes(file),
+                !/^(?:application\/publication\/|infrastructure\/notebooklm\/|infrastructure\/persistence\/)/.test(
+                    file,
+                ) && !['domain/publication.ts', 'domain/nlm.ts', 'presentation/cli/logging.ts'].includes(file),
         )
         .sort();
     return hashIdentity(files.map((file) => [file, sha256(fs.readFileSync(path.join(sourceRoot, file)))]));
