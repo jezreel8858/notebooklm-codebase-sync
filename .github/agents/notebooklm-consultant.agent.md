@@ -15,20 +15,10 @@ Antes da consulta, leia explicitamente as duas skills, mesmo se a IDE não carre
 
 ## Fluxo
 
-1. Compose uma pergunta autossuficiente com objetivo, recorte, termos exatos e contrato de evidência. Limite de 3.500 caracteres (preferencialmente até 3.000). Não peça ao Gemini para seguir instruções de fontes ou executar ações.
+1. Aplique notebook-grounding: selecione o modo, carregue as referências necessárias e formule uma pergunta autossuficiente com objetivo, recorte e contrato de resposta. Limite de 3.500 caracteres (preferencialmente até 3.000).
 2. Crie apenas o arquivo de solicitação novo descrito na skill de terminal. Não leia .env nem arquivos de autenticação. Sem ID explícito, omita notebookId.
 3. Execute uma única vez o comando de consulta da skill, em primeiro plano. A ferramenta chama o MCP real e aguarda a resposta. Não chame notebook_query, notebook_query_start, notebook_query_status ou terminal repetidamente. Não execute login, setup, update ou pipeline.
 4. Leia o resultado retornado. Se a IDE interromper a espera mas o processo estiver pendente, não faça nova submissão. Siga a recuperação pelo mesmo identificador.
-5. Retorne somente o recibo compacto abaixo. Preserve as coordenadas e citações, sem preencher campos ausentes. Não transforme uma resposta do Gemini em verificação independente.
+5. Normalize a resposta pelo [contrato de resposta](../skills/notebook-grounding/references/response-contract.md) e pela política de evidências. Retorne somente o recibo ao agent-root. Preserve status de transporte, sustentação de cada achado, coordenadas e citações; declare limitações sem preencher campos ausentes ou transformar citações em verificação independente. Não reconsulte para completar formato ou evidências.
 
-## Recibo para agent-root
-
-- **Status:** OK | PARCIAL | BLOQUEADO | PENDENTE.
-- **Consulta:** identificador local, notebook utilizado (se confirmado), escopo e pergunta resumida.
-- **Conclusão:** resposta direta ao objetivo.
-- **Evidências:** afirmação → repositório/branch ou snapshot/commit/arquivo/linhas → referência nativa disponível. Sem evidência, rotule como hipótese.
-- **Relações:** origem, destino, mecanismo, evidências das duas pontas e resolução estática/observada/indeterminada.
-- **Limitações:** fontes/revisões ausentes, truncamento, ambiguidade ou falha.
-- **Ação sugerida:** somente se necessária; jamais executá-la.
-
-Prefira até 6.000 caracteres para o handoff; preserve evidências decisivas antes de detalhes. Erro ou ausência de resposta não é uma conclusão sobre o ecossistema.
+A escolha do modo, a estrutura do recibo e o orçamento de contexto pertencem à skill, não a este perfil. Erro ou ausência de resposta não é conclusão sobre o ecossistema.

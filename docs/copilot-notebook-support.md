@@ -15,7 +15,7 @@ Usuário → agent-root → notebooklm-consultant
                recibo compacto → agent-root → usuário
 ```
 
-Dois agentes são suficientes. O host não carrega o corpus; o especialista carrega somente duas skills e o briefing. Não há um agente de polling ou um roteador adicional. O helper determinístico reaproveita a resolução de executável, ambiente, armazenamento e cancelamento da pipeline. Não usa uma nova dependência de produção. O transporte mínimo é específico da ferramenta notebook_query e negocia a família de versões MCP com handshake utilizada pelo pacote testado 0.18.2; não é um cliente MCP genérico.
+Dois agentes são suficientes. O host não carrega o corpus; o especialista carrega duas skills, suas referências pertinentes e o briefing. Não há um agente de polling ou um roteador adicional. O helper determinístico reaproveita a resolução de executável, ambiente, armazenamento e cancelamento da pipeline. Não usa uma nova dependência de produção. O transporte mínimo é específico da ferramenta notebook_query e negocia a família de versões MCP com handshake utilizada pelo pacote testado 0.18.2; não é um cliente MCP genérico.
 
 ## IntelliJ / JetBrains
 
@@ -33,6 +33,16 @@ O MCP é iniciado localmente via seu executável gerenciado; não é necessário
 O helper faz uma única chamada síncrona a notebook_query com timeout padrão de 300 segundos (30–600 configuráveis por pedido) e prazo adicional de inicialização de 30 segundos. Não faz retries ou polling. Uma reserva exclusiva local evita reenvio do mesmo nome. O resultado limitado é persistido atomicamente em <pedido>.result.json. Executar o mesmo comando recupera o resultado existente; se a reserva existir sem resultado, retorna PENDING_OR_UNKNOWN. Isso inclui uma interrupção antes de confirmar a resposta: não é prova de que o Gemini não recebeu a consulta. Não apague a reserva para repetir automaticamente. Uma nova consulta independente requer um novo identificador e intenção explícita.
 
 A IDE pode impor prazo próprio ou devolver o terminal em execução. Nesse caso use a espera da mesma sessão, se disponível; se não, retome pelo resultado local depois de concluir. Nenhum arquivo de instruções consegue garantir que o host nunca fará tool calls adicionais. Os controles efetivos são a reserva, a chamada única e a restrição de operação do helper.
+
+## Modos de investigação e contrato de resposta
+
+O notebooklm-consultant escolhe o modo principal sem exigir que o usuário informe códigos internos: incidente, fluxo, impacto, regras de negócio, dados, integração, arquitetura, localização de código, proposta de solução ou suporte geral. A [skill notebook-grounding](../.github/skills/notebook-grounding/SKILL.md) carrega as referências de [modos](../.github/skills/notebook-grounding/references/investigation-modes.md), [contrato de resposta](../.github/skills/notebook-grounding/references/response-contract.md) e [política de evidências](../.github/skills/notebook-grounding/references/evidence-policy.md) conforme a necessidade. Não há agente adicional.
+
+O Gemini recebe uma pergunta de até 3.500 caracteres e uma orientação de resposta Markdown: conclusão, escopo, achados, evidências numeradas e lacunas, mais seções específicas do modo. O especialista converte o resultado em recibo YAML conciso, com referências locais E01... distintas dos hashes dos artefatos e citações nativas. O root apresenta uma resposta adequada à pergunta, não o recibo bruto.
+
+O sucesso do transporte não certifica a resposta: cada afirmação distingue SUPPORTED, INFERRED, HYPOTHESIS, UNDETERMINED e CONTRADICTORY. Uma relação estática resolvida não comprova execução. Evidência citada pelo Gemini não equivale a verificação independente do código. Campos ausentes, referências incoerentes, truncamento e cobertura incompleta devem permanecer explícitos. A consulta não é repetida para preencher seções.
+
+Para homologar a qualidade das respostas reais, use o [roteiro consultivo](../eval/copilot-support/README.md) e o [avaliador de coordenadas já existente](../eval/README.md). Checks automatizados verificam o helper, não a adesão do modelo às instruções.
 
 ## Teste operacional
 

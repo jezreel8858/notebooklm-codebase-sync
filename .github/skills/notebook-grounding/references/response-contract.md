@@ -1,0 +1,83 @@
+# Contrato de resposta consultiva
+
+Três níveis: Markdown do Gemini → recibo compacto do especialista → resposta técnica do host. O contrato é orientação de agentes; não é schema de saída garantido pelo provedor nem validação semântica automática do helper.
+
+## Resposta solicitada ao Gemini
+
+Peça Markdown em português, com esta base comum:
+1. **Conclusão:** resposta direta, classificação de sustentação e referências decisivas.
+2. **Escopo:** projetos/revisões/ambiente encontrados e limites relevantes; desconhecidos como desconhecidos.
+3. **Achados:** identificadores A01..., afirmação específica, sustentação e referências E01...; sintomas informados não devem ser confundidos com fatos encontrados.
+4. **Evidências:** catálogo E01... com repo, branch/revisão (commit/snapshot conforme disponível), caminho, símbolo, linhas originais, ID real da evidência quando disponível, citação nativa e trecho curto quando necessário.
+5. **Lacunas:** incerteza, ambiguidade, fontes faltantes, evidências contraditórias e como confirmar.
+
+Acrescente somente as seções pertinentes ao modo: fluxo/relações, diagnóstico causal e hipóteses, impactos, regras de negócio, linhagem de dados, alternativas, recomendações e verificações. Use Mermaid apenas se solicitado ou útil, com relações sustentadas e lacunas rotuladas. Não exija YAML do Gemini.
+
+Meta de resposta: cerca de 4.000 caracteres em perguntas simples e até 8.000 em investigações complexas; não omita referências decisivas silenciosamente. O helper limita o texto a 12.000 caracteres e compacta metadados nativos. Trate truncamento/omissão como limitação, nunca como ausência de evidência.
+
+## Recibo do notebooklm-consultant para agent-root
+
+Use YAML conciso (strings com aspas quando necessário; omita campos opcionais não aplicáveis ou use null quando desconhecidos). O exemplo abaixo ilustra o formato, não dados de um projeto.
+
+```yaml
+status: PARCIAL
+transport_status: OK
+mode: INCIDENT_DIAGNOSIS
+request_id: investigacao-01
+notebook_id: null
+scope:
+  environment: null
+  revisions: []
+conclusion:
+  summary: "Hipótese ainda sem evidência causal suficiente."
+  grounding: HYPOTHESIS
+  evidence_refs: [E01]
+findings:
+  - id: A01
+    description: "Comportamento relatado pela fonte."
+    grounding: INFERRED
+    evidence_refs: [E01]
+evidence:
+  - id: E01
+    repository: "identidade informada pela fonte"
+    branch: null
+    commit: null
+    snapshot: null
+    path: null
+    symbol: null
+    lines: null
+    artifact_evidence_id: null
+    native_citation: null
+    source_id: null
+    citation_mapping: NOT_CHECKED
+    excerpt: null
+limitations:
+  - "Coordenadas e revisão não informadas; requer conferência."
+recommended_actions:
+  - "Verificar a implementação no snapshot correspondente."
+```
+
+Campos obrigatórios quando existe resposta utilizável: status, transport_status, mode, request_id, scope, conclusion, findings, evidence, limitations. Notebook informado apenas se conhecido. Campos por modo, omitidos quando irrelevantes:
+- `relationships`: origem, destino/candidatos, protocolo, mecanismo (rota/operação/topologia), grounding, evidence_refs, static_resolution, execution (observed/not_demonstrated).
+- `flow`: passos ordenados, origem/destino, ação/condição, grounding, evidence_refs.
+- `hypotheses`: hipótese, evidências favoráveis/contrárias, lacunas, confirmação/refutação proposta.
+- `impacts`: alvo, direto/indireto/candidato, efeito, grounding, evidence_refs.
+- `business_rules`: condição, resultado, exceções, grounding, evidence_refs.
+- `data_lineage`: campo/dado, origem, transformação, destino, grounding, evidence_refs.
+- `alternatives`, `recommended_actions`: propostas, riscos, validações e evidências de base quando disponíveis; jamais ações executadas.
+
+Regras de status:
+- `transport_status` copia o status do helper, se disponível. Ele descreve transporte/retorno, não validade da análise. Se a IDE não entregou resultado, use PENDENTE; não invente sucesso.
+- `status: OK` indica resposta utilizável que atende ao recorte solicitado com referências suficientes para a conclusão apresentada; não certifica cobertura total, verdade semântica ou atualidade.
+- `status: PARCIAL` para resposta utilizável com truncamento, ausência material de evidência/coordenadas, contradição não resolvida ou cobertura insuficiente. Nunca promova PARCIAL do helper a OK.
+- `status: BLOQUEADO` ou `PENDENTE` quando não há resposta utilizável, a consulta falhou ou seu resultado é indeterminado. Informe request_id, modo, estado/código e orientação operacional; não invente conclusão/achados nem apresente erro como resposta do ecossistema.
+
+Use grounding da política de evidências em cada afirmação material. Todos os evidence_refs devem apontar a IDs declarados, sem inventar entradas. Em citation_mapping, use MATCHED somente quando o mapa nativo disponível confirma a associação número → source_id, CONFLICTING quando divergir e NOT_CHECKED quando indisponível. MATCHED não é validação semântica.
+
+Meta do recibo: até 6.000 caracteres; priorize conclusão e evidências decisivas e não repita a resposta bruta. Se precisar omitir informação material, indique PARCIAL e o que ficou de fora. Preserve nomes e coordenadas exatos. Formato imperfeito não autoriza reenvio; extraia os dados úteis e registre a limitação.
+
+## Entrega do agent-root
+
+Não refaça a investigação do especialista. Use o recibo como evidência consultiva, conferindo escopo, estado, classificação e consistência dos IDs. Não atribua à leitura direta do código um achado vindo do Gemini. Não promova hipóteses a fatos nem corrija coordenadas por suposição.
+
+Comece pela conclusão e pelo grau de sustentação; apresente achados/fluxo/impacto conforme a pergunta, referências decisivas e lacunas. Em incidentes, deixe claro o que se sabe, o que pode explicar o sintoma e o próximo teste discriminante. Recomendações são propostas. Use os rótulos E01... para evitar repetir caminhos; preserve as referências que fundamentam a resposta. Não despeje YAML ou metadados de execução ao usuário salvo se solicitados ou necessários para explicar uma falha.
