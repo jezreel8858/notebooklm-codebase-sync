@@ -17,6 +17,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - name: Diagnóstico temporário de formatação LT
+        if: failure()
+        run: |
+          npx --no-install prettier --write tools/lt-evidence-core.ts tools/lt-evidence.ts test/lt-evidence.test.ts
+          git diff -- tools/lt-evidence-core.ts tools/lt-evidence.ts test/lt-evidence.test.ts
   test:
     runs-on: ${{ matrix.os }}
     strategy:

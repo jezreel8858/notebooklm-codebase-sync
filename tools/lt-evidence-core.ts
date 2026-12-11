@@ -370,8 +370,8 @@ export function verifyEvidence(
     }
     let bytes: Buffer | null;
     let verifiedCommit: string | null = null;
-    let verifiedSnapshot: string | null = null;
-    let worktreeMatches: boolean | null = null;
+    let verifiedSnapshot: string | null;
+    let worktreeMatches: boolean | null;
     const basis = check.commit || check.basis === 'HEAD' ? 'git' : 'local_snapshot';
     if (basis === 'git') {
         if (repo.checkout !== 'GIT') return failure(check, 'UNAVAILABLE', 'GIT_NOT_VERIFIED');
