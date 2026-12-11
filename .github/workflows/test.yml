@@ -17,6 +17,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - name: Exact formatting diagnostic (temporary)
+        if: failure()
+        run: |
+          npm run format
+          git diff -- '*.ts'
   test:
     runs-on: ${{ matrix.os }}
     strategy:

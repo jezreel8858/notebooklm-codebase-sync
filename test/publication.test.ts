@@ -570,6 +570,7 @@ test('a temporarily absent ID becomes ready within the visibility window without
             hidden = true;
             return { code: 0, stdout: '[]' };
         }
+        return undefined;
     };
     assert.equal((await f.send()).status, 'OK');
     assert.equal(f.clock(), 5000);

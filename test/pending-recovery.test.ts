@@ -164,7 +164,7 @@ test('absent known IDs require explicit recovery even without the previous manif
     );
     const before = structuredClone(f.previous);
     await assert.rejects(f.replace(), /--recover-missing/);
-    assert.deepEqual(f.saved, []);
+    assert.equal(f.saved.length, 0);
     assert.deepEqual(f.previous, before);
     f.events.length = 0;
     assert.deepEqual(await f.replace({ recoverMissingIds: new Set(['orphan']) }), { verified: 0, absent: 1 });
