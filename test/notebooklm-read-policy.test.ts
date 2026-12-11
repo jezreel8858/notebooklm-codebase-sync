@@ -109,6 +109,20 @@ test('read total budget includes attempts and pauses and shortens the final proc
     assert.equal(f.clock(), 299);
 });
 
+test('a polling read cannot extend the remaining indexing budget', async () => {
+    const f = fixture([
+        (timeout) => {
+            f.advance(timeout);
+            return TIMEOUT;
+        },
+    ]);
+    await assert.rejects(notebookClient(f.runner).list('notebook', 40), /orçamento total/);
+    assert.equal(f.calls.length, 1);
+    assert.equal(f.calls[0]?.timeoutMs, 40);
+    assert.equal(f.clock(), 40);
+    assert.deepEqual(f.waits, []);
+});
+
 test('exhausted budgets never schedule another attempt or return a synthetic empty list', async () => {
     const f = fixture(
         [

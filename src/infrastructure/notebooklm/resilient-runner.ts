@@ -144,13 +144,13 @@ export function createNlmCommandRunner({
     wait = delay,
     random = Math.random,
 }: NlmRunnerOptions): NlmCommandRunner {
-    return async (args) => {
+    return async (args, readBudgetMs) => {
         const operation = args[1];
         if (args[0] !== 'source' || (operation !== 'list' && operation !== 'get')) {
             // In particular, preserve notStarted on an already-aborted upload launcher.
             return run(args, args[0] === 'source' && operation === 'add' ? 600_000 : 30_000);
         }
-        const deadline = now() + policy.readTotalTimeoutMs;
+        const deadline = now() + Math.min(policy.readTotalTimeoutMs, readBudgetMs ?? policy.readTotalTimeoutMs);
         let last: CommandResult | undefined;
         let attempts = 0;
         for (let attempt = 1; attempt <= policy.readMaxAttempts; attempt++) {

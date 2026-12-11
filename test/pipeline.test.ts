@@ -43,6 +43,7 @@ interface RemoteFixture {
     next: number;
     events: [string, string][];
     failPart?: string | false;
+    processingFailure?: string | false;
     failGet?: string;
     failDelete?: boolean;
     badList?: boolean;
@@ -281,11 +282,12 @@ function fakeTool(): void {
             const title = path.basename(file);
             remote.events.push(['add', title]);
             const failed = remote.failPart === title;
+            const processingFailed = remote.processingFailure === title;
             const source = {
                 id: String(remote.next++),
                 title: title.replace(/\.md$/, ''),
-                status: 2,
-                content: fs.readFileSync(file, 'utf8'),
+                status: processingFailed ? 3 : 2,
+                content: processingFailed ? '' : fs.readFileSync(file, 'utf8'),
             };
             remote.sources.push(source);
             write();
@@ -867,6 +869,40 @@ test('resumes a partial publication with a valid older manifest before starting 
     assert(newConfirmed >= 0);
     assert(pendingConfirmed < events.findIndex(([action, id]) => action === 'delete' && id === oldSource.sourceId));
     assert(newConfirmed < events.findIndex(([action, id]) => action === 'delete' && id === pendingSource.sourceId));
+});
+
+test('a new generation supersedes an older terminal failure without replaying obsolete uploads', (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    const old = required(Object.values(required(f.readState()[0]).active)[0]);
+    f.saveRemote({ processingFailure: 'sample.md' });
+    writeJson(f.profile, { output: { topFilesLength: 12 } });
+    expectExit(f.pipeline(), 1);
+    const partial = required(f.readState()[0]);
+    const failed = required(Object.values(required(partial.pending).intents)[0]);
+    assert.equal(failed.phase, 'processing_failed');
+    assert(f.readRemote().sources.some(({ id }) => id === old.sourceId));
+
+    f.saveRemote({ processingFailure: false, events: [] });
+    writeJson(f.profile, { output: { topFilesLength: 13 } });
+    expectExit(f.pipeline(), 0);
+    const published = required(f.readState()[0]);
+    const replacement = required(Object.values(published.active)[0]);
+    assert.notEqual(published.generationId, partial.generationId);
+    assert.equal(published.pending, undefined);
+    const events = f.readRemote().events;
+    assert.deepEqual(
+        events.filter(([action]) => action !== 'get'),
+        [
+            ['delete', failed.sourceId],
+            ['add', 'sample.md'],
+            ['rename', replacement.sourceId],
+            ['delete', old.sourceId],
+        ],
+    );
+    const confirmed = events.findIndex(([action, id]) => action === 'get' && id === replacement.sourceId);
+    assert(confirmed >= 0);
+    assert(confirmed < events.findIndex(([action, id]) => action === 'delete' && id === old.sourceId));
 });
 
 test('empty Repomix selection fails before publication and preserves active sources', (t) => {

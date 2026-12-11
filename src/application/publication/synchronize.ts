@@ -2,7 +2,7 @@ import path from 'node:path';
 import type { Logger } from '../../domain/pipeline.ts';
 import type { ResolvedTask } from '../../domain/config.ts';
 import type { PublicationManifest } from './publisher.ts';
-import type { PublicationRecord, PublicationResult } from '../../domain/publication.ts';
+import { validId, type PublicationRecord, type PublicationResult } from '../../domain/publication.ts';
 import type { NotebookClient, Transmit } from '../../domain/ports.ts';
 import type { StateRepository } from '../../domain/state-repository.ts';
 import { errorMessage, hasErrorCode, isRecord } from '../../shared/validation.ts';
@@ -69,7 +69,7 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
             transmit,
             signal,
             checkTitles,
-            log: (message) => log(message, 'AVISO'),
+            log: (message, level) => log(message, level ?? 'AVISO'),
         });
     const state = repository.get(task.stateKey);
     let removed = 0;
@@ -80,7 +80,7 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
             const { pending, ...stateWithoutPending } = state;
             const intents = Object.values(pending.intents);
             const hasCleanup = Object.hasOwn(pending, 'cleanupIds');
-            const replacePending = () =>
+            const replacePending = (previousManifest?: PublicationManifest) =>
                 replacePendingGeneration({
                     task,
                     record,
@@ -88,6 +88,7 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
                     previous: state,
                     client,
                     signal,
+                    previousManifest,
                     save: (replacement) => repository.save(task.stateKey, replacement),
                 });
             if (intents.length === 0 && !hasCleanup) {
@@ -127,6 +128,24 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
                         `Pendência sem manifesto reconciliada por IDs: ${reconciled.verified} fonte(s) comprovada(s), ${reconciled.absent} ausente(s). ` +
                             `Anterior=${pendingId}, nova=${manifest.generation_id}. Limpeza somente após confirmar o novo lote.`,
                     );
+                }
+                if (
+                    pendingManifest &&
+                    !hasCleanup &&
+                    intents.every(({ sourceId }) => validId(sourceId)) &&
+                    intents.some(({ phase }) => phase === 'processing_failed' || phase === 'retiring_failed')
+                ) {
+                    try {
+                        const recovered = await replacePending(pendingManifest);
+                        removed += recovered.removed ?? 0;
+                        log(
+                            'Geração pendente com falha terminal substituída pela atual: ' +
+                                `${recovered.verified} fonte(s) anterior(es) comprovada(s); limpeza após confirmação.`,
+                        );
+                        pendingManifest = undefined;
+                    } catch (error) {
+                        throw interrupted(error);
+                    }
                 }
                 if (pendingManifest) {
                     if (

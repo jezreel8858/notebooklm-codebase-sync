@@ -20,13 +20,15 @@ import type {
     UploadPhase,
 } from '../../domain/publication.ts';
 import type { NotebookClient, StateWriter, Transmit, Wait } from '../../domain/ports.ts';
+import type { Logger } from '../../domain/pipeline.ts';
 import { identifiesTransport } from './transport-identity.ts';
 import { reconcileOwnedSources } from './reconcile-owned.ts';
 
 export { STATE_VERSION } from '../../domain/publication.ts';
 
 const READY_TIMEOUT_MS = 600_000;
-const POLL_INTERVAL_MS = 3_000;
+const POLL_INITIAL_MS = 5_000;
+const POLL_MAX_MS = 30_000;
 const escapeRegex = (text: string): string => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 export interface PublishArtifact {
@@ -60,6 +62,8 @@ export interface ReplacePendingOptions {
     client: NotebookClient;
     save: StateWriter;
     signal?: AbortSignal | undefined;
+    /** Present only when superseding a validated, terminally failed older generation. */
+    previousManifest?: PublicationManifest | undefined;
 }
 
 export interface PublishOptions extends Omit<ReplacePendingOptions, 'task'> {
@@ -73,7 +77,7 @@ export interface PublishOptions extends Omit<ReplacePendingOptions, 'task'> {
     /** Monotonic clock for this execution's indexing budget. */
     pollNow?: (() => number) | undefined;
     wait?: Wait | undefined;
-    log?: ((message: string) => void) | undefined;
+    log?: Logger | undefined;
 }
 
 const isIdList = (value: unknown): value is string[] => Array.isArray(value) && value.every(validId);
@@ -169,6 +173,7 @@ function operationalIntent(intent: StoredIntent): UploadIntent {
         'creating',
         'processing',
         'processing_failed',
+        'retiring_failed',
         'processing_timeout',
         'ready',
         'title_pending',
@@ -204,6 +209,118 @@ function legacyIds(sources: NotebookSource[], sourceName: string, owner: string)
     return sources.filter((source) => owned.test(source.title)).map(({ id }) => id);
 }
 
+interface RetireFailedOptions {
+    task: Pick<PublicationTask, 'notebookId' | 'stateKey'>;
+    state: PartialPublicationState;
+    manifest: PublicationManifest;
+    sources: NotebookSource[];
+    client: NotebookClient;
+    save: StateWriter;
+    signal?: AbortSignal | undefined;
+    keepReceipts?: boolean;
+    checkLocal?: (artifact: PublishArtifact) => void;
+    log?: Logger;
+}
+
+/** A failed, never-active upload can be discarded using its durable creation receipt and fresh remote status. */
+async function retireFailedUploads({
+    task,
+    state,
+    manifest,
+    sources,
+    client,
+    save,
+    signal,
+    keepReceipts = false,
+    checkLocal,
+    log = () => {},
+}: RetireFailedOptions): Promise<{ sources: NotebookSource[]; removed: number }> {
+    const pending = state.pending;
+    if (!pending || Object.hasOwn(pending, 'cleanupIds')) return { sources, removed: 0 };
+    const candidates = Object.entries(pending.intents).filter(([, intent]) => {
+        if (intent.phase !== 'processing_failed' && intent.phase !== 'retiring_failed') return false;
+        const source = sources.find(({ id }) => id === intent.sourceId);
+        return source?.status === 3 || (!source && intent.phase === 'retiring_failed');
+    });
+    if (!candidates.length) return { sources, removed: 0 };
+    if (
+        state.notebookId !== task.notebookId ||
+        state.generationId !== manifest.generation_id ||
+        state.snapshotId !== manifest.snapshot_id ||
+        pending.generationId !== manifest.generation_id
+    ) {
+        throw new Error('Geração divergente na recuperação de upload com falha.');
+    }
+
+    const owner = hashIdentity(task.stateKey).slice(0, 16);
+    const protectedIds = new Set([
+        ...pending.baselineSourceIds,
+        ...(pending.adoptedSourceIds ?? []),
+        ...Object.values(state.active).map(({ sourceId }) => sourceId),
+    ]);
+    const receipts = candidates.map(([key, stored]) => {
+        const intent = uploadedIntent(stored);
+        const artifact = manifest.artifacts.find(({ artifactKey }) => artifactKey === key);
+        if (
+            !artifact ||
+            intent.owner !== owner ||
+            intent.artifactKey !== key ||
+            intent.digest !== artifact.digest ||
+            intent.displayTitle !== artifact.displayTitle ||
+            intent.generationId !== manifest.generation_id ||
+            intent.snapshotId !== manifest.snapshot_id ||
+            !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i.test(intent.operationId) ||
+            !Number.isFinite(intent.uploadedAt) ||
+            intent.uploadedAt < 0 ||
+            intent.remoteStatus !== 3 ||
+            protectedIds.has(intent.sourceId) ||
+            Object.values(pending.intents).filter(({ sourceId }) => sourceId === intent.sourceId).length !== 1
+        ) {
+            throw new Error(
+                `Recibo insuficiente para descartar upload com falha: ${intent.displayTitle}. Fonte preservada.`,
+            );
+        }
+        checkLocal?.(artifact);
+        return { key, intent };
+    });
+
+    // Never act on a status captured before the preceding reconciliation or on the journal alone.
+    signal?.throwIfAborted();
+    sources = await client.list(task.notebookId);
+    let removed = 0;
+    const normalizedTitle = (title: string): string => title.normalize('NFC').toLowerCase().replace(/\.md$/, '');
+    for (const { key, intent } of receipts) {
+        signal?.throwIfAborted();
+        const source = sources.find(({ id }) => id === intent.sourceId);
+        if (source) {
+            if (source.status !== 3) continue;
+            if (normalizedTitle(source.title) !== normalizedTitle(intent.displayTitle)) {
+                throw new Error(`Título divergente no upload com falha ${intent.sourceId}; fonte preservada.`);
+            }
+            // This ID was returned by creation/recovered with a marker, is not in the baseline,
+            // is not active or adopted, and still has terminal document status. Its body may be unreadable.
+            intent.phase = 'retiring_failed';
+            pending.intents[key] = intent;
+            await save(structuredClone(state));
+            signal?.throwIfAborted();
+            await client.delete(intent.sourceId);
+            sources = await client.list(task.notebookId);
+            if (sources.some(({ id }) => id === intent.sourceId)) {
+                throw new Error(`Descarte do upload com falha ainda não confirmado: ${intent.displayTitle}.`);
+            }
+            removed++;
+            log(`Upload com falha descartado por ID confirmado: ${intent.displayTitle} (${intent.sourceId}).`, 'INFO');
+        } else if (intent.phase !== 'retiring_failed') {
+            // Missing is not equivalent to failed or deleted: do not replay an indeterminate creation.
+            continue;
+        }
+        pending.legacyOwnedIds = pending.legacyOwnedIds.filter((id) => id !== intent.sourceId);
+        if (!keepReceipts) delete pending.intents[key];
+        await save(structuredClone(state));
+    }
+    return { sources, removed };
+}
+
 export async function replacePendingGeneration({
     task,
     record,
@@ -212,10 +329,12 @@ export async function replacePendingGeneration({
     client,
     save,
     signal,
-}: ReplacePendingOptions): Promise<{ verified: number; absent: number }> {
+    previousManifest,
+}: ReplacePendingOptions): Promise<{ verified: number; absent: number; removed?: number }> {
     validatePendingState(previous, task.notebookId);
     validateCodeCoverage(manifest);
-    const { pending } = previous;
+    const retirementState = structuredClone(previous);
+    const { pending } = retirementState;
     const hex64 = (value: unknown): value is string => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
     if (Object.hasOwn(pending, 'cleanupIds')) throw new Error('Limpeza anterior exige o manifesto para retomada.');
     if (
@@ -254,7 +373,38 @@ export async function replacePendingGeneration({
         ids.add(intent.sourceId);
     }
     signal?.throwIfAborted();
-    const sources = await client.list(task.notebookId);
+    let sources = await client.list(task.notebookId);
+    let removed = 0;
+    if (previousManifest) {
+        validateCodeCoverage(previousManifest);
+        if (
+            previousManifest.generation_id !== previous.generationId ||
+            previousManifest.snapshot_id !== previous.snapshotId ||
+            Object.entries(pending.intents).some(
+                ([key, intent]) =>
+                    !previousManifest.artifacts.some(
+                        (artifact) =>
+                            artifact.artifactKey === key &&
+                            artifact.digest === intent.digest &&
+                            artifact.displayTitle === intent.displayTitle,
+                    ),
+            )
+        ) {
+            throw new Error('Manifesto anterior divergente na recuperação de upload com falha.');
+        }
+        const retired = await retireFailedUploads({
+            task,
+            state: retirementState,
+            manifest: previousManifest,
+            sources,
+            client,
+            save,
+            signal,
+            keepReceipts: true,
+        });
+        sources = retired.sources;
+        removed = retired.removed;
+    }
     const present = new Set(sources.map(({ id }) => id));
     const verified: string[] = [];
     for (const intent of Object.values(pending.intents)) {
@@ -285,7 +435,7 @@ export async function replacePendingGeneration({
             intents: {},
         },
     });
-    return { verified: verified.length, absent: ids.size - verified.length };
+    return { verified: verified.length, absent: ids.size - verified.length, ...(removed ? { removed } : {}) };
 }
 
 async function recoverIntent(
@@ -351,16 +501,16 @@ export async function publish({
         state_version: STATE_VERSION,
         status: 'PARCIAL',
         active,
-        pending: oldPending,
+        pending: oldPending ? structuredClone(oldPending) : undefined,
     };
     const persist = () => save(structuredClone(state));
     let removed = 0;
     let uploaded = 0;
     try {
         let sources = await client.list(notebook);
-        const list = async () => {
+        const list = async (readBudgetMs?: number) => {
             signal?.throwIfAborted();
-            return client.list(notebook);
+            return client.list(notebook, readBudgetMs);
         };
         signal?.throwIfAborted();
         if (state.pending && state.pending.generationId !== manifest.generation_id) {
@@ -394,6 +544,25 @@ export async function publish({
             await recoverIntent(client, sources, pending, intent, now);
             await persist();
         }
+        const checkLocal = (artifact: PublishArtifact): void => {
+            const filename = path.join(directory, artifact.localPath);
+            if (!fs.lstatSync(filename).isFile() || sha256(fs.readFileSync(filename)) !== artifact.digest) {
+                throw new Error(`Digest local divergente: ${artifact.displayTitle}.`);
+            }
+        };
+        const retired = await retireFailedUploads({
+            task,
+            state,
+            manifest,
+            sources,
+            client,
+            save,
+            signal,
+            checkLocal,
+            log,
+        });
+        sources = retired.sources;
+        removed += retired.removed;
         const reconciled = await reconcileOwnedSources({
             owner,
             sourceName: task.sourceName,
@@ -459,12 +628,7 @@ export async function publish({
                 `Capacidade insuficiente: atuais=${sources.length}, pico=${peak}, limite=${task.notebookSourceLimit}.`,
             );
         }
-        for (const artifact of pendingUploads) {
-            const filename = path.join(directory, artifact.localPath);
-            if (!fs.lstatSync(filename).isFile() || sha256(fs.readFileSync(filename)) !== artifact.digest) {
-                throw new Error(`Digest local divergente: ${artifact.displayTitle}.`);
-            }
-        }
+        for (const artifact of pendingUploads) checkLocal(artifact);
         const results = await Promise.allSettled(
             pendingUploads.map((artifact) =>
                 transmit(async () => {
@@ -528,24 +692,48 @@ export async function publish({
         }
         // A recovered upload keeps its original receipt timestamp, not its expired polling deadline.
         const until = pollNow() + READY_TIMEOUT_MS;
-        if (pendingUploads.length) sources = await list();
+        let interval = POLL_INITIAL_MS;
+        let lastStatuses = '';
+        let lastProgress = -Infinity;
+        const needsReadinessRefresh =
+            pendingUploads.length > 0 ||
+            batch.some(({ sourceId }) => sources.find(({ id }) => id === sourceId)?.status !== 2);
+        if (needsReadinessRefresh) {
+            sources = await list(Math.max(0, Math.floor(until - pollNow())));
+        }
         for (;;) {
             const byId = new Map(sources.map((source) => [source.id, source]));
             let changed = false;
             for (const intent of batch) {
                 const status = byId.get(intent.sourceId)?.status ?? null;
-                if (intent.remoteStatus === status) continue;
+                const phase = status === 3 ? 'processing_failed' : status === 2 ? 'ready' : 'processing';
+                if (intent.remoteStatus === status && intent.phase === phase) continue;
                 intent.remoteStatus = status;
-                intent.phase = status === 3 ? 'processing_failed' : status === 2 ? 'ready' : 'processing';
+                intent.phase = phase;
                 changed = true;
             }
             if (changed) await persist();
             const waiting = batch.filter((intent) => byId.get(intent.sourceId)?.status !== 2);
             if (!waiting.length) break;
-            if (waiting.some((intent) => byId.get(intent.sourceId)?.status === 3)) {
-                throw new Error('Falha de indexação no NotebookLM (status 3).');
+            const failed = waiting.filter((intent) => byId.get(intent.sourceId)?.status === 3);
+            if (failed.length) {
+                const details = failed.map(({ displayTitle, sourceId }) => `${displayTitle} (${sourceId})`).join(', ');
+                throw new Error(
+                    `Falha de indexação no NotebookLM (status 3): ${details}. Recibos preservados para recuperação.`,
+                );
             }
-            const remaining = until - pollNow();
+            const statuses = JSON.stringify(batch.map(({ remoteStatus }) => remoteStatus));
+            const progress = statuses !== lastStatuses;
+            interval = progress ? POLL_INITIAL_MS : Math.min(POLL_MAX_MS, interval * 2);
+            lastStatuses = statuses;
+            const tick = pollNow();
+            const remaining = until - tick;
+            if (progress || tick - lastProgress >= 60_000) {
+                const seconds = Math.max(0, Math.ceil(remaining / 1000));
+                const ready = batch.length - waiting.length;
+                log(`Indexação: ${ready}/${batch.length} fonte(s) pronta(s); prazo restante=${seconds}s.`, 'INFO');
+                lastProgress = tick;
+            }
             if (remaining <= 0) {
                 for (const intent of waiting) intent.phase = 'processing_timeout';
                 const details = waiting
@@ -556,8 +744,9 @@ export async function publish({
                     .join(', ');
                 throw new Error(`Tempo de indexação esgotado ou ID/status ainda indisponível: ${details}.`);
             }
-            await wait(Math.min(POLL_INTERVAL_MS, remaining), undefined, { signal });
-            sources = await list();
+            await wait(Math.min(interval, remaining), undefined, { signal });
+            const readBudget = Math.floor(until - pollNow());
+            if (readBudget > 0) sources = await list(readBudget);
         }
         let verifyTitles = false;
         for (const intent of batch) {
@@ -581,7 +770,12 @@ export async function publish({
             }
             intent.phase = 'content_pending';
             await persist();
-            if (!identifiesTransport(await client.get(intent.sourceId), intent)) {
+            const alreadyVerified =
+                !needsReadinessRefresh &&
+                !verifyTitles &&
+                removed === 0 &&
+                reconciled.verifiedReadyIds.has(intent.sourceId);
+            if (!alreadyVerified && !identifiesTransport(await client.get(intent.sourceId), intent)) {
                 throw new Error(`Marcador remoto divergente: ${intent.displayTitle}.`);
             }
             intent.phase = 'confirmed';
