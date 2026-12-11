@@ -29,10 +29,12 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 
 A pipeline processa repositórios em paralelo e serializa a publicação por `notebookId`. Um limite global controla os envios simultâneos.
 
-1. **Snapshot.** Após conferir o `origin` de clones existentes, a pipeline sincroniza a branch e materializa os blobs da árvore Git em um diretório privado. Com `--skip-git`, congela os arquivos regulares da cópia local.
-2. **Seleção e análise.** O JSON do Repomix autoriza os arquivos de código. Extratores de sintaxe coletam fatos HTTP/AMQP e configuração dos snapshots; uma barreira reconcilia os projetos do mesmo notebook e ambiente antes da publicação. O CodeGraph fornece símbolos e relações internas. Configuração intermediária, banco e saídas ficam fora da árvore exportável.
-3. **Artefatos.** A pipeline consolida integrações, código, grafo e índice de cada projeto e branch em um Markdown enquanto o conteúdo couber. Configuração, ferramentas, produtor e revisões externas referenciadas participam da invalidação incremental.
-4. **Publicação.** A pipeline verifica capacidade, guarda cada ID à medida que o upload retorna e confirma o lote inteiro antes de retirar os IDs antigos gerenciados.
+1. **Repositórios.** A pipeline conclui a clonagem ou atualização de todos os projetos selecionados, confere o `origin` e fixa as referências Git que serão analisadas. Com `--skip-git`, verifica as cópias locais. Essa fase termina antes da extração de fatos de qualquer projeto.
+2. **Fatos locais.** Materializa snapshots privados e usa o JSON do Repomix para autorizar os arquivos de código. Extratores coletam fatos HTTP/AMQP e configuração de cada snapshot; fatos compatíveis podem vir do cache. Aguarda todas as preparações antes de cruzar as referências.
+3. **Reconciliação global.** Relaciona os fatos do conjunto preparado, separando os projetos por notebook e ambiente. As projeções finais registram evidências de cada ponta e os projetos indisponíveis.
+4. **Artefatos e publicação.** O CodeGraph fornece símbolos e relações internas. A pipeline consolida integrações, código, grafo e índice em um Markdown por projeto e branch enquanto o conteúdo couber. Depois verifica capacidade, persiste cada ID retornado e confirma o lote do projeto antes de retirar seus IDs antigos gerenciados. A reconciliação remota de gerações em cache também ocorre nesta fase.
+
+Configuração intermediária, banco e saídas ficam fora da árvore exportável. Configuração, ferramentas, produtor e revisões externas referenciadas participam da invalidação incremental.
 
 O código usa ESM e TypeScript estrito, executado diretamente pelo Node.js 22.18 ou superior. O Node remove os tipos na execução; a verificação estática é feita por `npm run typecheck`. Não há etapa de transpilação nem cópia gerada em `dist/`.
 
@@ -56,7 +58,7 @@ As dependências de publicação são recebidas por interfaces: `NotebookClient`
 - **Suporte multi-branch sem colisão**: Permite indexar o mesmo repositório em branches diferentes simultaneamente (ex.: `develop` e `release/2.1`), isolando diretórios locais e nomes de fontes no NotebookLM.
 - **Configuração orientada a `.env`**: Interpolação nativa de `${VAR}` e `${VAR:-padrao}` (além de acesso direto a `process.env`), com mascaramento automático de tokens e senhas nos logs.
 - **Proteção contra rejeição no NotebookLM**: Garante que nenhum arquivo ultrapasse os limites rígidos de **200 MB** e **500.000 palavras** (usando margem segura padrão de 190 MB / 490.000 palavras).
-- **Concorrência em dois níveis**. O pool processa até `concurrency` repositórios em paralelo, enquanto `uploadConcurrency` limita os envios simultâneos. As etapas remotas de cada publicação são serializadas por notebook.
+- **Concorrência em dois níveis**. Cada fase usa um pool de até `concurrency` repositórios e espera sua conclusão antes de avançar. `uploadConcurrency` limita os envios simultâneos; as etapas remotas de cada publicação são serializadas por notebook.
 - **Mapa de integrações com evidências**. Relaciona padrões suportados de Angular/Spring HTTP e Spring AMQP, com contexto de configuração, linhas originais e revisões de cada ponta. Registra relações ambíguas, desconhecidas e não suportadas, além das resolvidas estaticamente.
 
 ---
@@ -526,6 +528,20 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 
 O mapa é habilitado por padrão quando há seleção de código (`enableRepomix`). Ele usa TypeScript Compiler API, CST Java e AST YAML/JSON para coletar fatos sem executar as aplicações. A reconciliação ocorre somente entre projetos do mesmo `notebookId` e `integrations.environment`. A relação publicada inclui regra de resolução, configuração utilizada e evidências literais das pontas: repositório, snapshot, commit quando disponível, arquivo, linhas físicas e hash original.
 
+### Ordem de execução e concorrência
+
+Para dez repositórios com `concurrency: 4`, a pipeline primeiro sincroniza os dez, usando até quatro operações Git simultâneas. Depois prepara os fatos locais dos dez com o mesmo limite de concorrência. A reconciliação global recebe todo o conjunto preparado antes de gerar os documentos finais e publicar. Assim, uma chamada encontrada no último repositório pode aparecer também no artefato do primeiro, com as evidências e revisões correspondentes.
+
+```bash
+npm start -- --concurrency 4
+```
+
+Os logs identificam as quatro fases e suas conclusões. As mensagens de fatos locais indicam extração ou recuperação do cache de um projeto; o resumo de relações globais aparece após concluir a preparação do conjunto. O limite de concorrência controla quantos projetos trabalham ao mesmo tempo dentro de cada fase.
+
+As referências Git são fixadas individualmente na fase de sincronização e utilizadas na preparação posterior. Isso registra quais revisões foram analisadas; não representa uma transação Git simultânea entre origens independentes. Com `--skip-git`, os snapshots registram os arquivos locais capturados na preparação.
+
+Filtros como `--repo` e `--group` definem os participantes da execução. Projetos habilitados do mesmo notebook e ambiente que ficaram fora do filtro são registrados como indisponíveis nesse conjunto. Para analisar as integrações dos dez projetos juntos, selecione os dez numa única execução e use `--concurrency 4` para limitar o trabalho paralelo. Catálogos de notebooks ou ambientes inteiramente fora da seleção permanecem intactos.
+
 ### Configuração
 
 O objeto `integrations` herda valores de `defaults`, grupo e repositório, nessa ordem. Propriedades e campos RabbitMQ são combinados por chave; `httpBaseUrls` é substituído pela lista mais específica.
@@ -579,6 +595,8 @@ Os fatos locais são reutilizados quando snapshot, configuração e extratores p
 O catálogo fica em `repos/.integrations/<conjunto>/catalog.json` e o recibo local da publicação em `publication.json`. Esses JSON não são enviados ao notebook. As integrações entram no Markdown do próprio projeto e contam nos mesmos limites de palavras, bytes e transporte. Não há fonte adicional por protocolo, diretório ou integração.
 
 A confirmação e a recuperação continuam organizadas por projeto, com retomada de pendências e preservação das fontes antigas até confirmar as novas. As fontes podem ficar visíveis progressivamente durante o envio; não existe transação remota envolvendo todos os projetos. O recibo só marca `complete: true` quando todas as publicações participantes estão confirmadas e nenhum projeto do conjunto ficou indisponível. Execuções filtradas, projetos com análise desabilitada, falhas de preparação e `--skip-upload` mantêm esse recibo parcial ou local. Consulte o estado e os logs antes de concluir que todas as revisões referenciadas já chegaram ao notebook.
+
+Se a sincronização de um projeto falhar, a pipeline registra a falha e preserva as fontes anteriores desse projeto. Os demais podem concluir com cobertura explicitamente parcial. Uma cópia antiga ou um cache de fatos do projeto que falhou não é usado para declarar que a sincronização foi concluída. Falhas e interrupções ficam visíveis nos resultados por projeto e no recibo do conjunto.
 
 Depois de atualizar, execute `npm ci` para instalar os parsers fixados. A nova identidade do gerador pode republicar uma vez as fontes existentes. Preserve `.pipeline-state.json` e `repos/.artifacts/` para retomada. Para inspecionar o resultado antes de publicar:
 
