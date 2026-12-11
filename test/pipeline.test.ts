@@ -139,6 +139,11 @@ function writeJson(file: string, value: unknown): void {
     fs.writeFileSync(file, JSON.stringify(value));
 }
 
+function expectReadOnlyRemote(before: RemoteFixture, after: RemoteFixture): void {
+    const mutations = (remote: RemoteFixture) => remote.events.filter(([action]) => action !== 'get');
+    assert.deepEqual({ ...after, events: mutations(after) }, { ...before, events: mutations(before) });
+}
+
 function fakeTool(): void {
     const assert: AssertModule = module.require('node:assert/strict');
     const fs: FsModule = module.require('node:fs');
@@ -408,6 +413,19 @@ function artifactTerritory(dir: string, task: Pick<ResolvedTask, 'stateKey'>): s
     return path.join(dir, 'repos', '.artifacts', hashIdentity(task.stateKey).slice(0, 16));
 }
 
+function multipartFixture(t: TestContext) {
+    const f = fixture(t);
+    fs.appendFileSync(
+        path.join(f.gitRepo, 'index.js'),
+        Array.from({ length: 24 }, (_, index) => `// ${'multipart padding '.repeat(8)}${index}\n`).join(''),
+    );
+    git(f.gitRepo, 'add', '.');
+    git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'multipart');
+    f.config.defaults.limits = { rmMaxBytes: 2600 };
+    writeJson(f.configPath, f.config);
+    return f;
+}
+
 test('validation rejects unreadable or invalid profiles and empty selections', (t) => {
     const f = fixture(t);
     expectExit(f.pipeline('--validate-only', '--no-pause'), 0);
@@ -499,10 +517,30 @@ test('resumes a partial publication, preserves old sources until complete, and i
     const skipped = f.pipeline();
     expectExit(skipped, 0);
     assert.match(skipped.stdout, /PULADO/);
-    assert.deepEqual(f.readRemote(), published);
+    expectReadOnlyRemote(published, f.readRemote());
 
-    f.saveRemote({ sources: [...published.sources, { id: 'new-manual', title: 'sample-parte-a.md' }] });
+    f.saveRemote({
+        sources: [
+            ...published.sources,
+            {
+                id: 'new-manual',
+                title: 'sample-parte-a.md',
+                status: 2,
+                content: 'Manual source without sync identity.',
+            },
+        ],
+    });
     writeJson(f.profile, { output: { topFilesLength: 12 } });
+    const beforeCollision = f.readRemote();
+    const collision = f.pipeline();
+    expectExit(collision, 1);
+    assert.match(collision.stdout + collision.stderr, /Colisão de título sem propriedade comprovada/);
+    expectReadOnlyRemote(beforeCollision, f.readRemote());
+    f.saveRemote({
+        sources: f
+            .readRemote()
+            .sources.map((source) => (source.id === 'new-manual' ? { ...source, title: 'manual-review.md' } : source)),
+    });
     expectExit(f.pipeline(), 0);
     const updated = f.readRemote();
     assert.notEqual(required(f.readState()[0]).fingerprint, publishedState.fingerprint);
@@ -515,6 +553,220 @@ test('resumes a partial publication, preserves old sources until complete, and i
     );
     assert(replacement);
     assert.match(required(replacement.content), /L000003 \| const fixture = true;/);
+});
+
+test('identical multipart runs and force reuse remote IDs and preserve manual homonyms', (t) => {
+    const f = multipartFixture(t);
+    expectExit(f.pipeline(), 0);
+    const first = required(f.readState()[0]);
+    const active = Object.values(first.active);
+    assert(active.length > 1);
+    const homonym: RemoteSource = {
+        id: 'manual-homonym',
+        title: required(active[0]?.displayTitle),
+        status: 2,
+        content: 'Notas manuais sem marcador de sincronização.',
+    };
+    f.saveRemote({ sources: [...f.readRemote().sources, homonym] });
+    const before = f.readRemote();
+    const repeated = f.pipeline();
+    expectExit(repeated, 0);
+    assert.match(repeated.stdout, /PULADO/);
+    assert.match(repeated.stdout, /Reconciliando publicação remota com os artefatos canônicos em cache/);
+    assert.doesNotMatch(repeated.stdout, /Snapshot: \d+ entrada\(s\)/);
+    expectReadOnlyRemote(before, f.readRemote());
+    expectExit(f.pipeline('--force'), 0);
+    expectReadOnlyRemote(before, f.readRemote());
+    const after = required(f.readState()[0]);
+    assert.equal(after.generationId, first.generationId);
+    assert.deepEqual(
+        Object.values(after.active)
+            .map(({ sourceId }) => sourceId)
+            .sort(),
+        active.map(({ sourceId }) => sourceId).sort(),
+    );
+    assert.deepEqual(
+        f.readRemote().sources.find(({ id }) => id === homonym.id),
+        homonym,
+    );
+});
+
+test('rebuilds a lost publication journal from multipart remote markers without uploads', (t) => {
+    const f = multipartFixture(t);
+    expectExit(f.pipeline(), 0);
+    const first = required(f.readState()[0]);
+    assert(Object.keys(first.active).length > 1);
+    const remote = f.readRemote();
+    fs.unlinkSync(f.stateFile);
+    expectExit(f.pipeline(), 0);
+    expectReadOnlyRemote(remote, f.readRemote());
+    const recovered = required(f.readState()[0]);
+    assert.equal(recovered.status, 'OK');
+    assert.equal(recovered.generationId, first.generationId);
+    assert.deepEqual(
+        Object.values(recovered.active)
+            .map(({ sourceId }) => sourceId)
+            .sort(),
+        Object.values(first.active)
+            .map(({ sourceId }) => sourceId)
+            .sort(),
+    );
+    const current = f.readRemote();
+    const ids = new Set(Object.values(first.active).map(({ sourceId }) => sourceId));
+    const duplicates = current.sources
+        .filter(({ id }) => ids.has(id))
+        .map((source) => ({ ...source, id: `duplicate-${source.id}` }));
+    f.saveRemote({ sources: [...current.sources, ...duplicates] });
+    writeJson(f.stateFile, {});
+    expectExit(f.pipeline(), 0);
+    const deduplicated = f.readRemote();
+    assert.equal(deduplicated.sources.length, current.sources.length);
+    for (const source of current.sources) {
+        const survivors = deduplicated.sources.filter(
+            ({ id }) => id === source.id || (ids.has(source.id) && id === `duplicate-${source.id}`),
+        );
+        assert.equal(survivors.length, 1);
+        assert.deepEqual({ ...required(survivors[0]), id: source.id }, source);
+    }
+    assert.equal(
+        deduplicated.events.filter(([action]) => action === 'add').length,
+        current.events.filter(([action]) => action === 'add').length,
+    );
+    const remaining = new Set(deduplicated.sources.map(({ id }) => id));
+    const removed = deduplicated.events
+        .slice(current.events.length)
+        .filter(([action]) => action === 'delete')
+        .map(([, id]) => id);
+    assert.equal(removed.length, duplicates.length);
+    assert.deepEqual(
+        removed.sort(),
+        [...current.sources, ...duplicates]
+            .filter(({ id }) => !remaining.has(id))
+            .map(({ id }) => id)
+            .sort(),
+    );
+    const duplicateIds = new Set(duplicates.map(({ id }) => id));
+    const reconciled = required(f.readState()[0]);
+    assert.equal(reconciled.status, 'OK');
+    assert.equal(reconciled.generationId, first.generationId);
+    assert.deepEqual(
+        Object.values(reconciled.active)
+            .map(({ sourceId }) => sourceId)
+            .sort(),
+        deduplicated.sources
+            .filter(({ id }) => ids.has(id) || duplicateIds.has(id))
+            .map(({ id }) => id)
+            .sort(),
+    );
+    expectExit(f.pipeline(), 0);
+    expectReadOnlyRemote(deduplicated, f.readRemote());
+});
+
+test('reconciles owned multipart duplicates even when the journal is already OK', (t) => {
+    const f = multipartFixture(t);
+    expectExit(f.pipeline(), 0);
+    const first = required(f.readState()[0]);
+    const originals = new Set(Object.values(first.active).map(({ sourceId }) => sourceId));
+    assert(originals.size > 1);
+    const remote = f.readRemote();
+    const copies = remote.sources
+        .filter(({ id }) => originals.has(id))
+        .map((source) => ({
+            ...source,
+            id: `duplicate-${source.id}`,
+            content: required(source.content).replace(
+                /operation=[^\s]+/,
+                'operation=22222222-2222-4222-8222-222222222222',
+            ),
+        }));
+    f.saveRemote({ sources: [...remote.sources, ...copies] });
+    const repaired = f.pipeline();
+    expectExit(repaired, 0);
+    assert.doesNotMatch(repaired.stdout, /PULADO/);
+    const after = f.readRemote();
+    assert.deepEqual(after.sources, remote.sources);
+    assert.equal(
+        after.events.filter(([action]) => action === 'add').length,
+        remote.events.filter(([action]) => action === 'add').length,
+    );
+    assert.deepEqual(
+        after.events
+            .slice(remote.events.length)
+            .filter(([action]) => action === 'delete')
+            .map(([, id]) => id)
+            .sort(),
+        copies.map(({ id }) => id).sort(),
+    );
+    const third = f.pipeline();
+    expectExit(third, 0);
+    assert.match(third.stdout, /PULADO/);
+    expectReadOnlyRemote(after, f.readRemote());
+});
+
+test('restores a missing canonical manifest or artifact without duplicating published sources', async (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    const task = required((await loadPipelineConfig(f.configPath)).tasks[0]);
+    const generation = required(f.readState()[0]).generationId;
+    const directory = path.join(artifactTerritory(f.dir, task), generation);
+    const manifest = readManifest(directory);
+    const remote = f.readRemote();
+    for (const filename of ['manifest.json', required(manifest.artifacts[0]).localPath]) {
+        fs.unlinkSync(path.join(directory, filename));
+        expectExit(f.pipeline(), 0);
+        assert(fs.statSync(path.join(directory, filename)).isFile());
+        assert.equal(required(f.readState()[0]).generationId, generation);
+        expectReadOnlyRemote(remote, f.readRemote());
+    }
+    const artifactFile = path.join(directory, required(manifest.artifacts[0]).localPath);
+    const originalBody = fs.readFileSync(artifactFile);
+    fs.writeFileSync(artifactFile, 'corrupted local artifact');
+    const corrupted = f.pipeline();
+    expectExit(corrupted, 1);
+    assert.match(corrupted.stdout + corrupted.stderr, /Digest local divergente/);
+    assert.equal(fs.readFileSync(artifactFile, 'utf8'), 'corrupted local artifact');
+    expectReadOnlyRemote(remote, f.readRemote());
+    fs.writeFileSync(artifactFile, originalBody);
+    fs.writeFileSync(path.join(directory, 'manifest.json'), '{broken');
+    const failed = f.pipeline();
+    expectExit(failed, 1);
+    assert.match(failed.stdout + failed.stderr, /Manifesto de artefatos inválido/);
+    assert.equal(fs.readFileSync(path.join(directory, 'manifest.json'), 'utf8'), '{broken');
+    expectReadOnlyRemote(remote, f.readRemote());
+});
+
+test('an unproven manual title blocks new uploads and remains intact on retries', (t) => {
+    const f = fixture(t);
+    const manual: RemoteSource = {
+        id: 'manual-current-title',
+        title: 'sample.md',
+        status: 2,
+        content: '# Fonte manual\nEste conteúdo não pertence ao sincronizador.',
+    };
+    f.saveRemote({ sources: [...f.readRemote().sources, manual] });
+    const remote = f.readRemote();
+    for (let attempt = 0; attempt < 2; attempt++) {
+        expectExit(f.pipeline(), 1);
+        expectReadOnlyRemote(remote, f.readRemote());
+    }
+});
+
+test('repairs an absent active remote source instead of skipping from local state alone', (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    const source = required(Object.values(required(f.readState()[0]).active)[0]);
+    f.saveRemote({ sources: f.readRemote().sources.filter(({ id }) => id !== source.sourceId) });
+    const before = f.readRemote();
+    const repaired = f.pipeline();
+    expectExit(repaired, 0);
+    assert.doesNotMatch(repaired.stdout, /PULADO/);
+    const after = f.readRemote();
+    assert.equal(
+        after.events.filter(([action]) => action === 'add').length,
+        before.events.filter(([action]) => action === 'add').length + 1,
+    );
+    assert.equal(after.sources.filter(({ title }) => title === source.displayTitle).length, 1);
+    assert.notEqual(required(Object.values(required(f.readState()[0]).active)[0]).sourceId, source.sourceId);
 });
 
 test('resumes a partial publication with a valid older manifest before starting the new generation', (t) => {
@@ -542,14 +794,22 @@ test('resumes a partial publication with a valid older manifest before starting 
     assert(newSource);
     assert.equal(published.status, 'OK');
     assert.equal(published.pending, undefined);
-    assert.deepEqual(f.readRemote().events, [
-        ['get', pendingSource.sourceId],
-        ['delete', oldSource.sourceId],
-        ['add', 'sample.md'],
-        ['rename', newSource.sourceId],
-        ['get', newSource.sourceId],
-        ['delete', pendingSource.sourceId],
-    ]);
+    const events = f.readRemote().events;
+    assert.deepEqual(
+        events.filter(([action]) => action !== 'get'),
+        [
+            ['delete', oldSource.sourceId],
+            ['add', 'sample.md'],
+            ['rename', newSource.sourceId],
+            ['delete', pendingSource.sourceId],
+        ],
+    );
+    const pendingConfirmed = events.findIndex(([action, id]) => action === 'get' && id === pendingSource.sourceId);
+    const newConfirmed = events.findIndex(([action, id]) => action === 'get' && id === newSource.sourceId);
+    assert(pendingConfirmed >= 0);
+    assert(newConfirmed >= 0);
+    assert(pendingConfirmed < events.findIndex(([action, id]) => action === 'delete' && id === oldSource.sourceId));
+    assert(newConfirmed < events.findIndex(([action, id]) => action === 'delete' && id === pendingSource.sourceId));
 });
 
 test('empty Repomix selection fails before publication and preserves active sources', (t) => {
@@ -578,7 +838,7 @@ async function fixtureWithMissingPending(t: TestContext) {
         title: `sample-${kind}.md`,
         status: 2,
     }));
-    const manual = { id: 'homonym', title: 'sample.md', status: 2 };
+    const manual = { id: 'manual-notes', title: 'sample-notes.md', status: 2 };
     const sources = [...f.readRemote().sources, ...oldSources, manual];
     f.saveRemote({ sources });
 
@@ -694,8 +954,8 @@ test('missing pending manifest without intents resumes publication', async (t) =
     const skipped = f.pipeline();
     expectExit(skipped, 0);
     assert.match(skipped.stdout, /PULADO/);
-    assert.deepEqual(f.readRemote(), remote);
-    assert.deepEqual(fs.readFileSync(f.stateFile), before);
+    expectReadOnlyRemote(remote, f.readRemote());
+    assert.deepEqual(JSON.parse(fs.readFileSync(f.stateFile, 'utf8')), JSON.parse(before.toString('utf8')));
 });
 
 test('missing pending manifest with incomplete intents preserves state', async (t) => {
@@ -797,8 +1057,8 @@ test('missing pending manifest reconciles known IDs before publishing and deleti
     const skipped = f.pipeline();
     expectExit(skipped, 0);
     assert.match(skipped.stdout, /PULADO/);
-    assert.deepEqual(f.readRemote(), after);
-    assert.deepEqual(fs.readFileSync(f.stateFile), before);
+    expectReadOnlyRemote(after, f.readRemote());
+    assert.deepEqual(JSON.parse(fs.readFileSync(f.stateFile, 'utf8')), JSON.parse(before.toString('utf8')));
 });
 
 test('missing pending manifest with all known upload IDs absent publishes only the new generation', async (t) => {
@@ -1088,7 +1348,7 @@ test('consolidated publishing replaces a valid schema 1 capacity pending and con
         title: `sample-${kind}.md`,
         status: 2,
     }));
-    const manual = { id: 'homonym', title: 'sample.md', status: 2 };
+    const manual = { id: 'manual-notes', title: 'sample-notes.md', status: 2 };
     const sources = [...f.readRemote().sources, ...oldSources, manual];
     f.saveRemote({ sources });
 
@@ -1173,7 +1433,7 @@ test('consolidated publishing replaces a valid schema 1 capacity pending and con
     const skipped = f.pipeline();
     expectExit(skipped, 0);
     assert.match(skipped.stdout, /PULADO/);
-    assert.deepEqual(f.readRemote(), remote);
+    expectReadOnlyRemote(remote, f.readRemote());
 });
 
 test('consolidated projects sharing a notebook preserve each other’s sources', async (t) => {
@@ -1540,12 +1800,12 @@ test('integration pipeline reconciles all projects before upload and refreshes t
     );
     const originalFrontend = required(f.readRemote().sources.find((source) => source.title === 'sample.md'));
     assert.match(required(originalFrontend.content), /## Integrações/);
-    const beforeEvents = f.readRemote().events.length;
+    const beforeRepeat = f.readRemote();
     const repeated = f.pipeline();
     expectExit(repeated, 0);
     assert.match(repeated.stdout, /Fatos do snapshot recuperados do cache/);
     assert.match(repeated.stdout, /PULADO/);
-    assert.equal(f.readRemote().events.length, beforeEvents);
+    expectReadOnlyRemote(beforeRepeat, f.readRemote());
 
     fs.writeFileSync(path.join(f.backend, 'OrdersController.java'), '\n' + f.controller);
     git(f.backend, 'add', '.');
@@ -1571,9 +1831,9 @@ test('integration pipeline reconciles all projects before upload and refreshes t
 
     const tasks = (await loadPipelineConfig(f.configPath)).tasks;
     fs.writeFileSync(integrationCachePath(artifactTerritory(f.dir, required(tasks[0]))), '{broken');
-    const eventsBeforeRepair = f.readRemote().events.length;
+    const beforeRepair = f.readRemote();
     expectExit(f.pipeline(), 0);
-    assert.equal(f.readRemote().events.length, eventsBeforeRepair);
+    expectReadOnlyRemote(beforeRepair, f.readRemote());
 });
 
 test('integration pipeline keeps remote completeness false after a partial upload and resumes without duplicate sources', (t) => {

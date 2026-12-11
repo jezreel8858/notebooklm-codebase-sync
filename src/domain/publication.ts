@@ -46,6 +46,8 @@ export interface PendingPublication {
     baselineSourceIds: string[];
     legacyOwnedIds: string[];
     intents: Record<string, StoredIntent>;
+    /** IDs reused after checking their remote transport identity; permits verified baseline adoption. */
+    adoptedSourceIds?: string[];
     cleanupIds?: string[];
 }
 

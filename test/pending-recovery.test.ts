@@ -156,6 +156,49 @@ test('recovery accepts a known ID absent from a valid list without reading or re
     assert.deepEqual(new Set(required(required(f.saved[0]).pending).legacyOwnedIds), new Set(['retained', 'legacy']));
 });
 
+test('recovery carries a previously adopted baseline ID only after checking its fragmented remote marker', async () => {
+    const f = fixture();
+    f.previous.pending.baselineSourceIds.push('orphan');
+    f.previous.pending.adoptedSourceIds = ['orphan'];
+    const source = required(f.remote.find(({ id }) => id === 'orphan'));
+    source.content = transportMarker(f.intent).split(' ').join('\n\n') + '\n\nOld payload.';
+    const previous = structuredClone(f.previous);
+    const remote = structuredClone(f.remote);
+
+    assert.deepEqual(await f.replace(), { verified: 1, absent: 0 });
+    assert.deepEqual(f.events, [
+        ['list', 'notebook'],
+        ['get', 'orphan'],
+    ]);
+    const pending = required(required(f.saved[0]).pending);
+    assert(pending.legacyOwnedIds.includes('orphan'));
+    assert.deepEqual(pending.intents, {});
+    assert.equal(pending.adoptedSourceIds, undefined);
+    assert.deepEqual(f.previous, previous);
+    assert.deepEqual(f.remote, remote);
+});
+
+test('an adoption recorded in the journal cannot replace fresh remote identity proof during recovery', async () => {
+    const f = fixture();
+    f.previous.pending.baselineSourceIds.push('orphan');
+    f.previous.pending.adoptedSourceIds = ['orphan'];
+    required(f.remote.find(({ id }) => id === 'orphan')).content = transportMarker({
+        ...f.intent,
+        digest: '0'.repeat(64),
+    });
+    const previous = structuredClone(f.previous);
+    const remote = structuredClone(f.remote);
+
+    await assert.rejects(f.replace(), /Marcador remoto divergente/);
+    assert.equal(f.saved.length, 0);
+    assert.deepEqual(f.events, [
+        ['list', 'notebook'],
+        ['get', 'orphan'],
+    ]);
+    assert.deepEqual(f.previous, previous);
+    assert.deepEqual(f.remote, remote);
+});
+
 test('replacing an empty pending generation retains previously recovered IDs', async () => {
     const f = fixture();
     f.previous.pending.intents = {};
