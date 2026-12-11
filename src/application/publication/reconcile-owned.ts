@@ -67,6 +67,7 @@ export async function reconcileOwnedSources({
     }
     const namespace = new RegExp(`^${escapeRegex(normalizedTitle(sourceName))}(?:-parte-[a-z]+)?$`);
     const currentTitles = new Set(manifest.artifacts.map(({ displayTitle }) => normalizedTitle(displayTitle)));
+    const pendingIds = new Set(Object.values(pending.intents).flatMap(({ sourceId }) => (sourceId ? [sourceId] : [])));
     const proved: ProvenSource[] = [];
     const unowned: NotebookSource[] = [];
     for (const source of sources) {
@@ -74,6 +75,9 @@ export async function reconcileOwnedSources({
         const expected = known.get(source.id);
         if (!expected && !namespace.test(title) && !currentTitles.has(title)) continue;
         signal?.throwIfAborted();
+        // A durable pending ID already reserves its artifact. Defer proof until it is ready;
+        // the publisher still verifies its marker before confirming or cleaning up the batch.
+        if (expected && pendingIds.has(source.id) && source.status !== 2) continue;
         const content = await client.get(source.id);
         if (expected && !identifiesTransport(content, expected)) {
             throw new Error(`Identidade remota divergente para a fonte gerenciada ${source.id}.`);
@@ -87,7 +91,6 @@ export async function reconcileOwnedSources({
     }
 
     const activeIds = new Set(Object.values(active).map(({ sourceId }) => sourceId));
-    const pendingIds = new Set(Object.values(pending.intents).flatMap(({ sourceId }) => (sourceId ? [sourceId] : [])));
     const knownRank = (id: string): number => (pendingIds.has(id) ? 0 : activeIds.has(id) ? 1 : 2);
     const rank = (left: ProvenSource, right: ProvenSource): number =>
         Number(left.source.status !== 2) - Number(right.source.status !== 2) ||

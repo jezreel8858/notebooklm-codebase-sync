@@ -15,7 +15,24 @@ interface NlmRunnerOptions {
     random?: (() => number) | undefined;
 }
 
-type TransientFailure = 'tempo limite' | 'limite de requisições' | 'serviço indisponível' | 'conexão transitória';
+type TransientFailure =
+    | 'tempo limite'
+    | 'limite de requisições'
+    | 'serviço indisponível'
+    | 'conexão transitória'
+    | 'conteúdo remoto vazio';
+
+/** NLM fulltext can report success with an empty indexed body while the source is becoming readable. */
+function emptyFulltext(result: CommandResult): boolean {
+    // The real empty fulltext response is small. Never scan large source bodies for errors.
+    if (result.code !== 0 || result.stdout.length > 65_536) return false;
+    try {
+        const parsed: unknown = JSON.parse(result.stdout);
+        return isRecord(parsed) && parsed.status !== 'error' && parsed.content === '' && parsed.char_count === 0;
+    } catch {
+        return false;
+    }
+}
 
 /** The CLI emits structured errors to stdout with --json; successful source bodies are never inspected. */
 function diagnostics(result: CommandResult): string {
@@ -147,8 +164,7 @@ export function createNlmCommandRunner({
             signal?.throwIfAborted();
             if (last.aborted || last.code === 130) return last;
             if (now() >= deadline) return exhausted(operation, last, attempts, true);
-            if (last.code === 0) return last;
-            const reason = retryReason(last);
+            const reason = operation === 'get' && emptyFulltext(last) ? 'conteúdo remoto vazio' : retryReason(last);
             if (!reason) return last;
             if (attempt === policy.readMaxAttempts) return exhausted(operation, last, attempts, false, reason);
             const pause = retryDelay(policy, attempt, random);

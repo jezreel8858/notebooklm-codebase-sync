@@ -235,6 +235,7 @@ function setup(
             },
             transmit: (action) => action(),
             now: () => clock,
+            pollNow: () => clock,
             wait: async (ms) => {
                 clock += ms;
             },
@@ -470,6 +471,59 @@ test('failed, missing and unknown processing states preserve previous sources', 
         assert(f.remote.some(({ id }) => id === 'old'));
         assert.equal(commands(f, 'delete').length, 0);
         assert.equal(f.clock(), status === 3 ? 0 : 600_000);
+    }
+});
+
+test('expired upload receipts get a new bounded indexing window on resume', async (t) => {
+    const f = setup(t);
+    f.hook.add = (source) => {
+        source.status = 1;
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(f.clock(), 600_000);
+    const receipt = required(Object.values(required(f.state().pending).intents)[0]);
+    assert.equal(receipt.phase, 'processing_timeout');
+    let listings = 0;
+    f.hook.list = () => {
+        if (++listings === 2) required(f.remote[0]).status = 2;
+    };
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 1, removed: 0 });
+    assert.equal(f.clock(), 603_000);
+    assert.equal(commands(f, 'add').length, 1);
+    const active = required(Object.values(f.state().active)[0]);
+    assert.equal(active.sourceId, receipt.sourceId);
+    assert.equal(active.uploadedAt, receipt.uploadedAt);
+    assert.equal(active.operationId, receipt.operationId);
+});
+
+test('resuming a pending ID waits for readiness before reading its content and preserves ownership checks', async (t) => {
+    for (const divergent of [false, true]) {
+        await t.test(divergent ? 'divergent marker' : 'valid marker', async (child) => {
+            const f = setup(child, {
+                state: { state_version: STATE_VERSION, active: { old: { sourceId: 'old' } } },
+                remote: [{ id: 'old', title: 'old.md', status: 2 }],
+            });
+            f.hook.add = (source) => {
+                source.status = 1;
+            };
+            assert.equal((await f.send()).status, 'PARCIAL');
+            const source = required(f.remote.find(({ id }) => id === 'new-1'));
+            let listings = 0;
+            f.hook.list = () => {
+                if (++listings === 2) {
+                    source.status = 2;
+                    if (divergent) source.content = 'unrelated content';
+                }
+            };
+            f.hook.get = (candidate) => {
+                if (candidate?.id === source.id) assert.equal(candidate.status, 2);
+            };
+            const result = await f.send();
+            assert.equal(result.status, divergent ? 'PARCIAL' : 'OK');
+            assert.equal(commands(f, 'add').length, 1);
+            assert.equal(commands(f, 'delete').length, divergent ? 0 : 1);
+            assert.equal(f.remote.some(({ id }) => id === 'old'), divergent);
+        });
     }
 });
 

@@ -68,7 +68,10 @@ export interface PublishOptions extends Omit<ReplacePendingOptions, 'task'> {
     staging: string;
     transmit: Transmit;
     checkTitles?: ((artifacts: PublishArtifact[]) => void) | undefined;
+    /** Wall-clock timestamp for the durable upload receipt. */
     now?: (() => number) | undefined;
+    /** Monotonic clock for this execution's indexing budget. */
+    pollNow?: (() => number) | undefined;
     wait?: Wait | undefined;
     log?: ((message: string) => void) | undefined;
 }
@@ -327,6 +330,7 @@ export async function publish({
     signal,
     checkTitles,
     now = Date.now,
+    pollNow = () => performance.now(),
     wait = delay,
     log = () => {},
 }: PublishOptions): Promise<PublicationResult> {
@@ -522,6 +526,8 @@ export async function publish({
         ) {
             throw new Error('IDs de upload inválidos, duplicados ou presentes no baseline.');
         }
+        // A recovered upload keeps its original receipt timestamp, not its expired polling deadline.
+        const until = pollNow() + READY_TIMEOUT_MS;
         if (pendingUploads.length) sources = await list();
         for (;;) {
             const byId = new Map(sources.map((source) => [source.id, source]));
@@ -539,14 +545,18 @@ export async function publish({
             if (waiting.some((intent) => byId.get(intent.sourceId)?.status === 3)) {
                 throw new Error('Falha de indexação no NotebookLM (status 3).');
             }
-            const until = Math.min(...waiting.map(({ uploadedAt }) => uploadedAt + READY_TIMEOUT_MS));
-            if (now() >= until) {
-                for (const intent of waiting.filter(({ uploadedAt }) => now() >= uploadedAt + READY_TIMEOUT_MS)) {
-                    intent.phase = 'processing_timeout';
-                }
-                throw new Error('Tempo de indexação esgotado ou ID/status ainda indisponível.');
+            const remaining = until - pollNow();
+            if (remaining <= 0) {
+                for (const intent of waiting) intent.phase = 'processing_timeout';
+                const details = waiting
+                    .map(({ displayTitle, remoteStatus }) => {
+                        const status = typeof remoteStatus === 'number' ? remoteStatus : 'indisponível';
+                        return `${displayTitle} (status=${status})`;
+                    })
+                    .join(', ');
+                throw new Error(`Tempo de indexação esgotado ou ID/status ainda indisponível: ${details}.`);
             }
-            await wait(Math.min(POLL_INTERVAL_MS, until - now()), undefined, { signal });
+            await wait(Math.min(POLL_INTERVAL_MS, remaining), undefined, { signal });
             sources = await list();
         }
         let verifyTitles = false;
