@@ -240,61 +240,79 @@ function fakeTool(): void {
 
     const stateFile = path.join(__dirname, 'fake-notebook.json');
     recordPhase('notebook');
-    const remote = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as RemoteFixture;
-    const write = () => fs.writeFileSync(stateFile, JSON.stringify(remote));
-    const command = args[1];
-    if (command === 'list') {
-        if (remote.transientListFailures !== undefined) {
-            remote.listAttempts = (remote.listAttempts ?? 0) + 1;
-            if (remote.transientListFailures > 0) {
-                remote.transientListFailures--;
+    // Different notebook scopes can publish concurrently. The simulator uses one shared file,
+    // so serialize its entire read/modify/write transaction, including list and get operations.
+    const lock = stateFile + '.lock';
+    const deadline = Date.now() + 15_000;
+    const sleeper = new Int32Array(new SharedArrayBuffer(4));
+    for (;;) {
+        try {
+            fs.mkdirSync(lock);
+            break;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || Date.now() >= deadline) throw error;
+            Atomics.wait(sleeper, 0, 0, 10);
+        }
+    }
+    try {
+        const remote = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as RemoteFixture;
+        const write = () => fs.writeFileSync(stateFile, JSON.stringify(remote));
+        const command = args[1];
+        if (command === 'list') {
+            if (remote.transientListFailures !== undefined) {
+                remote.listAttempts = (remote.listAttempts ?? 0) + 1;
+                if (remote.transientListFailures > 0) {
+                    remote.transientListFailures--;
+                    write();
+                    console.log(JSON.stringify({ status: 'error', error: 'API error (code 8): RESOURCE_EXHAUSTED' }));
+                    process.exitCode = 1;
+                    return;
+                }
                 write();
-                console.log(JSON.stringify({ status: 'error', error: 'API error (code 8): RESOURCE_EXHAUSTED' }));
-                process.exitCode = 1;
-                return;
             }
+            console.log(JSON.stringify(remote.badList ? {} : remote.sources));
+        } else if (command === 'add') {
+            if (process.env.GIT_TOKEN || process.env.NLM_TEST_TOKEN !== 'nlm-fixture') {
+                throw new Error('Invalid child environment');
+            }
+            if (args.includes('--wait') || args.includes('--title') || !args.includes('--json'))
+                throw new Error('Invalid add');
+            const file = argument(args.indexOf('--file') + 1);
+            const title = path.basename(file);
+            remote.events.push(['add', title]);
+            const failed = remote.failPart === title;
+            const source = {
+                id: String(remote.next++),
+                title: title.replace(/\.md$/, ''),
+                status: 2,
+                content: fs.readFileSync(file, 'utf8'),
+            };
+            remote.sources.push(source);
             write();
+            if (failed) process.exitCode = 1;
+            else console.log(JSON.stringify({ source_type: 'file', source_id: source.id, title: source.title }));
+        } else if (command === 'rename') {
+            const source = remote.sources.find(({ id }) => id === args[2]);
+            assert(source);
+            remote.events.push(['rename', source.id]);
+            source.title = argument(3);
+            write();
+        } else if (command === 'get') {
+            remote.events.push(['get', argument(2)]);
+            write();
+            if (remote.failGet === args[2]) process.exitCode = 1;
+            else console.log(JSON.stringify(remote.sources.find(({ id }) => id === args[2])));
+        } else if (command === 'delete') {
+            const id = argument(2);
+            remote.events.push(['delete', id]);
+            if (remote.failDelete) process.exitCode = 1;
+            else remote.sources = remote.sources.filter((source) => source.id !== id);
+            write();
+        } else {
+            throw new Error('Unknown mock command');
         }
-        console.log(JSON.stringify(remote.badList ? {} : remote.sources));
-    } else if (command === 'add') {
-        if (process.env.GIT_TOKEN || process.env.NLM_TEST_TOKEN !== 'nlm-fixture') {
-            throw new Error('Invalid child environment');
-        }
-        if (args.includes('--wait') || args.includes('--title') || !args.includes('--json'))
-            throw new Error('Invalid add');
-        const file = argument(args.indexOf('--file') + 1);
-        const title = path.basename(file);
-        remote.events.push(['add', title]);
-        const failed = remote.failPart === title;
-        const source = {
-            id: String(remote.next++),
-            title: title.replace(/\.md$/, ''),
-            status: 2,
-            content: fs.readFileSync(file, 'utf8'),
-        };
-        remote.sources.push(source);
-        write();
-        if (failed) process.exitCode = 1;
-        else console.log(JSON.stringify({ source_type: 'file', source_id: source.id, title: source.title }));
-    } else if (command === 'rename') {
-        const source = remote.sources.find(({ id }) => id === args[2]);
-        assert(source);
-        remote.events.push(['rename', source.id]);
-        source.title = argument(3);
-        write();
-    } else if (command === 'get') {
-        remote.events.push(['get', argument(2)]);
-        write();
-        if (remote.failGet === args[2]) process.exitCode = 1;
-        else console.log(JSON.stringify(remote.sources.find(({ id }) => id === args[2])));
-    } else if (command === 'delete') {
-        const id = argument(2);
-        remote.events.push(['delete', id]);
-        if (remote.failDelete) process.exitCode = 1;
-        else remote.sources = remote.sources.filter((source) => source.id !== id);
-        write();
-    } else {
-        throw new Error('Unknown mock command');
+    } finally {
+        fs.rmdirSync(lock);
     }
 }
 
