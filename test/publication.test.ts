@@ -4,13 +4,14 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { artifactTitle } from '../src/application/generation/artifacts.ts';
+import { artifactTitle, transportMarker } from '../src/application/generation/artifacts.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { notebookClient } from '../src/infrastructure/notebooklm/client.ts';
 import { publish, STATE_VERSION } from '../src/application/publication/publisher.ts';
 import type { PublishOptions, PublicationTask } from '../src/application/publication/publisher.ts';
 import type { CommandResult, NlmCommandRunner } from '../src/domain/ports.ts';
 import type { PublicationState } from '../src/domain/publication.ts';
+import { parseTransportIdentity } from '../src/application/publication/transport-identity.ts';
 import { required } from './helpers/required.ts';
 
 test('NLM diagnostics show stderr safely without exposing source stdout', async (t) => {
@@ -170,8 +171,26 @@ function setup(t: TestContext, { count = 1, limit = 50, state, remote = [] }: Fi
         if (command === 'delete') {
             assert.deepEqual(args.slice(3), ['--confirm']);
             const pending = required(currentState().pending);
-            assert(Object.values(pending.intents).every(({ phase }) => phase === 'confirmed'));
-            assert(required(pending.cleanupIds).includes(id));
+            if (pending.cleanupIds?.includes(id)) {
+                assert(Object.values(pending.intents).every(({ phase }) => phase === 'confirmed'));
+            } else {
+                assert(pending.legacyOwnedIds.includes(id));
+                const identity = parseTransportIdentity(required(source?.content));
+                assert(identity);
+                assert(
+                    remote.some((candidate) => {
+                        if (candidate.id === id || candidate.status !== 2 || !candidate.content) return false;
+                        const other = parseTransportIdentity(candidate.content);
+                        return (
+                            other?.owner === identity.owner &&
+                            other.artifactKey === identity.artifactKey &&
+                            other.snapshotId === identity.snapshotId &&
+                            other.generationId === identity.generationId &&
+                            other.digest === identity.digest
+                        );
+                    }),
+                );
+            }
             remote.splice(remote.indexOf(required(source)), 1);
             if (hook.delete) await hook.delete();
             return ok(null);
@@ -225,6 +244,32 @@ type Fixture = ReturnType<typeof setup>;
 const commands = (f: Fixture, name: string): string[][] => f.events.filter(([, command]) => command === name);
 const owned = (task: PublicationTask, tail = ''): string =>
     `repo2${tail}--sync-${hashIdentity(task.stateKey).slice(0, 16)}-${'a'.repeat(32)}`;
+
+function addOldCopies(f: Fixture): { survivors: RemoteSource[]; duplicates: RemoteSource[] } {
+    const survivors: RemoteSource[] = [];
+    const duplicates: RemoteSource[] = [];
+    for (const [index, artifact] of f.manifest.artifacts.entries()) {
+        const body = `Previous generation, artifact ${index}`;
+        const identity = {
+            owner: hashIdentity(f.task.stateKey).slice(0, 16),
+            artifactKey: artifact.artifactKey,
+            snapshotId: 'c'.repeat(64),
+            generationId: 'd'.repeat(64),
+            digest: sha256(body),
+        };
+        const receipt = (prefix: string) =>
+            transportMarker({
+                ...identity,
+                operationId: `${prefix}0000000-0000-4000-8000-${String(index).padStart(12, '0')}`,
+            }) + `\n\n${body}`;
+        const survivor = { id: `old-base-${index}`, title: artifact.displayTitle, status: 2, content: receipt('1') };
+        const duplicate = { id: `old-copy-${index}`, title: artifact.displayTitle, status: 2, content: receipt('2') };
+        survivors.push(survivor);
+        duplicates.push(duplicate);
+        f.remote.push(survivor, duplicate);
+    }
+    return { survivors, duplicates };
+}
 
 test('rejects empty code coverage before remote publication', async (t) => {
     const previous = {
@@ -316,9 +361,10 @@ test('rename exit failure and unchanged title are resumed without repeating add'
 
 test('migration deletes only exact namespace and keeps homonyms and unproven legacy IDs', async (t) => {
     const f = setup(t, { state: { status: 'PARCIAL', legacyIds: ['manual', 'bare', 'other-owner'] } });
+    assert.equal((await f.send()).status, 'OK');
     f.remote.push(
         { id: 'manual', title: 'repo2-codigo.md', status: 2 },
-        { id: 'bare', title: 'repo2.md', status: 2 },
+        { id: 'bare', title: 'repo2.md', status: 2, content: 'manual source' },
         { id: 'other-owner', title: `repo2--sync-${'0'.repeat(16)}-${'a'.repeat(32)}.md`, status: 2 },
         { id: 'wrong-prefix', title: 'other-' + owned(f.task) + '.md', status: 2 },
         { id: 'wrong-extension', title: owned(f.task) + '.txt', status: 2 },
@@ -350,7 +396,18 @@ test('lost creation response recovers the existing ID by marker after restart', 
     assert.equal(commands(f, 'delete').length, 0);
 });
 
-test('ambiguous or unavailable recovery stays partial without deleting candidates', async (t) => {
+test('multiple ready copies of the same lost operation recover one ID without repeating add', async (t) => {
+    const f = setup(t);
+    f.hook.add = () => ({ code: 0, stdout: JSON.stringify({ source_id: 'console-only' }) });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    f.remote.push({ ...required(f.remote[0]), id: 'identical-copy' });
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 1, removed: 1 });
+    assert.equal(required(Object.values(f.state().active)[0]).sourceId, 'identical-copy');
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(f.remote.length, 1);
+});
+
+test('unready ambiguous or unavailable recovery stays partial without deleting candidates', async (t) => {
     for (const unavailable of [false, true]) {
         const f = setup(t);
         f.remote.push({ id: 'old', title: owned(f.task), status: 2 });
@@ -361,6 +418,9 @@ test('ambiguous or unavailable recovery stays partial without deleting candidate
             id: 'ambiguous',
             content: unavailable ? '' : required(f.remote.at(-1)).content,
         });
+        if (!unavailable) {
+            for (const source of f.remote) if (source.id !== 'old') source.status = 1;
+        }
         assert.equal((await f.send()).status, 'PARCIAL');
         assert.equal(commands(f, 'add').length, 1);
         assert.equal(commands(f, 'delete').length, 0);
@@ -453,4 +513,161 @@ test('concurrent adds persist each result before the other transmissions complet
     assert.equal(Object.values(required(partial.pending).intents).filter(({ sourceId }) => sourceId).length, 1);
     unblock.resolve();
     assert.deepEqual(await run, { status: 'OK', uploaded: 2, removed: 0 });
+});
+
+test('a repeated generation reuses confirmed source IDs without uploading or deleting them', async (t) => {
+    const f = setup(t, { count: 2, limit: 2 });
+    assert.equal((await f.send()).status, 'OK');
+    const ids = f.remote.map(({ id }) => id);
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 0, removed: 0 });
+    assert.deepEqual(
+        f.remote.map(({ id }) => id),
+        ids,
+    );
+    assert.equal(commands(f, 'add').length, 2);
+    assert.equal(commands(f, 'delete').length, 0);
+});
+
+test('a lost journal adopts marked sources and removes only proved identical copies', async (t) => {
+    const f = setup(t, { count: 2 });
+    assert.equal((await f.send()).status, 'OK');
+    const original = required(f.remote[0]);
+    f.remote.push({ ...original, id: 'duplicate' });
+    f.remote.push({ id: 'manual', title: original.title, status: 2, content: 'manual source without ownership' });
+    assert.deepEqual(await f.send({ previous: undefined }), { status: 'OK', uploaded: 0, removed: 1 });
+    assert.equal(commands(f, 'add').length, 2);
+    assert.equal(f.remote.length, 3);
+    assert(f.remote.some(({ id }) => id === 'manual'));
+    assert.equal(Object.keys(f.state().active).length, 2);
+});
+
+test('an unreadable source in the publication namespace prevents a replacement upload', async (t) => {
+    const f = setup(t, { remote: [{ id: 'unreadable', title: 'repo2.md', status: 2 }] });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(commands(f, 'add').length, 0);
+    assert.equal(commands(f, 'delete').length, 0);
+});
+
+test('an unowned homonym blocks an upload instead of introducing another equal title', async (t) => {
+    const f = setup(t, {
+        remote: [{ id: 'manual', title: 'repo2.md', status: 2, content: 'a manually maintained document' }],
+    });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(commands(f, 'add').length, 0);
+    assert.equal(commands(f, 'delete').length, 0);
+    assert.match(f.log.join('\n'), /colisão|colisao/i);
+});
+
+test('48 sources with nine proved duplicate copies can publish nine replacements within a limit of 50', async (t) => {
+    const f = setup(t, { count: 9, limit: 50 });
+    const { survivors, duplicates } = addOldCopies(f);
+    for (let index = 0; index < 30; index++) {
+        f.remote.push({ id: `manual-${index}`, title: `unrelated-${index}.md`, status: 2 });
+    }
+    assert.equal(f.remote.length, 48);
+    f.hook.add = () => {
+        assert(survivors.every(({ id }) => f.remote.some((source) => source.id === id)));
+        assert(duplicates.every(({ id }) => !f.remote.some((source) => source.id === id)));
+        assert(f.remote.length <= 50);
+    };
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 9, removed: 18 });
+    const firstAdd = f.events.findIndex(([, command]) => command === 'add');
+    assert.equal(f.events.slice(0, firstAdd).filter(([, command]) => command === 'delete').length, 9);
+    assert.equal(commands(f, 'add').length, 9);
+    assert.equal(f.remote.length, 39);
+    assert.equal(f.remote.filter(({ id }) => id.startsWith('manual-')).length, 30);
+});
+
+test('insufficient capacity after removing every duplicate leaves all sources untouched', async (t) => {
+    const f = setup(t, { count: 2, limit: 3 });
+    addOldCopies(f);
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(f.remote.length, 4);
+    assert.equal(commands(f, 'add').length, 0);
+    assert.equal(commands(f, 'delete').length, 0);
+});
+
+test('pre-upload deduplication refuses stale or unready proof for the survivor and duplicate', async (t) => {
+    for (const change of ['survivor absent', 'survivor content', 'survivor processing', 'duplicate processing']) {
+        await t.test(change, async (child) => {
+            const f = setup(child, { limit: 2 });
+            const { survivors, duplicates } = addOldCopies(f);
+            const survivor = required(survivors[0]);
+            const duplicate = required(duplicates[0]);
+            let listings = 0;
+            f.hook.list = () => {
+                if (++listings !== 2) return;
+                if (change === 'survivor absent') f.remote.splice(f.remote.indexOf(survivor), 1);
+                if (change === 'survivor content') survivor.content = 'replaced by manual content';
+                if (change === 'survivor processing') survivor.status = 1;
+                if (change === 'duplicate processing') duplicate.status = 1;
+            };
+            assert.equal((await f.send()).status, 'PARCIAL');
+            assert.equal(commands(f, 'delete').length, 0);
+            assert.equal(commands(f, 'add').length, 0);
+            assert(f.remote.some(({ id }) => id === duplicate.id));
+        });
+    }
+});
+
+test('a crash after redundant deletion preserves the survivor and resumes without deleting the last backup', async (t) => {
+    const f = setup(t, { limit: 2 });
+    const { survivors, duplicates } = addOldCopies(f);
+    const survivor = required(survivors[0]);
+    f.hook.delete = () => {
+        throw new Error('interrupted after redundant deletion');
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(commands(f, 'add').length, 0);
+    assert.deepEqual(
+        f.remote.map(({ id }) => id),
+        [survivor.id],
+    );
+    assert(required(f.state().pending).legacyOwnedIds.includes(survivor.id));
+    assert(required(f.state().pending).legacyOwnedIds.includes(required(duplicates[0]).id));
+    delete f.hook.delete;
+    f.hook.add = () => assert(f.remote.some(({ id }) => id === survivor.id));
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 1, removed: 1 });
+    assert.deepEqual(
+        f.remote.map(({ id }) => id),
+        ['new-1'],
+    );
+    assert.equal(commands(f, 'add').length, 1);
+});
+
+test('a marked current source still processing after journal loss is adopted instead of uploaded again', async (t) => {
+    const f = setup(t);
+    assert.equal((await f.send()).status, 'OK');
+    const source = required(f.remote[0]);
+    source.status = 1;
+    let listings = 0;
+    f.hook.list = () => {
+        if (++listings === 2) source.status = 2;
+    };
+    assert.deepEqual(await f.send({ previous: undefined }), { status: 'OK', uploaded: 0, removed: 0 });
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(f.clock(), 3000);
+});
+
+test('an adopted source remains protected from stale cleanup IDs after an interrupted confirmation', async (t) => {
+    const f = setup(t);
+    assert.equal((await f.send()).status, 'OK');
+    const source = required(f.remote[0]);
+    const active = required(Object.values(f.state().active)[0]);
+    const previous = {
+        ...f.state(),
+        status: 'PARCIAL',
+        pending: {
+            generationId: f.manifest.generation_id,
+            baselineSourceIds: [source.id],
+            legacyOwnedIds: [source.id],
+            adoptedSourceIds: [source.id],
+            intents: { [required(f.manifest.artifacts[0]).artifactKey]: active },
+            cleanupIds: [source.id],
+        },
+    };
+    assert.deepEqual(await f.send({ previous }), { status: 'OK', uploaded: 0, removed: 0 });
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(commands(f, 'delete').length, 0);
+    assert.equal(f.remote[0]?.id, source.id);
 });

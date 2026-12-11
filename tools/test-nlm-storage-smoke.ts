@@ -3,6 +3,9 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { projectRoot } from '../src/shared/project-root.ts';
+import { transportMarker } from '../src/application/generation/artifacts.ts';
+import { parseTransportIdentity } from '../src/application/publication/transport-identity.ts';
+import type { TransportIdentity } from '../src/domain/artifact.ts';
 
 /** Focused CI smoke against the pinned Python CLI. Never logs in or accesses a notebook. */
 const discovered = spawnSync(
@@ -89,6 +92,48 @@ try {
     assert(fs.statSync(path.join(defaultDataDir, 'cache')).isDirectory(), 'O cache real do NLM deve ser local.');
     assert(!fs.existsSync(path.join(defaultDataDir, 'auth.json')), 'O smoke não deve criar credenciais.');
 
+    // Exercise the pinned extractor itself; bypass the client constructor/auth and stub only its RPC boundary.
+    const identity: TransportIdentity = {
+        owner: '0123456789abcdef',
+        operationId: '01234567-89ab-4cde-8fab-0123456789ab',
+        artifactKey: 'a'.repeat(64),
+        snapshotId: 'b'.repeat(64),
+        generationId: 'c'.repeat(64),
+        digest: 'd'.repeat(64),
+    };
+    const fragments = [...transportMarker(identity).split(' '), '# Projeto\nL000001 | const value = 42;'];
+    const extraction = spawnSync(
+        'python',
+        [
+            '-c',
+            [
+                'import json, sys',
+                'from notebooklm_tools.core.sources import SourceMixin',
+                'fragments = json.load(sys.stdin)',
+                'source = object.__new__(SourceMixin)',
+                'blocks = [[0, len(fragment), [fragment]] for fragment in fragments]',
+                'def rpc(method, params, source_path):',
+                '    assert method == source.RPC_GET_SOURCE and params == [["source-smoke"], [2], [2]] and source_path == "/"',
+                '    return [[["source-smoke"], "smoke.md", []], None, None, [blocks]]',
+                'source._call_rpc = rpc',
+                'print(json.dumps(source.get_source_fulltext("source-smoke")))',
+            ].join('\n'),
+        ],
+        {
+            input: JSON.stringify(fragments),
+            encoding: 'utf8',
+            timeout: 30_000,
+            env: { ...environment, NOTEBOOKLM_MCP_CLI_PATH: defaultDataDir, PYTHONUTF8: '1' },
+        },
+    );
+    assert.ifError(extraction.error);
+    assert.equal(extraction.status, 0, extraction.stderr);
+    const extracted: unknown = JSON.parse(extraction.stdout);
+    assert(extracted !== null && typeof extracted === 'object' && 'content' in extracted);
+    assert(typeof extracted.content === 'string');
+    assert.match(extracted.content, /NLM_SYNC_V1\n\nowner=/);
+    assert.deepEqual(parseTransportIdentity(extracted.content), identity);
+
     // A marker without credentials lets the real status command verify storage selection without an OS keystore.
     const explicitDataDir = path.join(fixtureRoot, 'dados permitidos ação');
     const profileDir = path.join(explicitDataDir, 'profiles', 'smoke-existing');
@@ -108,7 +153,7 @@ try {
     assert.equal(fs.readFileSync(marker, 'utf8'), markerContents, 'O wrapper não deve reescrever o modo salvo.');
     assert.equal(fs.readFileSync(blockedHome, 'utf8'), 'blocked-home-sentinel');
     console.log(
-        `NLM 0.16.9 real: ${process.platform}; versão e status sem login aprovados, armazenamento local e modo existente preservados.`,
+        `NLM 0.16.9 real: ${process.platform}; versão, status e contrato de extração aprovados; armazenamento local e modo existente preservados.`,
     );
 } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true });

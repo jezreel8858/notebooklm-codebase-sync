@@ -20,6 +20,8 @@ import type {
     UploadPhase,
 } from '../../domain/publication.ts';
 import type { NotebookClient, StateWriter, Transmit, Wait } from '../../domain/ports.ts';
+import { identifiesTransport } from './transport-identity.ts';
+import { reconcileOwnedSources } from './reconcile-owned.ts';
 
 export { STATE_VERSION } from '../../domain/publication.ts';
 
@@ -90,6 +92,7 @@ function isPending(value: unknown): value is PendingPublication {
         !isRecord(value.intents) ||
         !isIdList(value.baselineSourceIds) ||
         !isIdList(value.legacyOwnedIds) ||
+        (Object.hasOwn(value, 'adoptedSourceIds') && !isIdList(value.adoptedSourceIds)) ||
         (Object.hasOwn(value, 'cleanupIds') && !isIdList(value.cleanupIds))
     )
         return false;
@@ -198,10 +201,6 @@ function legacyIds(sources: NotebookSource[], sourceName: string, owner: string)
     return sources.filter((source) => owned.test(source.title)).map(({ id }) => id);
 }
 
-function identifies(content: string, intent: TransportIdentity): boolean {
-    return content.split(/\r?\n/).some((line) => line.trim().replace(/\s+/g, ' ') === transportMarker(intent));
-}
-
 export async function replacePendingGeneration({
     task,
     record,
@@ -243,7 +242,8 @@ export async function replacePendingGeneration({
             typeof intent.displayTitle !== 'string' ||
             !intent.displayTitle.trim() ||
             ids.has(intent.sourceId) ||
-            pending.baselineSourceIds.includes(intent.sourceId)
+            (pending.baselineSourceIds.includes(intent.sourceId) &&
+                !pending.adoptedSourceIds?.includes(intent.sourceId))
         ) {
             throw new Error('Identidade de upload pendente inválida para recuperação sem manifesto.');
         }
@@ -259,7 +259,7 @@ export async function replacePendingGeneration({
         assertIdentity(intent);
         if (!validId(intent.sourceId)) throw new Error('ID de upload pendente inválido.');
         if (!present.has(intent.sourceId)) continue;
-        if (!identifies(await client.get(intent.sourceId), intent)) {
+        if (!identifiesTransport(await client.get(intent.sourceId), intent)) {
             throw new Error(`Marcador remoto divergente para o ID pendente ${intent.sourceId}.`);
         }
         verified.push(intent.sourceId);
@@ -297,15 +297,19 @@ async function recoverIntent(
     const candidates = sources.filter(
         (source) => !baseline.has(source.id) && [title, title.slice(0, -3)].includes(source.title.toLowerCase()),
     );
-    const matches: string[] = [];
+    const matches: NotebookSource[] = [];
     for (const candidate of candidates) {
-        if (identifies(await client.get(candidate.id), intent)) matches.push(candidate.id);
+        if (identifiesTransport(await client.get(candidate.id), intent)) matches.push(candidate);
     }
-    if (matches.length !== 1)
+    const recovered =
+        matches.length === 1
+            ? matches[0]
+            : matches
+                  .filter(({ status }) => status === 2)
+                  .sort((left, right) => (left.id < right.id ? -1 : left.id > right.id ? 1 : 0))[0];
+    if (!recovered)
         throw new Error(`Criação indeterminada de ${intent.displayTitle}: ${matches.length} correspondência(s).`);
-    const [sourceId] = matches;
-    if (!sourceId) throw new Error('ID recuperado indisponível.');
-    intent.sourceId = sourceId;
+    intent.sourceId = recovered.id;
     intent.uploadedAt = now();
     intent.phase = 'processing';
 }
@@ -366,6 +370,43 @@ export async function publish({
         });
         const intents = pending.intents;
         checkTitles?.(manifest.artifacts);
+        await persist();
+
+        for (const [key, stored] of Object.entries(intents)) {
+            signal?.throwIfAborted();
+            const intent = operationalIntent(stored);
+            const artifact = manifest.artifacts.find(({ artifactKey }) => artifactKey === key);
+            if (
+                !artifact ||
+                intent.owner !== owner ||
+                intent.artifactKey !== key ||
+                intent.snapshotId !== manifest.snapshot_id ||
+                intent.generationId !== manifest.generation_id ||
+                intent.digest !== artifact.digest
+            ) {
+                throw new Error('Identidade de upload pendente divergente do manifesto atual.');
+            }
+            if (intent.sourceId) continue;
+            await recoverIntent(client, sources, pending, intent, now);
+            await persist();
+        }
+        const reconciled = await reconcileOwnedSources({
+            owner,
+            sourceName: task.sourceName,
+            manifest,
+            sources,
+            active: state.active,
+            pending,
+            client,
+            now,
+            signal,
+        });
+        Object.assign(intents, reconciled.intents);
+        pending.adoptedSourceIds = reconciled.adoptedSourceIds;
+        pending.legacyOwnedIds = [...new Set([...pending.legacyOwnedIds, ...reconciled.ownedSourceIds])];
+        await persist();
+        if (reconciled.reused)
+            log(`${reconciled.reused} fonte(s) existente(s) reutilizada(s) por identidade comprovada.`);
         const unprovenTitle = legacyTitles(task.sourceName, '');
         const manual = sources.filter(
             ({ id, title }) =>
@@ -377,16 +418,38 @@ export async function publish({
                     (isRecord(previous) && isIdList(previous.legacyIds) && previous.legacyIds.includes(id))),
         );
         if (manual.length) log(`${manual.length} fonte(s) sem propriedade comprovada preservada(s).`);
-        await persist();
-
-        for (const intent of Object.values(intents)) {
-            signal?.throwIfAborted();
-            if (intent.sourceId) continue;
-            await recoverIntent(client, sources, pending, operationalIntent(intent), now);
-            await persist();
-        }
         const pendingUploads = manifest.artifacts.filter(({ artifactKey }) => !Object.hasOwn(intents, artifactKey));
-        const peak = sources.length + pendingUploads.length;
+        let peak = sources.length + pendingUploads.length;
+        if (
+            pendingUploads.length &&
+            peak > task.notebookSourceLimit &&
+            peak - reconciled.redundantSources.length <= task.notebookSourceLimit
+        ) {
+            // These copies are redundant before the new generation exists: keep and recheck a ready survivor.
+            // The IDs, including every survivor, were durably recorded above before deleting anything.
+            for (const { duplicate, survivor } of reconciled.redundantSources) {
+                sources = await list();
+                if (!sources.some(({ id }) => id === duplicate.source.id)) continue;
+                if (
+                    sources.find(({ id }) => id === survivor.source.id)?.status !== 2 ||
+                    sources.find(({ id }) => id === duplicate.source.id)?.status !== 2 ||
+                    !identifiesTransport(await client.get(survivor.source.id), survivor.identity) ||
+                    !identifiesTransport(await client.get(duplicate.source.id), duplicate.identity)
+                ) {
+                    throw new Error('Redundância não confirmada; cópias preservadas antes de iniciar novos uploads.');
+                }
+                signal?.throwIfAborted();
+                await client.delete(duplicate.source.id);
+                sources = await list();
+                if (sources.some(({ id }) => id === duplicate.source.id)) {
+                    throw new Error(`Remoção da cópia redundante pendente para o ID ${duplicate.source.id}.`);
+                }
+                removed++;
+                await persist();
+                log(`Cópia redundante removida; fonte pronta preservada: ${survivor.source.id}.`);
+            }
+            peak = sources.length + pendingUploads.length;
+        }
         if (pendingUploads.length && peak > task.notebookSourceLimit) {
             throw new Error(
                 `Capacidade insuficiente: atuais=${sources.length}, pico=${peak}, limite=${task.notebookSourceLimit}.`,
@@ -452,7 +515,10 @@ export async function publish({
         const ids = new Set(batch.map(({ sourceId }) => sourceId));
         if (
             ids.size !== batch.length ||
-            [...ids].some((id) => !validId(id) || pending.baselineSourceIds.includes(id))
+            [...ids].some(
+                (id) =>
+                    !validId(id) || (pending.baselineSourceIds.includes(id) && !pending.adoptedSourceIds?.includes(id)),
+            )
         ) {
             throw new Error('IDs de upload inválidos, duplicados ou presentes no baseline.');
         }
@@ -505,14 +571,18 @@ export async function publish({
             }
             intent.phase = 'content_pending';
             await persist();
-            if (!identifies(await client.get(intent.sourceId), intent)) {
+            if (!identifiesTransport(await client.get(intent.sourceId), intent)) {
                 throw new Error(`Marcador remoto divergente: ${intent.displayTitle}.`);
             }
             intent.phase = 'confirmed';
         }
-        uploaded = batch.length;
-        pending.cleanupIds ??= [
-            ...new Set([...Object.values(state.active).map(({ sourceId }) => sourceId), ...pending.legacyOwnedIds]),
+        uploaded = batch.filter(({ sourceId }) => !pending.adoptedSourceIds?.includes(sourceId)).length;
+        pending.cleanupIds = [
+            ...new Set([
+                ...(pending.cleanupIds ?? []),
+                ...Object.values(state.active).map(({ sourceId }) => sourceId),
+                ...pending.legacyOwnedIds,
+            ]),
         ].filter((id) => validId(id) && !ids.has(id));
         await persist();
         for (const id of [...pending.cleanupIds]) {

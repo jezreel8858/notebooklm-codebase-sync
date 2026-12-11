@@ -174,6 +174,9 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         log(`Config: ${config.configPath}`);
         log(`BaseDir: ${config.baseDir}`);
         log(
+            `Estado incremental: ${config.runtime.stateFile} | ${repository.entries().length} tarefa(s) registrada(s).`,
+        );
+        log(
             `Flags: force=${cli.force}, dryRun=${cli.dryRun}, verbose=${cli.verbose}, concurrency=${config.runtime.concurrency}, uploadConcurrency=${config.runtime.uploadConcurrency}, groups=${cli.onlyGroups.join(',') || 'todos'}, repos=${cli.onlyRepos.join(',') || 'todos'}`,
         );
         log(`Log completo: ${logFile}`);

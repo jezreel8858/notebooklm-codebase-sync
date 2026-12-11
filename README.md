@@ -211,7 +211,7 @@ O pacote usa interfaces internas do NotebookLM. Ao atualizar o `nlm`, rode `npm 
 | `UPLOAD_RETRIES` | `2` | Retentativas quando a pipeline confirma que o processo de upload nem chegou a iniciar. |
 | `UPLOAD_RETRY_DELAY_MS` | `3000` | Tempo de espera (ms) entre tentativas de upload. |
 | `REPOMIX_MAX_OLD_SPACE_MB` | `4096` | Limite de memória heap (`--max-old-space-size`) alocado para o Repomix. |
-| `FORCE_BUILD` | `0` | Se `1`, força reconstrução e upload mesmo sem novos commits. |
+| `FORCE_BUILD` | `0` | Se `1`, força reconstrução mesmo sem novos commits; a publicação reconcilia e reutiliza documentos idênticos. |
 | `GIT_BIN` / `NLM_BIN` / `CODEGRAPH_BIN` / `REPOMIX_BIN` | nomes padrão | Caminho customizado para os executáveis caso não estejam no `PATH`. |
 | `NLM_DATA_DIR` | `.pipeline-runtime/notebooklm` | Diretório de dados NLM; caminhos relativos usam a raiz deste projeto. Tem prioridade sobre a variável legada abaixo. |
 | `NOTEBOOKLM_MCP_CLI_PATH` | Diretório local resolvido pelo projeto | Override legado da CLI, aceito quando contém um caminho literal válido e `NLM_DATA_DIR` está ausente. |
@@ -356,7 +356,7 @@ Os comandos antigos `node pipeline.js`, `node setup.js` e `node tools/score-note
 | `-b, --branch <branch>` | Sobrescreve temporariamente a branch de todos os repositórios filtrados. |
 | `--concurrency <n>` | Define quantos repositórios serão processados em paralelo. |
 | `--upload-concurrency <n>` | Define o limite máximo global de uploads simultâneos no NotebookLM. |
-| `--force` | Força o rebuild e upload mesmo sem novos commits. |
+| `--force` | Força o rebuild mesmo sem novos commits. Documentos remotos comprovadamente idênticos são reutilizados. |
 | `--dry-run` | Gera e valida os arquivos localmente e descreve a publicação, sem acessar o NotebookLM nem gravar o estado incremental. |
 | `--validate-only` | Verifica o plano e o JSON dos perfis habilitados sem executar as ferramentas externas. Retorna código de erro se um perfil for inválido ou se a seleção estiver vazia. |
 | `--include-disabled` | Inclui grupos e repositórios marcados com `"enabled": false`. |
@@ -453,7 +453,13 @@ A migração para TypeScript mantém o estado na versão 2 e a leitura de manife
 
 O estado separa `artifactKey`, `displayTitle`, `localPath` e o `sourceId` remoto. O arquivo de staging já tem o basename limpo. Um marcador textual no corpo registra a operação, a tarefa, o artefato, o snapshot, a geração e o digest. O digest canônico cobre o documento sem esse envelope de transporte. A pipeline localiza, renomeia e confirma o conteúdo de cada fonte pelo ID.
 
-Um estado `PARCIAL` conserva intenções e IDs. Com ID conhecido, a próxima execução retoma indexação, título ou verificação. Se o retorno da criação foi perdido, a pipeline só adota um ID novo em relação ao baseline quando o marcador corresponde de forma inequívoca. Uma criação indeterminada pode exigir inspeção do estado e das fontes remotas antes que o lote avance. A limpeza usa a lista durável de IDs e confirma a ausência dos antigos.
+Executar `npm start` novamente reconcilia as fontes remotas antes de criar novos uploads. Quando tarefa, artefato, snapshot, geração e digest correspondem ao marcador, a fonte existente é reutilizada. Isso também recupera fontes do projeto quando o registro local de publicação não está disponível. O título, sozinho, não comprova propriedade: uma fonte homônima sem identidade comprovada é preservada e bloqueia uma nova criação com o mesmo título quando não há uma fonte gerenciada reutilizável.
+
+Uma geração local já concluída continua usando o manifesto e os artefatos em cache, mas verifica as fontes no notebook antes de retornar `PULADO`. A verificação pode reparar duplicatas comprovadas sem executar novamente os geradores. O parser do marcador aceita as quebras de linha e os blocos de texto devolvidos pela CLI, preservando a validação de todos os campos da identidade.
+
+As cópias redundantes e as gerações anteriores comprovadas são removidas depois que o lote alvo está pronto e verificado. Se faltar capacidade para a substituição, o pipeline só pode antecipar a remoção de cópias estritamente equivalentes: mesmo proprietário, artefato, snapshot, geração e digest, com uma cópia pronta preservada e reconferida antes de cada exclusão. Se essa redução ainda não permitir o novo lote, nenhuma exclusão antecipada é feita. Versões distintas não são tratadas como duplicatas apenas por compartilharem o nome. A publicação continua sem transação remota; uma atualização real pode mostrar a versão antiga e a nova temporariamente até a confirmação do lote.
+
+Um estado `PARCIAL` conserva intenções e IDs. Com ID conhecido, a próxima execução retoma indexação, título ou verificação. Se o retorno da criação foi perdido, a pipeline só adota um ID novo em relação ao baseline quando o marcador corresponde de forma inequívoca. Se várias fontes tiverem exatamente o mesmo marcador de operação, uma cópia pronta é escolhida de forma determinística e as redundantes só são limpas após confirmar o lote. Falha de leitura ou ausência de uma cópia pronta entre múltiplos resultados mantém a pendência sem repetir o upload. Uma criação indeterminada pode exigir inspeção do estado e das fontes remotas antes que o lote avance. A limpeza usa a lista durável de IDs e confirma a ausência dos antigos.
 
 Se uma pendência antiga tiver um manifesto com cobertura de código vazia, a execução falha e registra o identificador da geração e o caminho do manifesto. As fontes remotas e o estado incremental, incluindo a geração ativa, a pendência, as intenções e seus IDs, ficam preservados para investigação.
 
@@ -583,5 +589,6 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.
 - **Publicação parcial**. Consulte o log e preserve `.pipeline-state.json`. Sem intenções de upload nem registro de limpeza, uma nova geração válida pode substituir a pendência mantendo os IDs gerenciados já registrados. Com o manifesto anterior ausente, uploads com IDs conhecidos podem ser reconciliados pela identidade e pelo marcador remoto, conforme [Publicação e migração](#publicação-e-migração). Intenções sem ID, registro de limpeza anterior, manifesto inválido ou identidade não comprovada continuam exigindo recuperação do manifesto ou inspeção da pendência. A pipeline preserva o estado e as fontes nesses casos.
+- **Fontes duplicadas após repetir `npm start`**. Atualize o projeto e execute novamente preservando `.pipeline-state.json` e `repos/.artifacts/`. O pipeline reaproveita documentos idênticos e remove somente cópias cuja propriedade pode confirmar. Se uma fonte homônima não tiver marcador válido, a execução informa a colisão e preserva essa fonte. Confira o caminho do arquivo de estado registrado no início do log; mudar de configuração, diretório de estado ou identidade da tarefa não autoriza excluir fontes apenas pelo nome.
 - **`--skip-git ativo, mas pasta nao existe`**. A cópia local ainda não está disponível em `repos/`. Execute uma vez `npm start -- --repo <nome-do-repositorio>` sem `--skip-git` para clonar o projeto; depois retome o uso da opção se necessário.
 - **Capacidade insuficiente**. Compare o pico informado no log com a capacidade real da conta. O notebook precisa comportar temporariamente o lote novo junto das fontes existentes.
