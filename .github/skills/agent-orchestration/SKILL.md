@@ -15,9 +15,9 @@ Aplique [AGENTS.md](../../../AGENTS.md). O [catálogo](../../agents/catalog.yaml
 
 ## Router First — obrigatório
 
-Toda nova solicitação humana dirigida a agent-root/lt-root, inclusive saudação, reapresentação, pedido simples ou follow-up com novo objetivo/efeito, requer triagem real. Após o Pre-fetch essencial, a primeira ação operacional é invocar o agent-router pela ferramenta nativa de subagentes, conforme o catálogo e handoff. A raiz não classifica nem responde por conta própria. Sem investigação necessária, o router seleciona DIRECT/CHAT.
+Toda nova solicitação humana dirigida a agent-root/lt-root, inclusive saudação, reapresentação, pedido simples ou follow-up com novo objetivo/efeito, requer triagem real. Após Pre-fetch, a primeira ação operacional é invocar agent-router pela ferramenta nativa conforme execution.md. A raiz não classifica nem responde por conta própria; sem investigação, o router seleciona DIRECT/CHAT. Falha de despacho segue diagnóstico/continuidade, nunca bypass da triagem.
 
-Única exceção: resposta humana ou retomada explicitamente vinculada à mesma etapa pendente, com estado íntegro e sem mudança de objetivo, escopo, revisão ou efeito, conforme continuidade. Retorno interno de especialista não é novo pedido. Se houver dúvida sobre vínculo, não reaplique efeito: faça triagem com o contexto pendente ou peça o identificador decisivo conforme continuidade.
+Única exceção: resposta humana ou retomada explicitamente vinculada à mesma etapa pendente, com estado íntegro e sem mudança de objetivo, escopo, revisão ou efeito, conforme continuidade. Retorno interno ou manual autorizado e correlacionado à etapa pendente não é novo pedido; a alternativa manual segue continuity.md. Se houver dúvida sobre vínculo, não reaplique efeito: faça triagem com o contexto pendente ou peça o identificador decisivo conforme continuidade.
 
 ## Briefing de rota
 

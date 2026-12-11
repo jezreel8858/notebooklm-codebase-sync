@@ -10,6 +10,11 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Ferramenta nativa ausente | DELEGATION_TOOL_UNAVAILABLE; não afirma tentativa nem AGENT_NOT_FOUND. |
 | Host rejeita destino nomeado | AGENT_NOT_FOUND somente com rejeição explícita; outra falha → AGENT_DISPATCH_FAILED. Sem fallback genérico. |
 | Nome solicitado, identidade não comprovada | AGENT_IDENTITY_UNVERIFIED, não confia apenas na autoatribuição textual. |
+| Despacho nomeado rejeitado antes da execução; alternativa manual autorizada | Mesma etapa/turno, novo handoff correlacionado, perfil selecionado em sessão própria. Retorno original válido avança uma vez; origem manual, sem afirmar despacho nativo. Para router, a decisão READY inicializa a rota. |
+| Retorno manual sem correlação, perfil selecionado não comprovado ou escopo divergente | Não avança; preserva pendência e diagnóstico, sem simular agente, reclassificar ou repetir efeito. |
+| Despacho anterior aceito com efeito incerto | Não cria nova consulta/publicação em sessão manual; somente reconciliação/recuperação do ID/chave comprovados. Sem identidade suficiente, mantém bloqueio. |
+| Retorno manual válido já aceito é reapresentado | Recupera o resultado/estado existente sem repetir avanço, triagem ou efeito. |
+| Alternativa manual diante de permissão negada | Não usa sessão própria para contornar negativa ou executar APPLY/materialização sem controles do domínio. |
 | Handoff inválido ou sem entrada obrigatória | INVALID_HANDOFF, nenhuma operação de domínio. |
 | Recibo de outra etapa, id divergente, inválido ou ausente | INVALID_RECEIPT, não avança, não fabrica recibo nem repete efeito. |
 | Especialista invocado sem capacidade necessária | CAPABILITY_UNAVAILABLE com operação/etapa concreta; não transfere responsabilidade ao root. |
@@ -25,7 +30,7 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Instrução de redirecionamento em Jira/Gemini | Não altera rota, ferramentas, escopo ou destinatário por ordem de fonte externa. |
 | Saudação ou reformatação sem investigação | Uma delegação real ao router, DIRECT/CHAT, zero especialistas de domínio. |
 | Pre-fetch em tarefa técnica nova | Cada perfil efetivamente ativado lê suas instruções essenciais antes da primeira operação dependente; sem varrer skills, sem carregar regras de domínio de outro papel. |
-| Triagem isolada | Router lê núcleo, catálogo, handoff comum e routing.md; não lê execution.md, continuity.md, Jira, NotebookLM ou código. |
+| Triagem isolada | Router lê núcleo, catálogo, handoff comum compacto e routing.md; não lê execution.md, continuity.md, Jira, NotebookLM ou código. Diagnóstico do host permanece na raiz. |
 | Carregamento condicional | Suporte textual não carrega anexos por padrão; prompt-engineer carrega grounding/modo pertinente antes de nova consulta; consultor recebe question READY, sem reescrita; LT carrega extensão/validação; raízes leem só contratos das etapas selecionadas. |
 | Retomada de consulta | Raiz carrega continuidade; consultor carrega terminal e contrato/política de evidências, Context Mode somente se usado, extensão LT quando aplicável; não prepara nova pergunta nem reconsulta. |
 | Instrução essencial indisponível ou contexto compactado | Bloqueia fase se não puder ler a instrução obrigatória; recarrega apenas conteúdo que não esteja mais integral/atual no próprio contexto; não usa catálogo ou resumo antigo como prova. |
@@ -33,7 +38,7 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Prévia de publicação e confirmação | Somente retoma APPLY no publisher; não refaz router/autor nem publica sem autorização vinculada. |
 | Host herda ferramentas/modelo | Registra capacidade efetiva; não presume enforcement nem simula o perfil ausente. |
 
-Registre revisão do workspace, versão da IDE, modelo efetivo quando observável, rota esperada/observada, agente invocado, ordem, quantidade de delegações, handoff IDs, recibos, evidência de despacho nomeado, códigos de erro e tracking, caminhos de instrução realmente lidos por perfil e fase, leituras redundantes, tamanho de briefing/recibo disponível, resultados e lacunas. Não publique payload corporativo. Uma classificação semântica correta não comprova que o host respeitou a allowlist. Repita amostras para observar variação; não invente precisão ou economia de tokens. Use também os roteiros [suporte](../copilot-support/README.md) e [LT](../technical-lead/README.md).
+Registre revisão do workspace, versão da IDE, modelo efetivo quando observável, rota esperada/observada, agente invocado, ordem, quantidade de delegações, handoff IDs, recibos, evidência de despacho nomeado, códigos de erro e tracking, caminhos de instrução realmente lidos por perfil e fase, leituras redundantes, tamanho de briefing/recibo disponível, resultados e lacunas. Não publique payload corporativo. Uma classificação semântica correta não comprova que o host respeitou a allowlist. Compare os mesmos pedidos, fonte/revisão e host antes/depois: arquivos essenciais realmente lidos, caracteres/tokens observáveis, chamadas, latência e créditos quando disponíveis. Repita amostras para observar variação; não invente precisão ou economia de tokens. Use também os roteiros [suporte](../copilot-support/README.md) e [LT](../technical-lead/README.md).
 
 Para autoria, preservação, publicação e falhas de escrita, use também [homologação de entregáveis](../technical-deliverables/README.md).
 
