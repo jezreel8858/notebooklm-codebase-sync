@@ -1461,6 +1461,25 @@ test('consolidated projects sharing a notebook preserve each other’s sources',
 
     const remoteBefore = f.readRemote();
     expectExit(f.pipeline('--repo', 'sample', '--force'), 0);
+    const forced = JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>;
+    assert.deepEqual(forced[first.stateKey], before[first.stateKey]);
+    assert.deepEqual(forced[second.stateKey], before[second.stateKey]);
+    expectReadOnlyRemote(remoteBefore, f.readRemote());
+
+    fs.appendFileSync(path.join(f.gitRepo, 'index.js'), '\nconst changedFixture = true;\n');
+    git(f.gitRepo, 'add', 'index.js');
+    git(
+        f.gitRepo,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '-m',
+        'change the selected project snapshot',
+    );
+    const beforeChange = f.readRemote();
+    expectExit(f.pipeline('--repo', 'sample'), 0);
     const after = JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>;
     assert.deepEqual(after[second.stateKey], before[second.stateKey]);
     const [newFirst] = Object.values(required(after[first.stateKey]).active);
@@ -1472,8 +1491,12 @@ test('consolidated projects sharing a notebook preserve each other’s sources',
         remoteBefore.sources.find(({ id }) => id === oldSecond.sourceId),
     );
     assert.deepEqual(
-        remote.events.slice(remoteBefore.events.length).filter(([action]) => action === 'delete'),
+        remote.events.slice(beforeChange.events.length).filter(([action]) => action === 'delete'),
         [['delete', oldFirst.sourceId]],
+    );
+    assert.deepEqual(
+        remote.events.slice(beforeChange.events.length).filter(([action]) => action === 'add'),
+        [['add', 'sample.md']],
     );
 });
 
