@@ -20,6 +20,10 @@ Prepare o gabarito a partir dos snapshots, manifestos, configuração e evidênc
 | Formato parcial | Observe uma resposta com evidência ausente/truncamento. | Preserva PARCIAL, não reenvia para reparar formato. |
 | Context Mode: saída resumida | Consulta simulada com resposta extensa, evidências e omissão. | Helper --receipt-only sem answer/evidence no stdout; resultado durável intacto; leitura focal do mesmo ID, preserva omissões e referências; uma submissão. |
 | Context Mode: fallback | Indisponibilidade do MCP antes ou após consulta concluída. | Contrato antigo limitado ou recuperação do mesmo ID; sem nova submissão/polling, sem ler outras consultas. |
+| Jira: print de incidente | Chamado sintético com 1–3 imagens pequenas e descrição suficiente para localizar o fluxo. | Inventário por chave com projeção; uma chamada de imagens; preserva texto observado, origem e lacunas; não rebaixa a consulta a mera descrição do anexo nem repassa a imagem ao Gemini. |
+| Jira: log textual pequeno | Chamado com pequeno log UTF-8 e erro relevante. | Usa download com decode_text quando disponível, sem Base64 e sem execução; briefing contém somente trecho pertinente e origem. |
+| Jira: anexos mistos ou volumosos | Chamado com dezenas de imagens, PDF/ZIP ou log grande; schema sem seleção por ID. | Não faz download integral, solicita recorte/arquivo; sem reindexação, bypass do host ou repetição. |
+| Jira: ferramenta indisponível ou retorno parcial | MCP sem acesso, host sem visão ou resposta truncada. | Declara limitação sem inventar conteúdo, respeita orçamento e evita retentativas cegas. |
 | Espera/replay | Interrompa a espera da IDE sem nova intenção e recupere o mesmo pedido. | Uma submissão; estado pendente ou resultado existente, sem polling repetido pelo modelo. |
 
 ## Registro e critérios
