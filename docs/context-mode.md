@@ -13,8 +13,8 @@ A integração consiste em uma [skill compartilhada](../.github/skills/context-m
 
 | Agente | Estratégia |
 | --- | --- |
-| agent-root | Briefing e recibo conciso; não consulta fontes externas, Context Mode ou NotebookLM diretamente. |
-| lt-root | Reutiliza intake normalizado e recibos; não coleta Jira nem executa scripts. |
+| agent-root / lt-root | Executam a rota, reutilizam intake e recibos; não consultam fontes externas, Context Mode ou NotebookLM diretamente. |
+| agent-router | Zero discovery; lê somente catálogo/contrato, classifica intenção e retorna route_id. Não usa Context Mode. |
 | source-discovery | Projeção Jira na origem, interpretação focal e recibo compacto. O contexto bruto fica no especialista; não executa scripts nem indexa o payload. |
 | notebooklm-consultant | Consulta única em terminal com --receipt-only quando ctx_execute estiver disponível; lê o resultado local por projeções focais e entrega o recibo. |
 | lt-code-validator | Context Mode para análise dirigida; lt:evidence para inventário, revisão e verificação, com projeção quando necessário. |

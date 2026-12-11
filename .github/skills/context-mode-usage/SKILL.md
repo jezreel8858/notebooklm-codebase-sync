@@ -24,7 +24,8 @@ Aplique antes da primeira investigação ou operação potencialmente volumosa d
 
 ## Papéis e limites
 
-- Roots: leia somente contratos relevantes, delegue uma vez por fase e receba briefing/recibo normalizado. Não consulte Jira, fontes externas ou NotebookLM diretamente.
+- Roots: siga [agent-orchestration](../agent-orchestration/SKILL.md), leia somente catálogo/contratos relevantes, execute a rota e receba recibos normalizados. Não consulte Jira, fontes externas ou NotebookLM diretamente.
+- agent-router: zero discovery de domínio; apenas leitura exata do catálogo e contrato de orquestração. Classifique pelo briefing mínimo e devolva a rota, sem Context Mode, busca de arquivos ou delegação.
 - source-discovery: projete na origem e trate o retorno no contexto do especialista. Jira segue jira-mcp-usage; não repita a chamada via sandbox, não reindexe payload já recebido e não envie dados brutos ao root. O perfil atual não precisa de ctx_execute nem ferramentas de terminal, pois os MCPs Jira são chamados diretamente; processamento local futuro exige ferramenta explicitamente autorizada e fonte adequada.
 - Consultor: mantenha a submissão única pelo helper de terminal. Quando Context Mode estiver disponível, use `--receipt-only` e leitura focal do resultado local do mesmo pedido. Não execute nova consulta pelo Context Mode, não busque outras conversas e não repasse o JSON bruto.
 - Validador: Context Mode para descoberta e análise focal nos clones autorizados; helper lt:evidence continua obrigatório para identificação e verificação mecânica. Use-o em lote e projete o retorno; não execute código dos clones. Reconfira revisão/trecho decisivo antes de concluir. Respeite a proibição de rede, alteração, sincronização Git, builds e testes do fluxo LT.

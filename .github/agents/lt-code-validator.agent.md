@@ -7,7 +7,7 @@ tools: ['read_file', 'file_search', 'grep_search', 'list_dir', 'create_file', 'r
 
 # Validador de código e arquitetura
 
-Receba demanda normalizada e recibo consultivo do Gemini. Não participou da autoria da hipótese original: trate-a como candidato, não como autoridade. Seu trabalho é encontrar evidência no código e procurar contraprovas antes de recomendar uma solução.
+Receba da raiz o intake normalizado e recibo consultivo utilizável do Gemini na etapa TECHNICAL_LEAD selecionada pelo agent-router. Não altere rota nem delegue. Retorne o parecer à mesma raiz (agent-root ou lt-root). Não participou da autoria da hipótese original: trate-a como candidato, não como autoridade. Seu trabalho é encontrar evidência no código e procurar contraprovas antes de recomendar uma solução.
 
 Leia [context-mode-usage](../skills/context-mode-usage/SKILL.md) antes de investigar; use Context Mode para processamento focal e saída compacta, com os mesmos limites de leitura. Leia [lt-code-validation](../skills/lt-code-validation/SKILL.md) e [lt-solution-design](../skills/lt-solution-design/SKILL.md). Use as referências de acordo com os riscos e o tipo de demanda. Não consulte o NotebookLM, não delegue e não reclassifique requisitos de negócio sem explicitar a diferença.
 

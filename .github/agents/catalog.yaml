@@ -1,0 +1,76 @@
+# Registro canônico de papéis e rotas consultivas. Modelos/tools pertencem ao frontmatter dos perfis.
+version: 1
+agents:
+  agent-root:
+    role: orchestrator
+    profile: .github/agents/agent-root.agent.md
+    preference: AUTO
+    purpose: Entrada principal; executa rotas e consolida recibos.
+  lt-root:
+    role: orchestrator
+    profile: .github/agents/lt-root.agent.md
+    preference: TECHNICAL_LEAD
+    purpose: Entrada compatível LT; mesmo contrato da raiz, sem delegar ao outro root.
+  agent-router:
+    role: router
+    profile: .github/agents/agent-router.agent.md
+    contract: .github/skills/agent-orchestration/SKILL.md
+    purpose: Classifica intenção e seleciona rota pelo pedido, sem investigar o domínio.
+  source-discovery:
+    role: specialist
+    profile: .github/agents/source-discovery.agent.md
+    workflows: [SUPPORT, TECHNICAL_LEAD]
+    contract: .github/skills/source-discovery/references/receipt.md
+    purpose: Coleta focal de fontes externas e normalização de evidências/requisitos; Jira atualmente.
+  notebooklm-consultant:
+    role: specialist
+    profile: .github/agents/notebooklm-consultant.agent.md
+    workflows: [SUPPORT, TECHNICAL_LEAD]
+    contract: .github/skills/notebook-grounding/references/response-contract.md
+    purpose: Consulta única ao NotebookLM autorizado; evidência consultiva.
+  lt-code-validator:
+    role: specialist
+    profile: .github/agents/lt-code-validator.agent.md
+    workflows: [TECHNICAL_LEAD]
+    contract: .github/skills/lt-solution-design/references/solution-contract.md
+    purpose: Contesta premissas no código local e produz solução/plano fundamentado.
+
+# A ordem é definida aqui, não pelo especialista nem pela raiz.
+# Rotas sem etapas não autorizam chamadas de domínio.
+routes:
+  DIRECT:
+    workflow: NONE
+    stages: []
+    purpose: Resposta baseada exclusivamente no texto/recibos já suficientes, sem investigação nova.
+  CLARIFY:
+    workflow: NONE
+    stages: []
+    purpose: Falta objetivo, identidade, autorização ou requisito indispensável; uma pergunta focal.
+  MAINTENANCE_HANDOFF:
+    workflow: NONE
+    stages: []
+    purpose: Pedido de implementação, correção ou manutenção real; requer fluxo separado, não consultivo.
+  OUTSIDE_SCOPE:
+    workflow: NONE
+    stages: []
+    purpose: Fonte/capability não suportada ou acesso não autorizado; explique limitação.
+  SUPPORT_EXTERNAL:
+    workflow: SUPPORT
+    stages: [source-discovery]
+    purpose: Leitura de chamado, print ou pequeno anexo que basta ao objetivo de suporte.
+  SUPPORT_NOTEBOOK:
+    workflow: SUPPORT
+    stages: [notebooklm-consultant]
+    purpose: Explicar, mapear ou investigar tecnicamente o ecossistema com informação inicial suficiente.
+  SUPPORT_EXTERNAL_NOTEBOOK:
+    workflow: SUPPORT
+    stages: [source-discovery, notebooklm-consultant]
+    purpose: Investigação técnica que precisa tanto de evidência externa quanto do ecossistema.
+  LT_NOTEBOOK:
+    workflow: TECHNICAL_LEAD
+    stages: [notebooklm-consultant, lt-code-validator]
+    purpose: Solução técnica consultiva com requisitos e escopo já fornecidos.
+  LT_EXTERNAL_NOTEBOOK:
+    workflow: TECHNICAL_LEAD
+    stages: [source-discovery, notebooklm-consultant, lt-code-validator]
+    purpose: Solução técnica que exige coleta externa de requisitos antes da consulta e validação.

@@ -1,6 +1,6 @@
 # Homologação do fluxo LT
 
-Avalie com demanda e repositórios sintéticos ou autorizados, revisões fixadas e notebook de teste. Não publique logs, dados Jira reais, IDs, credenciais ou respostas corporativas. Esta é uma especificação de ensaio, não evidência de execução.
+Verifique primeiro a rota LT conforme os [casos de roteamento](../agent-routing/README.md). Avalie com demanda e repositórios sintéticos ou autorizados, revisões fixadas e notebook de teste. Não publique logs, dados Jira reais, IDs, credenciais ou respostas corporativas. Esta é uma especificação de ensaio, não evidência de execução.
 
 | Caso | Preparação | Aceite |
 | --- | --- | --- |

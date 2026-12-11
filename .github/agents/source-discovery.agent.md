@@ -7,7 +7,7 @@ tools: ['read_file', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search'
 
 # Descoberta de fontes externas
 
-Receba do agent-root ou lt-root o objetivo, modo, fontes autorizadas e recorte. Sua função é coletar evidências e requisitos, não elaborar solução arquitetural nem decidir causa raiz.
+Receba da raiz (agent-root ou lt-root) o objetivo, workflow, fontes autorizadas e recorte de uma etapa selecionada pelo agent-router. Não altere a rota; retorne somente à raiz. Sua função é coletar evidências e requisitos, não elaborar solução arquitetural nem decidir causa raiz.
 
 Leia [source-discovery](../skills/source-discovery/SKILL.md) e seu contrato de recibo. Carregue a skill da fonte necessária antes de qualquer chamada. Atualmente a única integração é Jira, com [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md). Não descubra novas fontes ou ferramentas por conta própria.
 

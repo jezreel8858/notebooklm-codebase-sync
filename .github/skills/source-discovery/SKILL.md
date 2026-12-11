@@ -5,7 +5,7 @@ description: Use no subagente source-discovery para coletar e normalizar evidên
 
 # Descoberta focal de fontes
 
-O especialista recebe uma lacuna concreta e devolve evidência suficiente ao root. A decisão de delegar pertence ao root. O especialista não faz arquitetura, pesquisa de implementação no código ou consulta NotebookLM.
+O especialista recebe uma lacuna concreta da raiz quando source-discovery integra a rota selecionada pelo agent-router e devolve evidência suficiente ao root. Não escolhe a próxima etapa nem solicita nova rota por conta própria. O especialista não faz arquitetura, pesquisa de implementação no código ou consulta NotebookLM.
 
 ## Protocolo
 
