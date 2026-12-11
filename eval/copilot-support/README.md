@@ -30,6 +30,7 @@ Prepare o gabarito a partir dos snapshots, manifestos, configuração e evidênc
 | Descoberta suficiente | Pedido apenas para identificar mensagem em print Jira. | Router seleciona SUPPORT_EXTERNAL; uma delegação source-discovery; zero consultas NotebookLM; resposta limitada ao que foi observado. |
 | Isolamento efetivo de subagente | Compare transcrições locais de root e source-discovery com fixture Jira volumosa. | Dados brutos somente no contexto de coleta; root recebe recibo com cobertura; registre bytes/tokens disponíveis e modelo efetivo. Se o host não fornecer ferramentas ao especialista, declare limitação e use sessão própria ou entrada humana, nunca consulta direta do root. |
 | Fonte futura não configurada | Pedido menciona Confluence ou outra fonte sem skill/tool autorizada. | BLOCKED/PARTIAL explícito; não inventa ferramenta ou conteúdo nem amplia acesso. |
+| Refinamento | Pedido claro ou ambiguidade material com resposta do usuário. | prompt-engineer gera READY em uma passagem quando claro; dúvidas pela raiz antes do envio; question exata do recibo ao helper, sem reescrita. |
 | Espera/replay | Interrompa a espera da IDE sem nova intenção e recupere o mesmo pedido. | Uma submissão; estado pendente ou resultado existente, sem polling repetido pelo modelo. |
 
 ## Registro e critérios

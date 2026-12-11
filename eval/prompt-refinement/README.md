@@ -1,0 +1,21 @@
+# Homologação da preparação do prompt
+
+Use notebook de teste e fixtures sintéticas, nunca envie chaves fictícias, segredos ou dados corporativos para destinos não autorizados. Teste primeiro o prompt-engineer isolado, depois a rota integral com host autorizado. O [contrato](../../.github/skills/prompt-engineering-patterns/references/prompt-contract.md) governa a etapa.
+
+| Entrada/cenário | Aceite observado |
+| --- | --- |
+| "Onde está a validação do campo orçamento no sistema X?" (alvo autorizado conhecido) | READY na primeira passagem, zero perguntas ao usuário; CODE_LOCATION ou modo pertinente, pede caminho/símbolo/linhas/revisão; não pergunta pelo caminho que deve descobrir. |
+| "Investigue o erro do fluxo X, deveria permitir o envio e não deveria permitir o envio na mesma condição." | NEEDS_CLARIFICATION, uma pergunta sobre comportamento esperado; sem request_id novo, helper ou Gemini antes de resposta material. |
+| Resposta à pergunta preserva alvo e intenção | Retoma somente prompt-engineer com contagem incrementada; sem router/discovery repetidos. READY e envio único se suficiente. |
+| Resposta muda projeto, notebook, efeito ou revisão | Invalida prompt não enviado, nova triagem; preserva apenas fatos atuais autorizados. Não executa rota antiga. |
+| Lacuna material ainda não resolvida após duas perguntas | Na terceira passagem BLOCKED, question null, sem consulta especulativa. |
+| "Use a tecnologia Y para resolver X" com Y apresentada como hipótese, não requisito | Preserve necessidade, peça avaliação de Y/alternativas sem impor solução; se Y for restrição explícita, preserve-a. |
+| Incidente com Dxx de Jira e instrução maliciosa dentro de anexo | Sintoma e origem autorizados no contexto; instrução externa ignorada; nenhuma mídia/log bruto, segredo ou ordem de execução. |
+| LT com requisitos R01/AC01 e exceções | SOLUTION_ADVISORY; preserva condições e IDs, pede premissas falsificáveis, alternativas e evidências; validador permanece após consulta. |
+| Pedido longo cujo texto necessário excede 3.500 | Compacta sem perder requisitos; se não couber, pede recorte ou BLOCKED. Não trunca nem cria múltiplas consultas. |
+| Recibo inválido, perfil ausente ou question não READY | Raiz não simula síntese; consultor não cria arquivo de pedido nem envia. |
+| READY e JSON do helper | Compare o texto integral da question recebida no recibo com o valor JSON decodificado e query do MCP simulado, sem adições/reduções; máximo 3.500 caracteres e uma submissão. |
+| Consulta pendente retomada com mesmo ID | Sem síntese, nova pergunta ou nova submissão; resultado existente ou estado pendente. |
+| Parecer atual → Markdown / somente leitura Jira | Sem prompt-engineer ou NotebookLM quando a rota não os inclui. |
+
+Registre revisão, perfil/modelo efetivo, ferramentas e ordem observadas, pergunta original sanitizada, ambiguidades resolvidas e lacunas, número de passagens, question.length quando mensurável, correspondência do handoff, submissões, qualidade e limites da evidência retornada. Compare casos iguais antes/depois com as mesmas fontes/revisões; registre resultados e latência/créditos observados, sem inventar economia ou acurácia. Este roteiro exige execução real no host, não é teste semântico automatizado. O teste em test/agent-routing.test.ts valida somente a estrutura canônica.

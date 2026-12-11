@@ -4,7 +4,7 @@
 
 A raiz deve executar a sequência de uma decisão de rota, não disputar com o roteador a classificação nem realizar discovery. A análise do deep-agents-copilot na revisão ab30431b01811ccad950d9d4353a7385629ba4c9 identificou práticas aplicáveis: [Router First e execução pela raiz](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/copilot-instructions.md), [Zero Discovery e Delegação Plana](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-router.agent.md), [catálogo](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/catalog.yaml) e [contratos de entrada/saída e não-escopo](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/SKILL.md).
 
-Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamos o kernel de governança, compilador de grafo, gates de implementação, manifests de binding, controlador de lifecycle, telemetria ou agente de síntese de prompts obrigatório. Investigadores permanecem consultivos; efeitos documentais/Jira são limitados aos especialistas de entrega, com autorização e verificação próprias. O helper NotebookLM mantém sua própria reserva durável; não criamos outro journal.
+Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamos o kernel de governança, compilador de grafo, gates de implementação, manifests de binding, controlador de lifecycle ou telemetria. A preparação de prompt é uma etapa própria apenas nas rotas com nova consulta NotebookLM, não um gate universal. Investigadores permanecem consultivos; efeitos documentais/Jira são limitados aos especialistas de entrega, com autorização e verificação próprias. O helper NotebookLM mantém sua própria reserva durável; não criamos outro journal.
 
 ## Papéis
 
@@ -14,7 +14,8 @@ Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamo
 | lt-root | Entrada compatível com preferência LT; mesmo protocolo, sem delegar a agent-root. | GPT-6.1 Terra |
 | agent-router | Classificação e escolha de route_id e delivery_mode, sem investigação. | Claude Haiku 5.5 |
 | source-discovery | Coleta externa focal e intake/evidências. | Claude Haiku 5.5 |
-| notebooklm-consultant | Consulta única ao notebook e recibo. | Claude Haiku 5.5 |
+| prompt-engineer | Delimita Problem Space e consolida pergunta para a consulta. | GPT-6.1 Terra |
+| notebooklm-consultant | Consulta única com question exata e recibo. | Claude Haiku 5.5 |
 | lt-code-validator | Contraprovas no código, solução/plano verificáveis. | GPT-6.2 Sol |
 | docs-engineer | Autoria e materialização Markdown; prévia textual Jira. | Claude Haiku 5.5 |
 | jira-publisher | Prepara e aplica publicação textual autorizada. | Claude Haiku 5.5 |
@@ -29,7 +30,8 @@ Usuário → agent-root (ou lt-root)
          │← route_id + delivery_mode + motivo + lacunas
          ├→ etapas do catálogo, em ordem:
          │    source-discovery (quando previsto)
-         │    notebooklm-consultant (quando previsto)
+         │    prompt-engineer (antes de toda nova consulta)
+         │    notebooklm-consultant (question READY; uma submissão)
          │    lt-code-validator (somente LT)
          │    docs-engineer (se entrega documental/Jira)
          │    jira-publisher (se publicação; prévia/autorizar/aplicar)
@@ -43,6 +45,10 @@ Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já 
 
 Router First vale para nova demanda técnica ou mudança material (intenção, efeito, escopo, revisão ou entregável). Saudações, mera reapresentação no chat e retomada explícita de consulta/prévia identificada não exigem nova triagem. Novo artefato ou efeito exige nova seleção, ainda que DIRECT reutilize evidências. Não há retorno obrigatório ao router depois de cada especialista. Em falha, a raiz preserva estado, informa lacuna e não assume o papel. O custo extra de uma triagem é compensado quando evita coleta, reenvio ou validação indevidos; medir, não prometer economia.
 
+## Preparação da pergunta
+
+A raiz envia o pedido original e insumos normalizados ao prompt-engineer depois da descoberta prevista; o sintetizador devolve READY, NEEDS_CLARIFICATION ou BLOCKED. Só READY autoriza avançar à etapa de consulta no escopo já autorizado; o root preserva a pergunta exata e medeia as dúvidas materiais. Não reclassifique intenção no especialista nem faça discovery adicional. A retomada de uma consulta existente não repete a síntese. Consulte [engenharia de prompts](prompt-refinement.md).
+
 ## Instruções globais e descoberta progressiva
 
 [AGENTS.md](../AGENTS.md) contém as garantias globais; [CLAUDE.md](../CLAUDE.md) apenas importa esse arquivo, seguindo o [mecanismo documentado pelo Claude Code](https://code.claude.com/docs/en/memory#share-one-file-with-other-coding-tools). O [copilot-instructions.md](../.github/copilot-instructions.md) é o adaptador do host. Não replique regras globais em perfis e skills.
@@ -54,14 +60,15 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 | agent-root / lt-root | Núcleo de orquestração, catálogo, execução | Continuidade; contratos da etapa e intake LT quando aplicável. |
 | agent-router | Núcleo, catálogo, referência de triagem | Nenhuma investigação do domínio. |
 | source-discovery | Skill e recibo de descoberta | Skill da fonte antes do acesso; intake LT quando necessário; mídia só quando pertinente. |
-| notebooklm-consultant | Terminal e contrato/política de evidências | Grounding e modo para pergunta nova; Context Mode para processamento focal; extensão LT. |
+| prompt-engineer | Engenharia de prompts, grounding, contratos e política de evidências | Modo de investigação e extensão LT. |
+| notebooklm-consultant | Terminal e contrato/política de evidências | Contrato de prompt para envio novo; Context Mode para resultado focal; extensão de retorno LT. |
 | lt-code-validator | Validação local e Context Mode | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
 | docs-engineer | Redação e contrato de entrega | Templates de documento/card e materialização somente quando aplicável. |
 | jira-publisher | Jira e contratos de publicação/escrita | Formato instalado quando houver descrição. |
 
 A skill [agent-orchestration](../.github/skills/agent-orchestration/SKILL.md) contém o núcleo e o recibo comum. [routing.md](../.github/skills/agent-orchestration/references/routing.md) pertence ao router, [execution.md](../.github/skills/agent-orchestration/references/execution.md) às raízes e [continuity.md](../.github/skills/agent-orchestration/references/continuity.md) somente à retomada/mudança material. O catálogo não duplica listas de skills; os perfis são a fonte canônica de Pre-fetch e frontmatter.
 
-A otimização de entrada (instruções, schemas de ferramentas e briefing) complementa a de saída (projeção Jira, Context Mode e recibos). Não habilite MCPs desnecessários apenas para ler instruções. Não crie outro agente, índice de skills ou carregador runtime para esta escala. Esta é uma política de carregamento explícita, não uma garantia de injeção automática da IDE. Antes de criar/alterar skill, verifique responsabilidade existente, dependências reais, consumidores, referências e regressões no mesmo PR.
+A otimização de entrada (instruções, schemas de ferramentas e briefing) complementa a de saída (projeção Jira, Context Mode e recibos). Não habilite MCPs desnecessários apenas para ler instruções. Não crie agentes redundantes, índice de skills ou carregador runtime sem necessidade demonstrada. Esta é uma política de carregamento explícita, não uma garantia de injeção automática da IDE. Antes de criar/alterar skill, verifique responsabilidade existente, dependências reais, consumidores, referências e regressões no mesmo PR.
 
 ## Compatibilidade e validação
 

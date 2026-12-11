@@ -9,16 +9,16 @@ Use o helper deste repositório, na raiz do workspace. Ele abre o servidor MCP g
 
 ## Procedimento
 
-1. Escolha um identificador ASCII novo e descritivo, por exemplo `consulta-fluxo-login-01`. Crie `.pipeline-runtime/consultations/consulta-fluxo-login-01.json` usando create_file. A pasta deve existir ou ser criada pelo editor. Não sobrescreva pedidos existentes.
+1. Para consulta por agente, confira o recibo READY e a identidade de rota/modo/alvo conforme [contrato de prompt](../prompt-engineering-patterns/references/prompt-contract.md); use a question consolidada, sem reescrever ou anexar contexto. Não confunda esclarecimento de prompt com autorização para nova consulta de pedido existente. Escolha um identificador ASCII novo e descritivo, por exemplo `consulta-fluxo-login-01`. Crie `.pipeline-runtime/consultations/consulta-fluxo-login-01.json` usando create_file. A pasta deve existir ou ser criada pelo editor. Não sobrescreva pedidos existentes.
 
 ```json
 {
-  "question": "Pergunta elaborada conforme notebook-grounding.",
+  "question": "Texto exato de question do recibo READY (exemplo ilustrativo).",
   "timeoutSeconds": 300
 }
 ```
 
-Inclua `"notebookId": "UUID-real-autorizado"` somente se o usuário indicar o alvo. Caso contrário o comando utiliza NOTEBOOK_ID do ambiente local. Não leia o .env. O limite aceito é 30–600 segundos; o padrão é 300. Não grave IDs reais no Git.
+Inclua `"notebookId": "UUID-real-autorizado"` somente se o alvo explícito autorizado estiver no recibo e no escopo da raiz. Caso contrário o comando utiliza NOTEBOOK_ID do ambiente local. Não leia o .env. O limite aceito é 30–600 segundos; o padrão é 300. Não grave IDs reais no Git.
 
 2. Execute **uma vez**, em primeiro plano, com a opção de esperar que a IDE oferecer:
 

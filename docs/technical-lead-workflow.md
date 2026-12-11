@@ -10,21 +10,23 @@ Jira / texto do LT
     → agent-router (LT_NOTEBOOK ou LT_EXTERNAL_NOTEBOOK)
     → raiz (executa a rota do catálogo)
     → source-discovery (somente LT_EXTERNAL_NOTEBOOK; intake R/AC e cobertura)
-    → raiz → notebooklm-consultant → Gemini Notebook (consulta única)
+    → raiz → prompt-engineer (intake + pedido; question READY ou esclarecimento)
+    → raiz → notebooklm-consultant → Gemini Notebook (question exata; consulta única)
     → raiz → lt-code-validator (código, contraprovas, alternativas, plano)
     → raiz → docs-engineer (se modalidade documental/Jira)
     → raiz → jira-publisher (somente publicação autorizada, prévia e aplicação)
     → raiz (entrega e recibo para revisão humana)
 ```
 
-Os fluxos compartilham source-discovery e notebooklm-consultant. Ambas as raízes usam o contrato único de orquestração; agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Siga o Pre-fetch de cada perfil e carregue referências somente por fase e risco, conforme [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva); dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa. O lt-root é preferência de entrada, não outro workflow.
+Os fluxos compartilham source-discovery, prompt-engineer e notebooklm-consultant. Ambas as raízes usam o contrato único de orquestração; agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Siga o Pre-fetch de cada perfil e carregue referências somente por fase e risco, conforme [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva); dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa. O lt-root é preferência de entrada, não outro workflow.
 
 | Perfil | Modelo solicitado no frontmatter | Responsabilidade |
 | --- | --- | --- |
 | agent-root / lt-root | GPT-6.1 Terra | Executam a rota e consolidam; não classificam nem coletam. |
 | agent-router | Claude Haiku 5.5 | Triagem sem discovery de domínio; seleciona route_id. |
 | source-discovery | Claude Haiku 5.5 | Coleta focal, normalização de requisitos, aceites e evidências. |
-| notebooklm-consultant | Claude Haiku 5.5 | Prompt limitado e recibo; trabalho de descoberta pesado no Gemini. |
+| prompt-engineer | GPT-6.1 Terra | Elicitação proporcional, preservação de R/AC, prompt SOLUTION_ADVISORY revisado. |
+| notebooklm-consultant | Claude Haiku 5.5 | Submissão exata e recibo; investigação pesada no Gemini. |
 | lt-code-validator | GPT-6.2 Sol | Raciocínio sobre código, contraprovas, decisão e plano. |
 | docs-engineer | Claude Haiku 5.5 | Redação e materialização Markdown; texto Jira. |
 | jira-publisher | Claude Haiku 5.5 | Preflight, escrita textual autorizada e verificação. |
@@ -39,7 +41,7 @@ Os modelos são solicitados no frontmatter, não uma garantia da execução efet
 2. Mantenha .env e pipeline.config.ts locais com NOTEBOOK_ID autorizado, configuração dos clones e autenticação NLM. Verifique `npm run doctor`; se necessário, `npm run nlm -- login`. Não envie credenciais nem conteúdo corporativo fora do notebook autorizado.
 3. Use clones previamente sincronizados pela pipeline. Não execute a pipeline simultaneamente à investigação. O helper só lê repositórios configurados e não faz fetch/reset/checkout. Crie pelo editor as pastas ignoradas .pipeline-runtime/consultations e .pipeline-runtime/lt se necessário.
 4. Selecione agent-root ou lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
-5. A raiz delega primeiro ao agent-router. Em LT_EXTERNAL_NOTEBOOK, recebe intake da descoberta; em LT_NOTEBOOK, normaliza o texto humano. Resolve lacunas decisivas antes da consulta única; após retorno utilizável, despacha o validador na sequência canônica. Não pule a validação. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. A recomendação técnica não executa código. Caso a modalidade peça arquivo ou publicação, as etapas posteriores seguem [entregáveis técnicos](technical-deliverables.md), sem repetir investigação válida.
+5. A raiz delega primeiro ao agent-router. Em LT_EXTERNAL_NOTEBOOK, recebe intake da descoberta; em LT_NOTEBOOK, normaliza o texto humano. A raiz envia intake e pedido ao prompt-engineer, que resolve lacunas materiais com esclarecimento mediado e produz question READY conforme [preparação do prompt](prompt-refinement.md). Depois envia o texto exato ao consultor; após retorno utilizável, despacha o validador na sequência canônica. Não pule a validação. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. A recomendação técnica não executa código. Caso a modalidade peça arquivo ou publicação, as etapas posteriores seguem [entregáveis técnicos](technical-deliverables.md), sem repetir investigação válida.
 
 ## Produção documental e Jira
 
@@ -69,6 +71,7 @@ O ledger diferencia confirmação, refutação, revisão antiga, não verificáv
 - [source-discovery](../.github/skills/source-discovery/SKILL.md): descoberta externa e contrato compartilhado de briefing/recibo.
 - [jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md): filtros de origem, uso seguro do Jira, paginação e orçamento de contexto.
 - [lt-demand-analysis](../.github/skills/lt-demand-analysis/SKILL.md): intake, tipos Jira e extensão do prompt.
+- [prompt-engineering-patterns](../.github/skills/prompt-engineering-patterns/SKILL.md): refinamento pré-consulta, ambiguidades, contrato e handoff.
 - [lt-code-validation](../.github/skills/lt-code-validation/SKILL.md): conferência local, semântica, contraprovas e ledger.
 - [lt-solution-design](../.github/skills/lt-solution-design/SKILL.md): alternativas, arquitetura, contratos, riscos, plano e aceite.
 - [notebook-grounding](../.github/skills/notebook-grounding/SKILL.md) e [notebook-terminal](../.github/skills/notebook-terminal/SKILL.md): reutilizadas para consulta única e evidências.
