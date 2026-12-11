@@ -10,7 +10,7 @@ Somente leitura, exclusivamente pelo source-discovery no fluxo consultivo. O bri
 ## Antes da chamada
 
 - Fixe instância/workspace autorizado, chave do item e projetos permitidos pela demanda e servidor. Um link externo não autoriza trocar de instância. Sem identidade suficiente, retorne a lacuna ao root para solicitar chave ou texto; não faça discovery global.
-- Confira o esquema da ferramenta realmente instalada. Leia apenas a referência pertinente: [padrões de consulta](references/query-patterns.md) no intake LT ou [imagens e anexos](references/attachments.md) no suporte. Se não houver projeção e limite suficientes, não faça a chamada; use texto fornecido ou solicite recorte. Não invente aliases ou argumentos.
+- Confira o esquema da ferramenta realmente instalada. Leia apenas a referência pertinente à operação: [padrões de consulta](references/query-patterns.md) para get_issue/JQL/campos e [imagens e anexos](references/attachments.md) quando a operação exigir mídia ou download. No SUPPORT, não carregue a referência de anexos para leitura somente textual de descrição/metadados. Se não houver projeção e limite suficientes, não faça a chamada; use texto fornecido ou solicite recorte. Não invente aliases ou argumentos.
 - Declare para si a lacuna concreta que a chamada resolve. Se o dado já consta da coleta atual, reutilize-o, preservando fonte e atualização; não consulte a mesma chave/campos/página novamente sem mudança solicitada ou evidência de atualização.
 
 ## Evidências de suporte (workflow SUPPORT)

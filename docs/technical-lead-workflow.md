@@ -1,26 +1,26 @@
 # Liderança técnica — soluções Jira fundamentadas no código
 
-Esta frente complementa o suporte do PR #19. O LT seleciona lt-root e recebe uma proposta para revisar/copiar ao Jira; não há implementação nem escrita no Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
+Esta frente complementa o suporte. O LT pode selecionar agent-root (AUTO) ou lt-root (preferência TECHNICAL_LEAD) e recebe uma proposta para revisar/copiar ao Jira; não há implementação nem escrita no Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
 
 ## Arquitetura e custo
 
 ```text
 Jira / texto do LT
-    → lt-root (objetivo e orquestração)
-    → source-discovery (quando necessária coleta externa: intake R/AC e cobertura)
-    → lt-root (valida e reutiliza o recibo)
-    → notebooklm-consultant (briefing, prompt único, MCP via terminal)
-    → Gemini Notebook (investigação e soluções candidatas)
-    → lt-root (repasse do recibo)
-    → lt-code-validator (código, contraprovas, alternativas, plano)
-    → lt-root (entrega para revisão humana)
+    → agent-root ou lt-root (raiz)
+    → agent-router (LT_NOTEBOOK ou LT_EXTERNAL_NOTEBOOK)
+    → raiz (executa a rota do catálogo)
+    → source-discovery (somente LT_EXTERNAL_NOTEBOOK; intake R/AC e cobertura)
+    → raiz → notebooklm-consultant → Gemini Notebook (consulta única)
+    → raiz → lt-code-validator (código, contraprovas, alternativas, plano)
+    → raiz (entrega para revisão humana)
 ```
 
-Os fluxos compartilham source-discovery e notebooklm-consultant. O lt-root orquestra; lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Carregue referências somente por fase e risco; dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. Intake suficiente fornecido pelo LT dispensa a delegação de descoberta se não houver pedido de leitura externa.
+Os fluxos compartilham source-discovery e notebooklm-consultant. Ambas as raízes usam o contrato único de orquestração; agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Siga o Pre-fetch de cada perfil e carregue referências somente por fase e risco, conforme [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva); dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa. O lt-root é preferência de entrada, não outro workflow.
 
 | Perfil | Modelo solicitado no frontmatter | Responsabilidade |
 | --- | --- | --- |
-| lt-root | GPT-6.1 Terra | Orquestração e consolidação; não coleta nem refaz arquitetura. |
+| agent-root / lt-root | GPT-6.1 Terra | Executam a rota e consolidam; não classificam nem coletam. |
+| agent-router | Claude Haiku 5.5 | Triagem sem discovery de domínio; seleciona route_id. |
 | source-discovery | Claude Haiku 5.5 | Coleta focal, normalização de requisitos, aceites e evidências. |
 | notebooklm-consultant | Claude Haiku 5.5 | Prompt limitado e recibo; trabalho de descoberta pesado no Gemini. |
 | lt-code-validator | GPT-6.2 Sol | Raciocínio sobre código, contraprovas, decisão e plano. |
@@ -31,23 +31,23 @@ Os modelos são solicitados no frontmatter, não uma garantia da execução efet
 
 ## Configuração
 
-1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. As ferramentas Jira pertencem ao source-discovery, não ao lt-root; configure o MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
+1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Confirme agent-router e os IDs do [catálogo](../.github/agents/catalog.yaml). As ferramentas Jira pertencem ao source-discovery, não às raízes; configure o MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
 2. Mantenha .env e pipeline.config.ts locais com NOTEBOOK_ID autorizado, configuração dos clones e autenticação NLM. Verifique `npm run doctor`; se necessário, `npm run nlm -- login`. Não envie credenciais nem conteúdo corporativo fora do notebook autorizado.
 3. Use clones previamente sincronizados pela pipeline. Não execute a pipeline simultaneamente à investigação. O helper só lê repositórios configurados e não faz fetch/reset/checkout. Crie pelo editor as pastas ignoradas .pipeline-runtime/consultations e .pipeline-runtime/lt se necessário.
-4. Selecione lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
-5. O root solicita descoberta externa apenas se necessária ou pedida, recebe o intake normalizado e resolve lacunas decisivas. Depois solicita a consulta única pelo mecanismo do PR #19, aguarda e despacha o validador. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
+4. Selecione agent-root ou lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
+5. A raiz delega primeiro ao agent-router. Em LT_EXTERNAL_NOTEBOOK, recebe intake da descoberta; em LT_NOTEBOOK, normaliza o texto humano. Resolve lacunas decisivas antes da consulta única; após retorno utilizável, despacha o validador na sequência canônica. Não pule a validação. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
 
 ## Context Mode e orçamento de investigação
 
-Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validator usa processamento local focal e a skill compartilhada, sem alterar o papel do lt:evidence; o consultor reduz a saída inicial sem mudar o journal. O source-discovery faz projeção Jira na origem; o lt-root recebe intake compacto, sem scripts nem respostas brutas. Não dependa de hooks automáticos no IntelliJ.
+Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validator usa processamento local focal e a skill compartilhada, sem alterar o papel do lt:evidence; o consultor reduz a saída inicial sem mudar o journal. O source-discovery faz projeção Jira na origem; a raiz recebe intake compacto, sem scripts nem respostas brutas. O router não usa Context Mode nem investiga. Não dependa de hooks automáticos no IntelliJ.
 
 ## Controle de contexto do Jira
 
-A coleta Jira pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. O lt-root não executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
+A coleta Jira pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. Nenhuma raiz executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
 
 Uma demanda simples tem como alvo uma chamada e teto de três. Épicos/relações complexas têm teto de oito chamadas por recorte, até duas buscas de dez registros cada, três complementos de detalhes e uma descoberta focal de campo. São limites instrucionais, não enforcement do runtime. O agente interrompe a coleta antes se os requisitos bastarem; limites esgotados, filtros indisponíveis, falha ou cobertura parcial são explicitados. Não repete páginas e não reabre tickets já lidos para repassar informações.
 
-O [recibo de descoberta](../.github/skills/source-discovery/references/receipt.md) inclui o contrato canônico de intake, preservando chaves, campos, atualização, requisitos R/AC e lacunas de coleta. O lt-root reutiliza esse intake e incorpora fatos humanos adicionais ou conflitos sem refazer a coleta. Somente esse recorte é repassado às fases seguintes. O Gemini não recebe respostas brutas do Jira; o validador recebe os requisitos normalizados e confronta a proposta com o código. Isso reduz o contexto sem transformar informação ausente em fato.
+O [recibo de descoberta](../.github/skills/source-discovery/references/receipt.md) inclui o contrato canônico de intake, preservando chaves, campos, atualização, requisitos R/AC e lacunas de coleta. A raiz reutiliza esse intake e incorpora fatos humanos adicionais ou conflitos sem refazer a coleta. Somente esse recorte é repassado às fases seguintes. O Gemini não recebe respostas brutas do Jira; o validador recebe os requisitos normalizados e confronta a proposta com o código. Isso reduz o contexto sem transformar informação ausente em fato.
 
 ## Evidência local
 
@@ -57,6 +57,7 @@ O ledger diferencia confirmação, refutação, revisão antiga, não verificáv
 
 ## Skills e referências
 
+- [agent-orchestration](../.github/skills/agent-orchestration/SKILL.md): catálogo, roteamento e execução plana compartilhada.
 - [source-discovery](../.github/skills/source-discovery/SKILL.md): descoberta externa e contrato compartilhado de briefing/recibo.
 - [jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md): filtros de origem, uso seguro do Jira, paginação e orçamento de contexto.
 - [lt-demand-analysis](../.github/skills/lt-demand-analysis/SKILL.md): intake, tipos Jira e extensão do prompt.

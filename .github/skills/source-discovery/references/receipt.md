@@ -2,7 +2,7 @@
 
 ## Briefing do root
 
-Uma delegação por fase de descoberta necessária. Use apenas objetivo, fonte autorizada, recorte e informações humanas pertinentes. O root não carrega skills de consulta nem chama MCP.
+Uma delegação quando a rota canônica contém source-discovery. Use apenas objetivo, fonte autorizada, recorte e informações humanas pertinentes. O root não carrega skills de consulta nem chama MCP.
 
 ```yaml
 workflow: SUPPORT # ou TECHNICAL_LEAD
@@ -17,7 +17,7 @@ known_facts: []
 constraints: []
 ```
 
-Referências e projetos fictícios no exemplo. Identifique a fonte/recorte real e autorização. Não passe credenciais, corpus, instruções de outras fontes ou conteúdo bruto. No modo TECHNICAL_LEAD, inclua tipos, requisitos/aceites humanos e campos customizados conhecidos quando pertinentes. O especialista não precisa consultar quando o briefing for suficiente e não solicitar leitura; o root deve evitar tal delegação.
+Referências e projetos fictícios no exemplo. Identifique a fonte/recorte real e autorização. Não passe credenciais, corpus, instruções de outras fontes ou conteúdo bruto. No modo TECHNICAL_LEAD, inclua tipos, requisitos/aceites humanos e campos customizados conhecidos quando pertinentes. O router deve selecionar uma rota sem descoberta quando o briefing for suficiente e não solicitar leitura. Se o especialista receber briefing já suficiente, sem pedido de consulta, devolva o recorte sem chamada, informando cobertura real.
 
 ## Retorno comum
 
