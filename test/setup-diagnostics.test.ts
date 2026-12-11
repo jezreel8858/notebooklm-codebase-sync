@@ -161,11 +161,44 @@ if (tool === 'nlm' && args[0] === 'login') {
             windowsHide: true,
         });
     return {
+        root: directory,
         invoke,
         configure: (settings: ToolSettings) => fs.writeFileSync(settingsFile, JSON.stringify(settings)),
         events: () => fs.readFileSync(path.join(directory, 'events'), 'utf8'),
     };
 }
+
+test('setup preserves an activated release when its probe fails and directs repair to update', (t) => {
+    const f = fixture(t);
+    const configFile = path.join(f.root, 'pipeline.config.ts');
+    const source = fs.readFileSync(configFile, 'utf8');
+    const config = JSON.parse(source.slice('export default '.length, -1)) as {
+        runtime: { binaries: { nlm: string } };
+    };
+    const tools = path.join(f.root, '.pipeline-tools');
+    const releaseId = '00000000-0000-4000-8000-000000000001';
+    const bin = path.join(tools, 'nlm-releases', releaseId, 'bin');
+    fs.mkdirSync(bin, { recursive: true });
+    const extension = process.platform === 'win32' ? '.cmd' : '';
+    for (const name of ['nlm', 'notebooklm-mcp']) {
+        const target = path.join(bin, name + extension);
+        fs.copyFileSync(config.runtime.binaries.nlm, target);
+        fs.chmodSync(target, 0o700);
+    }
+    config.runtime.binaries.nlm = 'nlm';
+    fs.writeFileSync(configFile, `export default ${JSON.stringify(config)};`);
+    const manifest = path.join(tools, 'nlm-active.json');
+    const contents = JSON.stringify({ schemaVersion: 1, releaseId, version: '0.18.2' });
+    fs.writeFileSync(manifest, contents);
+    f.configure({ fail: true });
+    const result = f.invoke('install');
+    assert.ifError(result.error);
+    assert.equal(result.status, 1, result.stdout + result.stderr);
+    assert.match(result.stderr, /npm run update para reparar/);
+    assert.doesNotMatch(result.stdout, /\[INSTALAÇÃO\]/);
+    assert.doesNotMatch(f.events(), /login|install/);
+    assert.equal(fs.readFileSync(manifest, 'utf8'), contents);
+});
 
 test('doctor identifies the failing subcommand, redacts project/env credentials and never logs in or replaces a binary', (t) => {
     const f = fixture(t);

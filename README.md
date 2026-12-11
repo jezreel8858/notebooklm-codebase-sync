@@ -86,7 +86,8 @@ As dependências de publicação são recebidas por interfaces: `NotebookClient`
 ├── pipeline.types.ts                      # Interfaces fortemente tipadas da configuração (versionado)
 ├── pipeline.config.example.ts             # Modelo tipado de configuração (versionado)
 ├── pipeline.config.ts                     # Configuração local do ambiente (ignorado no Git)
-├── pipeline.ts / setup.ts / nlm.ts        # Entradas TypeScript da pipeline, instalador e CLI NLM
+├── pipeline.ts / setup.ts / update.ts    # Entradas TypeScript da pipeline, instalador e atualização
+├── nlm.ts / mcp.ts                       # Wrappers estáveis da CLI NLM e do servidor MCP
 ├── pipeline.js / setup.js                 # Entradas de compatibilidade para comandos existentes
 ├── run-pipeline.bat                       # Wrapper para execução manual ou agendada no Windows
 ├── src/
@@ -134,6 +135,34 @@ O `doctor` verifica as versões e a interface dos comandos usados pela pipeline.
 
 Para trabalhar com os artefatos locais, use `npm run setup -- --local-only`, `npm run doctor -- --local-only` e `npm run dry-run`. Use `npm start -- --skip-upload` para gerar e manter os artefatos no disco sem acessar o NotebookLM.
 
+### Atualizar NLM e servidor MCP
+
+Com `uv` disponível no `PATH`, execute na raiz do projeto:
+
+```bash
+npm run update
+```
+
+O comando busca a versão estável mais recente de `notebooklm-mcp-cli`. Esse único pacote fornece os executáveis `nlm` e `notebooklm-mcp`; ambos são instalados e verificados juntos. A atualização não exige login, um notebook acessível ou repositórios habilitados. O comando também pode ser usado antes do setup, sem criar `.env` ou `pipeline.config.ts`.
+
+Para selecionar uma versão específica ou ampliar os tempos de espera:
+
+```bash
+npm run update -- --version 0.16.9
+npm run update -- --probe-timeout-ms 120000 --install-timeout-ms 1800000
+npm run update -- --help
+```
+
+`--probe-timeout-ms` limita cada verificação a 60 segundos por padrão, com máximo de 600 segundos. `--install-timeout-ms` limita a instalação a 15 minutos por padrão, com máximo de uma hora. `--version` aceita uma versão estável do pacote; omiti-lo seleciona a versão estável mais recente.
+
+Cada tentativa usa uma nova instalação em `.pipeline-tools/nlm-releases/`. Depois de conferir a versão, as opções da CLI utilizadas pela pipeline e a ajuda do servidor MCP, o projeto ativa a instalação por meio de `.pipeline-tools/nlm-active.json`. Se a instalação ou uma verificação falhar, a versão anterior continua selecionada. As instalações anteriores permanecem no disco, permitindo que processos já iniciados terminem normalmente. Duas atualizações simultâneas são impedidas por um lock próprio.
+
+Se a versão resolvida já estiver ativa e passar pelas verificações, o comando preserva o ponteiro e os caminhos existentes. Ele informa que a instalação já está atualizada e descarta apenas o candidato temporário dessa tentativa.
+
+As próximas execuções da pipeline, de `npm run nlm` e do wrapper MCP usam a instalação ativada. Reinicie o servidor MCP no editor ou cliente para carregar a nova geração; processos já em execução continuam usando a versão com a qual foram iniciados. O comando preserva `.env`, `pipeline.config.ts`, os perfis e credenciais do NLM, `.pipeline-state.json`, os artefatos e as dependências npm do projeto. CodeGraph e Repomix continuam sendo preparados pelo setup. Caches, temporários e instalações de Python utilizados pelo atualizador ficam em `.pipeline-tools`, seguindo a organização para máquinas corporativas.
+
+O atualizador gerencia somente as ferramentas locais deste projeto. Se `NLM_BIN` ou `runtime.binaries.nlm` selecionar um executável personalizado, ele interrompe a operação antes da instalação. Para usar as versões gerenciadas, mantenha `NLM_BIN=nlm` e `runtime.binaries.nlm: 'nlm'` — o modelo de configuração já usa esse padrão. Executáveis instalados globalmente ou selecionados diretamente por outros programas permanecem sob o controle desses programas.
+
 ## Integração com o NotebookLM
 
 A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. O servidor MCP incluído no pacote é opcional e a pipeline funciona com a CLI. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
@@ -144,9 +173,25 @@ Execute estes comandos na pasta do projeto. Eles funcionam em Bash, Git Bash, CM
 npm run nlm -- --version
 npm run nlm -- login
 npm run nlm -- source list ID_DO_NOTEBOOK --json
+npm run mcp -- --help
 ```
 
 `npm run nlm:login` é um atalho para o login. `npm run setup -- --login` continua disponível para instalar e autenticar em uma única execução. O comando `nlm` nativo também funciona quando a instalação está no `PATH`. [Guia de autenticação](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/docs/AUTHENTICATION.md)
+
+Para um editor ou cliente MCP acompanhar as atualizações gerenciadas, configure o wrapper estável `mcp.ts`. Por exemplo, adapte o caminho absoluto abaixo na configuração do seu cliente:
+
+```json
+{
+  "mcpServers": {
+    "notebooklm": {
+      "command": "node",
+      "args": ["D:/workspace/notebooklm-codebase-sync/mcp.ts"]
+    }
+  }
+}
+```
+
+No Linux ou macOS, use o caminho absoluto correspondente, como `/home/usuario/notebooklm-codebase-sync/mcp.ts`. O wrapper mantém o protocolo MCP no `stdout` e envia seus diagnósticos para `stderr`. Ao usar npm como comando de um cliente MCP, use `npm run --silent mcp` para evitar os cabeçalhos do npm no protocolo. Uma configuração que executa `notebooklm-mcp` diretamente pelo `PATH` ou por um caminho antigo não acompanha o ponteiro de versões do projeto.
 
 O wrapper carrega o `.env` do projeto e respeita `runtime.binaries.nlm` e `baseDir` de `pipeline.config.ts`. Quando a configuração ainda não existe, usa `NLM_BIN` ou o nome padrão `nlm`. Para o nome padrão, procura primeiro a instalação gerenciada pelo projeto e depois o `PATH`, assim como a pipeline. Os argumentos depois de `--` são encaminhados à CLI, com entrada e saída interativas e o código de término preservado. Para consumir JSON sem os cabeçalhos do npm, use `npm run --silent nlm -- source list ID_DO_NOTEBOOK --json` ou `node nlm.ts source list ID_DO_NOTEBOOK --json`.
 
