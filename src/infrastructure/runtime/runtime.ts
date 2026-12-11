@@ -17,7 +17,7 @@ const windows = process.platform === 'win32';
 const systemEnvironment =
     /^(?:PATH|PATHEXT|SYSTEMROOT|WINDIR|SYSTEMDRIVE|COMSPEC|HOME|USERPROFILE|USER|USERNAME|HOMEDRIVE|HOMEPATH|APPDATA|LOCALAPPDATA|PROGRAMDATA|PROGRAMFILES(?:\(X86\))?|TEMP|TMP|TMPDIR|LANG|LANGUAGE|LC_.*|TZ|XDG_.*|SSH_AUTH_SOCK|SSL_CERT_(?:FILE|DIR)|NODE_EXTRA_CA_CERTS|JAVA_HOME)$/i;
 const toolEnvironment: Readonly<Record<string, RegExp>> = {
-    git: /^(?:GIT_(?:SSH(?:_.*)?|SSL_.*|ASKPASS|CONFIG_(?:GLOBAL|SYSTEM|NOSYSTEM)|TERMINAL_PROMPT)|(?:HTTPS?|ALL|NO)_PROXY)$/i,
+    git: /^(?:GIT_(?:SSH(?:_.*)?|SSL_.*|ASKPASS|EXEC_PATH|CONFIG_(?:GLOBAL|SYSTEM|NOSYSTEM)|TERMINAL_PROMPT)|GCM_(?:INTERACTIVE|GUI_PROMPT|GUI_SOFTWARE_RENDERING|MODAL_PARENTHWND|PROVIDER|AUTHORITY|NAMESPACE|CREDENTIAL_STORE|GITHUB_AUTHMODES|GITHUB_ACCOUNTFILTERING|GITLAB_AUTHMODES)|DISPLAY|WAYLAND_DISPLAY|XAUTHORITY|DBUS_SESSION_BUS_ADDRESS|(?:HTTPS?|ALL|NO)_PROXY)$/i,
     nlm: /^(?:NLM_|NOTEBOOKLM_|(?:HTTPS?|ALL|NO)_PROXY$)/i,
     codegraph: /^CODEGRAPH_/i,
     repomix: /^REPOMIX_/i,
@@ -66,6 +66,25 @@ export function commandEnvironment(tool: string, overrides: NodeJS.ProcessEnv = 
         environment.PYTHONUNBUFFERED = '1';
     }
     return environment;
+}
+
+/** Bound each Git subprocess, including authentication and transfer. */
+export function gitCommandTimeout(environment: NodeJS.ProcessEnv = process.env): number {
+    const raw = environmentValue(environment, 'GIT_TIMEOUT_MS') ?? '300000';
+    const value = /^\d+$/.test(raw) ? Number(raw) : NaN;
+    if (!Number.isSafeInteger(value) || value < 1 || value > 1_800_000) {
+        throw new Error('GIT_TIMEOUT_MS deve ser um inteiro entre 1 e 1800000.');
+    }
+    return value;
+}
+
+/** Explicit GCM browser mode is opt-in. */
+export function gitBrowserAuthRequested(environment: NodeJS.ProcessEnv = process.env): boolean {
+    const modes = environmentValue(environment, 'GCM_GITHUB_AUTHMODES') ?? '';
+    return modes
+        .toLowerCase()
+        .split(',')
+        .some((mode) => mode.trim() === 'browser' || mode.trim() === 'oauth');
 }
 
 export function gitAuthEnvironment(repoUrl: string, enabled: boolean): NodeJS.ProcessEnv {
