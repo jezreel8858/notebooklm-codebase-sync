@@ -2,7 +2,7 @@
 
 ## Origem Jira
 
-A [skill jira-mcp-usage](../../jira-mcp-usage/SKILL.md) é a regra canônica de coleta remota. Use o item exato e projeção explícita, somente quando necessária. Sem MCP seguro/disponível, utilize o texto do LT. Não execute chamadas HTTP por terminal, não procure tokens e não escreva comentários, transições ou novos itens.
+A [skill jira-mcp-usage](../../jira-mcp-usage/SKILL.md) é a regra canônica de coleta remota, executada somente por source-discovery. O especialista devolve esta estrutura de intake no [recibo de descoberta](../../source-discovery/references/receipt.md) para TECHNICAL_LEAD. O lt-root a reutiliza e complementa fatos humanos sem perder IDs e origem. Sem MCP seguro/disponível, utilize o texto do LT com a cobertura real. Não execute chamadas HTTP por terminal, não procure tokens e não escreva comentários, transições ou novos itens.
 
 Não assuma que Enabler é um tipo nativo ou uma hierarquia universal do Jira. Use tipo e vínculo reais da squad. Capture critérios explícitos, inclusive campos customizados quando retornados, e identifique critérios propostos separadamente.
 
@@ -51,7 +51,7 @@ Campos desconhecidos são null/omitidos, nunca preenchidos com hipótese apresen
 - jira_retrieval.status: NOT_NEEDED (texto suficiente), COMPLETE_FOR_SCOPE (recorte necessário obtido), PARTIAL (faltas, paginação ou resultados insuficientes), BLOCKED (falha sem dados suficientes). COMPLETE_FOR_SCOPE não significa cobertura de todo o backlog.
 - calls: quantidade real de chamadas ao MCP Jira nesta demanda/recorte, inclusive falhas. items_read: chaves, updated observado e campos relevantes efetivamente lidos; diferencie item apenas listado de detalhe lido.
 - missing_or_omitted: critérios/campos ausentes, cobertura desconhecida, paginação/itens não lidos e motivo. Preserve a diferença entre campo não pedido, não retornado e retornado vazio. Não transforme ausência de aceite em requisito inexistente.
-- Reuse as informações observadas no recorte atual, sem reread durante a delegação. Se o LT solicitar nova revisão do ticket ou houver atualização conhecida, obtenha somente os campos necessários e registre a revisão atual. Não reutilize silenciosamente dados antigos de outra instância ou demanda.
+- Use o recibo do source-discovery no recorte atual; não releia Jira durante o handoff. Se o LT solicitar nova revisão do ticket ou houver atualização conhecida, obtenha somente os campos necessários e registre a revisão atual. Não reutilize silenciosamente dados antigos de outra instância ou demanda.
 - Repasse apenas o intake, origem e lacunas ao validador; ao Gemini, compacte o mínimo autorizado de R/AC e restrições. Não carregue o payload Jira bruto no handoff. A meta do intake é concisão, não truncamento de requisito crítico; delimite o recorte quando não couber.
 
 ## Ajuste por tipo de trabalho

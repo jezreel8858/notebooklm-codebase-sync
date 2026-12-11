@@ -3,40 +3,40 @@
 ## Arquitetura
 
 ```text
-Usuário → agent-root → notebooklm-consultant
-                           │ briefing → prompt delimitado
-                           ↓
-                   npm run consult -- <pedido>
-                           │ stdio / MCP notebook_query (1 chamada)
-                           ↓
-                     Gemini Notebook
-                           │ resposta / referências
-                           ↓
-               recibo compacto → agent-root → usuário
+Usuário → agent-root
+          │ quando necessário: source-discovery → Jira / anexos
+          │                    ← recibo compacto
+          │ quando necessário: notebooklm-consultant
+          │                     → npm run consult -- <pedido>
+          │                     → MCP notebook_query (1 chamada)
+          │                     ← recibo compacto
+          └→ conclusão ao usuário
 ```
 
-Dois agentes são suficientes. O host não carrega o corpus; o especialista carrega duas skills, suas referências pertinentes e o briefing. Não há um agente de polling ou um roteador adicional. O helper determinístico reaproveita a resolução de executável, ambiente, armazenamento e cancelamento da pipeline. Não usa uma nova dependência de produção. O transporte mínimo é específico da ferramenta notebook_query e negocia a família de versões MCP com handshake utilizada pelo pacote testado 0.18.2; não é um cliente MCP genérico.
+O host não coleta dados externos nem carrega o corpus. Cada especialista carrega somente suas skills e referências pertinentes. Uma dúvida técnica sem fonte externa dispensa a descoberta; uma pergunta respondida pelos fatos externos dispensa o NotebookLM. As delegações são planas e sequenciais. Não há agente de polling nem roteador adicional. O helper determinístico reaproveita a resolução de executável, ambiente, armazenamento e cancelamento da pipeline. Não usa uma nova dependência de produção. O transporte mínimo é específico da ferramenta notebook_query e negocia a família de versões MCP com handshake utilizada pelo pacote testado 0.18.2; não é um cliente MCP genérico.
 
 ## Frente de liderança técnica
 
-Para elaborar soluções de demandas Jira com validação independente em repos/, use o perfil [lt-root](../.github/agents/lt-root.agent.md) e o [guia de liderança técnica](technical-lead-workflow.md). O fluxo de suporte desta página continua usando agent-root e notebooklm-consultant; o consultor é compartilhado entre os fluxos.
+Para elaborar soluções de demandas Jira com validação independente em repos/, use o perfil [lt-root](../.github/agents/lt-root.agent.md) e o [guia de liderança técnica](technical-lead-workflow.md). Os fluxos compartilham source-discovery e notebooklm-consultant; o LT inclui a validação independente.
 
 ## IntelliJ / JetBrains
 
-1. Abra este repositório como workspace, com Copilot atualizado. No chat, selecione Configure Agents / Workspace e confirme os dois perfis de suporte em .github/agents.
-2. Nas configurações avançadas do chat, habilite subagents. Confirme no Configure Tools que o host tem run_subagent e o especialista tem read_file, create_file e run_in_terminal (os nomes podem variar por versão; utilize a seleção efetiva da IDE).
-3. Selecione agent-root. O agent-root de suporte solicita GPT-6.1 Terra no frontmatter: modelo generalista para delimitar demandas, orquestrar a consulta e consolidar evidências com qualidade proporcional ao papel. O consultor compartilhado solicita Claude Haiku 5.5 para formular a pergunta e normalizar o recibo. Confira a disponibilidade e o modelo efetivamente aplicado pelo IntelliJ; o frontmatter não garante a execução com esse modelo. Se Terra não estiver disponível, escolha um modelo generalista equivalente autorizado, conforme a complexidade da demanda. As skills são lidas explicitamente para não depender de descoberta automática.
+1. Abra este repositório como workspace, com Copilot atualizado. No chat, selecione Configure Agents / Workspace e confirme os perfis agent-root, source-discovery e notebooklm-consultant em .github/agents.
+2. Nas configurações avançadas do chat, habilite subagents. Confirme no Configure Tools que os roots solicitam apenas run_subagent/read_file, source-discovery recebe read_file e as ferramentas Jira da sua allowlist, e notebooklm-consultant recebe read_file, create_file e run_in_terminal (além do Context Mode quando disponível). Verifique a disponibilidade efetiva no contexto dos subagentes; os nomes podem variar por versão.
+3. Selecione agent-root. O agent-root de suporte solicita GPT-6.1 Terra no frontmatter: modelo generalista para delimitar demandas, orquestrar a consulta e consolidar evidências com qualidade proporcional ao papel. source-discovery e notebooklm-consultant solicitam Claude Haiku 5.5 para coleta/normalização e formulação/recibo da consulta, respectivamente. Se a interpretação de mídia ou evidências complexas for insuficiente, o mantenedor pode selecionar GPT-6.1 Terra para source-discovery. Confira a disponibilidade e o modelo efetivamente aplicado pelo IntelliJ; o frontmatter não garante a execução com esse modelo. Se Terra não estiver disponível, escolha um modelo generalista equivalente autorizado, conforme a complexidade da demanda. As skills são lidas explicitamente para não depender de descoberta automática.
 4. Configure NOTEBOOK_ID no .env local com o UUID autorizado do notebook que contém os projetos, ou informe outro UUID no pedido. Não publique IDs reais ou dados corporativos.
 5. Autentique previamente pelo wrapper `npm run nlm -- login`, no mesmo diretório de dados NLM usado pelo servidor. A consulta usa o perfil ativo/default do MCP; não troca perfil automaticamente. Confira a conta pelo comando documentado `npm run nlm -- auth storage status`. Sessão expirada é bloqueio, não falha transitória.
 6. Crie a pasta .pipeline-runtime/consultations na raiz, se ainda não existir (por exemplo, pelo IntelliJ). Solicite: "Investigue o fluxo de autenticação entre frontend e backend e cite as evidências das duas pontas." O agente escreve um pedido JSON novo nessa pasta e executa o helper.
 
 Para manter o contexto do Copilot pequeno, configure o MCP opcional [Context Mode](context-mode.md). Não é o servidor NotebookLM; a consulta continua passando pelo helper de terminal. Com Context Mode disponível, o consultor usa --receipt-only e lê seletivamente o resultado persistido. O MCP NotebookLM é iniciado localmente via seu executável gerenciado; não é necessário expor uma porta HTTP ou configurar um segundo servidor na IDE. Para outros usos diretos do MCP, mantenha a configuração existente.
 
-## Evidências de chamados Jira (opcional)
+## Descoberta externa e evidências Jira (opcional)
 
-O agent-root pode investigar prints e pequenos logs anexados a uma chave Jira conhecida. Configure o MCP Jira em modo somente leitura, com projetos autorizados, e confirme no Configure Tools os aliases `mcp-atlassian/jira_get_issue`, `mcp-atlassian/jira_get_issue_images` e `mcp-atlassian/jira_download_attachments`. O get_issue serve à coleta mínima de metadados e contexto; não é uma autorização para buscas amplas. A [skill Jira](../.github/skills/jira-mcp-usage/SKILL.md) e a [referência de anexos](../.github/skills/jira-mcp-usage/references/attachments.md) governam orçamento, escolha e fallback.
+O [source-discovery](../.github/agents/source-discovery.agent.md) é o único especialista que solicita ferramentas Jira. Configure o MCP em somente leitura, com projetos autorizados, e confirme os aliases da allowlist. No suporte, usa jira_get_issue (inventário focal), jira_get_issue_images e jira_download_attachments; as ferramentas de busca e campos ficam reservadas ao modo TECHNICAL_LEAD. Os roots não chamam o MCP diretamente. A [skill de descoberta](../.github/skills/source-discovery/SKILL.md) define o fluxo comum; [jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) define projeção, orçamento e restrições da fonte. Novas fontes exigem ferramentas/skills explicitamente autorizadas, sem criar automaticamente outro agente.
 
-Exemplo: "Analise os prints do chamado SQUAD-123, identifique o erro exibido e investigue o fluxo afetado no notebook." O root avalia tipo e tamanho antes do download, interpreta evidências que o host efetivamente disponibilizar e delega apenas os fatos técnicos mínimos. Se o material for volumoso, binário sem suporte, truncado ou inacessível, solicita o anexo/recorte decisivo. Não presume que Context Mode compacte o retorno direto do MCP nem envia anexos brutos ao Gemini. A evidência observada não é causa confirmada pelo código. Nenhum acesso ao Jira é obrigatório em uma consulta sem chamado.
+Exemplo: "Analise os prints do chamado SQUAD-123, identifique o erro exibido e investigue o fluxo afetado no notebook." O root fornece objetivo e chave. O especialista verifica metadados, lê a mídia elegível e devolve [recibo compacto](../.github/skills/source-discovery/references/receipt.md) com fatos D, referências, cobertura e lacunas. Se a pergunta já estiver respondida, o root entrega a conclusão sem nova consulta. Se for necessário investigar o ecossistema, delega somente fatos relevantes autorizados ao consultor. Não envia anexos brutos, imagens, Base64 ou logs integrais ao Gemini. Print/log não comprova causa no código. Quando o volume, schema ou visão não permitirem leitura segura, solicita-se o recorte via root.
+
+**Homologação do IntelliJ:** custom agents/subagents em JetBrains podem depender das ferramentas e do modelo da sessão principal. O frontmatter expressa a configuração pretendida; não garante isolamento real de permissões. Verifique se source-discovery pode chamar Jira sem o root chamar Jira, e se o root recebe apenas o recibo. Se a versão não suportar essa seleção, não adicione wildcard nem devolva a coleta direta ao root. Use source-discovery em sessão própria com o mesmo briefing e entregue o recibo ao root, ou utilize evidências textuais fornecidas pelo usuário. Registre a limitação, sem simular delegação. A filtragem do Context Mode não é garantia de interceptação de respostas diretas Jira.
 
 ## Sem tool-calling loop
 
