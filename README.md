@@ -152,6 +152,36 @@ O wrapper carrega o `.env` do projeto e respeita `runtime.binaries.nlm` e `baseD
 
 Os executáveis nativos são iniciados diretamente pelo Node. Launchers `.cmd` e `.bat` usam o CMD com argumentos delimitados; caracteres que não podem ser encaminhados com segurança são recusados com diagnóstico. O ambiente do NLM recebe `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8` e `PYTHONUNBUFFERED=1`. Credenciais Git continuam restritas às operações Git.
 
+### Armazenamento portátil e máquinas corporativas
+
+Por padrão, os dados do NLM ficam em `.pipeline-runtime/notebooklm` dentro da raiz deste projeto. Se o checkout estiver em `D:/workspace/notebooklm-codebase-sync`, os perfis, dados de autenticação, cache e temporários gerenciados também ficam nessa unidade. Setup, doctor, login e publicação usam o mesmo resolvedor de diretório em Windows, Linux e macOS.
+
+O caminho é independente do terminal e pode ser configurado com uma única linha no `.env`:
+
+```dotenv
+NLM_DATA_DIR=.pipeline-runtime/notebooklm
+```
+
+Um caminho relativo é sempre resolvido a partir da raiz do projeto, mesmo quando o comando é chamado de outro diretório ou `PIPELINE_BASE_DIR` aponta para outro local. Para outro volume, informe um caminho literal gravável, por exemplo `NLM_DATA_DIR=D:/dados/notebooklm` no Windows ou `NLM_DATA_DIR=/dados/notebooklm` no Linux. Os diretórios são criados e verificados antes de iniciar o NLM; uma falha de escrita identifica o destino e orienta a configuração.
+
+A precedência é `NLM_DATA_DIR`, depois um `NOTEBOOKLM_MCP_CLI_PATH` legado válido, depois o diretório local padrão. Expressões de shell legadas como `$(cygpath ...)` são reconhecidas como configuração inválida: o projeto avisa e usa o padrão local. Uma configuração explícita inválida em `NLM_DATA_DIR` interrompe a operação com diagnóstico. Valores do `.env` não são executados como Bash, CMD ou PowerShell.
+
+O NLM recebe seu diretório de dados pelo parâmetro de ambiente suportado pela CLI, `NOTEBOOKLM_MCP_CLI_PATH`. Os temporários e o cache do processo são direcionados para subdiretórios locais, sem mudar `HOME`, `USERPROFILE`, `APPDATA` ou `LOCALAPPDATA`. As instalações gerenciadas pelo setup também usam caches, temporários e instalação de Python sob `.pipeline-tools`, evitando os destinos padrão do perfil do sistema.
+
+Novos perfis usam o modo `file` padrão da CLI. Se o perfil já existe, seu modo é preservado; um `NLM_AUTH_STORAGE=file` ou `NLM_AUTH_STORAGE=protected` explícito continua sendo respeitado. O modo `protected` depende das proteções do sistema operacional. Esta correção não reescreve `storage-mode.json`, não apaga credenciais nem remove operações pendentes. A pasta `.pipeline-runtime/` é ignorada pelo Git; mantenha qualquer diretório personalizado de autenticação fora do versionamento e dos artefatos publicados.
+
+Depois de atualizar o projeto, use os mesmos comandos em qualquer terminal:
+
+```bash
+npm run doctor
+npm run nlm -- auth storage status
+npm run nlm -- login
+```
+
+Ao começar a usar um diretório de dados novo, faça o login uma vez nesse diretório. Perfis que estavam em outro local permanecem preservados. Use os comandos npm acima para receber a configuração portátil do projeto; chamar um `nlm` global diretamente segue o ambiente próprio desse executável. Os modos `--validate-only`, `--dry-run` e `--skip-upload` não precisam preparar armazenamento NLM.
+
+A seleção do navegador continua sendo responsabilidade da CLI. Se a empresa fornece um navegador fora dos locais padrão, `NLM_BROWSER_PATH` pode indicar seu executável. Navegadores distribuídos por Snap no Linux continuam sujeitos ao diretório permitido pelo confinamento do próprio Snap; o modo `protected` também usa mecanismos específicos do sistema. A portabilidade aqui cobre os diretórios de dados, cache e temporários gerenciados pelo projeto. [Contrato de armazenamento da CLI 0.16.9](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.16.9/src/notebooklm_tools/utils/config.py)
+
 | Comando da integração | Uso na pipeline |
 | :--- | :--- |
 | `nlm source list <notebook-id> --json` | Lê IDs e títulos das fontes para confirmar a publicação e identificar as versões anteriores. |
@@ -183,6 +213,9 @@ O pacote usa interfaces internas do NotebookLM. Ao atualizar o `nlm`, rode `npm 
 | `REPOMIX_MAX_OLD_SPACE_MB` | `4096` | Limite de memória heap (`--max-old-space-size`) alocado para o Repomix. |
 | `FORCE_BUILD` | `0` | Se `1`, força reconstrução e upload mesmo sem novos commits. |
 | `GIT_BIN` / `NLM_BIN` / `CODEGRAPH_BIN` / `REPOMIX_BIN` | nomes padrão | Caminho customizado para os executáveis caso não estejam no `PATH`. |
+| `NLM_DATA_DIR` | `.pipeline-runtime/notebooklm` | Diretório de dados NLM; caminhos relativos usam a raiz deste projeto. Tem prioridade sobre a variável legada abaixo. |
+| `NOTEBOOKLM_MCP_CLI_PATH` | Diretório local resolvido pelo projeto | Override legado da CLI, aceito quando contém um caminho literal válido e `NLM_DATA_DIR` está ausente. |
+| `NLM_AUTH_STORAGE` | Modo existente do perfil; `file` para novos perfis | Override explícito da CLI: `file` ou `protected`. O projeto preserva os marcadores de modo e as credenciais existentes. |
 
 ---
 
@@ -543,6 +576,8 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
   - Copie `pipeline.config.example.ts` para `pipeline.config.ts` (o arquivo é ignorado pelo Git para manter suas configurações locais isoladas).
 - **Executável `nlm` ausente ou incompatível**. Execute `npm run setup` ou aponte `NLM_BIN` para um executável já instalado. Rode `npm run doctor` para conferir a interface selecionada.
 - **`command not found` no Git Bash ao colar um caminho Windows**. Use `npm run nlm -- login`. O `PATH` e a sintaxe manual do terminal não são necessários para a instalação gerenciada.
+- **`WinError 123` com `$(cygpath ...)` no caminho**. O valor é texto de shell que chegou literalmente à CLI. O projeto reconhece esse formato na variável legada e usa o diretório local com um aviso. Configure `NLM_DATA_DIR=.pipeline-runtime/notebooklm` no `.env` para tornar a escolha explícita e execute `npm run doctor`.
+- **Permissão de escrita negada no diretório NLM**. Configure `NLM_DATA_DIR` para um diretório gravável. O caminho relativo padrão acompanha o volume do projeto e não exige escrita no perfil de usuário do sistema. O doctor apresenta o diretório efetivo e identifica a falha antes de executar ou reinstalar a CLI.
 - **NLM localizado, mas `doctor` retorna timeout ou código de erro**. O diagnóstico informa o subcomando que falhou, o tipo da falha e o final da saída de erro com credenciais mascaradas. Cada probe do NLM tem 60 segundos por padrão; os demais executáveis têm 20 segundos. Para uma inicialização lenta, use `npm run doctor -- --probe-timeout-ms 120000`; o valor se aplica a cada probe. Para observar a execução interativa da versão, use `npm run nlm -- --version`. Um timeout ou `exit 1` depois de localizar o executável exige analisar essa saída; não equivale a ausência do comando no `PATH`.
 - **Sessão expirada ou notebook inacessível**. Execute `npm run nlm -- login` e confira se a conta autenticada tem acesso ao ID configurado.
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:

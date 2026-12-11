@@ -2,6 +2,8 @@ import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { ToolName } from '../../domain/config.ts';
 import { commandEnvironment, commandInvocation, type CommandInvocation } from './runtime.ts';
 import { boundedDiagnostic, createDiagnosticSanitizer, formatProcessFailure } from './process-diagnostics.ts';
+import { prepareNlmStorage, resolveNlmStorage } from './nlm-storage.ts';
+import { projectRoot } from '../../shared/project-root.ts';
 
 export interface CommandOptions {
     cwd?: string;
@@ -42,6 +44,8 @@ interface RunnerDependencies {
 }
 export function createCommandRunner(dependencies: RunnerDependencies): ProcessRunner {
     const { baseDir, executables, signal, isInterrupted, logRaw, sanitizeLog, verbose } = dependencies;
+    const preparedStorage = new Set<string>();
+    const storageWarnings = new Set<string>();
     function run(
         tool: ToolName | 'node',
         args: string[],
@@ -80,6 +84,18 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
         }
         let invocation: CommandInvocation;
         try {
+            if (tool === 'nlm') {
+                const storage = resolveNlmStorage({ projectRoot, env: { ...process.env, ...env } });
+                if (!preparedStorage.has(storage.dataDir)) {
+                    prepareNlmStorage(storage);
+                    preparedStorage.add(storage.dataDir);
+                }
+                for (const warning of storage.warnings) {
+                    if (storageWarnings.has(warning)) continue;
+                    storageWarnings.add(warning);
+                    logRaw(sanitize(`[NLM STORAGE] ${warning}\n`));
+                }
+            }
             invocation = commandInvocation(executable, args);
         } catch (error) {
             return Promise.resolve(failedToStart(error));

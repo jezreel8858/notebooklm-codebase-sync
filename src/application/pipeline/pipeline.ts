@@ -20,6 +20,8 @@ import type { UnavailableIntegrationProject } from '../../domain/integration.ts'
 import { reconcileIntegrations } from '../integration/reconcile.ts';
 import { hashIdentity } from '../../shared/identity.ts';
 import { formatSummaryTotals, formatTaskResult, writeTerminalLine } from '../../presentation/cli/logging.ts';
+import { prepareNlmStorage, resolveNlmStorage } from '../../infrastructure/runtime/nlm-storage.ts';
+import { projectRoot } from '../../shared/project-root.ts';
 
 /** Application facade: build the execution context once and isolate each repository worker. */
 export async function runPipeline(cli: CliOptions): Promise<void> {
@@ -199,6 +201,12 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
             if (!executables[tool]) {
                 throw new Error(`Comando obrigatorio '${config.runtime.binaries[tool]}' nao encontrado.`);
             }
+        }
+        if (needsUpload && !cli.dryRun) {
+            const storage = resolveNlmStorage({ projectRoot });
+            prepareNlmStorage(storage);
+            for (const warning of storage.warnings) log(warning, 'AVISO');
+            log(`NLM: diretório de dados ${storage.dataDir}`);
         }
 
         const results = new Array<TaskSummary | undefined>(tasks.length);

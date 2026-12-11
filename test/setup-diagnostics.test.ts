@@ -7,6 +7,31 @@ import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { createDiagnosticSanitizer, formatProcessFailure } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
+import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
+
+test('NLM storage paths and modes remain visible while actual credentials stay redacted', (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'nlm-storage-diagnostic-'));
+    const previous = process.env.NLM_AUTH_STORAGE;
+    t.after(() => {
+        fs.rmSync(directory, { recursive: true, force: true });
+        if (previous === undefined) delete process.env.NLM_AUTH_STORAGE;
+        else process.env.NLM_AUTH_STORAGE = previous;
+    });
+    const envFile = path.join(directory, '.env');
+    fs.writeFileSync(envFile, 'NLM_AUTH_STORAGE=file\n');
+    const loaded = loadEnvFile(envFile, { override: true });
+    assert.deepEqual(loaded.secrets, []);
+    const sanitize = createDiagnosticSanitizer(loaded.secrets, {
+        NLM_AUTH_STORAGE: 'file',
+        NLM_DATA_DIR: '/project/runtime',
+        NOTEBOOKLM_MCP_CLI_PATH: '/project/runtime',
+        NLM_TOKEN: 'private-auth-cookie',
+    });
+    assert.equal(
+        sanitize('mode=file dir=/project/runtime cookie=private-auth-cookie'),
+        'mode=file dir=/project/runtime cookie=***',
+    );
+});
 
 test('process diagnostics distinguish timeout, launch failure, signal and exit without exposing stdout by default', () => {
     assert.match(

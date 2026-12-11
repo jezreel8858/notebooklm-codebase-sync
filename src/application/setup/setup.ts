@@ -16,6 +16,11 @@ import { createDiagnosticSanitizer, formatProcessFailure } from '../../infrastru
 import type { ToolName } from '../../domain/config.ts';
 import { projectRoot } from '../../shared/project-root.ts';
 import { errorMessage, hasErrorCode, isRecord } from '../../shared/validation.ts';
+import {
+    ensureWritableDirectory,
+    prepareNlmStorage,
+    resolveNlmStorage,
+} from '../../infrastructure/runtime/nlm-storage.ts';
 
 const root = projectRoot;
 type InstallableTool = Exclude<ToolName, 'git'>;
@@ -130,6 +135,18 @@ function checkTool(tool: ToolName, bin: string, baseDir: string, options: ProbeO
     }
 }
 
+function prepareInstallerDirectory(directory: string): void {
+    try {
+        ensureWritableDirectory(directory);
+    } catch (error) {
+        throw new Error(
+            `Diretório do instalador indisponível para escrita: "${directory}" (${errorMessage(error)}). ` +
+                'Use uma cópia do projeto em um diretório permitido e gravável.',
+            { cause: error },
+        );
+    }
+}
+
 function installTool(tool: InstallableTool, installerEnv: NodeJS.ProcessEnv): void {
     const manager = tool === 'nlm' ? 'uv' : 'npm';
     const executable = resolveExecutable(manager, root);
@@ -141,13 +158,18 @@ function installTool(tool: InstallableTool, installerEnv: NodeJS.ProcessEnv): vo
     const packageSpec = installPackages[tool];
     let args: string[];
     const env = { ...installerEnv };
+    const tmpDir = path.join(projectToolsDir, 'tmp');
+    const overrides: NodeJS.ProcessEnv = { TEMP: tmpDir, TMP: tmpDir, TMPDIR: tmpDir };
     if (tool === 'nlm') {
-        env.UV_TOOL_DIR = path.join(projectToolsDir, 'uv');
-        env.UV_TOOL_BIN_DIR = path.join(projectToolsDir, 'bin');
+        overrides.UV_TOOL_DIR = path.join(projectToolsDir, 'uv');
+        overrides.UV_TOOL_BIN_DIR = path.join(projectToolsDir, 'bin');
+        overrides.UV_CACHE_DIR = path.join(projectToolsDir, 'cache', 'uv');
+        overrides.UV_PYTHON_INSTALL_DIR = path.join(projectToolsDir, 'python');
         args = ['tool', 'install', '--reinstall', packageSpec];
     } else {
         const prefix = path.join(projectToolsDir, tool);
-        fs.mkdirSync(prefix, { recursive: true });
+        prepareInstallerDirectory(prefix);
+        overrides.npm_config_cache = path.join(projectToolsDir, 'cache', 'npm');
         args = [
             'install',
             '--prefix',
@@ -159,6 +181,15 @@ function installTool(tool: InstallableTool, installerEnv: NodeJS.ProcessEnv): vo
             packageSpec,
         ];
     }
+    for (const directory of new Set(Object.values(overrides))) {
+        if (directory) prepareInstallerDirectory(directory);
+    }
+    // Eliminate inherited case variants before Node constructs a Windows environment.
+    const managed = new Set(Object.keys(overrides).map((key) => key.toUpperCase()));
+    for (const key of Object.keys(env)) {
+        if (managed.has(key.toUpperCase())) delete env[key];
+    }
+    Object.assign(env, overrides);
 
     console.log(`[INSTALAÇÃO] ${packageSpec}`);
     const result = run(executable, args, { env, stdio: 'inherit' });
@@ -238,6 +269,13 @@ export async function runSetup(argv: readonly string[] = process.argv.slice(2)):
         nlm: tasks.some((task) => task.enableUpload),
     };
     if (values.login && !required.nlm) throw new Error('Habilite o upload na configuração para usar --login.');
+    if (required.nlm) {
+        // Storage is a preflight concern, not a reason to reinstall the executable.
+        const storage = resolveNlmStorage({ projectRoot: root });
+        prepareNlmStorage(storage);
+        for (const warning of storage.warnings) console.error(sanitize(`[AVISO] ${warning}`));
+        console.error(sanitize(`[NLM] Diretório de dados: ${storage.dataDir}`));
+    }
 
     let nlm: string | undefined;
     for (const tool of ['git', 'codegraph', 'repomix', 'nlm'] as const) {

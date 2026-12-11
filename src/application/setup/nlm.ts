@@ -11,6 +11,7 @@ import {
 } from '../../infrastructure/runtime/runtime.ts';
 import { createDiagnosticSanitizer, formatProcessFailure } from '../../infrastructure/runtime/process-diagnostics.ts';
 import { projectRoot } from '../../shared/project-root.ts';
+import { prepareNlmStorage, resolveNlmStorage } from '../../infrastructure/runtime/nlm-storage.ts';
 
 /** Run the same NLM selected by the pipeline, without requiring a shell-specific executable path. */
 export async function runNlmCli(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
@@ -30,6 +31,10 @@ export async function runNlmCli(argv: readonly string[] = process.argv.slice(2))
             'Executável nlm não encontrado. Execute npm run setup ou configure NLM_BIN / runtime.binaries.nlm.',
         );
     }
+    const storage = resolveNlmStorage({ projectRoot });
+    prepareNlmStorage(storage);
+    for (const warning of storage.warnings) console.error(sanitize(`[AVISO] ${warning}`));
+    console.error(sanitize(`[NLM] Diretório de dados: ${storage.dataDir}`));
     const invocation = commandInvocation(executable, argv);
     return new Promise<number>((resolve) => {
         const child = spawn(invocation.executable, invocation.args, {
