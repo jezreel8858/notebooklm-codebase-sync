@@ -39,8 +39,8 @@ export function notebookClient(run: NlmCommandRunner): NotebookClient {
         return JSON.parse(result.stdout) as unknown;
     }
     return {
-        async list(notebook) {
-            const result = await run(['source', 'list', notebook, '--json']);
+        async list(notebook, readBudgetMs) {
+            const result = await run(['source', 'list', notebook, '--json'], readBudgetMs);
             if (result.code !== 0) throw commandError(`nlm source list falhou (exit ${result.code}).`, result);
             return parseSourcesJson(result.stdout);
         },

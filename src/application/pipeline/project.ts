@@ -307,7 +307,10 @@ export function createProjectProcessor(
                         notebookId: task.notebookId,
                         fingerprint: fingerprint(meta),
                     };
+                    const queuedAt = Date.now();
+                    log(`${tag} Aguardando publicação exclusiva no notebook.`);
                     await notebookPublishMutex(task.notebookId, async () => {
+                        log(`${tag} Publicação iniciada; espera pelo notebook=${fmtDuration(Date.now() - queuedAt)}.`);
                         ensureTerritory();
                         work ??= fs.mkdtempSync(path.join(territory, '.work-'));
                         const staging = path.join(work, 'upload');

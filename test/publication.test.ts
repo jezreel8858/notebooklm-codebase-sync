@@ -177,7 +177,14 @@ function setup(
         if (command === 'delete') {
             assert.deepEqual(args.slice(3), ['--confirm']);
             const pending = required(currentState().pending);
-            if (pending.cleanupIds?.includes(id)) {
+            const retiring = Object.values(pending.intents).some(
+                (intent) => intent.sourceId === id && intent.phase === 'retiring_failed',
+            );
+            if (retiring) {
+                assert.equal(required(source).status, 3);
+                assert(!pending.baselineSourceIds.includes(id));
+                assert(!Object.values(currentState().active).some(({ sourceId }) => sourceId === id));
+            } else if (pending.cleanupIds?.includes(id)) {
                 assert(Object.values(pending.intents).every(({ phase }) => phase === 'confirmed'));
             } else {
                 assert(pending.legacyOwnedIds.includes(id));
@@ -339,7 +346,7 @@ test('clean basename, persist ID before polling, batch readiness 1/5/2 then rena
         if (status) for (const source of f.remote) source.status = status;
     };
     assert.deepEqual(await f.send(), { status: 'OK', uploaded: 3, removed: 0 });
-    assert.equal(f.clock(), 6000);
+    assert.equal(f.clock(), 10_000);
     assert.equal(commands(f, 'add').length, 3);
     assert.deepEqual(
         commands(f, 'add').map((args) => path.basename(required(args[4]))),
@@ -474,6 +481,107 @@ test('failed, missing and unknown processing states preserve previous sources', 
     }
 });
 
+test('a terminally failed upload is replaced on resume without repeating its healthy sibling', async (t) => {
+    const f = setup(t, {
+        count: 2,
+        state: { state_version: STATE_VERSION, active: { old: { sourceId: 'old' } } },
+        remote: [{ id: 'old', title: 'old.md', status: 2 }],
+    });
+    f.hook.add = (source) => {
+        if (source.id === 'new-1') {
+            source.status = 3;
+            source.content = '';
+        }
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.match(f.log.join(), /status 3.*new-1/);
+    assert.equal(commands(f, 'delete').length, 0);
+    delete f.hook.add;
+    f.hook.get = (source) => {
+        assert.notEqual(source?.id, 'new-1');
+    };
+    const start = f.events.length;
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 2, removed: 2 });
+    assert.equal(commands(f, 'add').length, 3);
+    const events = f.events.slice(start);
+    assert(events.some(([, command, id]) => command === 'delete' && id === 'new-1'));
+    const confirmation = events.findIndex(([, command, id]) => command === 'get' && id === 'new-3');
+    assert(confirmation >= 0);
+    assert(confirmation < events.findIndex(([, command, id]) => command === 'delete' && id === 'old'));
+    assert.deepEqual(f.remote.map(({ id }) => id).sort(), ['new-2', 'new-3']);
+});
+
+test('a failed receipt is retained until its deletion is confirmed and survives interruption', async (t) => {
+    const f = setup(t);
+    f.hook.add = (source) => {
+        source.status = 3;
+        source.content = '';
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    delete f.hook.add;
+    f.hook.delete = () => {
+        throw new Error('interrupted after remote deletion');
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(required(Object.values(required(f.state().pending).intents)[0]).phase, 'retiring_failed');
+    assert.equal(f.remote.length, 0);
+    delete f.hook.delete;
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 1, removed: 0 });
+    assert.equal(commands(f, 'delete').length, 1);
+    assert.equal(commands(f, 'add').length, 2);
+    assert.equal(required(f.remote[0]).id, 'new-2');
+});
+
+test('failed uploads with protected IDs or changed titles are never discarded', async (t) => {
+    for (const protection of ['baseline', 'active', 'title']) {
+        const f = setup(t);
+        f.hook.add = (source) => {
+            source.status = 3;
+        };
+        assert.equal((await f.send()).status, 'PARCIAL');
+        const state = structuredClone(f.state());
+        const pending = required(state.pending);
+        const intent = required(Object.values(pending.intents)[0]);
+        if (protection === 'baseline') {
+            pending.baselineSourceIds.push('new-1');
+            pending.adoptedSourceIds = ['new-1'];
+        }
+        if (protection === 'active') state.active.protected = { sourceId: 'new-1' };
+        if (protection === 'title') required(f.remote[0]).title = 'manual';
+        assert.equal((await f.send({ previous: state })).status, 'PARCIAL');
+        assert.equal(commands(f, 'delete').length, 0);
+        assert.equal(commands(f, 'add').length, 1);
+        assert.equal(required(f.remote[0]).id, intent.sourceId);
+    }
+});
+
+test('a recovered status on the fresh listing cancels failed-source retirement', async (t) => {
+    const f = setup(t);
+    f.hook.add = (source) => {
+        source.status = 3;
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    let listings = 0;
+    f.hook.list = () => {
+        if (++listings === 2) required(f.remote[0]).status = 2;
+    };
+    assert.deepEqual(await f.send(), { status: 'OK', uploaded: 1, removed: 0 });
+    assert.equal(commands(f, 'delete').length, 0);
+    assert.equal(commands(f, 'add').length, 1);
+});
+
+test('polling backs off without progress and stops at the original attempt deadline', async (t) => {
+    const f = setup(t);
+    f.hook.add = (source) => {
+        source.status = 1;
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(f.clock(), 600_000);
+    assert(commands(f, 'list').length < 30);
+    assert.match(f.log.join(), /Indexação: 0\/1.*prazo restante/);
+    assert.equal(commands(f, 'delete').length, 0);
+});
+
 test('expired upload receipts get a new bounded indexing window on resume', async (t) => {
     const f = setup(t);
     f.hook.add = (source) => {
@@ -485,10 +593,10 @@ test('expired upload receipts get a new bounded indexing window on resume', asyn
     assert.equal(receipt.phase, 'processing_timeout');
     let listings = 0;
     f.hook.list = () => {
-        if (++listings === 2) required(f.remote[0]).status = 2;
+        if (++listings === 3) required(f.remote[0]).status = 2;
     };
     assert.deepEqual(await f.send(), { status: 'OK', uploaded: 1, removed: 0 });
-    assert.equal(f.clock(), 603_000);
+    assert.equal(f.clock(), 605_000);
     assert.equal(commands(f, 'add').length, 1);
     const active = required(Object.values(f.state().active)[0]);
     assert.equal(active.sourceId, receipt.sourceId);
@@ -705,7 +813,9 @@ test('a repeated generation reuses confirmed source IDs without uploading or del
     const f = setup(t, { count: 2, limit: 2 });
     assert.equal((await f.send()).status, 'OK');
     const ids = f.remote.map(({ id }) => id);
+    const reads = commands(f, 'get').length;
     assert.deepEqual(await f.send(), { status: 'OK', uploaded: 0, removed: 0 });
+    assert.equal(commands(f, 'get').length - reads, 2);
     assert.deepEqual(
         f.remote.map(({ id }) => id),
         ids,
@@ -828,11 +938,11 @@ test('a marked current source still processing after journal loss is adopted ins
     source.status = 1;
     let listings = 0;
     f.hook.list = () => {
-        if (++listings === 2) source.status = 2;
+        if (++listings === 3) source.status = 2;
     };
     assert.deepEqual(await f.send({ previous: undefined }), { status: 'OK', uploaded: 0, removed: 0 });
     assert.equal(commands(f, 'add').length, 1);
-    assert.equal(f.clock(), 3000);
+    assert.equal(f.clock(), 5000);
 });
 
 test('an adopted source remains protected from stale cleanup IDs after an interrupted confirmation', async (t) => {

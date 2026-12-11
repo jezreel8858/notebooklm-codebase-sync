@@ -7,6 +7,7 @@ export type UploadPhase =
     | 'creating'
     | 'processing'
     | 'processing_failed'
+    | 'retiring_failed'
     | 'processing_timeout'
     | 'ready'
     | 'title_pending'

@@ -13,10 +13,10 @@ export interface CommandResult {
 }
 
 /** The NotebookLM adapter only consumes UTF-8 command output. */
-export type NlmCommandRunner = (args: string[]) => Promise<CommandResult>;
+export type NlmCommandRunner = (args: string[], readBudgetMs?: number) => Promise<CommandResult>;
 
 export interface NotebookClient {
-    list(notebook: string): Promise<NotebookSource[]>;
+    list(notebook: string, readBudgetMs?: number): Promise<NotebookSource[]>;
     add(notebook: string, file: string): Promise<string | null>;
     get(id: string): Promise<string>;
     rename(notebook: string, id: string, title: string): Promise<boolean>;

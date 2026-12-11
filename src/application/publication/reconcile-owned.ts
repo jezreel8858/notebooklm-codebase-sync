@@ -32,6 +32,7 @@ interface Reconciliation {
     ownedSourceIds: string[];
     redundantSources: RedundantSource[];
     reused: number;
+    verifiedReadyIds: Set<string>;
 }
 
 function hasIdentity(intent: StoredIntent): intent is StoredIntent & TransportIdentity {
@@ -167,5 +168,6 @@ export async function reconcileOwnedSources({
         ownedSourceIds: proved.map(({ source }) => source.id),
         redundantSources,
         reused,
+        verifiedReadyIds: new Set(proved.filter(({ source }) => source.status === 2).map(({ source }) => source.id)),
     };
 }
