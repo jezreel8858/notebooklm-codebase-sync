@@ -498,7 +498,8 @@ test('expired upload receipts get a new bounded indexing window on resume', asyn
 
 test('pending ID resumes after readiness and still requires ownership proof', async (t) => {
     for (const divergent of [false, true]) {
-        await t.test(divergent ? 'divergent marker' : 'valid marker', async (child) => {
+        const name = divergent ? 'divergent marker' : 'valid marker';
+        await t.test(name, async (child) => {
             const f = setup(child, {
                 state: { state_version: STATE_VERSION, active: { old: { sourceId: 'old' } } },
                 remote: [{ id: 'old', title: 'old.md', status: 2 }],
