@@ -32,6 +32,12 @@ Para elaborar soluções de demandas Jira com validação independente em repos/
 
 Para manter o contexto do Copilot pequeno, configure o MCP opcional [Context Mode](context-mode.md). Não é o servidor NotebookLM; a consulta continua passando pelo helper de terminal. Com Context Mode disponível, o consultor usa --receipt-only e lê seletivamente o resultado persistido. O MCP NotebookLM é iniciado localmente via seu executável gerenciado; não é necessário expor uma porta HTTP ou configurar um segundo servidor na IDE. Para outros usos diretos do MCP, mantenha a configuração existente.
 
+## Evidências de chamados Jira (opcional)
+
+O agent-root pode investigar prints e pequenos logs anexados a uma chave Jira conhecida. Configure o MCP Jira em modo somente leitura, com projetos autorizados, e confirme no Configure Tools os aliases `mcp-atlassian/jira_get_issue`, `mcp-atlassian/jira_get_issue_images` e `mcp-atlassian/jira_download_attachments`. O get_issue serve à coleta mínima de metadados e contexto; não é uma autorização para buscas amplas. A [skill Jira](../.github/skills/jira-mcp-usage/SKILL.md) e a [referência de anexos](../.github/skills/jira-mcp-usage/references/attachments.md) governam orçamento, escolha e fallback.
+
+Exemplo: "Analise os prints do chamado SQUAD-123, identifique o erro exibido e investigue o fluxo afetado no notebook." O root avalia tipo e tamanho antes do download, interpreta evidências que o host efetivamente disponibilizar e delega apenas os fatos técnicos mínimos. Se o material for volumoso, binário sem suporte, truncado ou inacessível, solicita o anexo/recorte decisivo. Não presume que Context Mode compacte o retorno direto do MCP nem envia anexos brutos ao Gemini. A evidência observada não é causa confirmada pelo código. Nenhum acesso ao Jira é obrigatório em uma consulta sem chamado.
+
 ## Sem tool-calling loop
 
 O helper faz uma única chamada síncrona a notebook_query com timeout padrão de 300 segundos (30–600 configuráveis por pedido) e prazo adicional de inicialização de 30 segundos. Não faz retries ou polling. Uma reserva exclusiva local evita reenvio do mesmo nome. O resultado limitado é persistido atomicamente em <pedido>.result.json. Executar o mesmo comando recupera o resultado existente; se a reserva existir sem resultado, retorna PENDING_OR_UNKNOWN. Isso inclui uma interrupção antes de confirmar a resposta: não é prova de que o Gemini não recebeu a consulta. Não apague a reserva para repetir automaticamente. Uma nova consulta independente requer um novo identificador e intenção explícita.

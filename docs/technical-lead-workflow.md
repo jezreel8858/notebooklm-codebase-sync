@@ -40,7 +40,7 @@ Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validat
 
 ## Controle de contexto do Jira
 
-A coleta Jira pertence exclusivamente ao lt-root e só ocorre quando necessária. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
+A coleta de requisitos Jira deste fluxo pertence exclusivamente ao lt-root e só ocorre quando necessária. O agent-root de suporte possui um recorte independente para evidências de chamados conhecidos; não amplia as permissões dos especialistas LT. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
 
 Uma demanda simples tem como alvo uma chamada e teto de três. Épicos/relações complexas têm teto de oito chamadas por recorte, até duas buscas de dez registros cada, três complementos de detalhes e uma descoberta focal de campo. São limites instrucionais, não enforcement do runtime. O agente interrompe a coleta antes se os requisitos bastarem; limites esgotados, filtros indisponíveis, falha ou cobertura parcial são explicitados. Não repete páginas e não reabre tickets já lidos para repassar informações.
 
