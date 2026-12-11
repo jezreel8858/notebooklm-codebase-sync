@@ -508,10 +508,7 @@ test('a terminally failed upload is replaced on resume without repeating its hea
     const confirmation = events.findIndex(([, command, id]) => command === 'get' && id === 'new-3');
     assert(confirmation >= 0);
     assert(confirmation < events.findIndex(([, command, id]) => command === 'delete' && id === 'old'));
-    assert.deepEqual(
-        f.remote.map(({ id }) => id).sort(),
-        ['new-2', 'new-3'],
-    );
+    assert.deepEqual(f.remote.map(({ id }) => id).sort(), ['new-2', 'new-3']);
 });
 
 test('a failed receipt is retained until its deletion is confirmed and survives interruption', async (t) => {
