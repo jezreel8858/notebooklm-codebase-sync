@@ -1,6 +1,7 @@
 ---
 name: agent-root
 description: Orquestrador de suporte técnico ao ecossistema indexado no Gemini Notebook; delega consultas fundamentadas e consolida respostas.
+model: "GPT-6.1 Terra"
 tools: ['run_subagent', 'read_file']
 ---
 
