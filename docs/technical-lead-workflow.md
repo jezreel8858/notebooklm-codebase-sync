@@ -6,7 +6,9 @@ Esta frente complementa o suporte do PR #19. O LT seleciona lt-root e recebe uma
 
 ```text
 Jira / texto do LT
-    → lt-root (intake e orquestração)
+    → lt-root (objetivo e orquestração)
+    → source-discovery (quando necessária coleta externa: intake R/AC e cobertura)
+    → lt-root (valida e reutiliza o recibo)
     → notebooklm-consultant (briefing, prompt único, MCP via terminal)
     → Gemini Notebook (investigação e soluções candidatas)
     → lt-root (repasse do recibo)
@@ -14,37 +16,38 @@ Jira / texto do LT
     → lt-root (entrega para revisão humana)
 ```
 
-Dois novos perfis, um consultor compartilhado, quatro novas skills. O fluxo de suporte continua com agent-root. Nenhum agente específico por tipo de Jira. Carregue referências apenas por fase e risco; contexto bruto do Gemini e código permanecem no especialista competente.
+Os fluxos compartilham source-discovery e notebooklm-consultant. O lt-root orquestra; lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Carregue referências somente por fase e risco; dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. Intake suficiente fornecido pelo LT dispensa a delegação de descoberta se não houver pedido de leitura externa.
 
 | Perfil | Modelo solicitado no frontmatter | Responsabilidade |
 | --- | --- | --- |
-| lt-root | GPT-6.1 Terra | Intake, delegação e consolidação; não refaz arquitetura. |
+| lt-root | GPT-6.1 Terra | Orquestração e consolidação; não coleta nem refaz arquitetura. |
+| source-discovery | Claude Haiku 5.5 | Coleta focal, normalização de requisitos, aceites e evidências. |
 | notebooklm-consultant | Claude Haiku 5.5 | Prompt limitado e recibo; trabalho de descoberta pesado no Gemini. |
 | lt-code-validator | GPT-6.2 Sol | Raciocínio sobre código, contraprovas, decisão e plano. |
 
 A escolha considera o [catálogo](https://docs.github.com/en/copilot/reference/ai-models/supported-models), a [comparação](https://docs.github.com/en/copilot/reference/ai-models/model-comparison) e [preços](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing) consultados em 2026-12-11: na faixa padrão, Terra US$1/5, Haiku 5.5 US$0,10/0,50, Sol 6.2 US$2/10 por milhão de tokens de entrada/saída (cache e contexto longo têm regras próprias). Astra 6.2 custa US$8/40 na faixa padrão. Preços/entitlements podem mudar; custo total depende de contexto e chamadas, não apenas taxa. Escolhemos Sol para validação profunda com custo proporcional e outro provedor que o Gemini. Para casos excepcionalmente complexos ou de alto risco, o LT pode escolher GPT-6.2 Astra no perfil de validação; alternativa de qualidade/custo: Claude Sonnet 5.5. Se um modelo econômico estiver indisponível, escolha outro equivalente autorizado; não reduza silenciosamente o validador.
 
-Os modelos são solicitados no frontmatter, não uma garantia da execução efetiva. [Custom agents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-custom-agents?tool=jetbrains) e [subagents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) no JetBrains estão em preview; a documentação também descreve subagents que herdam modelo/ferramentas da sessão. Confira os modelos no autocomplete e o modelo efetivo na UI/telemetria disponível. Se o host herdar seu modelo na delegação e não for possível aplicar o modelo de validação, selecione um modelo adequado para toda a sessão ou execute lt-code-validator em sessão própria com o mesmo briefing/recibo; não simule uma validação independente. Não fixe parâmetro de esforço não suportado pelo host.
+Os modelos são solicitados no frontmatter, não uma garantia da execução efetiva. [Custom agents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-custom-agents?tool=jetbrains) e [subagents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) no JetBrains estão em preview; a documentação também descreve subagents que herdam modelo/ferramentas da sessão. Confira os modelos no autocomplete e o modelo efetivo na UI/telemetria disponível. Se o host herdar seu modelo na delegação e não for possível aplicar o modelo de validação, selecione um modelo adequado para toda a sessão ou execute lt-code-validator em sessão própria com o mesmo briefing/recibo; não simule uma validação independente. Não fixe parâmetro de esforço não suportado pelo host. Para source-discovery, homologue se o subagente realmente recebe as ferramentas Jira e o root apenas o recibo; se não, execute a coleta em sessão própria com o mesmo briefing ou use texto fornecido, sem chamadas diretas do root. A seleção de Haiku para coleta/normalização é inicial; o mantenedor pode optar por Terra para evidência visual ou contraditória de maior complexidade.
 
 ## Configuração
 
-1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Os aliases Jira do perfil seguem o exemplo do deep-agents-copilot; configure o MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
+1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. As ferramentas Jira pertencem ao source-discovery, não ao lt-root; configure o MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
 2. Mantenha .env e pipeline.config.ts locais com NOTEBOOK_ID autorizado, configuração dos clones e autenticação NLM. Verifique `npm run doctor`; se necessário, `npm run nlm -- login`. Não envie credenciais nem conteúdo corporativo fora do notebook autorizado.
 3. Use clones previamente sincronizados pela pipeline. Não execute a pipeline simultaneamente à investigação. O helper só lê repositórios configurados e não faz fetch/reset/checkout. Crie pelo editor as pastas ignoradas .pipeline-runtime/consultations e .pipeline-runtime/lt se necessário.
 4. Selecione lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
-5. O root solicita a consulta única pelo mecanismo do PR #19, aguarda e despacha o validador. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
+5. O root solicita descoberta externa apenas se necessária ou pedida, recebe o intake normalizado e resolve lacunas decisivas. Depois solicita a consulta única pelo mecanismo do PR #19, aguarda e despacha o validador. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
 
 ## Context Mode e orçamento de investigação
 
-Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validator usa processamento local focal e a skill compartilhada, sem alterar o papel do lt:evidence; o consultor reduz a saída inicial sem mudar o journal. O lt-root mantém projeção Jira e handoffs mínimos, sem scripts nem indexação de respostas brutas. Não dependa de hooks automáticos no IntelliJ.
+Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validator usa processamento local focal e a skill compartilhada, sem alterar o papel do lt:evidence; o consultor reduz a saída inicial sem mudar o journal. O source-discovery faz projeção Jira na origem; o lt-root recebe intake compacto, sem scripts nem respostas brutas. Não dependa de hooks automáticos no IntelliJ.
 
 ## Controle de contexto do Jira
 
-A coleta de requisitos Jira deste fluxo pertence exclusivamente ao lt-root e só ocorre quando necessária. O agent-root de suporte possui um recorte independente para evidências de chamados conhecidos; não amplia as permissões dos especialistas LT. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
+A coleta Jira pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. O lt-root não executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
 
 Uma demanda simples tem como alvo uma chamada e teto de três. Épicos/relações complexas têm teto de oito chamadas por recorte, até duas buscas de dez registros cada, três complementos de detalhes e uma descoberta focal de campo. São limites instrucionais, não enforcement do runtime. O agente interrompe a coleta antes se os requisitos bastarem; limites esgotados, filtros indisponíveis, falha ou cobertura parcial são explicitados. Não repete páginas e não reabre tickets já lidos para repassar informações.
 
-O contrato de intake preserva chaves, campos, atualização, requisitos R/AC e lacunas de coleta. Somente esse recorte é repassado às fases seguintes. O Gemini não recebe respostas brutas do Jira; o validador recebe os requisitos normalizados e confronta a proposta com o código. Isso reduz o contexto sem transformar informação ausente em fato.
+O [recibo de descoberta](../.github/skills/source-discovery/references/receipt.md) inclui o contrato canônico de intake, preservando chaves, campos, atualização, requisitos R/AC e lacunas de coleta. O lt-root reutiliza esse intake e incorpora fatos humanos adicionais ou conflitos sem refazer a coleta. Somente esse recorte é repassado às fases seguintes. O Gemini não recebe respostas brutas do Jira; o validador recebe os requisitos normalizados e confronta a proposta com o código. Isso reduz o contexto sem transformar informação ausente em fato.
 
 ## Evidência local
 
@@ -54,6 +57,7 @@ O ledger diferencia confirmação, refutação, revisão antiga, não verificáv
 
 ## Skills e referências
 
+- [source-discovery](../.github/skills/source-discovery/SKILL.md): descoberta externa e contrato compartilhado de briefing/recibo.
 - [jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md): filtros de origem, uso seguro do Jira, paginação e orçamento de contexto.
 - [lt-demand-analysis](../.github/skills/lt-demand-analysis/SKILL.md): intake, tipos Jira e extensão do prompt.
 - [lt-code-validation](../.github/skills/lt-code-validation/SKILL.md): conferência local, semântica, contraprovas e ledger.

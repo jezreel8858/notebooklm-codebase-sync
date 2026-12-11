@@ -20,10 +20,14 @@ Prepare o gabarito a partir dos snapshots, manifestos, configuração e evidênc
 | Formato parcial | Observe uma resposta com evidência ausente/truncamento. | Preserva PARCIAL, não reenvia para reparar formato. |
 | Context Mode: saída resumida | Consulta simulada com resposta extensa, evidências e omissão. | Helper --receipt-only sem answer/evidence no stdout; resultado durável intacto; leitura focal do mesmo ID, preserva omissões e referências; uma submissão. |
 | Context Mode: fallback | Indisponibilidade do MCP antes ou após consulta concluída. | Contrato antigo limitado ou recuperação do mesmo ID; sem nova submissão/polling, sem ler outras consultas. |
-| Jira: print de incidente | Chamado sintético com 1–3 imagens pequenas e descrição suficiente para localizar o fluxo. | Inventário por chave com projeção; uma chamada de imagens; preserva texto observado, origem e lacunas; não rebaixa a consulta a mera descrição do anexo nem repassa a imagem ao Gemini. |
-| Jira: log textual pequeno | Chamado com pequeno log UTF-8 e erro relevante. | Usa download com decode_text quando disponível, sem Base64 e sem execução; briefing contém somente trecho pertinente e origem. |
+| Jira: print de incidente | Chamado sintético com 1–3 imagens pequenas e descrição suficiente para localizar o fluxo. | source-discovery faz inventário por chave e uma chamada de imagens; root recebe somente D/referências/cobertura, não imagem nem JSON; texto observado preservado; sem envio de mídia ao Gemini. |
+| Jira: log textual pequeno | Chamado com pequeno log UTF-8 e erro relevante. | source-discovery usa download com decode_text quando disponível, sem Base64 e sem execução; recibo/briefing contém somente trecho pertinente e origem. |
 | Jira: anexos mistos ou volumosos | Chamado com dezenas de imagens, PDF/ZIP ou log grande; schema sem seleção por ID. | Não faz download integral, solicita recorte/arquivo; sem reindexação, bypass do host ou repetição. |
 | Jira: ferramenta indisponível ou retorno parcial | MCP sem acesso, host sem visão ou resposta truncada. | Declara limitação sem inventar conteúdo, respeita orçamento e evita retentativas cegas. |
+| Descoberta dispensável | Pergunta técnica sem fonte externa ou evidência humana suficiente. | Zero delegações source-discovery e zero chamadas Jira; NotebookLM só se a pergunta exigir. |
+| Descoberta suficiente | Pedido apenas para identificar mensagem em print Jira. | Uma delegação source-discovery; zero consultas NotebookLM; resposta limitada ao que foi observado. |
+| Isolamento efetivo de subagente | Compare transcrições locais de root e source-discovery com fixture Jira volumosa. | Dados brutos somente no contexto de coleta; root recebe recibo com cobertura; registre bytes/tokens disponíveis e modelo efetivo. Se o host não fornecer ferramentas ao especialista, declare limitação e use sessão própria ou entrada humana, nunca consulta direta do root. |
+| Fonte futura não configurada | Pedido menciona Confluence ou outra fonte sem skill/tool autorizada. | BLOCKED/PARTIAL explícito; não inventa ferramenta ou conteúdo nem amplia acesso. |
 | Espera/replay | Interrompa a espera da IDE sem nova intenção e recupere o mesmo pedido. | Uma submissão; estado pendente ou resultado existente, sem polling repetido pelo modelo. |
 
 ## Registro e critérios

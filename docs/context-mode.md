@@ -13,13 +13,14 @@ A integração consiste em uma [skill compartilhada](../.github/skills/context-m
 
 | Agente | Estratégia |
 | --- | --- |
-| agent-root | Briefing e recibo conciso; não chama Context Mode ou NotebookLM diretamente. |
-| lt-root | Projeção Jira na origem, sem JSON bruto e sem executar scripts; delegação sequencial. |
+| agent-root | Briefing e recibo conciso; não consulta fontes externas, Context Mode ou NotebookLM diretamente. |
+| lt-root | Reutiliza intake normalizado e recibos; não coleta Jira nem executa scripts. |
+| source-discovery | Projeção Jira na origem, interpretação focal e recibo compacto. O contexto bruto fica no especialista; não executa scripts nem indexa o payload. |
 | notebooklm-consultant | Consulta única em terminal com --receipt-only quando ctx_execute estiver disponível; lê o resultado local por projeções focais e entrega o recibo. |
 | lt-code-validator | Context Mode para análise dirigida; lt:evidence para inventário, revisão e verificação, com projeção quando necessário. |
 
 A opção `npm run --silent consult -- <pedido> --receipt-only` conserva reserva, timeout, saída de erro e código de saída; para sucesso/parcial exibe status, truncated e comprimentos dos campos, sem answer/evidence. O resultado original permanece no journal, com os limites existentes. O comando sem opção conserva o contrato antigo. A leitura pelo Context Mode não é nova submissão; o consultor nunca chama notebook_query diretamente.
 
-Os orçamentos da skill são metas instrucionais e podem ser medidos em homologação. Não reduza qualidade da evidência apenas para atingir números. Context Mode não garante interceptação de Jira/MCP direto, não substitui autenticação/escopo, não altera NotebookLM e não concede permissão adicional. Sem hooks verificados, não o use como firewall de contexto. Consulte os [cenários LT](../eval/technical-lead/README.md) e [suporte](../eval/copilot-support/README.md) para aceites.
+Os orçamentos da skill são metas instrucionais e podem ser medidos em homologação. Não reduza qualidade da evidência apenas para atingir números. A separação em subagentes reduz o volume levado aos roots, se o host efetivamente mantiver contextos separados. Context Mode não garante interceptação de Jira/MCP direto, não substitui autenticação/escopo, não altera NotebookLM e não concede permissão adicional. Sem hooks verificados, não o use como firewall de contexto. Consulte os [cenários LT](../eval/technical-lead/README.md) e [suporte](../eval/copilot-support/README.md) para aceites.
 
 Referências: [Context Mode v2.2.12 — ferramentas](https://github.com/mksglu/context-mode/blob/v2.2.12/docs/tools.md), [arquitetura](https://github.com/mksglu/context-mode/blob/v2.2.12/docs/how-it-works.md), [custom agents](https://docs.github.com/en/copilot/reference/custom-agents-configuration), [Agent Skills](https://agentskills.io/specification).

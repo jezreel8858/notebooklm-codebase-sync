@@ -728,9 +728,9 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
 
 ## Suporte ao ecossistema com Copilot
 
-O workspace inclui `agent-root` e `notebooklm-consultant`, com skills de evidência e execução por terminal. A consulta única ao MCP aguarda a resposta em um processo com prazo limitado e reserva local, sem polling pelo modelo. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Os pedidos ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
+O workspace inclui `agent-root`, `source-discovery` (coleta focal de fontes externas, Jira atualmente) e `notebooklm-consultant`, com skills de evidência e execução por terminal. A descoberta externa é opcional e devolve recibo compacto ao root, sem anexos ou payload bruto. A consulta única ao MCP aguarda a resposta em um processo com prazo limitado e reserva local, sem polling pelo modelo. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Os pedidos ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
 
 
 ## Liderança técnica com Copilot
 
-Selecione `lt-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O consultor NotebookLM é compartilhado com a frente de suporte. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. O fluxo é consultivo e não altera Jira, clones ou fontes.
+Selecione `lt-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O coletor source-discovery e o consultor NotebookLM são compartilhados com a frente de suporte; o lt-root não consulta Jira diretamente. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. O fluxo é consultivo e não altera Jira, clones ou fontes.

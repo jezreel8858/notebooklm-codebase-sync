@@ -24,7 +24,8 @@ Aplique antes da primeira investigação ou operação potencialmente volumosa d
 
 ## Papéis e limites
 
-- Roots: mantenha as allowlists atuais, leia somente contratos relevantes, delegue uma vez por fase e receba briefing/recibo normalizado. Jira segue jira-mcp-usage (projeção na origem); não repita Jira via sandbox nem indexe o JSON retornado.
+- Roots: leia somente contratos relevantes, delegue uma vez por fase e receba briefing/recibo normalizado. Não consulte Jira, fontes externas ou NotebookLM diretamente.
+- source-discovery: projete na origem e trate o retorno no contexto do especialista. Jira segue jira-mcp-usage; não repita a chamada via sandbox, não reindexe payload já recebido e não envie dados brutos ao root. O perfil atual não precisa de ctx_execute nem ferramentas de terminal, pois os MCPs Jira são chamados diretamente; processamento local futuro exige ferramenta explicitamente autorizada e fonte adequada.
 - Consultor: mantenha a submissão única pelo helper de terminal. Quando Context Mode estiver disponível, use `--receipt-only` e leitura focal do resultado local do mesmo pedido. Não execute nova consulta pelo Context Mode, não busque outras conversas e não repasse o JSON bruto.
 - Validador: Context Mode para descoberta e análise focal nos clones autorizados; helper lt:evidence continua obrigatório para identificação e verificação mecânica. Use-o em lote e projete o retorno; não execute código dos clones. Reconfira revisão/trecho decisivo antes de concluir. Respeite a proibição de rede, alteração, sincronização Git, builds e testes do fluxo LT.
 - Manutenção autorizada da pipeline: a skill orienta coleta/diagnóstico, não concede permissão de editar, testar, instalar ou acessar rede. Use ferramentas de edição nativas para mudanças autorizadas. Não use o MCP para contornar limites do host.
