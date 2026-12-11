@@ -12,6 +12,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Estrutura do Projeto](#estrutura-do-projeto)
 - [Instalação e Configuração Inicial](#instalação-e-configuração-inicial)
 - [Integração com o NotebookLM](#integração-com-o-notebooklm)
+- [Suporte ao ecossistema com Copilot](docs/copilot-notebook-support.md)
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)
 - [Configuração Tipada (`pipeline.config.ts`)](#configuração-tipada-pipelineconfigts)
 - [Uso e Opções de Linha de Comando (CLI)](#uso-e-opções-de-linha-de-comando-cli)
@@ -720,3 +721,8 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
 - **Fontes duplicadas após repetir `npm start`**. Atualize o projeto e execute novamente preservando `.pipeline-state.json` e `repos/.artifacts/`. O pipeline reaproveita documentos idênticos e remove somente cópias cuja propriedade pode confirmar. Se uma fonte homônima não tiver marcador válido, a execução informa a colisão e preserva essa fonte. Confira o caminho do arquivo de estado registrado no início do log; mudar de configuração, diretório de estado ou identidade da tarefa não autoriza excluir fontes apenas pelo nome.
 - **`--skip-git ativo, mas pasta nao existe`**. A cópia local ainda não está disponível em `repos/`. Execute uma vez `npm start -- --repo <nome-do-repositorio>` sem `--skip-git` para clonar o projeto; depois retome o uso da opção se necessário.
 - **Capacidade insuficiente**. Compare o pico informado no log com a capacidade real da conta. O notebook precisa comportar temporariamente o lote novo junto das fontes existentes.
+
+
+## Suporte ao ecossistema com Copilot
+
+O workspace inclui `agent-root` e `notebooklm-consultant`, com skills de evidência e execução por terminal. A consulta única ao MCP aguarda a resposta em um processo com prazo limitado e reserva local, sem polling pelo modelo. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Os pedidos ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.

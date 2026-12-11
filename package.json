@@ -12,6 +12,7 @@
         "doctor": "node setup.ts doctor",
         "nlm": "node nlm.ts",
         "mcp": "node mcp.ts",
+        "consult": "node tools/consult-notebook.ts",
         "nlm:login": "node nlm.ts login",
         "start": "node pipeline.ts",
         "dry-run": "node pipeline.ts --dry-run",
