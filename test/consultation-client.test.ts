@@ -39,7 +39,10 @@ test('MCP result supports structured and text envelopes, preserves references an
     assert.equal(structured.answer, 'evidência');
     assert.match(structured.evidence, /source-1/);
     const textReply = { content: [{ type: 'text', text: JSON.stringify(payload) }] };
-    assert.deepEqual(normalizeReply(textReply, notebookId, (value) => value), structured);
+    assert.deepEqual(
+        normalizeReply(textReply, notebookId, (value) => value),
+        structured,
+    );
     const longReply = { structuredContent: { ...payload, answer: 'x'.repeat(12001) } };
     assert.equal(normalizeReply(longReply, notebookId, (value) => value).status, 'PARCIAL');
 });
@@ -73,7 +76,7 @@ test('terminal client waits for exactly one real stdio tool call and preserves a
             "const readline = require('node:readline');",
             "const send = value => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));",
             "readline.createInterface({input:process.stdin}).on('line', line => {",
-            "  const m = JSON.parse(line);",
+            '  const m = JSON.parse(line);',
             "  if (m.method === 'initialize') send({id:m.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}}}});",
             "  else if (m.method === 'tools/call') {",
             "    fs.appendFileSync(process.argv[2], JSON.stringify(m.params)+'\\n');",
