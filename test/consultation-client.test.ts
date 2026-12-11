@@ -3,12 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {
-    consultNotebook,
-    normalizeReply,
-    parseRequest,
-    type ConsultationResult,
-} from '../tools/consultation-client.ts';
+import { consultNotebook, normalizeReply, parseRequest } from '../tools/consultation-client.ts';
+import type { ConsultationResult } from '../tools/consultation-client.ts';
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 
 const notebookId = '11111111-2222-3333-4444-555555555555';
@@ -42,15 +38,10 @@ test('MCP result supports structured and text envelopes, preserves references an
     if (structured.status !== 'OK') assert.fail('expected success');
     assert.equal(structured.answer, 'evidência');
     assert.match(structured.evidence, /source-1/);
-    assert.deepEqual(
-        normalizeReply({ content: [{ type: 'text', text: JSON.stringify(payload) }] }, notebookId, (value) => value),
-        structured,
-    );
-    assert.equal(
-        normalizeReply({ structuredContent: { ...payload, answer: 'x'.repeat(12001) } }, notebookId, (value) => value)
-            .status,
-        'PARCIAL',
-    );
+    const textReply = { content: [{ type: 'text', text: JSON.stringify(payload) }] };
+    assert.deepEqual(normalizeReply(textReply, notebookId, (value) => value), structured);
+    const longReply = { structuredContent: { ...payload, answer: 'x'.repeat(12001) } };
+    assert.equal(normalizeReply(longReply, notebookId, (value) => value).status, 'PARCIAL');
 });
 
 test('MCP errors do not return sensitive raw diagnostics or fabricate an answer', () => {
@@ -66,10 +57,8 @@ test('MCP errors do not return sensitive raw diagnostics or fabricate an answer'
             message: 'Sessão NLM inválida. O usuário deve executar npm run nlm -- login.',
         },
     );
-    assert.equal(
-        normalizeReply({ structuredContent: { status: 'success' } }, notebookId, (value) => value).status,
-        'BLOQUEADO',
-    );
+    const emptyReply = { structuredContent: { status: 'success' } };
+    assert.equal(normalizeReply(emptyReply, notebookId, (value) => value).status, 'BLOQUEADO');
 });
 
 test('terminal client waits for exactly one real stdio tool call and preserves arguments', async (t) => {
@@ -106,11 +95,8 @@ test('terminal client waits for exactly one real stdio tool call and preserves a
         },
     );
     assert.equal(result.status, 'OK');
-    const messages = fs
-        .readFileSync(calls, 'utf8')
-        .trim()
-        .split('\n')
-        .map((line) => JSON.parse(line));
+    const lines = fs.readFileSync(calls, 'utf8').trim().split('\n');
+    const messages = lines.map((line) => JSON.parse(line));
     assert.deepEqual(messages, [
         {
             name: 'notebook_query',
@@ -146,13 +132,11 @@ test('reservation prevents concurrent and subsequent submissions and preserves t
     assert.equal(duplicate.status, 'PENDENTE');
     release(result);
     assert.deepEqual(await first, result);
-    assert.deepEqual(
-        await runConsultationOnce(directory, 'request', async () => {
-            calls++;
-            return result;
-        }),
-        result,
-    );
+    const replay = await runConsultationOnce(directory, 'request', async () => {
+        calls++;
+        return result;
+    });
+    assert.deepEqual(replay, result);
     assert.equal(calls, 1);
     fs.writeFileSync(path.join(directory, 'request.result.json'), 'corrupted');
     await assert.rejects(runConsultationOnce(directory, 'request', async () => result));
@@ -163,17 +147,13 @@ test('lost response and local errors do not permit a replay of the same request'
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consult-lost-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     fs.writeFileSync(path.join(directory, 'interrupted.started'), 'RESERVED\n');
-    assert.equal(
-        (await runConsultationOnce(directory, 'interrupted', async () => assert.fail('must not submit'))).status,
-        'PENDENTE',
-    );
+    const pending = await runConsultationOnce(directory, 'interrupted', async () => assert.fail('must not submit'));
+    assert.equal(pending.status, 'PENDENTE');
     const failure = await runConsultationOnce(directory, 'failed', async () => {
         throw new Error('private-token');
     });
     assert.equal(failure.status, 'BLOQUEADO');
     assert.doesNotMatch(JSON.stringify(failure), /private-token/);
-    assert.deepEqual(
-        await runConsultationOnce(directory, 'failed', async () => assert.fail('must not submit')),
-        failure,
-    );
+    const replay = await runConsultationOnce(directory, 'failed', async () => assert.fail('must not submit'));
+    assert.deepEqual(replay, failure);
 });
