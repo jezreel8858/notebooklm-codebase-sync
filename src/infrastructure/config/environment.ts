@@ -9,6 +9,11 @@ export interface EnvLoadResult {
 
 const SECRET_KEY_PATTERN = /(TOKEN|SECRET|PASSWORD|PASS|KEY|AUTH|COOKIE)/i;
 
+/** These NLM settings describe paths or storage modes, never authentication material. */
+export function isPublicNlmConfigurationKey(key: string): boolean {
+    return /^(?:NLM_DATA_DIR|NOTEBOOKLM_MCP_CLI_PATH|NLM_AUTH_STORAGE)$/i.test(key);
+}
+
 /**
  * Remove comentarios inline fora de aspas.
  */
@@ -98,7 +103,7 @@ export function loadEnvFile(envPath: string, { override = false }: { override?: 
         }
 
         const currentValue = process.env[key];
-        if (SECRET_KEY_PATTERN.test(key) && currentValue) {
+        if (SECRET_KEY_PATTERN.test(key) && !isPublicNlmConfigurationKey(key) && currentValue) {
             secrets.push(currentValue);
         }
     }

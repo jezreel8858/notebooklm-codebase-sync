@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { SpawnOptions } from 'node:child_process';
 import { projectRoot } from '../../shared/project-root.ts';
 import { hasErrorCode } from '../../shared/validation.ts';
+import { resolveNlmStorage } from './nlm-storage.ts';
 
 export interface CommandInvocation {
     executable: string;
@@ -48,6 +49,15 @@ export function commandEnvironment(tool: string, overrides: NodeJS.ProcessEnv = 
         if (pathValue !== undefined) environment.PATH = pathValue;
     }
     if (tool === 'nlm') {
+        const storageEnvironment = resolveNlmStorage({ projectRoot, env: environment }).environment;
+        if (windows) {
+            const managed = new Set(Object.keys(storageEnvironment).map((key) => key.toUpperCase()));
+            managed.add('NLM_AUTH_STORAGE');
+            for (const key of Object.keys(environment)) {
+                if (managed.has(key.toUpperCase())) delete environment[key];
+            }
+        }
+        Object.assign(environment, storageEnvironment);
         // The Python CLI can otherwise select a legacy Windows codepage for piped
         // output. These settings belong to nlm, not the other repository tools.
         environment.PYTHONUTF8 = '1';

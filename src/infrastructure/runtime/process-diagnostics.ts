@@ -1,5 +1,5 @@
 import { stripVTControlCharacters } from 'node:util';
-import { maskSecrets } from '../config/environment.ts';
+import { isPublicNlmConfigurationKey, maskSecrets } from '../config/environment.ts';
 import { errorMessage, hasErrorCode } from '../../shared/validation.ts';
 
 export interface ProcessFailureResult {
@@ -23,7 +23,7 @@ export function createDiagnosticSanitizer(
 ): (text: string) => string {
     const secrets = new Set(extraSecrets.filter(Boolean));
     for (const [key, value] of Object.entries(env)) {
-        if (!value || value.length < 4) continue;
+        if (!value || value.length < 4 || isPublicNlmConfigurationKey(key)) continue;
         if (/(TOKEN|SECRET|PASSWORD|PASS|KEY|AUTH|COOKIE)/i.test(key)) secrets.add(value);
         else if (/^(NLM_|NOTEBOOKLM_)/i.test(key)) secrets.add(value);
     }

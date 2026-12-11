@@ -36,3 +36,22 @@ jobs:
         run: npm test
         env:
           NLM_REQUIRE_SHELL_TESTS: '1'
+  nlm-storage:
+    name: NLM real — armazenamento (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Instalar CLI NLM fixada
+        run: python -m pip install --disable-pip-version-check --no-input "notebooklm-mcp-cli==0.16.9"
+      - name: Verificar NLM com diretórios de usuário indisponíveis
+        run: node tools/test-nlm-storage-smoke.ts
