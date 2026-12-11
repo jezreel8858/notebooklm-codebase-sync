@@ -1,7 +1,13 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { ToolName } from '../../domain/config.ts';
 import { validNotebookTarget } from '../../domain/publication.ts';
-import { commandEnvironment, commandInvocation, type CommandInvocation } from './runtime.ts';
+import {
+    commandEnvironment,
+    commandInvocation,
+    gitBrowserAuthRequested,
+    gitCommandTimeout,
+    type CommandInvocation,
+} from './runtime.ts';
 import { boundedDiagnostic, createDiagnosticSanitizer, formatProcessFailure } from './process-diagnostics.ts';
 import { prepareNlmStorage, resolveNlmStorage } from './nlm-storage.ts';
 import { projectRoot } from '../../shared/project-root.ts';
@@ -45,9 +51,11 @@ interface RunnerDependencies {
     logRaw: (text: string) => void;
     sanitizeLog: (text: string) => string;
     verbose: boolean;
+    gitTimeoutMs?: number;
 }
 export function createCommandRunner(dependencies: RunnerDependencies): ProcessRunner {
     const { baseDir, executables, signal, isInterrupted, logRaw, sanitizeLog, verbose } = dependencies;
+    const gitTimeoutMs = dependencies.gitTimeoutMs ?? gitCommandTimeout();
     const preparedStorage = new Set<string>();
     const storageWarnings = new Set<string>();
     function run(
@@ -68,8 +76,11 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
     function run(
         tool: ToolName | 'node',
         args: string[],
-        { cwd = baseDir, env = {}, binary = false, quiet = false, timeout }: CommandOptions = {},
+        { cwd = baseDir, env = {}, binary = false, quiet = false, timeout: requestedTimeout }: CommandOptions = {},
     ): Promise<ProcessResult<string | Buffer>> {
+        const timeout = requestedTimeout ?? (tool === 'git' ? gitTimeoutMs : undefined);
+        const ownedTree = tool === 'nlm' || tool === 'git';
+        const browserAuth = tool === 'git' && gitBrowserAuthRequested({ ...process.env, ...env });
         const sanitizeDiagnostic = createDiagnosticSanitizer([], { ...process.env, ...env });
         const sanitize = (text: string): string => sanitizeDiagnostic(sanitizeLog(text));
         const empty = binary ? Buffer.alloc(0) : '';
@@ -122,15 +133,17 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
                     cwd,
                     shell: false,
                     env: commandEnvironment(tool, env),
-                    windowsHide: true,
-                    ...(tool === 'nlm' ? { detached: process.platform !== 'win32' } : { signal: childSignal }),
+                    windowsHide: !browserAuth,
+                    ...(ownedTree ? { detached: process.platform !== 'win32' } : { signal: childSignal }),
                     ...invocation.options,
                 });
             } catch (error) {
                 resolve(failedToStart(error));
                 return;
             }
-            const stopWatching = tool === 'nlm' ? watchNlmCancellation(child, childSignal) : async () => {};
+            const stopWatching = ownedTree ? watchNlmCancellation(child, childSignal) : async () => {};
+            // GCM uses its own credential-helper pipes and GUI, not this stdin.
+            if (tool === 'git') child.stdin.end();
             const chunks: Buffer[] = [];
             const stderrChunks: Buffer[] = [];
             const stderrLimit = 64 * 1024;
