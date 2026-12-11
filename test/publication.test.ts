@@ -459,7 +459,7 @@ test('read resilience preserves a created source through get timeouts and resume
 });
 
 test('failed, missing and unknown processing states preserve previous sources', async (t) => {
-    for (const status of [3, 1, 17, 'missing']) {
+    for (const status of [3, 1, 5, 17, 'missing']) {
         const f = setup(t);
         f.remote.push({ id: 'old', title: owned(f.task, '.1') + '.md', status: 2 });
         f.hook.add = (source) => {
@@ -478,6 +478,17 @@ test('failed, missing and unknown processing states preserve previous sources', 
         assert(f.remote.some(({ id }) => id === 'old'));
         assert.equal(commands(f, 'delete').length, 0);
         assert.equal(f.clock(), status === 3 ? 0 : 600_000);
+        const diagnostics = f.log.join('\n');
+        if (status === 'missing') {
+            assert.match(diagnostics, /ausentes=1/);
+            assert.match(diagnostics, /id=new-1, status=ausente/);
+        } else if (status === 1) {
+            assert.match(diagnostics, /processando=1/);
+        } else if (status === 5) {
+            assert.match(diagnostics, /preparando=1/);
+        } else if (status === 17) {
+            assert.match(diagnostics, /status desconhecido=1/);
+        }
     }
 });
 

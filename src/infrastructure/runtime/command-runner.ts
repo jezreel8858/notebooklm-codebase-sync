@@ -1,5 +1,6 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import type { ToolName } from '../../domain/config.ts';
+import { validNotebookTarget } from '../../domain/publication.ts';
 import { commandEnvironment, commandInvocation, type CommandInvocation } from './runtime.ts';
 import { boundedDiagnostic, createDiagnosticSanitizer, formatProcessFailure } from './process-diagnostics.ts';
 import { prepareNlmStorage, resolveNlmStorage } from './nlm-storage.ts';
@@ -105,9 +106,14 @@ export function createCommandRunner(dependencies: RunnerDependencies): ProcessRu
         }
         return new Promise((resolve) => {
             const start = Date.now();
-            logRaw(
-                sanitize(`\n>>> CMD (${cwd}): ${executable} ${quiet ? args.slice(0, 2).join(' ') : args.join(' ')}\n`),
-            );
+            let loggedArgs = quiet ? args.slice(0, 2).join(' ') : args.join(' ');
+            // Keep quiet stdout/stderr and other arguments private. Expose only the list target
+            // and its known JSON flag so the local log can be correlated with the configured notebook.
+            if (quiet && tool === 'nlm' && args[0] === 'source' && args[1] === 'list' && validNotebookTarget(args[2])) {
+                const target = JSON.stringify(sanitize(args[2]));
+                loggedArgs = `source list ${target}${args.includes('--json') ? ' --json' : ''}`;
+            }
+            logRaw(sanitize(`\n>>> CMD (${cwd}): ${executable} ${loggedArgs}\n`));
             const timeoutSignal = timeout ? AbortSignal.timeout(timeout) : undefined;
             const childSignal = timeoutSignal ? AbortSignal.any([signal, timeoutSignal]) : signal;
             let child: ChildProcessWithoutNullStreams;

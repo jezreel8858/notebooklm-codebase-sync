@@ -5,6 +5,7 @@ import Module, { createRequire, registerHooks } from 'node:module';
 import { Script } from 'node:vm';
 import { interpolateDeep, parseBool, parseIntSafe } from './environment.ts';
 import { getSafeLimits, HARD_MAX_BYTES, HARD_MAX_WORDS } from '../../domain/limits.ts';
+import { validNotebookTarget } from '../../domain/publication.ts';
 import { relativePath } from '../../domain/paths.ts';
 import { hashIdentity } from '../../shared/identity.ts';
 import { isRecord } from '../../shared/validation.ts';
@@ -549,9 +550,9 @@ export async function loadPipelineConfig(
                 `Perfil "${task.profile}" nao encontrado em "profiles" (repo "${task.repoSlug}", grupo "${task.groupId}").`,
             );
         }
-        if (task.enableUpload && !cli.dryRun && !task.notebookId) {
+        if (task.enableUpload && !cli.dryRun && !validNotebookTarget(task.notebookId)) {
             throw new Error(
-                `Repositorio "${task.repoSlug}" (grupo "${task.groupId}") esta com upload ativo mas sem "notebookId" (configure no .env ou no pipeline.config.ts).`,
+                `Repositorio "${task.repoSlug}" (grupo "${task.groupId}") esta com upload ativo mas sem "notebookId" válido (configure no .env ou no pipeline.config.ts).`,
             );
         }
     }

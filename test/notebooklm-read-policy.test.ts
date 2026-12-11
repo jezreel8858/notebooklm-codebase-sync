@@ -270,6 +270,19 @@ test('invalid JSON, invalid source shapes and missing content remain parser fail
     assert.equal(f.calls.length, 1);
 });
 
+test('notebook targets are explicit and invalid targets never start a command', async () => {
+    const f = fixture([SUCCESS]);
+    const client = notebookClient(f.runner);
+    for (const notebook of ['', '   ', '--json', 'notebook\nother', '${NOTEBOOK_ID}']) {
+        await assert.rejects(client.list(notebook), /notebookId inválido/);
+        await assert.rejects(client.add(notebook, 'file.md'), /notebookId inválido/);
+        await assert.rejects(client.rename(notebook, 'source', 'title'), /notebookId inválido/);
+    }
+    assert.equal(f.calls.length, 0);
+    assert.deepEqual(await client.list('notebook alias'), []);
+    assert.deepEqual(f.calls[0]?.args, ['source', 'list', 'notebook alias', '--json']);
+});
+
 test('empty NLM fulltext responses retry within the existing read policy', async () => {
     const empty: CommandResult = {
         code: 0,
