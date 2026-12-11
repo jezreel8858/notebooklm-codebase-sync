@@ -13,6 +13,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Instalação e Configuração Inicial](#instalação-e-configuração-inicial)
 - [Integração com o NotebookLM](#integração-com-o-notebooklm)
 - [Suporte ao ecossistema com Copilot](docs/copilot-notebook-support.md)
+- [Liderança técnica — soluções Jira verificadas no código](docs/technical-lead-workflow.md)
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)
 - [Configuração Tipada (`pipeline.config.ts`)](#configuração-tipada-pipelineconfigts)
 - [Uso e Opções de Linha de Comando (CLI)](#uso-e-opções-de-linha-de-comando-cli)
@@ -726,3 +727,8 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
 ## Suporte ao ecossistema com Copilot
 
 O workspace inclui `agent-root` e `notebooklm-consultant`, com skills de evidência e execução por terminal. A consulta única ao MCP aguarda a resposta em um processo com prazo limitado e reserva local, sem polling pelo modelo. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Os pedidos ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
+
+
+## Liderança técnica com Copilot
+
+Selecione `lt-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O consultor NotebookLM é compartilhado com a frente de suporte. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. O fluxo é consultivo e não altera Jira, clones ou fontes.

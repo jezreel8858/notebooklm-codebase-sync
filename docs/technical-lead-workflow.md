@@ -1,0 +1,54 @@
+# Liderança técnica — soluções Jira fundamentadas no código
+
+Esta frente complementa o suporte do PR #19. O LT seleciona lt-root e recebe uma proposta para revisar/copiar ao Jira; não há implementação nem escrita no Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
+
+## Arquitetura e custo
+
+```text
+Jira / texto do LT
+    → lt-root (intake e orquestração)
+    → notebooklm-consultant (briefing, prompt único, MCP via terminal)
+    → Gemini Notebook (investigação e soluções candidatas)
+    → lt-root (repasse do recibo)
+    → lt-code-validator (código, contraprovas, alternativas, plano)
+    → lt-root (entrega para revisão humana)
+```
+
+Dois novos perfis, um consultor compartilhado, três novas skills. O fluxo de suporte continua com agent-root. Nenhum agente específico por tipo de Jira. Carregue referências apenas por fase e risco; contexto bruto do Gemini e código permanecem no especialista competente.
+
+| Perfil | Modelo solicitado no frontmatter | Responsabilidade |
+| --- | --- | --- |
+| lt-root | GPT-6.1 Terra | Intake, delegação e consolidação; não refaz arquitetura. |
+| notebooklm-consultant | Claude Haiku 5.5 | Prompt limitado e recibo; trabalho de descoberta pesado no Gemini. |
+| lt-code-validator | GPT-6.2 Sol | Raciocínio sobre código, contraprovas, decisão e plano. |
+
+A escolha considera o [catálogo](https://docs.github.com/en/copilot/reference/ai-models/supported-models), a [comparação](https://docs.github.com/en/copilot/reference/ai-models/model-comparison) e [preços](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing) consultados em 2026-12-11: na faixa padrão, Terra US$1/5, Haiku 5.5 US$0,10/0,50, Sol 6.2 US$2/10 por milhão de tokens de entrada/saída (cache e contexto longo têm regras próprias). Astra 6.2 custa US$8/40 na faixa padrão. Preços/entitlements podem mudar; custo total depende de contexto e chamadas, não apenas taxa. Escolhemos Sol para validação profunda com custo proporcional e outro provedor que o Gemini. Para casos excepcionalmente complexos ou de alto risco, o LT pode escolher GPT-6.2 Astra no perfil de validação; alternativa de qualidade/custo: Claude Sonnet 5.5. Se um modelo econômico estiver indisponível, escolha outro equivalente autorizado; não reduza silenciosamente o validador.
+
+Os modelos são solicitados no frontmatter, não uma garantia da execução efetiva. [Custom agents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-custom-agents?tool=jetbrains) e [subagents](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) no JetBrains estão em preview; a documentação também descreve subagents que herdam modelo/ferramentas da sessão. Confira os modelos no autocomplete e o modelo efetivo na UI/telemetria disponível. Se o host herdar seu modelo na delegação e não for possível aplicar o modelo de validação, selecione um modelo adequado para toda a sessão ou execute lt-code-validator em sessão própria com o mesmo briefing/recibo; não simule uma validação independente. Não fixe parâmetro de esforço não suportado pelo host.
+
+## Configuração
+
+1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Os aliases Jira do perfil seguem o exemplo do deep-agents-copilot; configure o MCP Jira **somente leitura** conforme sua organização e ajuste os aliases do perfil pelo Configure Tools se necessário. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
+2. Mantenha .env e pipeline.config.ts locais com NOTEBOOK_ID autorizado, configuração dos clones e autenticação NLM. Verifique `npm run doctor`; se necessário, `npm run nlm -- login`. Não envie credenciais nem conteúdo corporativo fora do notebook autorizado.
+3. Use clones previamente sincronizados pela pipeline. Não execute a pipeline simultaneamente à investigação. O helper só lê repositórios configurados e não faz fetch/reset/checkout. Crie pelo editor as pastas ignoradas .pipeline-runtime/consultations e .pipeline-runtime/lt se necessário.
+4. Selecione lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
+5. O root solicita a consulta única pelo mecanismo do PR #19, aguarda e despacha o validador. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
+
+## Evidência local
+
+O comando `npm run --silent lt:evidence -- inventory` mostra o escopo configurado do notebook. `npm run --silent lt:evidence -- verify <pedido>` confere um lote de coordenadas, lendo blob Git na revisão indicada ou bytes locais comparados com manifesto de snapshot local. O [protocolo](../.github/skills/lt-code-validation/references/local-inspection.md) descreve entrada e limites. A conferência mecânica não valida significado, completude, hash de todas as evidências nem execução real; o agente validador precisa ler e confrontar o contexto.
+
+O ledger diferencia confirmação, refutação, revisão antiga, não verificável e proposta futura. Requisitos têm IDs R/AC; decisões e tarefas ligam esses IDs às evidências V e aos testes. Se um arquivo proposto não existe, isso não é erro de alucinação quando explicitamente novo. Se o Gemini apresenta um arquivo como existente e o código o contradiz, a recomendação é corrigida. Quando a ausência não pode ser comprovada, marque lacuna.
+
+## Skills e referências
+
+- [lt-demand-analysis](../.github/skills/lt-demand-analysis/SKILL.md): intake, tipos Jira e extensão do prompt.
+- [lt-code-validation](../.github/skills/lt-code-validation/SKILL.md): conferência local, semântica, contraprovas e ledger.
+- [lt-solution-design](../.github/skills/lt-solution-design/SKILL.md): alternativas, arquitetura, contratos, riscos, plano e aceite.
+- [notebook-grounding](../.github/skills/notebook-grounding/SKILL.md) e [notebook-terminal](../.github/skills/notebook-terminal/SKILL.md): reutilizadas para consulta única e evidências.
+
+Inspiração, sem importar toda a governança ou código de terceiros: [Superpowers](https://github.com/obra/superpowers) (explorar antes de propor, buscar causa antes de corrigir, plano verificável, revisão independente, verificação antes de afirmar conclusão), [Agent Skills](https://agentskills.io/specification) (divulgação progressiva), [Atlassian: épicos e histórias](https://www.atlassian.com/agile/project-management/epics-stories-themes) e as skills de requisitos, intake e decomposição do [deep-agents-copilot na revisão ab30431](https://github.com/jezreel8858/deep-agents-copilot/tree/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills). Adaptamos os princípios a um fluxo consultivo, sem importar seus gates de execução.
+
+## Homologação e limites
+
+Use [roteiro LT](../eval/technical-lead/README.md) antes de adotar como apoio decisório. Testes automatizados validam apenas comportamento determinístico (inventário, coordenadas, revisão, isolamento); a IDE, Jira real, resposta Gemini e capacidade semântica do modelo exigem ensaio no ambiente do LT. As instruções de ferramentas não constituem sandbox. Não há aprovação automática, nem garantia de ausência de alucinação. A proposta precisa ser revisada por quem conhece a demanda e os sistemas.

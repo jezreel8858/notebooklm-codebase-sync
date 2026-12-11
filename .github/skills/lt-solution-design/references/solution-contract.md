@@ -1,0 +1,28 @@
+# Parecer técnico e entrega
+
+## Recibo interno do validador
+
+Retorne um Markdown técnico compacto ou YAML legível com os campos abaixo. Não repita o resultado inteiro do Gemini; preserve informação decisiva e referencie IDs locais Vxx. O alvo é aproximadamente 10.000 caracteres em demanda complexa, menor em história simples; se precisar omitir conteúdo material, declare cobertura parcial em vez de ocultar. Este é contrato instrucional, não schema executável.
+
+- `work_item`, `consultation_status`, `request_id`, `validation_status`, `readiness`, `baseline`: projetos, identidades e revisões efetivamente verificados, ambiente e lacunas.
+- `claims` e `local_evidence`: ledger conforme lt-code-validation; veredito de cada premissa decisiva, contraevidência e efeito na solução. Indique diferenças entre recomendação original do Gemini e correção.
+- `as_is`, `decisions`: comportamento existente sustentado e decisões propostas com ID Dxx, rationale, alternativas materiais, R/AC e premissas V/A. Marque decisões de negócio ainda abertas.
+- `to_be`, `contracts`, `impacts`: responsabilidades, fluxo, interfaces, dados, efeitos em outros projetos, riscos e compatibilidade pertinentes. Diagramas opcionais com elos previstos diferenciados dos confirmados.
+- `delivery`: fatias/etapas Txx com objetivo, dependências, arquivos/símbolos atuais com Vxx ou propostos NEW, alteração concreta, critérios de aceite e verificação. Para épico, entregas verticais com dependências; para spike, investigação/experimento, critério de decisão e limites.
+- `acceptance_trace`: R/AC → D/T → verificações planejadas; lacunas explícitas.
+- `validation_plan`, `not_executed`, `risks`, `open_questions`, `recommended_next_step`: validações comportamentais focais, efeitos de migração/reversão/operação e decisões necessárias.
+
+Use readiness conforme ledger. Não promova PARTIAL a COMPLETE por conveniência; premissa crítica não validada mantém CONDITIONAL/BLOCKED. Refutação corrigida com nova evidência pode habilitar READY_FOR_LT_REVIEW, sem apagar a refutação. Readiness não é autorização de implementação ou aceite humano.
+
+## Entrega ao LT — Markdown pronto para copiar ao Jira
+
+1. **Resumo e parecer**: solução recomendada, tipo de demanda, readiness, objetivo e principais limitações; diferencie consulta de código verificado.
+2. **Requisitos e aceites**: IDs e origem, premissas e não escopo. Marque aceites sugeridos como proposta.
+3. **Contexto técnico atual e validação**: baseline de repos/commit/snapshot, achados decisivos e divergências do Gemini. Referencie ledger de evidências com caminhos/símbolos/linhas; não diga "todas as fontes foram verificadas" quando apenas um recorte foi lido.
+4. **Solução técnica proposta**: decisões, desenho, alternativas relevantes, responsabilidades e fluxos; use diagrama apenas quando ajudar. Diferencie existente de novo. Inclua contrato/dados/integração quando afetados.
+5. **Plano de entrega**: poucas tarefas completas, ordem, arquivos/símbolos afetados e critérios/testes. Para épico, fatias verticais e dependências entre projetos; para história, mudança focal; para enabler, capacidade/adoção; para spike, plano de investigação.
+6. **Aceite e validação**: rastreabilidade R/AC → T/validação, testes focais a executar e CI; não diga que testes passaram.
+7. **Riscos, migração, rollback e questões em aberto**: somente relevantes, com condição que bloqueia e ação recomendada.
+8. **Referências**: evidências locais Vxx com revisão, caminho e linhas; IDs de Jira/consultas somente no âmbito autorizado. Evite despejar recibos brutos, caminhos redundantes ou métricas inventadas.
+
+A apresentação pode ser reduzida para perguntas simples; preserve conclusão, sustentação e lacunas. Não publique automaticamente no Jira. A responsabilidade final pela decisão é do LT.

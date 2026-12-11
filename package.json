@@ -13,6 +13,7 @@
         "nlm": "node nlm.ts",
         "mcp": "node mcp.ts",
         "consult": "node tools/consult-notebook.ts",
+        "lt:evidence": "node tools/lt-evidence.ts",
         "nlm:login": "node nlm.ts login",
         "start": "node pipeline.ts",
         "dry-run": "node pipeline.ts --dry-run",
