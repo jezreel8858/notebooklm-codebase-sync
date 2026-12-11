@@ -1,6 +1,6 @@
 # Liderança técnica — soluções Jira fundamentadas no código
 
-Esta frente complementa o suporte. O LT pode selecionar agent-root (AUTO) ou lt-root (preferência TECHNICAL_LEAD) e recebe uma proposta para revisar/copiar ao Jira; não há implementação nem escrita no Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
+Esta frente complementa o suporte. O LT pode selecionar agent-root (AUTO) ou lt-root (preferência TECHNICAL_LEAD) e recebe uma proposta para revisão, podendo solicitar entrega documental ou publicação textual autorizada. Não há implementação ou escrita Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
 
 ## Arquitetura e custo
 
@@ -12,7 +12,9 @@ Jira / texto do LT
     → source-discovery (somente LT_EXTERNAL_NOTEBOOK; intake R/AC e cobertura)
     → raiz → notebooklm-consultant → Gemini Notebook (consulta única)
     → raiz → lt-code-validator (código, contraprovas, alternativas, plano)
-    → raiz (entrega para revisão humana)
+    → raiz → docs-engineer (se modalidade documental/Jira)
+    → raiz → jira-publisher (somente publicação autorizada, prévia e aplicação)
+    → raiz (entrega e recibo para revisão humana)
 ```
 
 Os fluxos compartilham source-discovery e notebooklm-consultant. Ambas as raízes usam o contrato único de orquestração; agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Siga o Pre-fetch de cada perfil e carregue referências somente por fase e risco, conforme [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva); dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa. O lt-root é preferência de entrada, não outro workflow.
@@ -24,6 +26,8 @@ Os fluxos compartilham source-discovery e notebooklm-consultant. Ambas as raíze
 | source-discovery | Claude Haiku 5.5 | Coleta focal, normalização de requisitos, aceites e evidências. |
 | notebooklm-consultant | Claude Haiku 5.5 | Prompt limitado e recibo; trabalho de descoberta pesado no Gemini. |
 | lt-code-validator | GPT-6.2 Sol | Raciocínio sobre código, contraprovas, decisão e plano. |
+| docs-engineer | Claude Haiku 5.5 | Redação e materialização Markdown; texto Jira. |
+| jira-publisher | Claude Haiku 5.5 | Preflight, escrita textual autorizada e verificação. |
 
 A escolha considera o [catálogo](https://docs.github.com/en/copilot/reference/ai-models/supported-models), a [comparação](https://docs.github.com/en/copilot/reference/ai-models/model-comparison) e [preços](https://docs.github.com/en/copilot/reference/copilot-billing/models-and-pricing) consultados em 2026-12-11: na faixa padrão, Terra US$1/5, Haiku 5.5 US$0,10/0,50, Sol 6.2 US$2/10 por milhão de tokens de entrada/saída (cache e contexto longo têm regras próprias). Astra 6.2 custa US$8/40 na faixa padrão. Preços/entitlements podem mudar; custo total depende de contexto e chamadas, não apenas taxa. Escolhemos Sol para validação profunda com custo proporcional e outro provedor que o Gemini. Para casos excepcionalmente complexos ou de alto risco, o LT pode escolher GPT-6.2 Astra no perfil de validação; alternativa de qualidade/custo: Claude Sonnet 5.5. Se um modelo econômico estiver indisponível, escolha outro equivalente autorizado; não reduza silenciosamente o validador.
 
@@ -31,11 +35,15 @@ Os modelos são solicitados no frontmatter, não uma garantia da execução efet
 
 ## Configuração
 
-1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Confirme agent-router e os IDs do [catálogo](../.github/agents/catalog.yaml). As ferramentas Jira pertencem ao source-discovery, não às raízes; configure o MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
+1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Confirme agent-router e os IDs do [catálogo](../.github/agents/catalog.yaml). As ferramentas Jira de investigação pertencem ao source-discovery, não às raízes; configure esse MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
 2. Mantenha .env e pipeline.config.ts locais com NOTEBOOK_ID autorizado, configuração dos clones e autenticação NLM. Verifique `npm run doctor`; se necessário, `npm run nlm -- login`. Não envie credenciais nem conteúdo corporativo fora do notebook autorizado.
 3. Use clones previamente sincronizados pela pipeline. Não execute a pipeline simultaneamente à investigação. O helper só lê repositórios configurados e não faz fetch/reset/checkout. Crie pelo editor as pastas ignoradas .pipeline-runtime/consultations e .pipeline-runtime/lt se necessário.
 4. Selecione agent-root ou lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
-5. A raiz delega primeiro ao agent-router. Em LT_EXTERNAL_NOTEBOOK, recebe intake da descoberta; em LT_NOTEBOOK, normaliza o texto humano. Resolve lacunas decisivas antes da consulta única; após retorno utilizável, despacha o validador na sequência canônica. Não pule a validação. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. O resultado final é uma recomendação, não uma execução.
+5. A raiz delega primeiro ao agent-router. Em LT_EXTERNAL_NOTEBOOK, recebe intake da descoberta; em LT_NOTEBOOK, normaliza o texto humano. Resolve lacunas decisivas antes da consulta única; após retorno utilizável, despacha o validador na sequência canônica. Não pule a validação. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. A recomendação técnica não executa código. Caso a modalidade peça arquivo ou publicação, as etapas posteriores seguem [entregáveis técnicos](technical-deliverables.md), sem repetir investigação válida.
+
+## Produção documental e Jira
+
+Com um parecer atual, solicite "Gere um .md dessa solução", "Formate como história Jira" ou "Atualize a descrição de PROJ-123 com esta solução". O router pode selecionar DIRECT com a modalidade correspondente. O docs-engineer preserva evidências/readiness e adapta seções ao tipo; o jira-publisher prepara a prévia e só aplica campos autorizados, após verificação de versão. A escrita exige integração dedicada; sem ela, devolve prévia e lacuna. Veja [configuração, formatos e homologação](technical-deliverables.md).
 
 ## Context Mode e orçamento de investigação
 

@@ -1,4 +1,4 @@
-# Registro canônico de papéis e rotas consultivas. Modelos/tools pertencem ao frontmatter dos perfis.
+# Registro canônico de papéis, investigação e entrega. Modelos/tools pertencem ao frontmatter dos perfis.
 version: 1
 agents:
   agent-root:
@@ -35,8 +35,20 @@ agents:
     contract: .github/skills/lt-solution-design/references/solution-contract.md
     purpose: Contesta premissas no código local e produz solução/plano fundamentado.
 
-# A ordem é definida aqui, não pelo especialista nem pela raiz.
-# Rotas sem etapas não autorizam chamadas de domínio.
+  docs-engineer:
+    role: specialist
+    profile: .github/agents/docs-engineer.agent.md
+    workflows: [NONE, SUPPORT, TECHNICAL_LEAD]
+    contract: .github/skills/documentation-writing-patterns/references/delivery-contract.md
+    purpose: Redige textos e materializa Markdown no território documental autorizado.
+  jira-publisher:
+    role: specialist
+    profile: .github/agents/jira-publisher.agent.md
+    workflows: [NONE, SUPPORT, TECHNICAL_LEAD]
+    contract: .github/skills/jira-mcp-usage/references/publication-contract.md
+    purpose: Prepara, aplica e verifica criação/atualização textual autorizada no Jira.
+
+# Etapas de investigação; a modalidade permitida define a entrega posterior.
 routes:
   DIRECT:
     workflow: NONE
@@ -74,3 +86,27 @@ routes:
     workflow: TECHNICAL_LEAD
     stages: [source-discovery, notebooklm-consultant, lt-code-validator]
     purpose: Solução técnica que exige coleta externa de requisitos antes da consulta e validação.
+
+# Composição: routes[route_id].stages + deliveries[delivery_mode].stages.
+# Autorização de escrita é separada.
+deliveries:
+  CHAT:
+    allowed_routes: [DIRECT, CLARIFY, MAINTENANCE_HANDOFF, OUTSIDE_SCOPE, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    stages: []
+    purpose: Resposta ou parecer no chat, sem persistência.
+  JIRA_DRAFT:
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    stages: [docs-engineer]
+    purpose: Card para revisão, sem escrita Jira.
+  MARKDOWN_FILE:
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    stages: [docs-engineer]
+    purpose: Documento Markdown local autorizado.
+  JIRA_UPDATE:
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    stages: [docs-engineer, jira-publisher]
+    purpose: Atualização autorizada de título/descrição de item existente.
+  JIRA_CREATE:
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    stages: [docs-engineer, jira-publisher]
+    purpose: Criação autorizada de itens explicitamente delimitados.

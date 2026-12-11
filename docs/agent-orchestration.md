@@ -4,7 +4,7 @@
 
 A raiz deve executar a sequência de uma decisão de rota, não disputar com o roteador a classificação nem realizar discovery. A análise do deep-agents-copilot na revisão ab30431b01811ccad950d9d4353a7385629ba4c9 identificou práticas aplicáveis: [Router First e execução pela raiz](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/copilot-instructions.md), [Zero Discovery e Delegação Plana](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-router.agent.md), [catálogo](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/catalog.yaml) e [contratos de entrada/saída e não-escopo](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/SKILL.md).
 
-Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamos o kernel de governança, compilador de grafo, gates de implementação, manifests de binding, controlador de lifecycle, telemetria ou agente de síntese de prompts obrigatório. O projeto não precisa de controle de mutações por agentes consultivos. O helper NotebookLM mantém sua própria reserva durável; não criamos outro journal.
+Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamos o kernel de governança, compilador de grafo, gates de implementação, manifests de binding, controlador de lifecycle, telemetria ou agente de síntese de prompts obrigatório. Investigadores permanecem consultivos; efeitos documentais/Jira são limitados aos especialistas de entrega, com autorização e verificação próprias. O helper NotebookLM mantém sua própria reserva durável; não criamos outro journal.
 
 ## Papéis
 
@@ -12,10 +12,12 @@ Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamo
 | --- | --- | --- |
 | agent-root | Entrada principal AUTO; execução da rota e síntese. | GPT-6.1 Terra |
 | lt-root | Entrada compatível com preferência LT; mesmo protocolo, sem delegar a agent-root. | GPT-6.1 Terra |
-| agent-router | Classificação e escolha de route_id, sem investigação. | Claude Haiku 5.5 |
+| agent-router | Classificação e escolha de route_id e delivery_mode, sem investigação. | Claude Haiku 5.5 |
 | source-discovery | Coleta externa focal e intake/evidências. | Claude Haiku 5.5 |
 | notebooklm-consultant | Consulta única ao notebook e recibo. | Claude Haiku 5.5 |
 | lt-code-validator | Contraprovas no código, solução/plano verificáveis. | GPT-6.2 Sol |
+| docs-engineer | Autoria e materialização Markdown; prévia textual Jira. | Claude Haiku 5.5 |
+| jira-publisher | Prepara e aplica publicação textual autorizada. | Claude Haiku 5.5 |
 
 A escolha inicial de Haiku para triagem é proporcional ao trabalho de classificar texto curto; Terra continua na raiz para síntese. Modelos/tools são definidos somente no frontmatter, não duplicados no catálogo. Não presumimos a seleção efetiva no host.
 
@@ -24,20 +26,22 @@ A escolha inicial de Haiku para triagem é proporcional ao trabalho de classific
 ```text
 Usuário → agent-root (ou lt-root)
          ├→ agent-router: intenção + escopo mínimo
-         │← route_id + motivo + lacunas
+         │← route_id + delivery_mode + motivo + lacunas
          ├→ etapas do catálogo, em ordem:
          │    source-discovery (quando previsto)
          │    notebooklm-consultant (quando previsto)
          │    lt-code-validator (somente LT)
+         │    docs-engineer (se entrega documental/Jira)
+         │    jira-publisher (se publicação; prévia/autorizar/aplicar)
          │← recibo de cada etapa, antes de avançar
          └→ conclusão
 ```
 
-O [catálogo](../.github/agents/catalog.yaml) é a referência canônica de slugs, papéis, caminhos, contratos e sequências. O [protocolo de orquestração](../.github/skills/agent-orchestration/SKILL.md) define briefing, precedência de seleção, recibo de rota, avanço, continuidade e falhas. O root resolve o route_id na tabela, em vez de reconstruir a sequência. Nem root nem router precisam varrer diretórios, ler todos os perfis ou buscar dados do domínio para descobrir o agente adequado. A seleção por ID exige confirmação de que o host expõe o perfil correspondente. Um slug registrado não é autorização de acesso.
+O [catálogo](../.github/agents/catalog.yaml) é a referência canônica de slugs, papéis, caminhos, contratos e sequências. O [protocolo de orquestração](../.github/skills/agent-orchestration/SKILL.md) define briefing, precedência de seleção, recibo de rota, avanço, continuidade e falhas. O root concatena a sequência de investigação e a modalidade permitida no catálogo, sem reconstruí-las. Consulte [entregáveis técnicos](technical-deliverables.md) para os contratos de escrita. Nem root nem router precisam varrer diretórios, ler todos os perfis ou buscar dados do domínio para descobrir o agente adequado. A seleção por ID exige confirmação de que o host expõe o perfil correspondente. Um slug registrado não é autorização de acesso.
 
-Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já delimitado → SUPPORT_NOTEBOOK; investigação técnica com evidências de chamado → SUPPORT_EXTERNAL_NOTEBOOK; solução técnica com ou sem coleta externa → LT_EXTERNAL_NOTEBOOK ou LT_NOTEBOOK. Resposta direta, lacuna, trabalho mutativo e fonte não suportada têm rotas sem etapas. As sequências e os gatilhos normativos estão no catálogo e na skill, não neste resumo.
+Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já delimitado → SUPPORT_NOTEBOOK; investigação técnica com evidências de chamado → SUPPORT_EXTERNAL_NOTEBOOK; solução técnica com ou sem coleta externa → LT_EXTERNAL_NOTEBOOK ou LT_NOTEBOOK. DIRECT não exige investigação e pode despachar entrega; lacuna, manutenção e fonte não suportada são terminais, somente CHAT. As sequências e os gatilhos normativos estão no catálogo e na skill, não neste resumo.
 
-Router First vale para nova demanda técnica ou mudança material (intenção, efeito, escopo, revisão ou entregável). Saudações, reformatação do mesmo conteúdo e retomada explícita de uma consulta já identificada não exigem nova triagem. Não há retorno obrigatório ao router depois de cada especialista. Em falha, a raiz preserva estado, informa lacuna e não assume o papel. O custo extra de uma triagem é compensado quando evita coleta, reenvio ou validação indevidos; medir, não prometer economia.
+Router First vale para nova demanda técnica ou mudança material (intenção, efeito, escopo, revisão ou entregável). Saudações, mera reapresentação no chat e retomada explícita de consulta/prévia identificada não exigem nova triagem. Novo artefato ou efeito exige nova seleção, ainda que DIRECT reutilize evidências. Não há retorno obrigatório ao router depois de cada especialista. Em falha, a raiz preserva estado, informa lacuna e não assume o papel. O custo extra de uma triagem é compensado quando evita coleta, reenvio ou validação indevidos; medir, não prometer economia.
 
 ## Instruções globais e descoberta progressiva
 
@@ -52,6 +56,8 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 | source-discovery | Skill e recibo de descoberta | Skill da fonte antes do acesso; intake LT quando necessário; mídia só quando pertinente. |
 | notebooklm-consultant | Terminal e contrato/política de evidências | Grounding e modo para pergunta nova; Context Mode para processamento focal; extensão LT. |
 | lt-code-validator | Validação local e Context Mode | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
+| docs-engineer | Redação e contrato de entrega | Templates de documento/card e materialização somente quando aplicável. |
+| jira-publisher | Jira e contratos de publicação/escrita | Formato instalado quando houver descrição. |
 
 A skill [agent-orchestration](../.github/skills/agent-orchestration/SKILL.md) contém o núcleo e o recibo comum. [routing.md](../.github/skills/agent-orchestration/references/routing.md) pertence ao router, [execution.md](../.github/skills/agent-orchestration/references/execution.md) às raízes e [continuity.md](../.github/skills/agent-orchestration/references/continuity.md) somente à retomada/mudança material. O catálogo não duplica listas de skills; os perfis são a fonte canônica de Pre-fetch e frontmatter.
 

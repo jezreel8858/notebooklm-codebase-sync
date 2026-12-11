@@ -14,6 +14,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Integração com o NotebookLM](#integração-com-o-notebooklm)
 - [Suporte ao ecossistema com Copilot](docs/copilot-notebook-support.md)
 - [Liderança técnica — soluções Jira verificadas no código](docs/technical-lead-workflow.md)
+- [Entregáveis técnicos — Markdown e publicação Jira](docs/technical-deliverables.md)
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)
 - [Configuração Tipada (`pipeline.config.ts`)](#configuração-tipada-pipelineconfigts)
 - [Uso e Opções de Linha de Comando (CLI)](#uso-e-opções-de-linha-de-comando-cli)
@@ -735,4 +736,4 @@ O workspace oferece `agent-root` como entrada consultiva padrão, `agent-router`
 
 ## Liderança técnica com Copilot
 
-Use `agent-root` ou a entrada compatível `lt-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O router seleciona a rota TECHNICAL_LEAD conforme a intenção; as raízes não consultam Jira diretamente. O coletor e o consultor são compartilhados. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. O fluxo é consultivo e não altera Jira, clones ou fontes.
+Use `agent-root` ou a entrada compatível `lt-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O router seleciona a rota TECHNICAL_LEAD conforme a intenção; as raízes não consultam Jira diretamente. O coletor e o consultor são compartilhados. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. A investigação é consultiva e não altera Jira, clones ou fontes. A modalidade de entrega pode delegar autoria Markdown ao `docs-engineer` e publicação textual ao `jira-publisher`, com alvo/payload autorizados e verificação. Consulte [entregáveis técnicos](docs/technical-deliverables.md) para configuração e limites.
