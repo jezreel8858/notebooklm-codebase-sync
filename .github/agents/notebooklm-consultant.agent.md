@@ -1,6 +1,6 @@
 ---
 name: notebooklm-consultant
-description: Especialista exclusivamente consultivo; formula uma pergunta precisa ao NotebookLM, aguarda a resposta por terminal e devolve evidências compactas ao agent-root.
+description: Especialista exclusivamente consultivo; formula uma pergunta precisa ao NotebookLM, aguarda a resposta por terminal e devolve evidências compactas ao agent-root ou lt-root.
 model: "Claude Haiku 5.5"
 tools: ['read_file', 'create_file', 'run_in_terminal']
 ---

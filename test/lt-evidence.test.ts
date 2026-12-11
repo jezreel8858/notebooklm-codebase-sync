@@ -6,6 +6,7 @@ import { spawnSync } from 'node:child_process';
 import test from 'node:test';
 import type { ResolvedTask } from '../src/domain/config.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
+import { resolveExecutable } from '../src/infrastructure/runtime/runtime.ts';
 import {
     createGitReader,
     inspectRepository,
@@ -146,9 +147,16 @@ test('Git citations are checked against immutable blobs and historical revisions
     const oldCommit = gitCommand(clone, ['rev-parse', 'HEAD']);
     fs.writeFileSync(path.join(clone, 'service.ts'), 'first\nnew\n');
     gitCommand(clone, ['commit', '-am', 'second']);
-    const git = createGitReader('git');
+    const executable = resolveExecutable('git', base);
+    assert.ok(executable, 'Git executable is required for this fixture');
+    const git = createGitReader(executable);
     const repo = inspectRepository(base, configured, git);
-    assert.equal(repo.checkout, 'GIT');
+    if (repo.checkout !== 'GIT') {
+        const top = git(clone, ['rev-parse', '--show-toplevel'])?.toString('utf8').trim();
+        const origin = git(clone, ['config', '--local', '--get', 'remote.origin.url'])?.toString('utf8').trim();
+        const head = git(clone, ['rev-parse', '--verify', 'HEAD^{commit}'])?.toString('utf8').trim();
+        assert.fail(JSON.stringify({ checkout: repo.checkout, directory: repo.directory, top, origin, head }));
+    }
     const historical = parseEvidenceCheck({ ...baseCheck, commit: oldCommit, excerpt: 'first\nold' });
     const previous = verifyEvidence([repo], historical, git, identity);
     assert.equal(previous.status, 'MATCHED');

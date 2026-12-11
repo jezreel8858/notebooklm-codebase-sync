@@ -170,7 +170,14 @@ export function inspectRepository(baseDir: string, task: ResolvedTask, git: GitR
     }
     const top = gitText(git, directory, ['rev-parse', '--show-toplevel']);
     const origin = gitText(git, directory, ['config', '--local', '--get', 'remote.origin.url']);
-    if (!top || !origin || !samePath(top, directory)) {
+    let verifiedTop = false;
+    try {
+        // Git for Windows may return a long path where the OS exposes an 8.3 alias (or vice versa).
+        verifiedTop = top !== null && samePath(fs.realpathSync(top), fs.realpathSync(directory));
+    } catch {
+        // A non-resolvable Git worktree is not a verified repository.
+    }
+    if (!verifiedTop || !origin) {
         result.checkout = 'UNAVAILABLE';
         return result;
     }
