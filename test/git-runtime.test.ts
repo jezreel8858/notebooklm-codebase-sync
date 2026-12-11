@@ -61,9 +61,7 @@ test('Git deadlines are bounded and reject invalid configuration', () => {
     }
 });
 
-test('Git timeout terminates a subprocess with a descendant sharing its pipes and allows further commands', {
-    timeout: 15_000,
-}, async () => {
+test('Git timeout kills descendants and permits later commands', { timeout: 15_000 }, async () => {
     const signal = new AbortController().signal;
     const run = createCommandRunner({
         baseDir: process.cwd(),
