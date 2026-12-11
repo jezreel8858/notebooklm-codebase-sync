@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { CliOptions } from '../../domain/config.ts';
+import { validId } from '../../domain/publication.ts';
 import { projectRoot } from '../../shared/project-root.ts';
 
 export function parseCliArgs(argv: string[]): CliOptions {
@@ -20,6 +21,7 @@ export function parseCliArgs(argv: string[]): CliOptions {
         uploadConcurrency: null,
         onlyGroups: [],
         onlyRepos: [],
+        recoverMissingIds: [],
         help: false,
     };
 
@@ -69,6 +71,12 @@ export function parseCliArgs(argv: string[]): CliOptions {
             case '--upload-concurrency':
                 opts.uploadConcurrency = Number(next());
                 break;
+            case '--recover-missing': {
+                const ids = splitCsv(next());
+                if (!ids.length || !ids.every(validId)) throw new Error('IDs inválidos em --recover-missing.');
+                (opts.recoverMissingIds ??= []).push(...ids);
+                break;
+            }
             case '--force':
                 opts.force = true;
                 break;
@@ -104,6 +112,17 @@ export function parseCliArgs(argv: string[]): CliOptions {
         }
     }
 
+    if (opts.recoverMissingIds?.length) {
+        opts.recoverMissingIds = [...new Set(opts.recoverMissingIds)];
+        if (
+            (!opts.onlyRepos.length && !opts.onlyGroups.length) ||
+            opts.dryRun ||
+            opts.skipUpload ||
+            opts.validateOnly
+        ) {
+            throw new Error('--recover-missing exige --repo ou --group e publicação real habilitada.');
+        }
+    }
     return opts;
 }
 
@@ -119,6 +138,7 @@ Opcoes:
   -b, --branch <branch>         Sobrescreve temporariamente a branch de todos os repos filtrados
       --concurrency <n>         Numero de repositorios processados em paralelo
       --upload-concurrency <n>  Numero maximo global de uploads simultaneos no NotebookLM
+      --recover-missing <ids>   Autoriza substituir IDs pendentes ausentes (lista separada por virgula; exige filtro)
       --force                   Forca rebuild/upload mesmo sem novos commits
       --dry-run                 Executa geracao local mas simula remocao e upload no NotebookLM
       --validate-only           Apenas valida .env, pipeline.config.ts, perfis e plano de execucao

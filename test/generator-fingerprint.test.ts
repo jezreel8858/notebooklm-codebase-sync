@@ -43,3 +43,27 @@ test('changing an integration extractor invalidates the generation without chang
     assert.equal(updated.tree, initial.tree);
     assert.deepEqual(generate(), updated);
 });
+
+test('publication-only changes do not invalidate the artifact generator fingerprint', (t) => {
+    const sourceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'producer-fingerprint-'));
+    t.after(() => fs.rmSync(sourceRoot, { recursive: true, force: true }));
+    const files = [
+        'application/generation/artifacts.ts',
+        'application/publication/publisher.ts',
+        'infrastructure/notebooklm/client.ts',
+        'infrastructure/persistence/state-repository.ts',
+        'presentation/cli/logging.ts',
+    ];
+    for (const relative of files) {
+        const file = path.join(sourceRoot, relative);
+        fs.mkdirSync(path.dirname(file), { recursive: true });
+        fs.writeFileSync(file, 'export const revision = 1;');
+    }
+    const first = generatorFingerprint(sourceRoot);
+    for (const relative of files.slice(1)) {
+        fs.writeFileSync(path.join(sourceRoot, relative), 'export const revision = 2;');
+        assert.equal(generatorFingerprint(sourceRoot), first, relative);
+    }
+    fs.writeFileSync(path.join(sourceRoot, 'application/generation/artifacts.ts'), 'export const revision = 3;');
+    assert.notEqual(generatorFingerprint(sourceRoot), first);
+});

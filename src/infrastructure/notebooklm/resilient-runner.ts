@@ -144,7 +144,7 @@ export function createNlmCommandRunner({
     wait = delay,
     random = Math.random,
 }: NlmRunnerOptions): NlmCommandRunner {
-    return async (args, readBudgetMs) => {
+    return async (args, readBudgetMs, mode) => {
         const operation = args[1];
         if (args[0] !== 'source' || (operation !== 'list' && operation !== 'get')) {
             // In particular, preserve notStarted on an already-aborted upload launcher.
@@ -164,7 +164,10 @@ export function createNlmCommandRunner({
             signal?.throwIfAborted();
             if (last.aborted || last.code === 130) return last;
             if (now() >= deadline) return exhausted(operation, last, attempts, true);
-            const reason = operation === 'get' && emptyFulltext(last) ? 'conteúdo remoto vazio' : retryReason(last);
+            const reason =
+                operation === 'get' && mode !== 'probe' && emptyFulltext(last)
+                    ? 'conteúdo remoto vazio'
+                    : retryReason(last);
             if (!reason) return last;
             if (attempt === policy.readMaxAttempts) return exhausted(operation, last, attempts, false, reason);
             const pause = retryDelay(policy, attempt, random);

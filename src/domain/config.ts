@@ -21,6 +21,7 @@ export interface CliOptions {
     uploadConcurrency: number | null;
     onlyGroups: string[];
     onlyRepos: string[];
+    recoverMissingIds?: string[];
     help: boolean;
 }
 

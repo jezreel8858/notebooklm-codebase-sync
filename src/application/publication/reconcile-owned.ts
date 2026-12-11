@@ -21,6 +21,7 @@ interface ReconcileOptions {
     sources: NotebookSource[];
     active: Record<string, ActiveSource>;
     pending: PendingPublication;
+    unresolvedUploads?: Record<string, StoredIntent> | undefined;
     client: Pick<NotebookClient, 'get'>;
     now: () => number;
     signal?: AbortSignal | undefined;
@@ -58,12 +59,17 @@ export async function reconcileOwnedSources({
     sources,
     active,
     pending,
+    unresolvedUploads,
     client,
     now,
     signal,
 }: ReconcileOptions): Promise<Reconciliation> {
     const known = new Map<string, StoredIntent & TransportIdentity>();
-    for (const intent of [...Object.values(active), ...Object.values(pending.intents)]) {
+    for (const intent of [
+        ...Object.values(active),
+        ...Object.values(pending.intents),
+        ...Object.values(unresolvedUploads ?? {}),
+    ]) {
         if (intent.sourceId && hasIdentity(intent)) known.set(intent.sourceId, intent);
     }
     const namespace = new RegExp(`^${escapeRegex(normalizedTitle(sourceName))}(?:-parte-[a-z]+)?$`);
@@ -78,7 +84,12 @@ export async function reconcileOwnedSources({
         signal?.throwIfAborted();
         // A durable pending ID already reserves its artifact. Defer proof until it is ready;
         // the publisher still verifies its marker before confirming or cleaning up the batch.
-        if (expected && pendingIds.has(source.id) && source.status !== 2) continue;
+        if (
+            expected &&
+            (pendingIds.has(source.id) || Object.hasOwn(unresolvedUploads ?? {}, source.id)) &&
+            source.status !== 2
+        )
+            continue;
         const content = await client.get(source.id);
         if (expected && !identifiesTransport(content, expected)) {
             throw new Error(`Identidade remota divergente para a fonte gerenciada ${source.id}.`);
