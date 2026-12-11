@@ -76,7 +76,7 @@ function contained(root: string, relative: string, file = false): string | null 
             const isFile = file && index === segments.length - 1;
             if (stat.isSymbolicLink() || (isFile ? !stat.isFile() : !stat.isDirectory())) return null;
         }
-        return samePath(fs.realpathSync(current), path.join(fs.realpathSync(root), ...segments)) ? current : null;
+        return samePath(fs.realpathSync.native(current), path.join(fs.realpathSync.native(root), ...segments)) ? current : null;
     } catch {
         return null;
     }
@@ -134,7 +134,7 @@ export function inspectRepository(baseDir: string, task: ResolvedTask, git: GitR
     const repository = repoIdentity(task.url, baseDir);
     let reposRoot: string | null = null;
     try {
-        reposRoot = contained(fs.realpathSync(baseDir), 'repos');
+        reposRoot = contained(fs.realpathSync.native(baseDir), 'repos');
     } catch {
         // A missing base is an unavailable clone, not an empty codebase.
     }
@@ -172,8 +172,8 @@ export function inspectRepository(baseDir: string, task: ResolvedTask, git: GitR
     const origin = gitText(git, directory, ['config', '--local', '--get', 'remote.origin.url']);
     let verifiedTop = false;
     try {
-        // Git for Windows may return a long path where the OS exposes an 8.3 alias (or vice versa).
-        verifiedTop = top !== null && samePath(fs.realpathSync(top), fs.realpathSync(directory));
+        // Native realpath resolves Windows 8.3 aliases; the JS variant can retain the short spelling.
+        verifiedTop = top !== null && samePath(fs.realpathSync.native(top), fs.realpathSync.native(directory));
     } catch {
         // A non-resolvable Git worktree is not a verified repository.
     }

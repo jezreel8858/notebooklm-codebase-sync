@@ -157,6 +157,9 @@ test('Git citations are checked against immutable blobs and historical revisions
         const head = git(clone, ['rev-parse', '--verify', 'HEAD^{commit}'])?.toString('utf8').trim();
         assert.fail(JSON.stringify({ checkout: repo.checkout, directory: repo.directory, top, origin, head }));
     }
+    const wrongTop = (directory: string, args: string[]) =>
+        args[0] === 'rev-parse' && args[1] === '--show-toplevel' ? Buffer.from(base) : git(directory, args);
+    assert.equal(inspectRepository(base, configured, wrongTop).checkout, 'UNAVAILABLE');
     const historical = parseEvidenceCheck({ ...baseCheck, commit: oldCommit, excerpt: 'first\nold' });
     const previous = verifyEvidence([repo], historical, git, identity);
     assert.equal(previous.status, 'MATCHED');

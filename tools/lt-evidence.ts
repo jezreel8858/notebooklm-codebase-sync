@@ -22,8 +22,8 @@ const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 function requestFile(name: string): unknown {
     if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error('Identificador de pedido inválido.');
     const directory = path.join(projectRoot, '.pipeline-runtime', 'lt');
-    const expected = path.join(fs.realpathSync(projectRoot), '.pipeline-runtime', 'lt');
-    if (fs.realpathSync(directory) !== expected) throw new Error('Diretório LT redirecionado.');
+    const expected = path.join(fs.realpathSync.native(projectRoot), '.pipeline-runtime', 'lt');
+    if (fs.realpathSync.native(directory) !== expected) throw new Error('Diretório LT redirecionado.');
     return readLocalJson(path.join(directory, name + '.json'), 256 * 1024);
 }
 
