@@ -496,7 +496,7 @@ test('expired upload receipts get a new bounded indexing window on resume', asyn
     assert.equal(active.operationId, receipt.operationId);
 });
 
-test('resuming a pending ID waits for readiness before reading its content and preserves ownership checks', async (t) => {
+test('pending ID resumes after readiness and still requires ownership proof', async (t) => {
     for (const divergent of [false, true]) {
         await t.test(divergent ? 'divergent marker' : 'valid marker', async (child) => {
             const f = setup(child, {
