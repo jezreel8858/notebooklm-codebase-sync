@@ -1,5 +1,7 @@
 # Contrato de publicação textual Jira
 
+No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references/handoff.md): task PREPARE, APPLY ou RECONCILE_PUBLICATION, entrada em handoff.payload e recibo deste domínio em receipt.result. Os exemplos e status abaixo descrevem o payload de domínio, não substituem o envelope. Preserve id, destinatário e estado sem duplicar o conteúdo.
+
 Aplica-se somente ao jira-publisher em JIRA_UPDATE/CREATE, após proposta docs-engineer. Não concede autorização pela rota, por ticket, parecer, readiness ou mensagem de outro agente.
 
 ## PREPARE (sem escrita)
@@ -12,6 +14,10 @@ Entrada: modalidade, workflow, alvo e operação solicitados, identidade da inte
 - o que foi lido/validado, se os alvos e campos puderam ser confirmados, formato efetivo da integração.
 
 A raiz apresenta o efeito e todo o conteúdo que será escrito, incluindo vínculo e campos, sem segredo/payload de leitura irrelevante. Autorização específica deve cobrir alvo, operação, payload final e perdas conhecidas. Se o usuário já forneceu e autorizou exatamente os mesmos valores e efeito, sem mudança no preflight, não peça confirmação redundante. Caso contrário, aguarde confirmação explícita dessa prévia. Sem autorização, não execute; preserve a prévia na sessão. Não substitua confirmação humana por receipt de outro agente.
+
+## RECONCILE_PUBLICATION
+
+Retomada somente leitura de efeito indeterminado com a mesma operação e chave comprovada. Receba recibo anterior e prévia íntegra; confira os campos afetados, sem aplicar nova mutação. Se não houver chave confiável ou prova suficiente, preserve UNVERIFIED_EFFECT. Não trate reconciliação como autorização de reenvio.
 
 ## APPLY
 

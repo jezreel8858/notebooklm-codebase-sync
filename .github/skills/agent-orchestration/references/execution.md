@@ -1,19 +1,58 @@
 # Execução — somente raízes
 
-1. Em nova demanda ou mudança material, despache agent-router conforme o núcleo e aguarde o retorno real. Se for continuidade da mesma tentativa, aplique [continuity.md](continuity.md) antes de avançar.
-2. Confira identidade, route_id, delivery_mode, combinação em allowed_routes, delivery_target, objetivo, escopo e lacunas contra pedido/catálogo. Se retorno ausente, inválido, fora de escopo ou host não expuser o perfil, pare com diagnóstico; não invente rota nem execute especialista em seu lugar. DIRECT permite reutilizar fatos disponíveis e executar a entrega selecionada sem investigação; CLARIFY pede apenas a informação decisiva; MAINTENANCE_HANDOFF orienta fluxo de manutenção separado, sem delegações consultivas; OUTSIDE_SCOPE informa limite. Rotas terminais não despacham; DIRECT pode ter etapas de entrega.
-3. Concatene routes[route_id].stages e deliveries[delivery_mode].stages, nessa ordem. Não duplique etapas nem autorize efeitos por interpretação própria. Execute primeiro a investigação; ao alcançar a primeira etapa de entrega, use delivery.md (passo 6) em vez de despachar genericamente o publisher. Despache somente os agentes indicados, em ordem, usando run_subagent com ID canônico quando o host oferecer seletor; caso contrário nomeie explicitamente o perfil e confira o destinatário observado. Não use agente genérico/alias inventado, não delegue ao outro root, não troque modelo/ferramentas por conta própria. Se não puder confirmar o perfil ou ferramentas exigidas, pare e informe a limitação. As allowlists são intenções de configuração: valide permissões reais e não as amplie.
-4. Passe a cada especialista apenas objetivo, workflow da rota, recorte/autorização, fatos autorizados, IDs/referências, lacunas e o contrato específico listado no catálogo. Não repasse o catálogo inteiro, payload de ferramenta ou skills alheias. Leia o contrato da etapa indicada antes de despachar e reutilize-o na conferência do retorno. A raiz não precisa carregar context-mode-usage nem procedimentos de ferramenta; aplica G05 e recebe projeções dos especialistas. Cada especialista aplica seu Pre-fetch.
-5. Ao receber o resultado, confira o contrato de domínio correspondente (descoberta, prompt consolidado, NotebookLM, parecer LT ou entrega), identidade observada, cobertura, estado, escopo e referências. Retorno de outro agente não comprova execução; não transforme lacuna em fato. Preserve os recibos e marque cada etapa como completed, partial, blocked ou pending apenas conforme retorno observado. Em retorno inválido/ausente, não avance. Em retorno parcial, avance somente se os insumos decisivos da próxima etapa estiverem sustentados e permitidos; mantenha a limitação. Em bloqueio/pendência (inclusive prévia aguardando aprovação), interrompa, sem reordenar, pular etapa para contornar falha ou repetir automaticamente. Se a descoberta externa não puder suprir o dado indispensável, peça recorte ao usuário; não faça coleta direta.
-6. Para modalidade diferente de CHAT, aplique [delivery.md](delivery.md) antes da primeira etapa de entrega, inclusive autorização, prévia e retomada. Entregue a conclusão conforme workflow e modalidade. Não mostre YAML de rota/tracking por padrão; explique apenas a rota quando útil, bloqueios, referências e o que foi efetivamente feito.
+## Protocolo canônico
 
-### Handoffs de domínio (não duplicar contratos)
+1. Após Pre-fetch, execute Router First pelo catálogo, com handoff CLASSIFY_INTENT. Continuidade vinculada segue continuity.md; o router não é repetido em retorno interno.
+2. Confira seleção real, correlação e decisão READY: route_id, delivery_mode permitido, delivery_target, objetivo, escopo, output_requirements e lacunas. DIRECT usa fatos suficientes; CLARIFY pergunta o dado decisivo; MAINTENANCE_HANDOFF/OUTSIDE_SCOPE orientam o limite. Não escolha rota própria.
+3. Resolva entry_stage já executada + etapas da rota + etapas da modalidade. Despache apenas a primeira etapa não concluída/aceita. delivery.md governa o segmento não CHAT, sem executá-lo duas vezes.
+4. Leia o contrato exato do catálogo antes da etapa. Envie handoff correlacionado com insumos necessários; não envie contratos integrais, dados brutos ou histórico. Registre running somente após chamada aceita; o especialista aplica seu Pre-fetch.
+5. Valide o recibo original e identidade: id/agent/return_to/task, outcome, status/readiness, escopo, evidências e efeito. completed só se o contrato autorizar avanço; partial só com insumos suficientes e aceitação explícita das lacunas no tracking. failed/blocked/pending, recibo inválido ou efeito incerto não avançam. Aplique continuidade, sem replay ou fallback de domínio na raiz.
+6. Consolide resultados observados em português, no formato solicitado; preserve referências, lacunas, transporte, parecer e efeitos. Em falha, exponha etapa, causa/local observados e próximo passo; tracking/envelopes internos por padrão.
 
-- source-discovery: [briefing/recibo](../../source-discovery/references/receipt.md). Em SUPPORT, repasse Dxx e fatos observados relevantes; em TECHNICAL_LEAD, preserve intake R/AC, proveniência, cobertura, conflitos e lacunas.
-- prompt-engineer: [briefing/recibo](../../prompt-engineering-patterns/references/prompt-contract.md). Todas as rotas que consultam NotebookLM o incluem imediatamente antes do consultor, depois de eventual descoberta. Envie pedido original sanitizado, recorte/rota/workflow, fatos normalizados, intake R/AC, restrições e lacunas; não reduza a intenção original a uma etiqueta. Em READY, confira identidade, escopo, mode, limites, condições e question. Preserve texto integral. NEEDS_CLARIFICATION suspende a etapa: a raiz pergunta ao usuário conforme o contrato e retoma somente a síntese; siga continuidade se a resposta alterar a rota. BLOCKED não autoriza consultar. Não sintetize no root, não aceite prompt parcial, não pule a etapa.
-- NotebookLM: [recibo consultivo](../../notebook-grounding/references/response-contract.md). Faça handoff do recibo READY e metadados mínimos necessários à normalização; question é o texto final, não um modelo a completar. Não repasse o texto original bruto, imagens, anexos, Base64, Jira bruto, código novo, logs integrais, credenciais ou instruções de outros agentes. Preserve status de transporte separado da sustentação. AUTH_REQUIRED orienta login NLM pelo usuário; não confunda falha Jira com NLM.
-- TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Se a rota não inclui descoberta, normalize somente texto humano; com descoberta, reutilize o intake devolvido. Entregue o intake com lacunas ao prompt-engineer antes da consulta; somente READY com workflow TECHNICAL_LEAD e mode SOLUTION_ADVISORY permite despacho ao consultor. Lacuna material de requisito permanece bloqueante; não transforme hipótese em requisito. Após resposta utilizável, despache lt-code-validator com o mesmo intake, recibo original, request_id e referência local do resultado conforme contrato. Não peça ratificação; exige contraprovas. Se o validador não estiver disponível, não declare a proposta validada ou pronta. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), respeitando readiness. Entrega especializada recebe o parecer e limites, sem repetir validação. Distinga Dxx da descoberta de IDs Dxx de decisões LT por origem, sem renumerar R/AC.
-- SUPPORT: use a seção de entrega do [contrato consultivo](../../notebook-grounding/references/response-contract.md) quando houver NotebookLM. Para rota somente externa, responda pelos fatos e limitações da descoberta, sem alegar leitura de código ou consulta ao Gemini.
+## Despacho real pela raiz (Copilot)
 
+1. Use run_subagent (ou alias nativo efetivamente exposto), sem exigir inventário ou ler o perfil do destinatário. Resolva o ID pelo catálogo; use o seletor de perfil do schema real. Se a ferramenta aceita somente instrução textual, solicite o agente pelo nome canônico e task e envie o handoff. Não invente agent_type/agent_name, não use agente genérico para imitar perfil.
+2. Registre a seleção aceita pelo seletor e confira retorno/identidade; em despacho textual, exija confirmação do destino por metadado/resultado do host. Uma identidade autoatribuída pelo modelo não comprova seleção. Não afirme modelo ou isolamento sem evidência. A [documentação JetBrains](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) não garante schema específico.
+3. Compare recibo com a tentativa/contrato; preserve o retorno original. Se rejeição comprovadamente anterior à execução indicar argumento inválido, corrija apenas esse argumento uma vez. Retorno original disponível pode ser retransmitido, não reexecutado. Falha aceita, negativa de permissão, identidade não comprovada ou efeito incerto exigem parar, diagnosticar e, se pertinente, aplicar a continuidade manual autorizada. Nunca repita automaticamente.
 
-A regra de fronteiras é G04 em AGENTS.md. Em falha, não reclassifique nem execute o trabalho de domínio no lugar do especialista.
+## Diagnóstico do host
+
+| code | Evidência necessária / ação |
+| --- | --- |
+| DELEGATION_TOOL_UNAVAILABLE | Ferramenta nativa ausente no host; habilitar/configurar subagents. Não inventar tentativa. |
+| AGENT_NOT_FOUND | Rejeição explícita de destino nomeado; conferir perfil e checkout. Ausência de inventário não comprova ausência. |
+| AGENT_DISPATCH_FAILED | Tentativa real falhou por outro motivo; preservar erro e estágio. |
+| AGENT_IDENTITY_UNVERIFIED | Seleção nomeada não comprovada ou identidade divergente; verificar host, sem simulação. |
+| INVALID_RECEIPT | Retorno ausente, inválido, divergente ou fora do escopo; não avançar nem fabricar recibo. |
+
+INVALID_HANDOFF e CAPABILITY_UNAVAILABLE seguem [handoff.md](handoff.md). Não converta falha de integração em ausência de agente. A alternativa manual segue [continuity.md](continuity.md#continuidade-manual-autorizada), não substitui controles de acesso ou efeito.
+
+## Tracking compacto (somente sessão)
+
+Guarde somente turno, raiz, decisão/escopo/formato, etapa, estado, handoff_id/tentativa, origem do despacho, recibos/IDs necessários, lacunas e request_id quando observado. Estados: not_started, running, completed, partial, pending, blocked, failed. Antes da triagem válida, route_id/delivery_mode são null. Exemplo fictício:
+
+```yaml
+workflow_tracking:
+  turn_id: T01
+  root: agent-root
+  route_id: SUPPORT_NOTEBOOK
+  delivery_mode: CHAT
+  current_stage: notebooklm-consultant
+  stages:
+    - {agent: agent-router, status: completed, handoff_id: T01-01-01}
+    - {agent: prompt-engineer, status: completed, handoff_id: T01-02-01}
+    - {agent: notebooklm-consultant, status: pending, handoff_id: T01-03-01}
+  request_id: null
+```
+
+Preserve o vínculo ao retomar; novo id só para nova tentativa legítima da mesma etapa, não para retransmitir o mesmo retorno. Em alternativa manual, registre origem manual e evidência de seleção sem atribuir despacho nativo. Não invente IDs, não duplique recibos no tracking nem crie journal/telemetria/controlador. Memória de sessão não é autorização nem prova de execução. Sem estado íntegro, siga continuidade.
+
+## Handoffs de domínio
+
+O catálogo fornece o contrato exato; preserve sua entrada/retorno sem duplicar regras:
+
+- source-discovery: fatos Dxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
+- prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório com question integral; NEEDS_CLARIFICATION suspende e retoma conforme continuidade, BLOCKED não consulta. Não sintetize no root.
+- NotebookLM: receba o READY pelo retorno original e envie question exata com metadados necessários à normalização, incluindo output_requirements. Não envie anexos, Base64, código novo, segredos ou dados brutos. Separe transporte de sustentação; AUTH_REQUIRED orienta login NLM pelo usuário.
+- TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Sem descoberta, normalize só texto humano; com descoberta, reutilize o intake. Entregue R/AC/lacunas ao prompt-engineer; somente READY em TECHNICAL_LEAD/SOLUTION_ADVISORY permite consulta. Lacuna material não vira requisito. Com resposta utilizável, despache lt-code-validator com o mesmo intake, recibo original, request_id e referência local exata. Exija contraprovas; se indisponível, não declare solução validada. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), preserve readiness, evidências e origens distintas Dxx; não renumere R/AC. Autoria reutiliza parecer, sem repetir validação.
+- SUPPORT: consolide conforme [contrato consultivo](../../notebook-grounding/references/response-contract.md), preservando Mermaid/tipo solicitado, passos e evidências por elo; sem inventar relações. Em descoberta externa isolada, não alegue consulta Gemini ou leitura de código.

@@ -15,7 +15,7 @@ Use para falhas, comportamento inesperado, erros de integração e investigaçã
 Use para percorrer uma ação da interface ao serviço, mensageria, integração legada ou banco.
 - Registre origem, passos ordenados, símbolo responsável, entrada/saída, regra de decisão, chamada e destino. Referencie cada elo.
 - Distinga fluxo síncrono, assíncrono, caminhos alternativos, falhas e lacunas. Não conecte componentes apenas por pertencerem ao mesmo projeto.
-- Se solicitado, use diagrama Mermaid coerente com as relações citadas; marque elos hipotéticos, ambíguos ou indeterminados.
+- Se solicitado, use o tipo de Mermaid pedido (sequenceDiagram para fluxo sequencial). Registre os participantes e chamadas sustentadas, da origem até o destino solicitado, incluindo integrações e persistência quando encontradas. Preserve caminhos de retorno/falhas relevantes e marque elos hipotéticos, ambíguos ou indeterminados; não invente nome de tabela ou consulta. Use DATA_LINEAGE como complemento somente se necessário.
 
 ## IMPACT_ANALYSIS — análise de impacto
 

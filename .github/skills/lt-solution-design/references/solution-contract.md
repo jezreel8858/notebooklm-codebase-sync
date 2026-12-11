@@ -1,5 +1,7 @@
 # Parecer técnico e entrega
 
+No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references/handoff.md): task VALIDATE_CODE, entrada em handoff.payload e recibo deste domínio em receipt.result. Os exemplos e status abaixo descrevem o payload de domínio, não substituem o envelope. Preserve id, destinatário e estado sem duplicar o conteúdo.
+
 ## Recibo interno do validador
 
 Retorne um Markdown técnico compacto ou YAML legível com os campos abaixo. Não repita o resultado inteiro do Gemini; preserve informação decisiva e referencie IDs locais Vxx. O alvo é aproximadamente 10.000 caracteres em demanda complexa, menor em história simples; se precisar omitir conteúdo material, declare cobertura parcial em vez de ocultar. Este é contrato instrucional, não schema executável.
