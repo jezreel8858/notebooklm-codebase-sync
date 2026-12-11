@@ -34,6 +34,7 @@ function fixture() {
         generationId: 'b'.repeat(64),
         sourceId: 'orphan',
         phase: 'processing',
+        uploadedAt: 1,
     };
     const previous: PendingPublicationState = {
         state_version: STATE_VERSION,
@@ -94,8 +95,18 @@ function fixture() {
         events.push([command, id]);
         if (command === 'list')
             return (await hook.list?.()) ?? ok(remote.map(({ content: _content, ...source }) => source));
-        if (command === 'get')
-            return (await hook.get?.(id)) ?? ok({ content: remote.find((source) => source.id === id)?.content });
+        if (command === 'get') {
+            const source = remote.find((item) => item.id === id);
+            return (
+                (await hook.get?.(id)) ??
+                ok({
+                    content: source?.content ?? '',
+                    title: source?.title ?? '',
+                    source_type: source ? 'Markdown' : '',
+                    char_count: source?.content?.length ?? 0,
+                })
+            );
+        }
         assert.fail(`Recovery must not mutate remote sources: ${command}`);
     });
     const save = async (value: PublicationState): Promise<void> => {
@@ -145,15 +156,28 @@ test('recovery verifies the exact source ID and atomically carries ownership int
     assert.deepEqual(f.remote, remoteBefore);
 });
 
-test('recovery accepts a known ID absent from a valid list without reading or retaining that upload', async () => {
+test('absent known IDs require explicit recovery even without the previous manifest', async () => {
     const f = fixture();
     f.remote.splice(
         f.remote.findIndex(({ id }) => id === 'orphan'),
         1,
     );
-    assert.deepEqual(await f.replace(), { verified: 0, absent: 1 });
-    assert.deepEqual(f.events, [['list', 'notebook']]);
-    assert.deepEqual(new Set(required(required(f.saved[0]).pending).legacyOwnedIds), new Set(['retained', 'legacy']));
+    const before = structuredClone(f.previous);
+    await assert.rejects(f.replace(), /--recover-missing/);
+    assert.deepEqual(f.saved, []);
+    assert.deepEqual(f.previous, before);
+    f.events.length = 0;
+    assert.deepEqual(await f.replace({ recoverMissingIds: new Set(['orphan']) }), { verified: 0, absent: 1 });
+    assert.deepEqual(f.events, [
+        ['list', 'notebook'],
+        ['list', 'notebook'],
+        ['get', 'orphan'],
+        ['list', 'notebook'],
+    ]);
+    const state = required(f.saved[0]);
+    assert.deepEqual(new Set(required(state.pending).legacyOwnedIds), new Set(['retained', 'legacy']));
+    assert.equal(required(state.unresolvedUploads?.orphan).operationId, f.intent.operationId);
+    assert.deepEqual(f.previous, before);
 });
 
 test('recovery carries a previously adopted baseline ID only after checking its fragmented remote marker', async () => {

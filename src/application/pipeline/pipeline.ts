@@ -161,6 +161,38 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
             process.exitCode = 1;
         });
         repository.load();
+        if (cli.recoverMissingIds?.length) {
+            // Reject a stale or ambiguous authorization before cloning, generating or mutating anything.
+            const selected = new Set(tasks.filter((task) => task.enableUpload).map(({ stateKey }) => stateKey));
+            for (const id of cli.recoverMissingIds) {
+                const owners = repository.entries().filter(([, state]) => {
+                    return (
+                        isRecord(state) &&
+                        isRecord(state.pending) &&
+                        isRecord(state.pending.intents) &&
+                        Object.values(state.pending.intents).some(
+                            (intent) => isRecord(intent) && intent.sourceId === id,
+                        )
+                    );
+                });
+                const owner = owners[0];
+                const activeElsewhere = repository.entries().some(
+                    ([, state]) =>
+                        isRecord(state) &&
+                        isRecord(state.active) &&
+                        Object.values(state.active).some((source) => isRecord(source) && source.sourceId === id),
+                );
+                if (!owner || owners.length !== 1 || !selected.has(owner[0]) || activeElsewhere) {
+                    throw new Error(
+                        `--recover-missing: ID ${id} não identifica uma única pendência não ativa no filtro selecionado.`,
+                    );
+                }
+            }
+            log(
+                `Recuperação explicitamente autorizada para ${cli.recoverMissingIds.length} ID(s) pendente(s).`,
+                'AVISO',
+            );
+        }
 
         try {
             const otherLogs = fs

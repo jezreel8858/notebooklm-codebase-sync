@@ -1,6 +1,9 @@
 import type { TransportIdentity } from './artifact.ts';
 
 export const STATE_VERSION = 2;
+
+/** A list failed because its read deadline expired, not because a source was proven absent. */
+export class NotebookReadTimeoutError extends Error {}
 export const validId = (id: unknown): id is string => typeof id === 'string' && /^[a-z0-9][a-z0-9_-]{0,255}$/i.test(id);
 
 /** Accept explicit notebook IDs and CLI aliases, including spaces, but never options or unresolved placeholders. */
@@ -21,6 +24,7 @@ export type UploadPhase =
     | 'processing_failed'
     | 'retiring_failed'
     | 'processing_timeout'
+    | 'visibility_timeout'
     | 'ready'
     | 'title_pending'
     | 'content_pending'
@@ -39,6 +43,7 @@ export interface StoredIntent {
     sourceId?: string;
     uploadedAt?: unknown;
     remoteStatus?: unknown;
+    firstMissingAt?: unknown;
 }
 
 export interface UploadIntent extends TransportIdentity {
@@ -47,6 +52,7 @@ export interface UploadIntent extends TransportIdentity {
     sourceId?: string;
     uploadedAt?: number;
     remoteStatus?: unknown;
+    firstMissingAt?: number;
 }
 
 /** Older journals can retain only an ID for an already managed source. */
@@ -77,6 +83,8 @@ export interface PublicationRecord {
 interface PublicationStateBase extends PublicationRecord {
     state_version: typeof STATE_VERSION;
     active: Record<string, ActiveSource>;
+    /** Receipts of explicitly superseded uploads still unobservable remotely; never deletion authority alone. */
+    unresolvedUploads?: Record<string, StoredIntent> | undefined;
 }
 
 export interface PartialPublicationState extends PublicationStateBase {

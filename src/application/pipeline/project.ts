@@ -102,6 +102,7 @@ export function createProjectProcessor(
                                 .trim()
                                 .split(/\r?\n/)[0];
                             if (res.code || !version) throw new Error(`Versão efetiva de ${tool} indisponível.`);
+                            if (tool === 'nlm') log(`NLM versão efetiva: ${version} | executável=${executables.nlm}`);
                             return [tool, version] as const;
                         }),
                     );
@@ -111,7 +112,8 @@ export function createProjectProcessor(
                 return pending;
             }),
         );
-        return { node: process.version, ...Object.fromEntries(versions) };
+        // The NLM version affects publication, not the bytes of the generated artifacts.
+        return { node: process.version, ...Object.fromEntries(versions.filter(([tool]) => tool !== 'nlm')) };
     }
 
     async function processTask(task: ResolvedTask, index: number, total: number): Promise<RepositoryPreparation> {
@@ -325,6 +327,7 @@ export function createProjectProcessor(
                             repository,
                             client,
                             transmit: uploadLimiter,
+                            recoverMissingIds: new Set(cli.recoverMissingIds ?? []),
                             signal,
                             log: (message, level) => log(`${tag} ${message}`, level),
                         });

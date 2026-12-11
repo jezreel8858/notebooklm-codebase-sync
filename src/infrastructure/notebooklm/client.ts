@@ -3,7 +3,7 @@ import type { NotebookSource } from '../../domain/publication.ts';
 import { isRecord } from '../../shared/validation.ts';
 import { boundedDiagnostic, createDiagnosticSanitizer } from '../runtime/process-diagnostics.ts';
 
-import { validId, validNotebookTarget } from '../../domain/publication.ts';
+import { NotebookReadTimeoutError, validId, validNotebookTarget } from '../../domain/publication.ts';
 export { validId } from '../../domain/publication.ts';
 
 function commandError(message: string, result: CommandResult): Error {
@@ -13,6 +13,7 @@ function commandError(message: string, result: CommandResult): Error {
 
 export function parseSourcesJson(stdout: string): NotebookSource[] {
     const parsed: unknown = JSON.parse(stdout);
+    if (isRecord(parsed) && parsed.status === 'error') throw new Error('Listagem remota retornou erro.');
     const list: unknown = Array.isArray(parsed)
         ? parsed
         : isRecord(parsed)
@@ -22,6 +23,9 @@ export function parseSourcesJson(stdout: string): NotebookSource[] {
     const seen = new Set<string>();
     return list.map((value: unknown) => {
         const item = isRecord(value) ? value : {};
+        if (item.id !== undefined && item.source_id !== undefined && item.id !== item.source_id) {
+            throw new Error('Identificadores divergentes na listagem de fontes.');
+        }
         const id = item.id ?? item.source_id;
         const title = item.title;
         if (!validId(id) || typeof title !== 'string' || !title.trim() || seen.has(id)) {
@@ -39,8 +43,8 @@ function requireNotebookTarget(notebook: string): void {
 }
 
 export function notebookClient(run: NlmCommandRunner): NotebookClient {
-    async function json(args: string[]): Promise<unknown> {
-        const result = await run(args);
+    async function json(args: string[], readBudgetMs?: number): Promise<unknown> {
+        const result = await run(args, readBudgetMs);
         if (result.code !== 0) throw commandError(`nlm source ${args[1]} falhou (exit ${result.code}).`, result);
         return JSON.parse(result.stdout) as unknown;
     }
@@ -48,7 +52,11 @@ export function notebookClient(run: NlmCommandRunner): NotebookClient {
         async list(notebook, readBudgetMs) {
             requireNotebookTarget(notebook);
             const result = await run(['source', 'list', notebook, '--json'], readBudgetMs);
-            if (result.code !== 0) throw commandError(`nlm source list falhou (exit ${result.code}).`, result);
+            if (result.code !== 0) {
+                const error = commandError(`nlm source list falhou (exit ${result.code}).`, result);
+                if (result.timedOut && !result.aborted) throw new NotebookReadTimeoutError(error.message);
+                throw error;
+            }
             return parseSourcesJson(result.stdout);
         },
         async add(notebook, file) {
@@ -74,12 +82,33 @@ export function notebookClient(run: NlmCommandRunner): NotebookClient {
             }
             return added.source_id;
         },
-        async get(id) {
-            const result = await json(['source', 'get', id, '--json']);
+        async get(id, readBudgetMs) {
+            const result = await json(['source', 'get', id, '--json'], readBudgetMs);
             if (!isRecord(result) || typeof result.content !== 'string' || !result.content.trim()) {
                 throw new Error('Conteúdo remoto indisponível.');
             }
             return result.content;
+        },
+        async probe(id, readBudgetMs) {
+            if (!validId(id)) throw new Error('ID de fonte inválido para conferência.');
+            const result = await run(['source', 'get', id, '--json'], readBudgetMs, 'probe');
+            if (result.code !== 0) throw commandError('Falha ao conferir ID de fonte ausente.', result);
+            const parsed: unknown = JSON.parse(result.stdout);
+            if (
+                !isRecord(parsed) ||
+                parsed.status === 'error' ||
+                typeof parsed.content !== 'string' ||
+                typeof parsed.title !== 'string' ||
+                typeof parsed.source_type !== 'string' ||
+                typeof parsed.char_count !== 'number' ||
+                !Number.isSafeInteger(parsed.char_count) ||
+                parsed.char_count < 0
+            ) {
+                throw new Error('Resposta de conferência de fonte inválida.');
+            }
+            return parsed.content || parsed.title || parsed.source_type || parsed.char_count
+                ? 'present'
+                : 'unobservable';
         },
         async rename(notebook, id, title) {
             requireNotebookTarget(notebook);

@@ -19,6 +19,7 @@ interface SynchronizeOptions {
     repository: StateRepository;
     client: NotebookClient;
     transmit: Transmit;
+    recoverMissingIds?: ReadonlySet<string> | undefined;
     signal: AbortSignal;
     log: Logger;
 }
@@ -40,7 +41,8 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
             const active = isRecord(other.active) ? Object.values(other.active) : [];
             const pending =
                 isRecord(other.pending) && isRecord(other.pending.intents) ? Object.values(other.pending.intents) : [];
-            const collision = [...active, ...pending].find(
+            const unresolved = isRecord(other.unresolvedUploads) ? Object.values(other.unresolvedUploads) : [];
+            const collision = [...active, ...pending, ...unresolved].find(
                 (source) =>
                     isRecord(source) &&
                     typeof source.displayTitle === 'string' &&
@@ -69,6 +71,7 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
             transmit,
             signal,
             checkTitles,
+            recoverMissingIds: options.recoverMissingIds,
             log: (message, level) => log(message, level ?? 'AVISO'),
         });
     const state = repository.get(task.stateKey);
@@ -89,6 +92,8 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
                     client,
                     signal,
                     previousManifest,
+                    recoverMissingIds: options.recoverMissingIds,
+                    log,
                     save: (replacement) => repository.save(task.stateKey, replacement),
                 });
             if (intents.length === 0 && !hasCleanup) {
@@ -133,13 +138,18 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
                     pendingManifest &&
                     !hasCleanup &&
                     intents.every(({ sourceId }) => validId(sourceId)) &&
-                    intents.some(({ phase }) => phase === 'processing_failed' || phase === 'retiring_failed')
+                    intents.some(
+                        ({ phase, sourceId }) =>
+                            phase === 'processing_failed' ||
+                            phase === 'retiring_failed' ||
+                            (validId(sourceId) && options.recoverMissingIds?.has(sourceId)),
+                    )
                 ) {
                     try {
                         const recovered = await replacePending(pendingManifest);
                         removed += recovered.removed ?? 0;
                         log(
-                            'Geração pendente com falha terminal substituída pela atual: ' +
+                            'Geração pendente reconciliada e substituída pela atual: ' +
                                 `${recovered.verified} fonte(s) anterior(es) comprovada(s); limpeza após confirmação.`,
                         );
                         pendingManifest = undefined;
@@ -148,6 +158,7 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
                     }
                 }
                 if (pendingManifest) {
+                    log(`Retomando geração pendente ${pendingId} antes da atual ${manifest.generation_id}.`, 'INFO');
                     if (
                         hasCleanup &&
                         pendingManifest.artifacts.some(({ artifactKey }) => !pending.intents[artifactKey]?.sourceId)
@@ -160,6 +171,7 @@ export async function synchronizePublication(options: SynchronizeOptions): Promi
                         active: _active,
                         status: _status,
                         state_version: _stateVersion,
+                        unresolvedUploads: _unresolvedUploads,
                         ...pendingRecord
                     } = stateWithoutPending;
                     const recovered = await send(pendingRecord, pendingManifest, pendingDirectory);

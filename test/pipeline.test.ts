@@ -105,6 +105,7 @@ interface FixtureState {
     fingerprint: string;
     active: Record<string, FixtureIntent>;
     pending?: FixturePending;
+    unresolvedUploads?: Record<string, FixtureIntent>;
 }
 
 /** Invalid journals are intentional test inputs, separate from the persisted state contract. */
@@ -313,7 +314,18 @@ function fakeTool(): void {
             remote.events.push(['get', argument(2)]);
             write();
             if (remote.failGet === args[2]) process.exitCode = 1;
-            else console.log(JSON.stringify(remote.sources.find(({ id }) => id === args[2])));
+            else {
+                const source = remote.sources.find(({ id }) => id === args[2]);
+                console.log(
+                    JSON.stringify({
+                        ...source,
+                        title: source?.title ?? '',
+                        content: source?.content ?? '',
+                        source_type: source ? 'Markdown' : '',
+                        char_count: source?.content?.length ?? 0,
+                    }),
+                );
+            }
         } else if (command === 'delete') {
             const id = argument(2);
             remote.events.push(['delete', id]);
@@ -938,6 +950,52 @@ test('a new generation supersedes an older terminal failure without replaying ob
     assert(confirmed < events.findIndex(([action, id]) => action === 'delete' && id === old.sourceId));
 });
 
+test('an absent upload in a valid old manifest can be superseded without uploading the obsolete generation', (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    const active = required(Object.values(required(f.readState()[0]).active)[0]);
+    f.saveRemote({ processingFailure: 'sample.md' });
+    writeJson(f.profile, { output: { topFilesLength: 12 } });
+    expectExit(f.pipeline(), 1);
+    const partial = required(f.readState()[0]);
+    const failed = required(Object.values(required(partial.pending).intents)[0]);
+    const failedId = required(failed.sourceId);
+    f.saveRemote({
+        processingFailure: false,
+        sources: f.readRemote().sources.filter(({ id }) => id !== failedId),
+        events: [],
+    });
+    writeJson(f.profile, { output: { topFilesLength: 13 } });
+    const rejected = f.pipeline();
+    expectExit(rejected, 1);
+    assert.match(rejected.stdout + rejected.stderr, /--recover-missing/);
+    assert(!f.readRemote().events.some(([action]) => action === 'add' || action === 'delete'));
+    expectExit(f.pipeline('--repo', 'sample', '--recover-missing', failedId), 0);
+    const state = required(f.readState()[0]);
+    assert.equal(state.status, 'OK');
+    assert.notEqual(state.generationId, partial.generationId);
+    assert.equal(required(state.unresolvedUploads?.[failedId]).operationId, failed.operationId);
+    assert.equal(state.pending, undefined);
+    const remote = f.readRemote();
+    const replacement = required(Object.values(state.active)[0]);
+    assert.deepEqual(
+        remote.events.filter(([action]) => action === 'add'),
+        [['add', 'sample.md']],
+    );
+    assert(!remote.events.some(([action, id]) => action === 'delete' && id === failedId));
+    const verified = remote.events.findIndex(([action, id]) => action === 'get' && id === replacement.sourceId);
+    const deleted = remote.events.findIndex(([action, id]) => action === 'delete' && id === active.sourceId);
+    assert(verified >= 0 && deleted > verified);
+});
+
+test('explicit missing recovery rejects an unknown ID before remote operations', (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline('--recover-missing', 'unknown'), 1);
+    expectExit(f.pipeline('--repo', 'sample', '--recover-missing', 'unknown'), 1);
+    expectExit(f.pipeline('--repo', 'sample', '--dry-run', '--recover-missing', 'unknown'), 1);
+    assert.deepEqual(f.readRemote().events, []);
+});
+
 test('empty Repomix selection fails before publication and preserves active sources', (t) => {
     const f = fixture(t);
     expectExit(f.pipeline(), 0);
@@ -1142,7 +1200,7 @@ test('missing pending manifest reconciles known IDs before publishing and deleti
     f.saveRemote(remote);
     f.saveState();
 
-    expectExit(f.pipeline(), 0);
+    expectExit(f.pipeline('--repo', 'sample', '--recover-missing', required(previousUploads[2]).id), 0);
     const [published] = f.readState();
     assert(published);
     const [replacement] = Object.values(published.active);
@@ -1154,7 +1212,7 @@ test('missing pending manifest reconciles known IDs before publishing and deleti
     assert.equal(Object.keys(published.active).length, 1);
     assert.notEqual(published.generationId, f.pending.generationId);
     assert.deepEqual(
-        after.events.slice(0, 2),
+        after.events.filter(([action, id]) => action === 'get' && previousUploads.slice(0, 2).some((p) => p.id === id)),
         previousUploads.slice(0, 2).map(({ id }) => ['get', id]),
     );
     assert.deepEqual(
@@ -1194,14 +1252,21 @@ test('missing pending manifest with all known upload IDs absent publishes only t
     f.saveRemote({ sources: f.readRemote().sources.filter(({ id }) => !ids.has(id)) });
     f.saveState();
 
-    expectExit(f.pipeline(), 0);
-    assert.equal(required(f.readState()[0]).status, 'OK');
+    const before = fs.readFileSync(f.stateFile);
+    const rejected = f.pipeline();
+    expectExit(rejected, 1);
+    assert.match(rejected.stdout + rejected.stderr, /--recover-missing/);
+    assert.deepEqual(fs.readFileSync(f.stateFile), before);
+    expectExit(f.pipeline('--repo', 'sample', '--recover-missing', [...ids].join(',')), 0);
+    const published = required(f.readState()[0]);
+    assert.equal(published.status, 'OK');
+    assert.deepEqual(new Set(Object.keys(required(published.unresolvedUploads))), ids);
     const remote = f.readRemote();
     assert.deepEqual(
         remote.events.filter(([action]) => action === 'add'),
         [['add', 'sample.md']],
     );
-    assert(!remote.events.some(([, id]) => ids.has(id)));
+    assert(!remote.events.some(([action, id]) => action === 'delete' && ids.has(id)));
     assert.deepEqual(
         remote.sources.find(({ id }) => id === f.manual.id),
         f.manual,

@@ -13,12 +13,14 @@ export interface CommandResult {
 }
 
 /** The NotebookLM adapter only consumes UTF-8 command output. */
-export type NlmCommandRunner = (args: string[], readBudgetMs?: number) => Promise<CommandResult>;
+export type NlmCommandRunner = (args: string[], readBudgetMs?: number, mode?: 'probe') => Promise<CommandResult>;
 
 export interface NotebookClient {
     list(notebook: string, readBudgetMs?: number): Promise<NotebookSource[]>;
     add(notebook: string, file: string): Promise<string | null>;
-    get(id: string): Promise<string>;
+    get(id: string, readBudgetMs?: number): Promise<string>;
+    /** An empty, well-formed fulltext response is not proof of deletion. */
+    probe(id: string, readBudgetMs: number): Promise<'present' | 'unobservable'>;
     rename(notebook: string, id: string, title: string): Promise<boolean>;
     delete(id: string): Promise<void>;
 }

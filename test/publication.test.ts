@@ -131,6 +131,7 @@ function setup(
     const log: string[] = [];
     const events: string[][] = [];
     const retryWaits: number[] = [];
+    const listBudgets: (number | undefined)[] = [];
     const hook: Hooks = {};
     let clock = 0;
     let sequence = 0;
@@ -138,11 +139,12 @@ function setup(
     let published: PublicationState | undefined;
     const currentState = (): PublicationState => required(published);
     const ok = (output: unknown): CommandResult => ({ code: 0, stdout: JSON.stringify(output) });
-    const run: NlmCommandRunner = async (args) => {
+    const run: NlmCommandRunner = async (args, readBudgetMs) => {
         const command = required(args[1]);
         const id = required(args[2]);
         events.push(args);
         if (command === 'list') {
+            listBudgets.push(readBudgetMs);
             return (await hook.list?.()) ?? ok(remote.map(({ content: _content, ...source }) => source));
         }
         if (command === 'add') {
@@ -164,7 +166,17 @@ function setup(
             return (await hook.add?.(source)) ?? ok({ source_type: 'file', source_id: source.id, title: source.title });
         }
         const source = remote.find((item) => item.id === id);
-        if (command === 'get') return (await hook.get?.(source)) ?? ok({ content: source?.content });
+        if (command === 'get') {
+            return (
+                (await hook.get?.(source)) ??
+                ok({
+                    content: source?.content ?? '',
+                    title: source?.title ?? '',
+                    source_type: source ? 'Markdown' : '',
+                    char_count: source?.content?.length ?? 0,
+                })
+            );
+        }
         if (command === 'rename') {
             const found = required(source);
             assert.equal(found.status, 2);
@@ -259,6 +271,7 @@ function setup(
         events,
         log,
         retryWaits,
+        listBudgets,
         hook,
         clock: () => clock,
     };
@@ -477,7 +490,7 @@ test('failed, missing and unknown processing states preserve previous sources', 
         );
         assert(f.remote.some(({ id }) => id === 'old'));
         assert.equal(commands(f, 'delete').length, 0);
-        assert.equal(f.clock(), status === 3 ? 0 : 600_000);
+        assert.equal(f.clock(), status === 3 ? 0 : status === 'missing' ? 60_000 : 600_000);
         const diagnostics = f.log.join('\n');
         if (status === 'missing') {
             assert.match(diagnostics, /ausentes=1/);
@@ -490,6 +503,114 @@ test('failed, missing and unknown processing states preserve previous sources', 
             assert.match(diagnostics, /status desconhecido=1/);
         }
     }
+});
+
+test('explicit recovery preserves absent upload receipts and healthy siblings', async (t) => {
+    const f = setup(t, {
+        count: 2,
+        state: { state_version: STATE_VERSION, active: { old: { sourceId: 'old' } } },
+        remote: [{ id: 'old', title: 'old.md', status: 2 }],
+    });
+    let lost: RemoteSource | undefined;
+    f.hook.list = () => {
+        const source = f.remote.find(({ id }) => id === 'new-1');
+        if (source) {
+            lost = { ...source };
+            f.remote.splice(f.remote.indexOf(source), 1);
+        }
+    };
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(f.clock(), 60_000);
+    const receipt = required(
+        Object.values(required(f.state().pending).intents).find(({ sourceId }) => sourceId === 'new-1'),
+    );
+    assert.equal(receipt.phase, 'visibility_timeout');
+    assert.equal(typeof receipt.firstMissingAt, 'number');
+    assert.equal(commands(f, 'add').length, 2);
+    delete f.hook.list;
+
+    const before = f.clock();
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(f.clock(), before);
+    assert.equal(commands(f, 'add').length, 2);
+    assert.equal(commands(f, 'delete').length, 0);
+    assert.match(f.log.join(), /--recover-missing/);
+
+    assert.deepEqual(await f.send({ recoverMissingIds: new Set(['new-1']) }), {
+        status: 'OK',
+        uploaded: 2,
+        removed: 1,
+    });
+    assert.equal(commands(f, 'add').length, 3);
+    assert.equal(required(f.state().unresolvedUploads?.['new-1']).operationId, receipt.operationId);
+    assert(!commands(f, 'delete').some(([, , id]) => id === 'new-1'));
+    assert.deepEqual(
+        f.remote.map(({ id }) => id).sort(),
+        ['new-2', 'new-3'],
+    );
+
+    // A late source may reappear with a different title. Its stored marker must be
+    // verified before it becomes eligible for cleanup, after the replacement is confirmed.
+    f.remote.push({ ...required(lost), title: 'late-source.md' });
+    const start = f.events.length;
+    assert.equal((await f.send()).status, 'OK');
+    assert.equal(commands(f, 'add').length, 3);
+    assert.equal(f.state().unresolvedUploads, undefined);
+    const events = f.events.slice(start);
+    const proof = events.findIndex(([, action, id]) => action === 'get' && id === 'new-1');
+    const deletion = events.findIndex(([, action, id]) => action === 'delete' && id === 'new-1');
+    assert(proof >= 0 && deletion > proof);
+});
+
+test('a temporarily absent ID becomes ready within the visibility window without replay', async (t) => {
+    const f = setup(t);
+    let hidden = false;
+    f.hook.list = () => {
+        if (f.remote.length && !hidden) {
+            hidden = true;
+            return { code: 0, stdout: '[]' };
+        }
+    };
+    assert.equal((await f.send()).status, 'OK');
+    assert.equal(f.clock(), 5000);
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(f.state().unresolvedUploads, undefined);
+});
+
+test('an ID hidden from the list but still readable directly cannot be replaced', async (t) => {
+    const f = setup(t);
+    f.hook.list = () => ({ code: 0, stdout: '[]' });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    assert.equal(f.clock(), 60_000);
+    assert.equal((await f.send({ recoverMissingIds: new Set(['new-1']) })).status, 'PARCIAL');
+    assert.match(f.log.join(), /ainda possui metadados\/conteúdo remoto/);
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(commands(f, 'delete').length, 0);
+    assert.equal(f.state().unresolvedUploads, undefined);
+});
+
+test('a visible equivalent marker with a different ID is adopted without an override', async (t) => {
+    const f = setup(t);
+    f.hook.list = () => ({ code: 0, stdout: '[]' });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    delete f.hook.list;
+    const source = required(f.remote[0]);
+    source.id = 'visible-id';
+    assert.equal((await f.send()).status, 'OK');
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(required(Object.values(f.state().active)[0]).sourceId, 'visible-id');
+    assert.equal(required(f.state().unresolvedUploads?.['new-1']).sourceId, 'new-1');
+});
+
+test('an invalid direct probe cannot authorize replay of an absent upload', async (t) => {
+    const f = setup(t);
+    f.hook.list = () => ({ code: 0, stdout: '[]' });
+    assert.equal((await f.send()).status, 'PARCIAL');
+    f.hook.get = () => ({ code: 0, stdout: '{}' });
+    assert.equal((await f.send({ recoverMissingIds: new Set(['new-1']) })).status, 'PARCIAL');
+    assert.match(f.log.join(), /conferência de fonte inválida/);
+    assert.equal(commands(f, 'add').length, 1);
+    assert.equal(commands(f, 'delete').length, 0);
 });
 
 test('a terminally failed upload is replaced on resume without repeating its healthy sibling', async (t) => {
@@ -589,6 +710,7 @@ test('polling backs off without progress and stops at the original attempt deadl
     assert.equal((await f.send()).status, 'PARCIAL');
     assert.equal(f.clock(), 600_000);
     assert(commands(f, 'list').length < 30);
+    assert(f.listBudgets.every((budget) => budget === undefined || budget >= 10_000));
     assert.match(f.log.join(), /Indexação: 0\/1.*prazo restante/);
     assert.equal(commands(f, 'delete').length, 0);
 });

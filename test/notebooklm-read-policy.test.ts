@@ -254,6 +254,8 @@ test('invalid JSON, invalid source shapes and missing content remain parser fail
     for (const [operation, stdout] of [
         ['list', 'not json'],
         ['list', '{}'],
+        ['list', '{"status":"error","data":[]}'],
+        ['list', '[{"id":"first","source_id":"second","title":"source"}]'],
         ['get', '{}'],
         ['get', '{"content":""}'],
     ]) {
@@ -298,6 +300,25 @@ test('empty NLM fulltext responses retry within the existing read policy', async
     await assert.rejects(notebookClient(exhausted.runner).get('source'), /conteúdo remoto vazio/);
     assert.equal(exhausted.calls.length, 3);
     assert.deepEqual(exhausted.waits, [10, 20]);
+});
+
+test('a direct probe distinguishes unobservable fulltext from present metadata without empty retries', async () => {
+    const empty: CommandResult = {
+        code: 0,
+        stdout: JSON.stringify({ title: '', content: '', source_type: '', char_count: 0 }),
+    };
+    const present: CommandResult = {
+        code: 0,
+        stdout: JSON.stringify({ title: 'source', content: '', source_type: 'Markdown', char_count: 0 }),
+    };
+    const f = fixture([empty, present, { code: 0, stdout: '{}' }]);
+    const client = notebookClient(f.runner);
+    assert.equal(await client.probe('missing', 100), 'unobservable');
+    assert.equal(await client.probe('present', 100), 'present');
+    await assert.rejects(client.probe('invalid', 100), /conferência de fonte inválida/);
+    assert.equal(f.calls.length, 3);
+    assert.deepEqual(f.waits, []);
+    assert(f.calls.every(({ timeoutMs }) => timeoutMs === 100));
 });
 
 test('mutating commands retain one-shot outcomes, existing timeouts and indeterminate upload semantics', async (t) => {
