@@ -22,6 +22,7 @@ Leia o conteúdo essencial antes da primeira operação da tarefa; se já carreg
 ### Condicional
 
 - [Continuidade](../skills/agent-orchestration/references/continuity.md) — somente na retomada, mudança material ou lacuna de continuidade.
+- [Entrega](../skills/agent-orchestration/references/delivery.md) — somente modalidade diferente de CHAT, antes do despacho documental ou publicação.
 - Contrato exato da etapa no catálogo — antes do despacho e conferência do retorno; na rota TECHNICAL_LEAD, intake e entrega LT indicados em execução.md no momento aplicável.
 
 ## Limites e entrega

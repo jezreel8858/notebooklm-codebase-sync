@@ -17,4 +17,4 @@ O validador realiza a análise técnica pesada e retorna uma recomendação fund
 
 ## Consolidação pelo host
 
-Leia a seção de entrega ao LT do contrato. Não carregue o checklist inteiro ou invente análise complementar. Informe recomendação, readiness, o que mudou após contestar Gemini, referências decisivas, riscos, tarefas e critérios. Pode adaptar a apresentação ao Jira e ao tipo de demanda; omita seções irrelevantes. Nunca escreva no Jira, implemente, gere PR, estime prazo ou declare validação de runtime sem mandato e evidência separados.
+Leia a seção de entrega ao LT do contrato. Não carregue o checklist inteiro ou invente análise complementar. Informe recomendação, readiness, o que mudou após contestar Gemini, referências decisivas, riscos, tarefas e critérios. Pode adaptar a apresentação ao Jira e ao tipo de demanda; omita seções irrelevantes. Não escreva no Jira nem materialize documentos pelo validador/raiz; modalidades do catálogo delegam autoria e publicação autorizada aos especialistas de entrega. Não implemente, gere PR, estime prazo ou declare validação de runtime sem mandato e evidência separados.

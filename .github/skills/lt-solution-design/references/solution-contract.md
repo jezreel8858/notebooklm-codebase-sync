@@ -25,4 +25,4 @@ Use readiness conforme ledger. Não promova PARTIAL a COMPLETE por conveniência
 7. **Riscos, migração, rollback e questões em aberto**: somente relevantes, com condição que bloqueia e ação recomendada.
 8. **Referências**: evidências locais Vxx com revisão, caminho e linhas; IDs de Jira/consultas somente no âmbito autorizado. Evite despejar recibos brutos, caminhos redundantes ou métricas inventadas.
 
-A apresentação pode ser reduzida para perguntas simples; preserve conclusão, sustentação e lacunas. Não publique automaticamente no Jira. A responsabilidade final pela decisão é do LT.
+A apresentação pode ser reduzida para perguntas simples; preserve conclusão, sustentação e lacunas. Não publique automaticamente no Jira. Se a modalidade solicitar artefato ou publicação, reutilize este parecer no contrato de entrega do docs-engineer e preserve readiness e referências. A responsabilidade final pela decisão é do LT.

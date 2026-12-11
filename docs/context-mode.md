@@ -18,6 +18,8 @@ A integração consiste em uma [skill compartilhada](../.github/skills/context-m
 | source-discovery | Projeção Jira na origem, interpretação focal e recibo compacto. O contexto bruto fica no especialista; não executa scripts nem indexa o payload. |
 | notebooklm-consultant | Consulta única em terminal com --receipt-only quando ctx_execute estiver disponível; lê o resultado local por projeções focais e entrega o recibo. |
 | lt-code-validator | Context Mode para análise dirigida; lt:evidence para inventário, revisão e verificação, com projeção quando necessário. |
+| docs-engineer | Reutiliza fatos/pareceres, edição focal nativa; sem Context Mode de execução. |
+| jira-publisher | Projeção no MCP dedicado, prévia exata e read-back focal; sem scripts ou indexação de dados brutos. |
 
 A opção `npm run --silent consult -- <pedido> --receipt-only` conserva reserva, timeout, saída de erro e código de saída; para sucesso/parcial exibe status, truncated e comprimentos dos campos, sem answer/evidence. O resultado original permanece no journal, com os limites existentes. O comando sem opção conserva o contrato antigo. A leitura pelo Context Mode não é nova submissão; o consultor nunca chama notebook_query diretamente.
 

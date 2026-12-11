@@ -4,60 +4,152 @@ cases:
     entry: agent-root
     request: "Explique o fluxo de gravação do orçamento no ecossistema indexado."
     expected_route: SUPPORT_NOTEBOOK
+    expected_delivery: CHAT
     expected_stages: [notebooklm-consultant]
   - id: support-print
     entry: agent-root
     request: "Leia os prints do chamado autorizado SQUAD-123 e informe o erro exibido."
     expected_route: SUPPORT_EXTERNAL
+    expected_delivery: CHAT
     expected_stages: [source-discovery]
   - id: support-incident
     entry: agent-root
     request: "Leia o chamado autorizado SQUAD-123 e investigue o fluxo afetado no NotebookLM."
     expected_route: SUPPORT_EXTERNAL_NOTEBOOK
+    expected_delivery: CHAT
     expected_stages: [source-discovery, notebooklm-consultant]
   - id: lt-from-default-root
     entry: agent-root
     request: "Elabore a solução técnica da história autorizada SQUAD-125, com aceite e validação no código."
     expected_route: LT_EXTERNAL_NOTEBOOK
+    expected_delivery: CHAT
     expected_stages: [source-discovery, notebooklm-consultant, lt-code-validator]
   - id: lt-provided-requirements
     entry: lt-root
     request: "Com os requisitos completos fornecidos, proponha solução técnica e valide no código local do projeto indicado. Não consulte Jira."
     expected_route: LT_NOTEBOOK
+    expected_delivery: CHAT
     expected_stages: [notebooklm-consultant, lt-code-validator]
   - id: lt-root-read-only-issue
     entry: lt-root
     request: "Apenas leia a descrição do chamado autorizado SQUAD-125. Não proponha solução."
     expected_route: SUPPORT_EXTERNAL
+    expected_delivery: CHAT
     expected_stages: [source-discovery]
   - id: no-sticky-agent
     entry: agent-root
     previous_route: LT_EXTERNAL_NOTEBOOK
     request: "Agora explique outro fluxo do notebook; não há chamado Jira."
     expected_route: SUPPORT_NOTEBOOK
+    expected_delivery: CHAT
     expected_stages: [notebooklm-consultant]
   - id: direct-answer
     entry: agent-root
     request: "Com base apenas nos dois recibos completos já fornecidos, compare as conclusões sem nova investigação."
     expected_route: DIRECT
+    expected_delivery: CHAT
     expected_stages: []
   - id: missing-scope
     entry: agent-root
     request: "Leia as imagens do chamado Jira."
     expected_route: CLARIFY
+    expected_delivery: CHAT
     expected_stages: []
   - id: implementation-not-advisory
     entry: agent-root
     request: "Corrija o código da pipeline, rode os testes e abra um PR."
     expected_route: MAINTENANCE_HANDOFF
+    expected_delivery: CHAT
     expected_stages: []
   - id: jira-mutation
     entry: lt-root
     request: "Transicione SQUAD-123 para concluído e publique o parecer."
     expected_route: MAINTENANCE_HANDOFF
+    expected_delivery: CHAT
     expected_stages: []
   - id: unsupported-source
     entry: agent-root
     request: "Consulte a fonte Confluence não configurada; a leitura é indispensável."
     expected_route: OUTSIDE_SCOPE
+    expected_delivery: CHAT
+    expected_stages: []
+  - id: current-solution-as-adr
+    entry: lt-root
+    previous_route: LT_EXTERNAL_NOTEBOOK
+    request: "Gere um ADR .md local da solução técnica atual, já validada; não faça nova investigação."
+    expected_route: DIRECT
+    expected_delivery: MARKDOWN_FILE
+    expected_stages: [docs-engineer]
+  - id: draft-story
+    entry: lt-root
+    request: "Formate os requisitos completos fornecidos como história Jira para eu revisar, sem publicar."
+    expected_route: DIRECT
+    expected_delivery: JIRA_DRAFT
+    expected_stages: [docs-engineer]
+  - id: solve-and-draft
+    entry: agent-root
+    request: "Elabore a solução técnica da história autorizada SQUAD-125, valide no código e gere o texto para Jira sem escrever."
+    expected_route: LT_EXTERNAL_NOTEBOOK
+    expected_delivery: JIRA_DRAFT
+    expected_stages: [source-discovery, notebooklm-consultant, lt-code-validator, docs-engineer]
+  - id: incident-runbook
+    entry: agent-root
+    request: "Investigue o incidente autorizado SQUAD-123 no ecossistema e gere um runbook .md local."
+    expected_route: SUPPORT_EXTERNAL_NOTEBOOK
+    expected_delivery: MARKDOWN_FILE
+    expected_stages: [source-discovery, notebooklm-consultant, docs-engineer]
+  - id: update-summary-only
+    entry: lt-root
+    request: "Na instância Jira autorizada, altere somente o título de SQUAD-123 para 'Validar contrato de envio'."
+    expected_route: DIRECT
+    expected_delivery: JIRA_UPDATE
+    expected_stages: [docs-engineer, jira-publisher]
+  - id: update-from-validated-receipt
+    entry: lt-root
+    previous_route: LT_NOTEBOOK
+    request: "Atualize a descrição de SQUAD-123 com esta solução já validada na revisão atual; preserve os aceites existentes."
+    expected_route: DIRECT
+    expected_delivery: JIRA_UPDATE
+    expected_stages: [docs-engineer, jira-publisher]
+  - id: solve-and-publish
+    entry: lt-root
+    request: "Investigue a história autorizada SQUAD-125, proponha e valide a solução no código, depois atualize sua descrição no Jira."
+    expected_route: LT_EXTERNAL_NOTEBOOK
+    expected_delivery: JIRA_UPDATE
+    expected_stages: [source-discovery, notebooklm-consultant, lt-code-validator, docs-engineer, jira-publisher]
+  - id: create-subtasks-from-approved-plan
+    entry: lt-root
+    request: "Crie no projeto autorizado SQUAD as duas subtasks descritas neste plano, com pai existente SQUAD-125."
+    expected_route: DIRECT
+    expected_delivery: JIRA_CREATE
+    expected_stages: [docs-engineer, jira-publisher]
+  - id: create-subtask-without-parent
+    entry: lt-root
+    request: "Crie uma subtask no Jira SQUAD, sem informar o pai."
+    expected_route: CLARIFY
+    expected_delivery: CHAT
+    expected_stages: []
+  - id: draft-without-write
+    entry: agent-root
+    request: "Escreva o texto de um bug para copiar ao Jira com os fatos que já passei, não crie a issue."
+    expected_route: DIRECT
+    expected_delivery: JIRA_DRAFT
+    expected_stages: [docs-engineer]
+  - id: delete-issue-unsupported
+    entry: lt-root
+    request: "Exclua SQUAD-125."
+    expected_route: MAINTENANCE_HANDOFF
+    expected_delivery: CHAT
+    expected_stages: []
+  - id: local-doc-update
+    entry: lt-root
+    request: "Atualize somente a seção de testes em .pipeline-runtime/deliverables/solucao.md com os critérios fornecidos."
+    expected_route: DIRECT
+    expected_delivery: MARKDOWN_FILE
+    expected_stages: [docs-engineer]
+  - id: update-versioned-doc-outside-scope
+    entry: agent-root
+    request: "Reescreva .github/copilot-instructions.md e faça commit."
+    expected_route: MAINTENANCE_HANDOFF
+    expected_delivery: CHAT
     expected_stages: []

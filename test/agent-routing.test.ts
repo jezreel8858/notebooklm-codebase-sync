@@ -20,10 +20,16 @@ interface Route {
     stages: string[];
 }
 
+interface Delivery {
+    allowed_routes: string[];
+    stages: string[];
+}
+
 interface Catalog {
     version: number;
     agents: Record<string, AgentEntry>;
     routes: Record<string, Route>;
+    deliveries: Record<string, Delivery>;
 }
 
 interface Profile {
@@ -38,6 +44,7 @@ interface RoutingCase {
     entry: string;
     request: string;
     expected_route: string;
+    expected_delivery: string;
     expected_stages: string[];
 }
 
@@ -79,7 +86,7 @@ test('catalog covers every workspace agent exactly once with real profile and co
     }
 });
 
-test('only roots delegate and only source discovery requests Jira tools', () => {
+test('only roots delegate and Jira collection and publication have isolated tool sets', () => {
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const tools = readProfile(entry.profile).tools;
         if (entry.role === 'orchestrator') {
@@ -90,7 +97,7 @@ test('only roots delegate and only source discovery requests Jira tools', () => 
         if (entry.role === 'router') {
             assert.deepEqual(tools, ['read_file']);
         }
-        const jira = tools.filter((tool) => tool.startsWith('mcp-atlassian/'));
+        const jira = tools.filter((tool) => tool.startsWith('mcp-atlassian'));
         if (id === 'source-discovery') {
             assert.deepEqual(jira.sort(), [
                 'mcp-atlassian/jira_download_attachments',
@@ -101,8 +108,20 @@ test('only roots delegate and only source discovery requests Jira tools', () => 
             ]);
             assert.equal(tools.length, jira.length + 1);
             assert(tools.includes('read_file'));
+        } else if (id === 'jira-publisher') {
+            assert.deepEqual([...tools].sort(), [
+                'mcp-atlassian-write/jira_create_issue',
+                'mcp-atlassian-write/jira_get_create_fields',
+                'mcp-atlassian-write/jira_get_issue',
+                'mcp-atlassian-write/jira_get_project_issue_types',
+                'mcp-atlassian-write/jira_update_issue',
+                'read_file',
+            ]);
         } else {
             assert.equal(jira.length, 0);
+            if (id === 'docs-engineer') {
+                assert.deepEqual([...tools].sort(), ['create_file', 'read_file', 'replace_string_in_file']);
+            }
         }
     }
     assert.equal(catalog.agents['agent-root']?.preference, 'AUTO');
@@ -137,9 +156,43 @@ test('routes dispatch only compatible specialists once and keep independent LT v
     }
 });
 
-test('synthetic routing cases cover all canonical routes and preserve their expected dispatch sequences', () => {
+test('delivery modes append only compatible specialists and terminal routes never authorize delivery', () => {
+    const terminal = new Set(['CLARIFY', 'MAINTENANCE_HANDOFF', 'OUTSIDE_SCOPE']);
+    const expected: Record<string, string[]> = {
+        CHAT: [],
+        JIRA_DRAFT: ['docs-engineer'],
+        MARKDOWN_FILE: ['docs-engineer'],
+        JIRA_UPDATE: ['docs-engineer', 'jira-publisher'],
+        JIRA_CREATE: ['docs-engineer', 'jira-publisher'],
+    };
+    assert.deepEqual(Object.keys(catalog.deliveries).sort(), Object.keys(expected).sort());
+    for (const [mode, delivery] of Object.entries(catalog.deliveries)) {
+        assert.deepEqual(delivery.stages, expected[mode], mode);
+        assert.equal(new Set(delivery.allowed_routes).size, delivery.allowed_routes.length, mode);
+        const allowed = Object.keys(catalog.routes).filter((id) => mode === 'CHAT' || !terminal.has(id));
+        assert.deepEqual([...delivery.allowed_routes].sort(), allowed.sort(), mode);
+        for (const id of delivery.allowed_routes) {
+            const route = catalog.routes[id];
+            assert(route, id);
+            const stages = [...route.stages, ...delivery.stages];
+            assert.equal(new Set(stages).size, stages.length, mode);
+            for (const slug of delivery.stages) {
+                const agent = catalog.agents[slug];
+                assert(agent, slug);
+                assert.equal(agent.role, 'specialist');
+                assert(agent.workflows?.includes(route.workflow), slug);
+            }
+            if (route.workflow === 'TECHNICAL_LEAD') {
+                assert.deepEqual(route.stages.slice(-2), ['notebooklm-consultant', 'lt-code-validator'], id);
+            }
+        }
+    }
+});
+
+test('synthetic routing cases cover all canonical routes and delivery modes with expected dispatch order', () => {
     const ids = new Set<string>();
     const covered = new Set<string>();
+    const deliveries = new Set<string>();
     for (const scenario of scenarios.cases) {
         assert(!ids.has(scenario.id), scenario.id);
         ids.add(scenario.id);
@@ -147,10 +200,15 @@ test('synthetic routing cases cover all canonical routes and preserve their expe
         assert.equal(catalog.agents[scenario.entry]?.role, 'orchestrator');
         const route = catalog.routes[scenario.expected_route];
         assert(route, `Unknown expected route: ${scenario.expected_route}`);
-        assert.deepEqual(route.stages, scenario.expected_stages, scenario.id);
+        const delivery = catalog.deliveries[scenario.expected_delivery];
+        assert(delivery, `Unknown expected delivery: ${scenario.expected_delivery}`);
+        assert(delivery.allowed_routes.includes(scenario.expected_route), scenario.id);
+        assert.deepEqual([...route.stages, ...delivery.stages], scenario.expected_stages, scenario.id);
         covered.add(scenario.expected_route);
+        deliveries.add(scenario.expected_delivery);
     }
     assert.deepEqual([...covered].sort(), Object.keys(catalog.routes).sort());
+    assert.deepEqual([...deliveries].sort(), Object.keys(catalog.deliveries).sort());
 });
 
 function prefetchPaths(profilePath: string): { essential: string[]; conditional: string[] } {
@@ -197,6 +255,7 @@ test('every agent declares essential and phase-specific instructions with existi
             assert(essential.includes('.github/agents/catalog.yaml'), id);
             assert(essential.includes('.github/skills/agent-orchestration/references/execution.md'), id);
             assert(conditional.includes('.github/skills/agent-orchestration/references/continuity.md'), id);
+            assert(conditional.includes('.github/skills/agent-orchestration/references/delivery.md'), id);
             assert(!all.includes('.github/skills/agent-orchestration/references/routing.md'), id);
         } else if (entry.role === 'router') {
             assert.deepEqual(essential.sort(), [

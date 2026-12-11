@@ -6,7 +6,7 @@ Aplique [AGENTS.md](../AGENTS.md) como fonte normativa global; leia-o apenas se 
 
 - agent-root é a entrada padrão AUTO; lt-root é compatível com preferência TECHNICAL_LEAD. Em nova demanda técnica ou mudança material, delegue primeiro ao agent-router e execute a rota do [catálogo](agents/catalog.yaml), conforme [agent-orchestration](skills/agent-orchestration/SKILL.md).
 - Somente a raiz despacha pelo ID efetivamente exposto. Router e especialistas retornam recibos à raiz. Exceções e continuidade estão na skill, não em outro workflow.
-- Em sessão de manutenção autorizada da pipeline, siga README, código e testes; não encaminhe implementação para consulta ao notebook.
+- As modalidades de entrega pertencem ao mesmo catálogo. Para escrita Jira, habilite integração dedicada conforme [entregáveis técnicos](../docs/technical-deliverables.md), sem ampliar tools dos investigadores. Em sessão de manutenção autorizada da pipeline, siga README, código e testes; não encaminhe implementação para consulta ao notebook.
 
 ## Carregamento e capacidades
 

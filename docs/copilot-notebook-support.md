@@ -4,7 +4,7 @@
 
 ```text
 Usuário → agent-root
-          │ agent-router → route_id do catálogo (sem discovery)
+          │ agent-router → route_id + delivery_mode (sem discovery)
           │ rota selecionada: source-discovery → Jira / anexos
           │                    ← recibo compacto
           │ se previsto na rota: notebooklm-consultant
@@ -14,7 +14,7 @@ Usuário → agent-root
           └→ conclusão ao usuário
 ```
 
-A raiz executa a rota emitida pelo agent-router, sem coletar dados externos, classificar por conta própria ou carregar o corpus. O roteador usa apenas o pedido, o catálogo e o contrato. Cada especialista carrega somente suas skills pertinentes. Uma dúvida técnica sem fonte externa usa SUPPORT_NOTEBOOK; uma leitura de evidência externa sem investigação do ecossistema usa SUPPORT_EXTERNAL. O catálogo define a sequência; as delegações são planas e não há agente de polling. Consulte [papéis e roteamento](agent-orchestration.md). O helper determinístico reaproveita a resolução de executável, ambiente, armazenamento e cancelamento da pipeline. Não usa uma nova dependência de produção. O transporte mínimo é específico da ferramenta notebook_query e negocia a família de versões MCP com handshake utilizada pelo pacote testado 0.18.2; não é um cliente MCP genérico.
+A raiz executa a rota emitida pelo agent-router, sem coletar dados externos, classificar por conta própria ou carregar o corpus. O roteador usa apenas o pedido, o catálogo e o contrato. Cada especialista carrega somente suas skills pertinentes. Uma dúvida técnica sem fonte externa usa SUPPORT_NOTEBOOK; uma leitura de evidência externa sem investigação do ecossistema usa SUPPORT_EXTERNAL. O catálogo define investigação e modalidade de entrega; as delegações são planas e não há agente de polling. Para solicitar arquivo Markdown, prévia de card ou escrita Jira autorizada, veja [entregáveis técnicos](technical-deliverables.md). Consulte [papéis e roteamento](agent-orchestration.md). O helper determinístico reaproveita a resolução de executável, ambiente, armazenamento e cancelamento da pipeline. Não usa uma nova dependência de produção. O transporte mínimo é específico da ferramenta notebook_query e negocia a família de versões MCP com handshake utilizada pelo pacote testado 0.18.2; não é um cliente MCP genérico.
 
 ## Frente de liderança técnica
 
@@ -33,7 +33,7 @@ Para manter o contexto do Copilot pequeno, configure o MCP opcional [Context Mod
 
 ## Descoberta externa e evidências Jira (opcional)
 
-O [source-discovery](../.github/agents/source-discovery.agent.md) é o único especialista que solicita ferramentas Jira. Configure o MCP em somente leitura, com projetos autorizados, e confirme os aliases da allowlist. No suporte, usa jira_get_issue (inventário focal), jira_get_issue_images e jira_download_attachments; as ferramentas de busca e campos ficam reservadas ao modo TECHNICAL_LEAD. Os roots não chamam o MCP diretamente. A [skill de descoberta](../.github/skills/source-discovery/SKILL.md) define o fluxo comum; [jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) define projeção, orçamento e restrições da fonte. Novas fontes exigem ferramentas/skills explicitamente autorizadas, sem criar automaticamente outro agente.
+O [source-discovery](../.github/agents/source-discovery.agent.md) é o único especialista que solicita ferramentas Jira de investigação. Configure o MCP em somente leitura, com projetos autorizados, e confirme os aliases da allowlist. No suporte, usa jira_get_issue (inventário focal), jira_get_issue_images e jira_download_attachments; as ferramentas de busca e campos ficam reservadas ao modo TECHNICAL_LEAD. Os roots não chamam o MCP diretamente. A [skill de descoberta](../.github/skills/source-discovery/SKILL.md) define o fluxo comum; [jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) define projeção, orçamento e restrições da fonte. Novas fontes exigem ferramentas/skills explicitamente autorizadas, sem criar automaticamente outro agente.
 
 Exemplo: "Analise os prints do chamado SQUAD-123, identifique o erro exibido e investigue o fluxo afetado no notebook." O root despacha agent-router, que seleciona SUPPORT_EXTERNAL_NOTEBOOK; depois fornece objetivo e chave ao source-discovery. O especialista verifica metadados, lê a mídia elegível e devolve [recibo compacto](../.github/skills/source-discovery/references/receipt.md) com fatos D, referências, cobertura e lacunas. Se o pedido for apenas ler o print, o router seleciona SUPPORT_EXTERNAL e não há consulta ao notebook. Na rota SUPPORT_EXTERNAL_NOTEBOOK, a raiz envia somente os fatos relevantes autorizados ao consultor após a descoberta. Não envia anexos brutos, imagens, Base64 ou logs integrais ao Gemini. Print/log não comprova causa no código. Quando o volume, schema ou visão não permitirem leitura segura, solicita-se o recorte via root.
 

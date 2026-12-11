@@ -4,11 +4,23 @@ Leia o núcleo de agent-orchestration e catálogo pelo caminho exato (Pre-fetch 
 
 Use esta precedência, sem ferramentas de domínio:
 
-1. Efeito real de escrita/implementação, correção de código, alteração Jira, execução de pipeline, manutenção do repositório ou configuração: MAINTENANCE_HANDOFF. Explicar ou propor correção sem executar é consultivo. Se o efeito estiver ambíguo e mudar o fluxo, CLARIFY.
+1. Implementação/correção de código, execução de pipeline, manutenção do repositório/configuração ou alterações Jira não suportadas (transição, exclusão, atribuição, comentário, anexação ou operação administrativa): MAINTENANCE_HANDOFF/CHAT. Não execute silenciosamente só parte de pedido misto. Criar/atualizar título/descrição Jira e gerar/atualizar Markdown no território documental são entregas suportadas, não implementação. Se efeito/alvo estiver ambíguo, CLARIFY/CHAT.
 2. Fonte/capacidade explicitamente indispensável não suportada, acesso negado ou autorização incompatível: OUTSIDE_SCOPE. Se faltar chave, alvo ou autorização que o usuário possa delimitar, CLARIFY. Não transforme desconhecido em acesso permitido. Notebook padrão autorizado localmente não exige ler .env.
-3. Resposta baseada exclusivamente em fatos/recibos já suficientes, sem nova investigação ou solução técnica validada solicitada: DIRECT. Não use DIRECT para dispensar a verificação necessária a um entregável LT; não responda fatos desconhecidos do ecossistema por suposição.
+3. Fatos/recibos atuais suficientes, autoria/formatação de conteúdo fornecido ou escrita administrativa textual sem investigação do ecossistema: DIRECT. A preflight do publisher não exige NotebookLM. Reuse parecer LT validado no mesmo escopo para nova modalidade de entrega. Não dispense verificação técnica ainda necessária nem responda fatos desconhecidos por suposição.
 4. Solução técnica consultiva com desenho, plano, requisitos/aceites e validação no código (épico, história, enabler, bug, spike ou pedido equivalente): LT_EXTERNAL_NOTEBOOK se exigir coleta Jira ou leitura externa expressa; caso contrário LT_NOTEBOOK. A preferência TECHNICAL_LEAD resolve somente ambiguidade entre entregáveis consultivos compatíveis. Não força LT para mero relato/print, localização ou leitura de ticket. Uma demanda LT sempre mantém a etapa de validação.
 5. Suporte: SUPPORT_EXTERNAL para evidência/descrição Jira sem investigação no notebook; SUPPORT_NOTEBOOK para investigação do ecossistema quando o pedido já fornece insumos suficientes; SUPPORT_EXTERNAL_NOTEBOOK quando os fatos externos e a investigação no notebook são ambos necessários/explicitamente pedidos. Se não houver necessidade material nem solicitação de uma fonte, não selecione a rota que a consulta. Uma chave Jira citada como referência não obriga reler um ticket já fornecido.
 6. Para intenção material que não se encaixe ou não possa ser decidida, CLARIFY ou OUTSIDE_SCOPE. Não crie rota. Não habilite acesso local isolado como fallback de falha do NotebookLM; uma análise exclusivamente local requer fluxo/mandato próprio fora destas rotas.
 
-Retorne o recibo definido no núcleo, sem repetir o catálogo, os procedimentos ou a sequência. Não despache agentes e não elabore solução de domínio.
+## Modalidade de entrega (segunda dimensão)
+
+Após classificar investigação, selecione exatamente uma modalidade permitida:
+
+- CHAT: resposta/parecer usual, sem persistência. Rotas terminais usam CHAT.
+- JIRA_DRAFT: pedido explícito de texto/card para revisão/cópia, sem publicação.
+- MARKDOWN_FILE: pedido explícito de gerar/atualizar .md no território documental. Criação pode usar destino padrão; edição exige caminho exato. Outro território exige fluxo separado.
+- JIRA_UPDATE: pedido explícito de atualizar summary e/ou description de chave conhecida na instância/projeto autorizados. Elaborar solução para uma issue não autoriza escrever.
+- JIRA_CREATE: pedido explícito de criar item ou conjunto de até cinco itens delimitados, com projeto, tipo pretendido e pai para subtask. Publisher verifica tipos/campos reais. Sem bulk ou descoberta global.
+
+Se faltar alvo/autorização indispensável, use CLARIFY/CHAT. Para múltiplas modalidades distintas, esclareça a sequência, sem conceder efeitos não previstos. Novo formato com evidências atuais suficientes usa DIRECT; nova exigência de análise, requisito ou revisão pode requerer LT novamente. Sem aprovação do payload final, preserve modalidade de publicação e aguarde prévia/decisão; não converta pedido em escrita imediata.
+
+Retorne o recibo do núcleo, sem repetir catálogo ou sequência. Não despache agentes e não elabore solução de domínio.
