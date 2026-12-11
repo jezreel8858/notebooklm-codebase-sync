@@ -15,7 +15,7 @@ import { errorMessage, isRecord } from '../../shared/validation.ts';
 import { nowFileStamp, nowLogStamp, fmtDuration, isProcessAlive } from '../../shared/time.ts';
 import { createProfileReader } from '../generation/profiles.ts';
 import { createProjectProcessor } from './project.ts';
-import type { PreparedProject } from './project.ts';
+import type { PreparedProject, PreparedRepository } from './project.ts';
 import type { UnavailableIntegrationProject } from '../../domain/integration.ts';
 import { reconcileIntegrations } from '../integration/reconcile.ts';
 import { hashIdentity } from '../../shared/identity.ts';
@@ -143,6 +143,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         executables,
         generator: generatorFingerprint(),
     });
+    const repositories = new Map<number, PreparedRepository>();
     const prepared = new Map<number, PreparedProject>();
 
     // ===================== EXECUCAO COM POOL DE CONCORRENCIA =====================
@@ -251,9 +252,29 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
             const settled = await Promise.allSettled(workers);
             for (const result of settled) if (result.status === 'rejected') throw result.reason;
         };
+        log(
+            `[FASE 1/4 REPOSITÓRIOS] Iniciando sincronização de ${tasks.length} repositório(s); concorrência=${workerCount}.`,
+        );
         await phase(async (idx) => {
             starts.set(idx, Date.now());
             const result = await processTask(tasks[idx]!, idx + 1, tasks.length);
+            if ('collect' in result) repositories.set(idx, result);
+            else {
+                results[idx] = result;
+                report(idx);
+            }
+        });
+        log(
+            `[FASE 1/4 REPOSITÓRIOS] Concluída: ${repositories.size}/${tasks.length} pronto(s) para coleta; ` +
+                `${results.filter(Boolean).length} tarefa(s) encerrada(s).`,
+        );
+        log(
+            `[FASE 2/4 FATOS LOCAIS] Iniciando preparação de ${repositories.size} repositório(s); concorrência=${workerCount}.`,
+        );
+        await phase(async (idx) => {
+            const repository = repositories.get(idx);
+            if (!repository) return;
+            const result = await repository.collect();
             if ('finish' in result) prepared.set(idx, result);
             else {
                 results[idx] = result;
@@ -261,11 +282,22 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
             }
         });
         const facts = [...prepared.values()].flatMap((project) => (project.integrations ? [project.integrations] : []));
+        log(
+            `[FASE 2/4 FATOS LOCAIS] Concluída: ${prepared.size}/${repositories.size} preparado(s); ` +
+                `${facts.length} projeto(s) com fatos de integração coletados.`,
+        );
         const analyzed = new Set(facts.map((project) => project.projectKey));
         const selected = new Set(tasks.map((task) => task.stateKey));
+        const selectedScopes = new Set(
+            tasks.map((task) => JSON.stringify([task.notebookId, task.integrations.environment])),
+        );
         const integrationScopes = new Set(
             allTasks
-                .filter((task) => task.integrations.enabled)
+                .filter(
+                    (task) =>
+                        task.integrations.enabled &&
+                        selectedScopes.has(JSON.stringify([task.notebookId, task.integrations.environment])),
+                )
                 .map((task) => JSON.stringify([task.notebookId, task.integrations.environment])),
         );
         const unavailable: UnavailableIntegrationProject[] = allTasks
@@ -287,6 +319,10 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
                         ? 'code_disabled'
                         : 'preparation_failed_or_interrupted',
             }));
+        log(
+            `[FASE 3/4 RECONCILIAÇÃO GLOBAL] Iniciando resolução de ${facts.length} projeto(s) em ` +
+                `${integrationScopes.size} escopo(s) selecionado(s) de notebook/ambiente.`,
+        );
         const reconciled = reconcileIntegrations(facts, unavailable);
         const catalogDirectories = new Map<string, string>();
         for (const catalog of reconciled.catalogs) {
@@ -308,6 +344,13 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
                 `[INTEGRAÇÕES] ambiente=${catalog.environment} | ${catalog.projects.length} projeto(s) | ${catalog.relations.length} relação(ões) | ${catalog.unavailableProjects.length} indisponível(is).`,
             );
         }
+        log(
+            `[FASE 3/4 RECONCILIAÇÃO GLOBAL] Concluída: ${reconciled.catalogs.length} catálogo(s), ` +
+                `${reconciled.catalogs.reduce((total, catalog) => total + catalog.relations.length, 0)} relação(ões).`,
+        );
+        log(
+            `[FASE 4/4 ARTEFATOS E PUBLICAÇÃO] Iniciando conclusão de ${prepared.size} projeto(s); concorrência=${workerCount}.`,
+        );
         await phase(async (idx) => {
             const project = prepared.get(idx);
             if (!project) return;
@@ -348,6 +391,10 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
                 complete ? 'INFO' : 'AVISO',
             );
         }
+        log(
+            `[FASE 4/4 ARTEFATOS E PUBLICAÇÃO] Concluída: ` +
+                `${[...prepared.keys()].filter((idx) => results[idx]).length}/${prepared.size} projeto(s) processado(s).`,
+        );
 
         log('========================================================');
         log(`=== RESUMO FINAL (Tempo total: ${fmtDuration(Date.now() - globalStart)}) ===`);

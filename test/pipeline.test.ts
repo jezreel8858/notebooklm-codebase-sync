@@ -159,7 +159,32 @@ function fakeTool(): void {
         console.log(tool + ' 1.0.0');
         return;
     }
+    const recordPhase = (kind: string) => {
+        const settingsFile = path.join(__dirname, 'phase-settings.json');
+        if (!fs.existsSync(settingsFile)) return;
+        const settings = JSON.parse(fs.readFileSync(settingsFile, 'utf8')) as {
+            projects: number;
+            selections: number;
+        };
+        const eventsFile = path.join(__dirname, 'phase-events.jsonl');
+        const events = fs
+            .readFileSync(eventsFile, 'utf8')
+            .split('\n')
+            .filter(Boolean)
+            .map((line) => JSON.parse(line) as { kind: string; repo?: string });
+        const completed = new Set(
+            events.filter((event) => ['git-ready', 'git-failed'].includes(event.kind)).map((event) => event.repo),
+        );
+        assert.equal(completed.size, settings.projects, 'Extraction/publication started before all Git tasks settled');
+        if (kind === 'notebook')
+            assert(
+                events.filter((event) => event.kind === 'selection-ready').length >= settings.selections,
+                'Notebook accessed before local facts were collected',
+            );
+        fs.appendFileSync(eventsFile, JSON.stringify({ kind, command: args.join(' ') }) + '\n');
+    };
     if (tool === 'repomix') {
+        recordPhase('selection-start');
         if (process.env.GIT_TOKEN) throw new Error('Git credentials inherited by Repomix');
         if (!fs.lstatSync(path.join(argument(0), '.git')).isDirectory()) throw new Error('Missing Repomix boundary');
         const profile = JSON.parse(fs.readFileSync(argument(args.indexOf('--config') + 1), 'utf8')) as {
@@ -187,6 +212,7 @@ function fakeTool(): void {
                 directoryStructure: 'index.js\nsecret.js',
             }),
         );
+        recordPhase('selection-ready');
         return;
     }
     if (tool === 'codegraph') {
@@ -212,6 +238,7 @@ function fakeTool(): void {
     }
 
     const stateFile = path.join(__dirname, 'fake-notebook.json');
+    recordPhase('notebook');
     const remote = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as RemoteFixture;
     const write = () => fs.writeFileSync(stateFile, JSON.stringify(remote));
     const command = args[1];
@@ -1802,6 +1829,295 @@ function integrationPipelineFixture(t: TestContext) {
     };
     return { ...f, backend, controller, catalogs };
 }
+
+interface PhaseEvent {
+    kind: string;
+    repo?: string;
+    command?: string;
+}
+
+function trackGitBarrier(f: ReturnType<typeof fixture>, lastRepo: string, projects: number) {
+    const executable = resolvePipelineExecutable('git', 'git', f.dir);
+    assert(executable);
+    const script = path.join(f.dir, 'git barrier.cjs');
+    fs.writeFileSync(
+        script,
+        `
+const fs = require('node:fs');
+const path = require('node:path');
+const { spawnSync } = require('node:child_process');
+const [, ...args] = process.argv.slice(2);
+const settings = JSON.parse(fs.readFileSync(path.join(__dirname, 'phase-settings.json'), 'utf8'));
+const eventsFile = path.join(__dirname, 'phase-events.jsonl');
+const events = () => fs.readFileSync(eventsFile, 'utf8').split('\\n').filter(Boolean).map(JSON.parse);
+const record = event => fs.appendFileSync(eventsFile, JSON.stringify(event) + '\\n');
+const completed = () => new Set(events().filter(event => ['git-ready', 'git-failed'].includes(event.kind)).map(event => event.repo));
+const cloned = args[0] === 'clone';
+const directory = cloned ? args.at(-1) : args[0] === '-C' ? args[1] : '';
+const repo = path.basename(directory || '');
+const ready = cloned || args.includes('reset');
+(async () => {
+    if (repo === settings.failRepo && (cloned || args.includes('fetch'))) {
+        record({kind: 'git-failed', repo});
+        process.stderr.write('fixture Git failure\\n');
+        process.exitCode = 1;
+        return;
+    }
+    if (args.some(arg => ['ls-tree', 'cat-file'].includes(arg))) {
+        if (completed().size !== settings.projects) throw new Error('Snapshot inspected before the Git barrier');
+        record({kind: 'snapshot', repo});
+    }
+    const result = spawnSync(${JSON.stringify(executable)}, args, {encoding: null, stdio: ['inherit', 'pipe', 'pipe'], windowsHide: true});
+    if (result.error) throw result.error;
+    if (result.status !== 0) {
+        if (ready || args.includes('fetch')) record({kind: 'git-failed', repo});
+        if (result.stderr) process.stderr.write(result.stderr);
+        process.exitCode = result.status || 1;
+        return;
+    }
+    if (ready && repo === settings.lastRepo && completed().size < settings.projects - 1) {
+        await new Promise((resolve, reject) => {
+            const watcher = fs.watch(eventsFile, () => check());
+            const timer = setTimeout(() => { watcher.close(); reject(new Error('Git peer barrier timed out')); }, 10000);
+            const check = () => {
+                if (completed().size < settings.projects - 1) return;
+                clearTimeout(timer);
+                watcher.close();
+                resolve();
+            };
+            check();
+        });
+    }
+    if (ready) record({kind: 'git-ready', repo});
+    if (result.stdout) process.stdout.write(result.stdout);
+    if (result.stderr) process.stderr.write(result.stderr);
+})().catch(error => { console.error(error.message); process.exitCode = 1; });
+`,
+    );
+    f.config.runtime.binaries.git = writeLauncher(f.dir, 'git tracker', script, 'git');
+    writeJson(f.configPath, f.config);
+    const eventsFile = path.join(f.dir, 'phase-events.jsonl');
+    return {
+        run(selections: number, failRepo?: string) {
+            fs.writeFileSync(eventsFile, '');
+            writeJson(path.join(f.dir, 'phase-settings.json'), { projects, selections, lastRepo, failRepo });
+            return f.pipeline();
+        },
+        events: (): PhaseEvent[] =>
+            fs
+                .readFileSync(eventsFile, 'utf8')
+                .split('\n')
+                .filter(Boolean)
+                .map((line) => JSON.parse(line) as PhaseEvent),
+    };
+}
+
+test('ten projects reconcile the last HTTP and RabbitMQ caller with the first provider after a global Git barrier', async (t) => {
+    const f = integrationPipelineFixture(t);
+    f.config.runtime.concurrency = 4;
+    f.config.defaults.integrations = { enabled: true, rabbitmq: { broker: 'fixture', virtualHost: '/orders' } };
+    const publisher = [
+        'import org.springframework.amqp.rabbit.core.RabbitTemplate;',
+        'class Publisher {',
+        '  private RabbitTemplate rabbit;',
+        '  void send(Object payload) { rabbit.convertAndSend("", "orders.created", payload); }',
+        '}',
+    ].join('\n');
+    fs.writeFileSync(path.join(f.gitRepo, 'Publisher.java'), publisher);
+    git(f.gitRepo, 'add', '.');
+    git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'publisher');
+    fs.writeFileSync(
+        path.join(f.backend, 'Listener.java'),
+        [
+            'import org.springframework.amqp.rabbit.annotation.RabbitListener;',
+            'class Listener {',
+            '  @RabbitListener(queues = "orders.created")',
+            '  void receive(String payload) {}',
+            '}',
+        ].join('\n'),
+    );
+    git(f.backend, 'add', '.');
+    git(f.backend, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'listener');
+    writeJson(f.profile, { fixtureFiles: ['client.ts', 'Publisher.java'] });
+    writeJson(path.join(f.dir, 'backend-profile.json'), { fixtureFiles: ['OrdersController.java', 'Listener.java'] });
+    const fillerOrigin = path.join(f.dir, 'filler origin');
+    fs.mkdirSync(fillerOrigin);
+    git(fillerOrigin, 'init', '-b', 'develop');
+    fs.writeFileSync(path.join(fillerOrigin, 'index.js'), 'export const value = 1;\n');
+    git(fillerOrigin, 'add', '.');
+    git(fillerOrigin, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'filler');
+    const fillerProfile = path.join(f.dir, 'filler-profile.json');
+    writeJson(fillerProfile, {});
+    f.config.profiles.filler = { repomix: fillerProfile };
+    const caller = required(f.config.groups[0].repos[0]);
+    const provider = required(f.config.groups[0].repos[1]);
+    const fillers = Array.from({ length: 8 }, (_, index) => ({
+        name: `filler-${index}`,
+        url: fillerOrigin,
+        profile: 'filler',
+    }));
+    f.config.groups[0].repos = [provider, ...fillers, caller];
+    writeJson(f.configPath, f.config);
+    const tasks = (await loadPipelineConfig(f.configPath)).tasks;
+    const first = required(tasks[0]);
+    const last = required(tasks[9]);
+    const tracked = trackGitBarrier(f, last.localDirName, 10);
+    expectExit(tracked.run(10), 0);
+    const events = tracked.events();
+    const gitReady = events.filter(({ kind }) => kind === 'git-ready');
+    assert.equal(gitReady.length, 10);
+    assert.equal(gitReady.at(-1)?.repo, last.localDirName);
+    const firstSelection = events.findIndex(({ kind }) => kind === 'selection-start');
+    assert(firstSelection > events.findLastIndex(({ kind }) => kind === 'git-ready'));
+    assert(
+        events.findIndex(({ kind }) => kind === 'notebook') >
+            events.findLastIndex(({ kind }) => kind === 'selection-ready'),
+    );
+    const initialCatalog = required(f.catalogs()[0]);
+    assert.equal(initialCatalog.catalog.projects.length, 10);
+    const relations = initialCatalog.catalog.relations;
+    assert.deepEqual(relations.map(({ protocol }) => protocol).sort(), ['amqp', 'http']);
+    for (const relation of relations) {
+        assert.equal(relation.resolution, 'resolved');
+        assert.equal(relation.source.projectKey, last.stateKey);
+        assert(relation.targets.some(({ projectKey }) => projectKey === first.stateKey));
+    }
+    const states = (): Record<string, FixtureState> =>
+        JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>;
+    const initialStates = states();
+    for (const task of [first, last]) {
+        const generation = required(initialStates[task.stateKey]).generationId;
+        const manifest = readManifest(path.join(artifactTerritory(f.dir, task), generation));
+        const projection = manifest.integrations as { relations: IntegrationCatalog['relations'] };
+        assert.deepEqual(projection.relations.map(({ id }) => id).sort(), relations.map(({ id }) => id).sort());
+        const body = fs.readFileSync(
+            path.join(artifactTerritory(f.dir, task), generation, required(manifest.artifacts[0]).localPath),
+            'utf8',
+        );
+        for (const relation of relations) assert(body.includes(relation.id));
+    }
+    const initialRemote = f.readRemote();
+    expectExit(tracked.run(0), 0);
+    expectReadOnlyRemote(initialRemote, f.readRemote());
+    assert(!tracked.events().some(({ kind }) => kind === 'selection-start'));
+
+    fs.writeFileSync(path.join(f.gitRepo, 'Publisher.java'), '\n' + publisher);
+    git(f.gitRepo, 'add', '.');
+    git(
+        f.gitRepo,
+        '-c',
+        'user.name=Fixture',
+        '-c',
+        'user.email=fixture@example.invalid',
+        'commit',
+        '-m',
+        'move publisher evidence',
+    );
+    expectExit(tracked.run(1), 0);
+    const changed = states();
+    assert.equal(required(changed[first.stateKey]).snapshotId, required(initialStates[first.stateKey]).snapshotId);
+    assert.notEqual(required(changed[first.stateKey]).fingerprint, required(initialStates[first.stateKey]).fingerprint);
+    assert.notEqual(required(changed[last.stateKey]).snapshotId, required(initialStates[last.stateKey]).snapshotId);
+    for (const filler of tasks.slice(1, 9)) assert.deepEqual(changed[filler.stateKey], initialStates[filler.stateKey]);
+    const changedCatalog = required(f.catalogs()[0]);
+    assert.notEqual(changedCatalog.catalog.fingerprint, initialCatalog.catalog.fingerprint);
+    const changedPublisher = required(changedCatalog.catalog.relations.find(({ protocol }) => protocol === 'amqp'));
+    assert.notEqual(
+        changedPublisher.source.commit,
+        required(relations.find(({ protocol }) => protocol === 'amqp')).source.commit,
+    );
+
+    const failed = tracked.run(0, last.localDirName);
+    expectExit(failed, 1);
+    assert(!tracked.events().some(({ kind, repo }) => kind === 'snapshot' && repo === last.localDirName));
+    assert.deepEqual(states()[last.stateKey], changed[last.stateKey]);
+    const partial = required(f.catalogs()[0]);
+    assert.equal(partial.catalog.projects.length, 9);
+    assert.equal(partial.catalog.relations.length, 0);
+    assert(partial.catalog.unavailableProjects.some(({ projectKey }) => projectKey === last.stateKey));
+    const receipt = JSON.parse(fs.readFileSync(path.join(partial.directory, 'publication.json'), 'utf8')) as {
+        complete: boolean;
+    };
+    assert.equal(receipt.complete, false);
+});
+
+test('a filtered integration run preserves catalogs and publication receipts in an unselected notebook', (t) => {
+    const f = integrationPipelineFixture(t);
+    required(f.config.groups[0].repos[1]).notebookId = 'other-notebook';
+    writeJson(f.configPath, f.config);
+    expectExit(f.pipeline(), 0);
+    const other = required(f.catalogs().find(({ catalog }) => catalog.notebookId === 'other-notebook'));
+    const filenames = ['catalog.json', 'publication.json'].map((name) => path.join(other.directory, name));
+    const before = filenames.map((filename) => fs.readFileSync(filename));
+    assert.equal((JSON.parse(required(before[1]).toString('utf8')) as { complete: boolean }).complete, true);
+    const stateBefore = f.readState().find(({ notebookId }) => notebookId === 'other-notebook');
+    expectExit(f.pipeline('--repo', 'sample'), 0);
+    for (const [index, filename] of filenames.entries()) assert.deepEqual(fs.readFileSync(filename), before[index]);
+    assert.deepEqual(
+        f.readState().find(({ notebookId }) => notebookId === 'other-notebook'),
+        stateBefore,
+    );
+});
+
+test('a selected project with integration disabled invalidates coverage of its unselected peers in the same scope', async (t) => {
+    const f = integrationPipelineFixture(t);
+    expectExit(f.pipeline(), 0);
+    const initial = required(f.catalogs()[0]);
+    const receiptPath = path.join(initial.directory, 'publication.json');
+    assert.equal((JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as { complete: boolean }).complete, true);
+    const tasks = (await loadPipelineConfig(f.configPath)).tasks;
+    const provider = required(tasks[1]);
+    const previousState = (JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>)[
+        provider.stateKey
+    ];
+    const remote = f.readRemote();
+    required(f.config.groups[0].repos[0]).integrations = { enabled: false };
+    writeJson(f.configPath, f.config);
+    expectExit(f.pipeline('--repo', 'sample'), 0);
+    const partial = required(f.catalogs()[0]);
+    assert.equal(partial.catalog.projects.length, 0);
+    assert.equal(partial.catalog.relations.length, 0);
+    assert.deepEqual(
+        partial.catalog.unavailableProjects
+            .map(({ sourceName, reason }) => ({ sourceName, reason }))
+            .sort((left, right) => left.sourceName.localeCompare(right.sourceName)),
+        [
+            { sourceName: 'orders', reason: 'not_selected' },
+            { sourceName: 'sample', reason: 'integrations_disabled' },
+        ],
+    );
+    assert.equal((JSON.parse(fs.readFileSync(receiptPath, 'utf8')) as { complete: boolean }).complete, false);
+    assert.deepEqual(
+        (JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>)[provider.stateKey],
+        previousState,
+    );
+    const previousProvider = required(remote.sources.find(({ title }) => title === 'orders.md'));
+    assert.deepEqual(
+        f.readRemote().sources.find(({ id }) => id === previousProvider.id),
+        previousProvider,
+    );
+});
+
+test('cached projects without integration defer Notebook reconciliation until the final phase', (t) => {
+    const f = fixture(t);
+    f.config.groups[0].repos.push({ name: 'second', url: f.gitRepo });
+    writeJson(f.configPath, f.config);
+    expectExit(f.pipeline(), 0);
+    const remote = f.readRemote();
+    const repeated = f.pipeline();
+    expectExit(repeated, 0);
+    const finalPhase = repeated.stdout.indexOf('[FASE 4/4 ARTEFATOS E PUBLICAÇÃO]');
+    const firstReconciliation = repeated.stdout.indexOf(
+        'Reconciliando publicação remota com os artefatos canônicos em cache',
+    );
+    assert(finalPhase >= 0 && firstReconciliation > finalPhase);
+    assert.equal(
+        (repeated.stdout.match(/Reconciliando publicação remota com os artefatos canônicos em cache/g) ?? []).length,
+        2,
+    );
+    assert.doesNotMatch(repeated.stdout, /Snapshot: \d+ entrada\(s\)/);
+    expectReadOnlyRemote(remote, f.readRemote());
+});
 
 test('integration pipeline reconciles all projects before upload and refreshes the caller when only the target changes', async (t) => {
     const f = integrationPipelineFixture(t);
