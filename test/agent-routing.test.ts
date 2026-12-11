@@ -230,11 +230,8 @@ test('synthetic routing cases cover all canonical routes and delivery modes with
         const delivery = catalog.deliveries[scenario.expected_delivery];
         assert(delivery, `Unknown expected delivery: ${scenario.expected_delivery}`);
         assert(delivery.allowed_routes.includes(scenario.expected_route), scenario.id);
-        assert.deepEqual(
-            [catalog.entry_stage, ...route.stages, ...delivery.stages],
-            scenario.expected_stages,
-            scenario.id,
-        );
+        const stages = [catalog.entry_stage, ...route.stages, ...delivery.stages];
+        assert.deepEqual(stages, scenario.expected_stages, scenario.id);
         covered.add(scenario.expected_route);
         deliveries.add(scenario.expected_delivery);
     }
