@@ -17,7 +17,13 @@ export type PreparedCommand =
 export type PreparedArguments =
     | { command: 'prepare'; requestId: string; rootAgent: string; sourceReceiptId: string }
     | { command: 'inspect-prepared'; ref: PreparedReference; rootAgent: string }
-    | { command: 'prepared' | 'recover-prepared'; ref: PreparedReference; rootAgent: string; receiptOnly: boolean }
+    | {
+          command: 'prepared' | 'recover-prepared';
+          ref: PreparedReference;
+          rootAgent: string;
+          receiptOnly: boolean;
+          report?: true;
+      }
     | { command: 'project-prepared'; ref: PreparedReference; rootAgent: string; unit: string; offset: number }
     | {
           command: 'read-prepared';
@@ -56,6 +62,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
     let rootAgent: string;
     let sourceReceiptId: string;
     let receiptOnly = false;
+    let report = false;
     let field: string | undefined;
     let offset: string | undefined;
     let unit: string | undefined;
@@ -68,6 +75,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
                     'root-agent': { type: 'string' },
                     'source-receipt-id': { type: 'string' },
                     'receipt-only': { type: 'boolean' },
+                    report: { type: 'boolean' },
                     field: { type: 'string' },
                     offset: { type: 'string' },
                     unit: { type: 'string' },
@@ -83,6 +91,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             }
             if (
                 (!acceptsReceiptOnly && seen.has('receipt-only')) ||
+                (seen.has('report') && !seen.has('receipt-only')) ||
                 (!readsPage && seen.has('field')) ||
                 (!readsPage && !projects && seen.has('offset')) ||
                 (!projects && seen.has('unit'))
@@ -92,6 +101,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             rootAgent = typeof values['root-agent'] === 'string' ? values['root-agent'] : '';
             sourceReceiptId = typeof values['source-receipt-id'] === 'string' ? values['source-receipt-id'] : '';
             receiptOnly = values['receipt-only'] === true;
+            report = values.report === true;
             field = typeof values.field === 'string' ? values.field : undefined;
             offset = typeof values.offset === 'string' ? values.offset : undefined;
             unit = typeof values.unit === 'string' ? values.unit : undefined;
@@ -147,5 +157,5 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         return { command, ref, rootAgent, unit: selected, offset: Number(start) };
     }
     if (command === 'inspect-prepared') return { command, ref, rootAgent };
-    return { command, ref, rootAgent, receiptOnly };
+    return { command, ref, rootAgent, receiptOnly, ...(report ? { report: true } : {}) };
 }

@@ -52,7 +52,7 @@ Pedido humano original sanitizado, contexto mínimo e estado/recibos íntegros q
 
 1. Carregue Pre-fetch; nova solicitação exige despacho real do router, salvo continuidade válida.
 2. Valide decisão/recibo e execute a sequência pelo catálogo e execution.md, com handoff mínimo e tracking.
-3. Antes de avançar, confira retorno original e condições do contrato. Falha/pendência segue continuidade, sem replay.
+3. Confira retorno original e condições do contrato. Em CONSULT ou RECOVER_CONSULTATION com resposta, apresente o Markdown conforme execution.md e pare em AWAITING_USER_DECISION. Retome só por decisão humana vinculada conforme continuity.md.
 4. Consolide conforme contrato de entrega e formato solicitado; verifique evidências e suficiência.
 
 ## Contrato de saída
@@ -61,7 +61,7 @@ Resposta em português conforme rota, modalidade e output_requirements; preserve
 
 ## Condições de parada
 
-Sem pré-condição ou retorno válido, aplique execution.md/continuity.md; não assuma o papel ausente.
+Em AWAITING_USER_DECISION encerre o turno antes de validar ou entregar outro artefato. Sem pré-condição ou retorno válido, aplique execution.md/continuity.md; não assuma o papel ausente.
 
 ## Checklist de conclusão
 

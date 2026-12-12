@@ -4,6 +4,8 @@ No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references
 
 ## Recibo interno do validador
 
+Para validação focal solicitada após a consulta, entregue os vereditos e as evidências do recorte, as exclusões e as lacunas. Desenho, plano e texto para Jira aplicam-se apenas quando solicitados. Um recorte validado não confere prontidão à solução inteira.
+
 Retorne um Markdown técnico compacto ou YAML legível com os campos abaixo. Não repita o resultado inteiro do Gemini; preserve informação decisiva e referencie IDs locais Vxx. O alvo é aproximadamente 10.000 caracteres em demanda complexa, menor em história simples; se precisar omitir conteúdo material, declare cobertura parcial em vez de ocultar. Este é contrato instrucional, não schema executável.
 
 - `work_item`, `consultation_status`, `request_id`, `validation_status`, `readiness`, `baseline`: projetos, identidades e revisões efetivamente verificados, ambiente e lacunas.

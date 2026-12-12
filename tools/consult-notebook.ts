@@ -32,10 +32,10 @@ function emit(value: object, code = 0): void {
     process.exitCode = code;
 }
 
-function output(result: ConsultationResult, receiptOnly = false, preparation?: object): void {
+function output(result: ConsultationResult, receiptOnly = false, preparation?: object, review?: object): void {
     const value = consultationOutput(result, receiptOnly);
     emit(
-        preparation ? { ...value, preparation } : value,
+        preparation ? { ...value, preparation, review } : value,
         result.status === 'OK' || result.status === 'PARCIAL' ? 0 : 1,
     );
 }
@@ -44,6 +44,11 @@ function output(result: ConsultationResult, receiptOnly = false, preparation?: o
 function targetPolicy() {
     loadEnvFile(path.join(projectRoot, '.env'));
     return consultationTargetPolicy(process.env);
+}
+
+function sanitizeReportQuestion(text: string) {
+    const env = loadEnvFile(path.join(projectRoot, '.env'));
+    return createDiagnosticSanitizer(env.secrets)(text);
 }
 
 /** Only the reserved execution path starts the browser worker. */
@@ -112,10 +117,10 @@ async function main(): Promise<void> {
     if (name === '--help' && !args.length) {
         console.log(
             [
-                'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
+                'Manual: npm run --silent consult -- <pedido> [--receipt-only [--report]]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
-                'Recuperação: substitua prepared por recover-prepared (somente leitura) ou inspect-prepared (projeção).',
+                'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
                 'Projeção: project-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--unit <index|answer|evidence|mermaid-N|section-N>] [--offset <n>]',
                 'root-agent = agent-root ou lt-root (handoff.from), nunca o diretório do workspace.',
@@ -189,14 +194,18 @@ async function main(): Promise<void> {
             });
             return;
         }
-        const { result, preparation } = await runPreparedConsultation(
+        const consultation = await runPreparedConsultation(
             directory,
             ref,
             rootAgent,
             (request) => execute(() => request),
-            { targetPolicy, recoverOnly: parsed.command === 'recover-prepared' },
+            {
+                targetPolicy,
+                recoverOnly: parsed.command === 'recover-prepared',
+                ...(parsed.report ? { sanitizeReportQuestion } : {}),
+            },
         );
-        output(result, parsed.receiptOnly, preparation);
+        output(consultation.result, parsed.receiptOnly, consultation.preparation, consultation.review);
         return;
     }
     const [flag] = args;

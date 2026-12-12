@@ -34,7 +34,7 @@ agents:
     profile: .github/agents/notebooklm-consultant.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/notebook-grounding/references/response-contract.md
-    purpose: Executa ou recupera a consulta por referência preparada e normaliza evidências.
+    purpose: Executa ou recupera a consulta e devolve o Markdown integral por referência à raiz de origem.
   lt-code-validator:
     role: specialist
     profile: .github/agents/lt-code-validator.agent.md
@@ -54,6 +54,16 @@ agents:
     workflows: [NONE, SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/jira-mcp-usage/references/publication-contract.md
     purpose: Prepara, aplica e verifica criação/atualização textual autorizada no Jira.
+
+# Aplica-se a toda ocorrência dessa etapa, inclusive na recuperação.
+review_policy:
+  after_stage: notebooklm-consultant
+  tasks: [CONSULT, RECOVER_CONSULTATION]
+  delivery: {format: markdown, self_contained: true, return_to: originating_root}
+  status: AWAITING_USER_DECISION
+  automatic_advance: false
+  requires_explicit_user_decision: true
+  reuse_existing_result: true
 
 # Toda nova solicitação começa por entry_stage, inclusive DIRECT e rotas terminais.
 # Estas etapas são posteriores à triagem; a modalidade permitida define a entrega.
@@ -86,6 +96,10 @@ routes:
     workflow: SUPPORT
     stages: [source-discovery, prompt-engineer, notebooklm-consultant]
     purpose: Investigação técnica que precisa tanto de evidência externa quanto do ecossistema.
+  LT_REVIEW:
+    workflow: TECHNICAL_LEAD
+    stages: [lt-code-validator]
+    purpose: Validar no código um resultado já apresentado, com referência íntegra e recorte escolhido pelo desenvolvedor.
   LT_NOTEBOOK:
     workflow: TECHNICAL_LEAD
     stages: [prompt-engineer, notebooklm-consultant, lt-code-validator]
@@ -99,22 +113,22 @@ routes:
 # Autorização de escrita é separada.
 deliveries:
   CHAT:
-    allowed_routes: [DIRECT, CLARIFY, MAINTENANCE_HANDOFF, OUTSIDE_SCOPE, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    allowed_routes: [DIRECT, CLARIFY, MAINTENANCE_HANDOFF, OUTSIDE_SCOPE, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
     stages: []
     purpose: Resposta ou parecer no chat, sem persistência.
   JIRA_DRAFT:
-    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
     stages: [docs-engineer]
     purpose: Card para revisão, sem escrita Jira.
   MARKDOWN_FILE:
-    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
     stages: [docs-engineer]
     purpose: Documento Markdown local autorizado.
   JIRA_UPDATE:
-    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
     stages: [docs-engineer, jira-publisher]
     purpose: Atualização autorizada de título/descrição de item existente.
   JIRA_CREATE:
-    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK]
+    allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
     stages: [docs-engineer, jira-publisher]
     purpose: Criação autorizada de itens explicitamente delimitados.

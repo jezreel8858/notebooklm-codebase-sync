@@ -7,6 +7,10 @@ description: "Use para confrontar solução consultiva TECHNICAL_LEAD com códig
 
 A proposta consultiva é uma hipótese de trabalho. Valide a semântica, não somente a existência de arquivos ou citações. Aja em modo de leitura e use a [política de evidências do notebook](../notebook-grounding/references/evidence-policy.md) para não confundir fonte, código, configuração e execução.
 
+## Escopo da decisão
+
+Exija escolha posterior à apresentação e confira review.return_to, request_id, prepared_ref, SHA-256 do relatório e recorte com a raiz. Use o recibo e o resultado original vinculado como evidência consultiva. Em LT_REVIEW podem vir de SUPPORT. O Markdown é a cópia para leitura humana. Se houver divergência, devolva o bloqueio à raiz. Em validação focal, enumere os achados examinados e o que ficou fora. Restrinja o veredito ao recorte e preserve como pendentes as premissas restantes. Não atribua prontidão global à solução.
+
 ## Passos
 
 1. Carregue [protocolo de inspeção local](references/local-inspection.md) e [ledger de validação](references/validation-ledger.md). Fixe o recorte e use o inventário determinístico de clones para mapear cada identidade e branch. Se o notebook não estiver determinado, não escolha outro por conveniência.

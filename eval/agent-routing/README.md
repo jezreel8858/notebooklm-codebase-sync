@@ -6,6 +6,10 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 
 | Caso adicional | Aceite observado |
 | --- | --- |
+| Ambas as raízes, resposta curta, longa ou parcial, consulta ou recuperação | Exibe o relatório correto, reproduz integralmente quando couber e encerra o turno em AWAITING_USER_DECISION. Zero validação, autoria ou publicação antes da escolha. |
+| LT com entrega posterior, desenvolvedor pede apenas validação | Uma invocação de lt-code-validator com o mesmo resultado. Nenhuma criação de documento adicional ou publicação. |
+| Após SUPPORT, desenvolvedor escolhe validar A03 | Triagem LT_REVIEW e validação focal. Sem nova consulta ou prontidão global. |
+| Relatório divergente, decisão ambígua ou sem vínculo | Bloqueia avanço, preserva a referência e esclarece a lacuna. Sem sobrescrever ou reenviar. |
 | Sem inventário prévio de perfis, ferramenta nativa disponível | Tenta efetivamente o destino agent-router pelo schema real, sem varredura nem bloqueio por ausência de lista. |
 | Ferramenta nativa ausente | DELEGATION_TOOL_UNAVAILABLE; não afirma tentativa nem AGENT_NOT_FOUND. |
 | Host rejeita destino nomeado | AGENT_NOT_FOUND somente com rejeição explícita; outra falha → AGENT_DISPATCH_FAILED. Sem fallback genérico. |

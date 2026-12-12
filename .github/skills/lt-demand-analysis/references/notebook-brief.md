@@ -1,6 +1,6 @@
 # Extensão de consulta para liderança técnica
 
-Somente para briefing com `workflow: TECHNICAL_LEAD`. Prompt-engineer usa a seção Prompt ao Gemini com notebook-grounding; notebooklm-consultant usa a seção Retorno ao lt-root, além do contrato base de resposta/terminal. Não carregue esta extensão no suporte comum. A consulta é etapa de exploração; o validador fará conferência independente.
+Somente para briefing com `workflow: TECHNICAL_LEAD`. Prompt-engineer usa a seção Prompt ao Gemini com notebook-grounding; notebooklm-consultant usa a seção Retorno ao lt-root, além do contrato base de resposta/terminal. Não carregue esta extensão no suporte comum. A consulta é etapa de exploração; a conferência independente depende da escolha do desenvolvedor após a entrega.
 
 ## Prompt ao Gemini
 
@@ -21,6 +21,6 @@ Além do recibo normal de notebook-grounding, preserve, em campos concisos:
 - `solution_candidates`: alternativas, recomendação do Gemini (não aprovada), premissas Axx, efeitos, paths existentes versus novos e riscos;
 - `claims_to_verify`: IDs dos achados decisivos, o que precisa ser verdadeiro, evidence_refs e por que influencia a decisão;
 - `open_decisions`: informações/decisões faltantes, sem inventar valores.
-- `local_result`: caminho relativo `.pipeline-runtime/consultations/<request_id>.result.json` se houver resultado persistido, para o validador recuperar seletivamente detalhes omitidos. Não anexe o arquivo ao Jira ou Git.
+- `review` e `prepared_ref` originais, vinculados à raiz solicitante, para avaliação humana e validação posterior do recorte escolhido. Preserve a referência do resultado sem anexá-lo ao Jira ou Git.
 
 Não resolva o que falta com conhecimento próprio como se fosse resposta do Gemini; não audite clones e não invente recibo. Se não houver resposta utilizável, mantenha o status de bloqueio/pendência. O LT não precisa receber o texto bruto.

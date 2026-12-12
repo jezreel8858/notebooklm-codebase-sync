@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
+import { publishConsultationReport } from './consultation-report.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
@@ -131,8 +132,12 @@ function digest(bytes: Buffer): string {
 
 /** Resolve workspace runtime directories, rejecting redirected parents before creating children. */
 export function consultationsDirectory(workspaceRoot: string, create = true): string {
+    return runtimeDirectory(workspaceRoot, ['.pipeline-runtime', 'consultations'], create);
+}
+
+function runtimeDirectory(workspaceRoot: string, components: string[], create: boolean): string {
     let current = fs.realpathSync(workspaceRoot);
-    for (const component of ['.pipeline-runtime', 'consultations']) {
+    for (const component of components) {
         current = path.join(current, component);
         if (create) {
             try {
@@ -458,11 +463,43 @@ export async function runPreparedConsultation(
     ref: PreparedReference,
     rootAgent: string,
     run: (request: ConsultationRequest) => Promise<ConsultationResult>,
-    options: { targetPolicy: () => ConsultationTargetPolicy; recoverOnly?: boolean },
-) {
+    options: {
+        targetPolicy: () => ConsultationTargetPolicy;
+        recoverOnly?: boolean;
+        sanitizeReportQuestion?: (text: string) => string;
+    },
+): Promise<{
+    result: ConsultationResult;
+    preparation: ReturnType<typeof readPreparedState>['preparation'];
+    review?: ReturnType<typeof publishConsultationReport>;
+}> {
     const state = readPreparedState(directory, ref, rootAgent);
-    const { request, preparation, existing, finish } = state;
-    if (options.recoverOnly) return recoverPreparedState(state);
+    const { request, preparation, existing } = state;
+    function finish(result: ConsultationResult) {
+        const bound = state.finish(result);
+        if (!options.sanitizeReportQuestion || !('answer' in result)) return bound;
+        try {
+            const reports = runtimeDirectory(directory, ['reports'], true);
+            const review = publishConsultationReport(
+                reports,
+                ref,
+                rootAgent,
+                options.sanitizeReportQuestion(request.question),
+                result,
+            );
+            return { ...bound, review };
+        } catch {
+            throw new PreparationError(
+                'REPORT_UNAVAILABLE',
+                'Não foi possível verificar ou gerar o Markdown. Preserve o resultado e recupere somente a mesma referência.',
+                {
+                    phase: 'local',
+                    submission: 'reply_received',
+                },
+            );
+        }
+    }
+    if (options.recoverOnly && !existing) return recoverPreparedState(state);
     if (existing) return finish(existing);
     if (preparation.resolved_notebook_id === null) {
         throw new PreparationError(
