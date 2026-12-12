@@ -11,7 +11,7 @@ function experiment() {
         schema_version: 1,
         repetitions: 1,
         cases: [{ case_id: 'flow', conditions_sha256: digest }],
-        observations: ['web-manual', 'mcp', 'cli', 'browser'].map((provider) => ({
+        observations: ['web-manual', 'cli', 'browser'].map((provider) => ({
             provider,
             case_id: 'flow',
             repetition: 1,
@@ -20,7 +20,7 @@ function experiment() {
             latency_ms: 1000,
             answer_sha256: answer,
             integrity: 'pass',
-            review: { ...fullReview, coverage: provider === 'mcp' ? 1 : 2 },
+            review: { ...fullReview, coverage: provider === 'cli' ? 1 : 2 },
         })),
     };
 }
@@ -29,7 +29,7 @@ test('compares the predeclared matrix with weighted scores and observed partial 
     const report = compareNotebookProviders(experiment());
     assert.equal(report.comparable, true);
     assert.equal(report.meets_proposed_quality_gate, true);
-    assert.equal(report.metrics.find((item) => item.provider === 'mcp')?.quality_0_to_100, 87.5);
+    assert.equal(report.metrics.find((item) => item.provider === 'cli')?.quality_0_to_100, 87.5);
     assert.equal(report.metrics.find((item) => item.provider === 'browser')?.partial, 1);
 });
 

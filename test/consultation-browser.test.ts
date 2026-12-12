@@ -70,11 +70,7 @@ test('browser waits for positive completion and stable full answer; never return
     assert.equal(result.answer, renderBrowserAnswer(final).answer);
     assert.ok(result.answer.includes('```mermaid\n' + code + '\n```'));
     assert.ok(result.answer.endsWith('Conclusão'));
-    const normalized = normalizeReply(
-        { structuredContent: result },
-        '11111111-2222-3333-4444-555555555555',
-        (value) => value,
-    );
+    const normalized = normalizeReply(result, '11111111-2222-3333-4444-555555555555', (value) => value);
     assert.equal(normalized.status, 'OK');
     if (!('answer' in normalized)) assert.fail('missing answer');
     assert.equal(normalized.truncated, false);
@@ -302,7 +298,7 @@ test('browser history diagnostics distinguish pre-click rejection from post-clic
         ['browser_turn_correlation', 'BROWSER_TURN_CORRELATION'],
     ]) {
         const result = normalizeReply(
-            { structuredContent: { status: 'error', error_details: { category } } },
+            { status: 'error', category },
             '11111111-2222-3333-4444-555555555555',
             (value) => value,
         );
@@ -403,7 +399,7 @@ test('unplaced code remains intact but makes browser capture operationally parti
     assert.equal(reply.browser_capture.unplaced_code_blocks, 1);
     assert.equal(reply.browser_capture.capture_integrity, 'LIMITED');
     assert.ok(reply.answer.includes(snapshot.codeBlocks[0]!));
-    const result = normalizeReply({ structuredContent: reply }, '11111111-2222-3333-4444-555555555555', (s) => s);
+    const result = normalizeReply(reply, '11111111-2222-3333-4444-555555555555', (s) => s);
     assert.equal(result.status, 'PARCIAL');
 });
 

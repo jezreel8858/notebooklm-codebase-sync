@@ -180,11 +180,9 @@ test('setup preserves an activated release when its probe fails and directs repa
     const bin = path.join(tools, 'nlm-releases', releaseId, 'bin');
     fs.mkdirSync(bin, { recursive: true });
     const extension = process.platform === 'win32' ? '.cmd' : '';
-    for (const name of ['nlm', 'notebooklm-mcp']) {
-        const target = path.join(bin, name + extension);
-        fs.copyFileSync(config.runtime.binaries.nlm, target);
-        fs.chmodSync(target, 0o700);
-    }
+    const target = path.join(bin, 'nlm' + extension);
+    fs.copyFileSync(config.runtime.binaries.nlm, target);
+    fs.chmodSync(target, 0o700);
     config.runtime.binaries.nlm = 'nlm';
     fs.writeFileSync(configFile, `export default ${JSON.stringify(config)};`);
     const manifest = path.join(tools, 'nlm-active.json');

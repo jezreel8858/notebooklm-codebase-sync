@@ -5,7 +5,7 @@ import type { SpawnOptions } from 'node:child_process';
 import { projectRoot } from '../../shared/project-root.ts';
 import { hasErrorCode } from '../../shared/validation.ts';
 import { resolveNlmStorage } from './nlm-storage.ts';
-import { resolveManagedNlmExecutables } from './managed-nlm.ts';
+import { resolveManagedNlmExecutable } from './managed-nlm.ts';
 
 export interface CommandInvocation {
     executable: string;
@@ -144,16 +144,15 @@ const managedToolPaths: Readonly<Record<string, readonly string[]>> = {
     codegraph: ['codegraph', 'node_modules', '.bin', 'codegraph'],
     repomix: ['repomix', 'node_modules', '.bin', 'repomix'],
     nlm: ['bin', 'nlm'],
-    'notebooklm-mcp': ['bin', 'notebooklm-mcp'],
 };
 
 export function resolvePipelineExecutable(tool: string, bin: string, baseDir: string): string | null {
     bin = executablePath(bin);
-    if (bin === tool && (tool === 'nlm' || tool === 'notebooklm-mcp')) {
-        const release = resolveManagedNlmExecutables(projectToolsDir, (candidate) =>
+    if (bin === tool && tool === 'nlm') {
+        const release = resolveManagedNlmExecutable(projectToolsDir, (candidate) =>
             resolveExecutable(candidate, baseDir),
         );
-        if (release) return tool === 'nlm' ? release.nlmExecutable : release.mcpExecutable;
+        if (release) return release.nlmExecutable;
     }
     const managed = managedToolPaths[tool];
     if (bin === tool && managed) {

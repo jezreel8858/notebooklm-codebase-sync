@@ -11,7 +11,7 @@ import {
     managedNlmManifestPath,
     managedNlmReleasePaths,
     readManagedNlmRelease,
-    resolveManagedNlmExecutables,
+    resolveManagedNlmExecutable,
     validateNlmVersion,
 } from '../src/infrastructure/runtime/managed-nlm.ts';
 import { acquireLock, resolveExecutable, writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
@@ -21,11 +21,9 @@ import { required } from './helpers/required.ts';
 const oldReleaseId = '11111111-1111-4111-8111-111111111111';
 const executableName = (name: string): string => name + (process.platform === 'win32' ? '.exe' : '');
 
-function writeExecutables(directory: string): void {
+function writeNlmExecutable(directory: string): void {
     fs.mkdirSync(directory, { recursive: true });
-    for (const name of ['nlm', 'notebooklm-mcp']) {
-        fs.writeFileSync(path.join(directory, executableName(name)), 'fixture executable', { mode: 0o700 });
-    }
+    fs.writeFileSync(path.join(directory, executableName('nlm')), 'fixture executable', { mode: 0o700 });
 }
 
 function fixture(t: TestContext) {
@@ -57,11 +55,10 @@ function fixture(t: TestContext) {
         log: (message) => logs.push(message),
         runInstall: (_executable, args, options) => {
             installs.push({ args, env: options.env });
-            writeExecutables(required(options.env.UV_TOOL_BIN_DIR));
+            writeNlmExecutable(required(options.env.UV_TOOL_BIN_DIR));
         },
         verify: (candidate, environment) => {
             assert(candidate.nlmExecutable.startsWith(candidate.releaseDir + path.sep));
-            assert(candidate.mcpExecutable.startsWith(candidate.releaseDir + path.sep));
             assert(environment.NLM_DATA_DIR?.endsWith(path.join('probe-data')));
             assert.equal(environment.NOTEBOOKLM_MCP_CLI_PATH, environment.NLM_DATA_DIR);
             assert.notEqual(environment.NLM_DATA_DIR, authDirectory);
@@ -77,7 +74,7 @@ function fixture(t: TestContext) {
     };
     const seed = (version = '0.16.9') => {
         const directories = managedNlmReleasePaths(toolsDir, oldReleaseId);
-        writeExecutables(directories.binDir);
+        writeNlmExecutable(directories.binDir);
         writeJsonAtomic(managedNlmManifestPath(toolsDir), { schemaVersion: 1, releaseId: oldReleaseId, version });
         return directories;
     };
@@ -94,18 +91,17 @@ function fixture(t: TestContext) {
     };
 }
 
-test('an update validates both commands in their final immutable directory before atomically selecting the release', async (t) => {
+test('an update validates the CLI in their final immutable directory before atomically selecting the release', async (t) => {
     const f = fixture(t);
     const legacy = path.join(f.toolsDir, 'bin');
-    writeExecutables(legacy);
+    writeNlmExecutable(legacy);
     const result = await f.update();
     assert.equal(result.changed, true);
     assert.equal(result.version, '0.18.2');
     const receipt = readManagedNlmRelease(f.toolsDir);
     assert.deepEqual(receipt, { schemaVersion: 1, releaseId: result.releaseId, version: '0.18.2' });
-    const selected = resolveManagedNlmExecutables(f.toolsDir, (filename) => resolveExecutable(filename, f.directory));
+    const selected = resolveManagedNlmExecutable(f.toolsDir, (filename) => resolveExecutable(filename, f.directory));
     assert.equal(selected?.nlmExecutable, result.nlmExecutable);
-    assert.equal(selected?.mcpExecutable, result.mcpExecutable);
     assert(fs.existsSync(path.join(legacy, executableName('nlm'))));
     const installation = required(f.installs[0]);
     assert.deepEqual(installation.args, [
@@ -130,8 +126,8 @@ test('an update validates both commands in their final immutable directory befor
     assert.equal(fs.existsSync(path.join(f.toolsDir, 'nlm-update.lock')), false);
 });
 
-test('network, installer, missing companion, probe and version failures preserve the previous release and account', async (t) => {
-    for (const failure of ['network', 'partial install', 'missing mcp', 'probe', 'version']) {
+test('network, installer, missing executable, probe and version failures preserve the previous release and account', async (t) => {
+    for (const failure of ['network', 'partial install', 'missing nlm', 'probe', 'version']) {
         await t.test(failure, async (child) => {
             const f = fixture(child);
             const old = f.seed();
@@ -147,10 +143,10 @@ test('network, installer, missing companion, probe and version failures preserve
                     throw new Error('installer failed after writing candidate files');
                 };
             }
-            if (failure === 'missing mcp') {
+            if (failure === 'missing nlm') {
                 overrides.runInstall = async (executable, args, options) => {
                     await f.base.runInstall?.(executable, args, options);
-                    fs.unlinkSync(path.join(required(options.env.UV_TOOL_BIN_DIR), executableName('notebooklm-mcp')));
+                    fs.unlinkSync(path.join(required(options.env.UV_TOOL_BIN_DIR), executableName('nlm')));
                 };
             }
             if (failure === 'probe')
@@ -161,7 +157,6 @@ test('network, installer, missing companion, probe and version failures preserve
             await assert.rejects(f.update(overrides));
             assert.equal(fs.readFileSync(managedNlmManifestPath(f.toolsDir), 'utf8'), before);
             assert(fs.existsSync(path.join(old.binDir, executableName('nlm'))));
-            assert(fs.existsSync(path.join(old.binDir, executableName('notebooklm-mcp'))));
             assert.deepEqual(fs.readdirSync(path.join(f.toolsDir, 'nlm-releases')), [oldReleaseId]);
             assert.equal(fs.readFileSync(f.authFile, 'utf8'), 'existing account credentials must stay untouched');
             assert.equal(fs.existsSync(path.join(f.toolsDir, 'nlm-update.lock')), false);
@@ -206,7 +201,7 @@ test('a healthy active version is kept when the resolved candidate has the same 
 test('a broken active installation is repaired even when its version is unchanged', async (t) => {
     const f = fixture(t);
     const old = f.seed('0.18.2');
-    fs.unlinkSync(path.join(old.binDir, executableName('notebooklm-mcp')));
+    fs.unlinkSync(path.join(old.binDir, executableName('nlm')));
     const result = await f.update({ version: '0.18.2' });
     assert.equal(result.changed, true);
     assert.notEqual(result.releaseId, oldReleaseId);
@@ -232,7 +227,7 @@ test('malformed pointers fail closed, while an absent pointer permits legacy dis
     const f = fixture(t);
     assert.equal(readManagedNlmRelease(f.toolsDir), null);
     assert.equal(
-        resolveManagedNlmExecutables(f.toolsDir, () => {
+        resolveManagedNlmExecutable(f.toolsDir, () => {
             throw new Error('must not resolve');
         }),
         null,
@@ -333,7 +328,6 @@ test('an older default candidate is rejected without changing the active release
     await assert.rejects(f.update(), /0\.18\.2.*inferior.*0\.18\.3/);
     assert.equal(fs.readFileSync(manifest, 'utf8'), before);
     assert(fs.existsSync(path.join(previous.binDir, executableName('nlm'))));
-    assert(fs.existsSync(path.join(previous.binDir, executableName('notebooklm-mcp'))));
     assert.deepEqual(fs.readdirSync(path.join(f.toolsDir, 'nlm-releases')), [oldReleaseId]);
     assert.equal(fs.existsSync(path.join(f.toolsDir, 'nlm-update.lock')), false);
 });

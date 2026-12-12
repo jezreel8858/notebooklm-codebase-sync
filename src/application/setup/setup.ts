@@ -137,7 +137,7 @@ npm run update [-- --help]
 
 setup        Cria os arquivos locais e instala as ferramentas que faltam.
 doctor       Verifica as ferramentas habilitadas e a interface dos comandos.
-update       Atualiza o pacote gerenciado de nlm e notebooklm-mcp.
+update       Atualiza a CLI nlm gerenciada.
 --local-only Ignora o NotebookLM para preparar uma execução local.
 --login      Abre o login do Google após o setup.
 --probe-timeout-ms <ms> Limite de cada verificação, de 1 a 600000 ms.

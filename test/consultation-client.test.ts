@@ -26,25 +26,18 @@ test('consultation validates notebook scope, prompt length and deadline', () => 
     }
 });
 
-test('MCP result supports structured and text envelopes and preserves references without clipping', () => {
+test('browser response preserves references and long text', () => {
     const payload = {
         status: 'success',
         answer: 'evidência',
         conversation_id: 'conversation',
         references: [{ source_id: 'source-1' }],
     };
-    const structured = normalizeReply({ structuredContent: payload }, notebookId, (value) => value);
-    assert.equal(structured.status, 'OK');
-    if (structured.status !== 'OK') assert.fail('expected success');
-    assert.equal(structured.answer, 'evidência');
-    assert.match(structured.evidence, /source-1/);
-    const textReply = { content: [{ type: 'text', text: JSON.stringify(payload) }] };
-    assert.deepEqual(
-        normalizeReply(textReply, notebookId, (value) => value),
-        structured,
-    );
-    const longReply = { structuredContent: { ...payload, answer: 'x'.repeat(12001) } };
-    assert.equal(normalizeReply(longReply, notebookId, (value) => value).status, 'OK');
+    const result = normalizeReply(payload, notebookId, (value) => value);
+    assert.equal(result.status, 'OK');
+    assert.equal(result.answer, 'evidência');
+    assert.match(result.evidence, /source-1/);
+    assert.equal(normalizeReply({ ...payload, answer: 'x'.repeat(12001) }, notebookId, (value) => value).status, 'OK');
 });
 
 test('receipt-only output preserves status and omissions without returning the stored answer or evidence', () => {
@@ -70,33 +63,30 @@ test('receipt-only output preserves status and omissions without returning the s
     }
 });
 
-test('MCP errors do not return sensitive raw diagnostics or fabricate an answer', () => {
-    assert.deepEqual(
-        normalizeReply(
-            { isError: true, content: [{ type: 'text', text: 'Authentication expired. cookie=private' }] },
+test('browser failures expose only known diagnostics and never fabricate an answer', () => {
+    for (const [category, code] of [
+        ['browser_auth', 'BROWSER_AUTH_REQUIRED'],
+        ['browser_limit', 'OUTPUT_LIMIT'],
+        ['__proto__', 'BROWSER_UI'],
+        ['private-token', 'BROWSER_UI'],
+    ]) {
+        const result = normalizeReply(
+            { status: 'error', category, message: 'private-token' },
             notebookId,
-            (value) => value,
-        ),
-        {
-            status: 'BLOQUEADO',
-            code: 'AUTH_REQUIRED',
-            message: 'Sessão NLM inválida. O usuário deve executar npm run nlm -- login.',
-            diagnostic: { phase: 'query', submission: 'reply_received' },
-        },
-    );
-    const emptyReply = { structuredContent: { status: 'success' } };
-    assert.deepEqual(
-        normalizeReply(emptyReply, notebookId, (value) => value),
-        {
-            status: 'BLOQUEADO',
-            code: 'EMPTY_ANSWER',
-            message: 'O MCP não retornou uma resposta utilizável.',
-            diagnostic: { phase: 'normalization', submission: 'reply_received' },
-        },
-    );
+            (text) => text,
+        );
+        assert('code' in result);
+        assert.equal(result.code, code);
+        assert.deepEqual(result.diagnostic, { phase: 'query', submission: 'reply_received' });
+        assert.doesNotMatch(JSON.stringify(result), /private-token/);
+    }
+    const empty = normalizeReply({ status: 'success' }, notebookId, (value) => value);
+    assert('code' in empty);
+    assert.equal(empty.code, 'EMPTY_ANSWER');
+    assert.deepEqual(empty.diagnostic, { phase: 'normalization', submission: 'reply_received' });
 });
 
-test('terminal client waits for exactly one real stdio tool call and preserves arguments', async (t) => {
+test('terminal client waits for exactly one stdio request and preserves arguments', async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consultação & '));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const fixture = path.join(directory, 'server.cjs');
@@ -106,14 +96,9 @@ test('terminal client waits for exactly one real stdio tool call and preserves a
         [
             "const fs = require('node:fs');",
             "const readline = require('node:readline');",
-            "const send = value => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));",
             "readline.createInterface({input:process.stdin}).on('line', line => {",
-            '  const m = JSON.parse(line);',
-            "  if (m.method === 'initialize') send({id:m.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}}}});",
-            "  else if (m.method === 'tools/call') {",
-            "    fs.appendFileSync(process.argv[2], JSON.stringify(m.params)+'\\n');",
-            "    setTimeout(() => send({id:m.id,result:{structuredContent:{status:'success',answer:'resposta'}}}),25);",
-            '  }',
+            "  fs.appendFileSync(process.argv[2], line+'\\n');",
+            "  setTimeout(() => console.log(JSON.stringify({status:'success',answer:'resposta'})),25);",
             '});',
         ].join('\n'),
     );
@@ -132,12 +117,7 @@ test('terminal client waits for exactly one real stdio tool call and preserves a
     assert.equal(result.status, 'OK');
     const lines = fs.readFileSync(calls, 'utf8').trim().split('\n');
     const messages = lines.map((line) => JSON.parse(line));
-    assert.deepEqual(messages, [
-        {
-            name: 'notebook_query',
-            arguments: { notebook_id: notebookId, query: question, timeout: 30, new_conversation: true },
-        },
-    ]);
+    assert.deepEqual(messages, [{ notebookId, question, timeoutSeconds: 30 }]);
 });
 
 test('reservation prevents concurrent and subsequent submissions and preserves the final result', async (t) => {
@@ -193,84 +173,29 @@ test('lost response and local errors do not permit a replay of the same request'
     assert.deepEqual(replay, failure);
 });
 
-test('provider errors use structured metadata in supported envelopes without leaking diagnostics or retry hints', () => {
-    const cases = [
-        { details: { category: 'invalid_argument' }, expected: 'QUERY_INVALID_ARGUMENT' },
-        { details: { provider_code: 5 }, expected: 'NOTEBOOK_NOT_FOUND' },
-        { details: { debug_code: 'query_permission_denied' }, expected: 'NOTEBOOK_ACCESS_DENIED' },
-        { details: { category: 'resource_exhausted' }, expected: 'QUERY_RATE_LIMIT' },
-        { details: { category: 'unavailable' }, expected: 'QUERY_PROVIDER_UNAVAILABLE' },
-        { details: { provider_code: '13' }, expected: 'QUERY_PROVIDER_INTERNAL' },
-        { details: { category: 'deadline_exceeded' }, expected: 'TIMEOUT' },
-        { details: { provider_code: 16 }, expected: 'AUTH_REQUIRED' },
-        { details: { category: 'cancelled' }, expected: 'CANCELLED' },
-        { details: { category: '__proto__', provider_code: 999 }, expected: 'QUERY_FAILED' },
-    ];
-    for (const { details, expected } of cases) {
-        const payload = {
-            status: 'error',
-            error: 'private-token',
-            hint: 'private-token',
-            error_details: { ...details, retryable: true, suggested_action: 'private-token' },
-        };
-        const envelopes = [
-            { structuredContent: payload, isError: true },
-            { structuredContent: { result: payload } },
-            { content: [{ type: 'text', text: JSON.stringify(payload) }] },
-        ];
-        for (const envelope of envelopes) {
-            const result = normalizeReply(envelope, notebookId, (text) => text);
-            assert.equal(result.status, 'BLOQUEADO');
-            assert('code' in result);
-            assert.equal(result.code, expected);
-            assert.deepEqual(result.diagnostic, { phase: 'query', submission: 'reply_received' });
-            assert.doesNotMatch(JSON.stringify(result), /private-token|retryable|suggested_action/);
-        }
-    }
-    const legacyCases = [
-        { text: 'SSL: CERTIFICATE_VERIFY_FAILED private-token', expected: 'TLS_CERTIFICATE' },
-        { text: 'no sources to query private-token', expected: 'EMPTY_NOTEBOOK' },
-        { text: 'query timed out private-token', expected: 'TIMEOUT' },
-        { text: 'unexpected failure private-token', expected: 'QUERY_FAILED' },
-    ];
-    for (const { text, expected } of legacyCases) {
-        const result = normalizeReply({ content: [{ type: 'text', text }] }, notebookId, (value) => value);
-        assert('code' in result);
-        assert.equal(result.code, expected);
-        assert.doesNotMatch(JSON.stringify(result), /private-token/);
-    }
-});
-
-test('stdio failure distinguishes initialization from a query with unknown effect and an observed RPC reply', async (t) => {
+test('stdio distinguishes launch failure, missing result and an observed browser reply', async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consult-diagnostic-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const fixture = path.join(directory, 'server.cjs');
+    const fixture = path.join(directory, 'worker.cjs');
     fs.writeFileSync(
         fixture,
         [
             "const readline = require('node:readline');",
-            "const send = value => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));",
-            "readline.createInterface({input:process.stdin}).on('line', line => {",
-            '  const m = JSON.parse(line);',
-            "  if (m.method === 'initialize') {",
-            "    if (process.argv[2] === 'initialize') { process.exit(1); }",
-            "    send({id:m.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}}}});",
-            "  } else if (m.method === 'tools/call') {",
-            "    if (process.argv[2] === 'query') { process.exit(1); }",
-            "    send({id:m.id,error:{code:-32602,message:'private-token'}});",
-            '  }',
+            "readline.createInterface({input:process.stdin}).once('line', () => {",
+            "  console.error('private-token');",
+            "  if (process.argv[2] === 'reply') console.log(JSON.stringify({status:'error',category:'browser_target'}));",
             '});',
         ].join('\n'),
     );
     for (const [mode, phase, submission, code] of [
-        ['initialize', 'initialize', 'not_sent', 'MCP_EXIT'],
-        ['query', 'query', 'unknown', 'MCP_EXIT'],
-        ['rpc', 'query', 'reply_received', 'MCP_INVALID_PARAMS'],
+        ['launch', 'initialize', 'not_sent', 'BROWSER_START'],
+        ['query', 'query', 'unknown', 'BROWSER_WORKER_EXIT'],
+        ['reply', 'query', 'reply_received', 'BROWSER_TARGET'],
     ] as const) {
         const result = await consultNotebook(
             { notebookId, question: 'synthetic', timeoutSeconds: 30 },
             {
-                executable: process.execPath,
+                executable: mode === 'launch' ? path.join(directory, 'absent-executable') : process.execPath,
                 args: [fixture, mode],
                 cwd: directory,
                 env: process.env,
@@ -288,15 +213,11 @@ test('stdio failure distinguishes initialization from a query with unknown effec
 test('journal preserves new diagnostics, accepts legacy failures and never replays on recovery', async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consult-diagnostic-journal-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const result = normalizeReply(
-        { structuredContent: { status: 'error', error_details: { category: 'permission_denied' } } },
-        notebookId,
-        (value) => value,
-    );
+    const result = normalizeReply({ status: 'error', category: 'browser_target' }, notebookId, (value) => value);
     assert.deepEqual(await runConsultationOnce(directory, 'denied', async () => result), result);
     const fail = async (): Promise<ConsultationResult> => assert.fail('must not submit');
     assert.deepEqual(await runConsultationOnce(directory, 'denied', fail), result);
-    const legacy = { status: 'BLOQUEADO', code: 'QUERY_FAILED', message: 'legacy' };
+    const legacy = { status: 'BLOQUEADO', code: 'QUERY_FAILED', message: 'legacy', provider: 'mcp' };
     fs.writeFileSync(path.join(directory, 'legacy.started'), 'RESERVED\n');
     fs.writeFileSync(path.join(directory, 'legacy.result.json'), JSON.stringify(legacy));
     assert.deepEqual(await runConsultationOnce(directory, 'legacy', fail), legacy);

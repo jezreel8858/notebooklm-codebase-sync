@@ -9,7 +9,7 @@ import { projectRoot } from '../src/shared/project-root.ts';
 /** Real uv/package contract in CI; only version/help probes, never authentication or notebook RPCs. */
 const fixtureRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'nlm-update ação '));
 try {
-    for (const name of ['package.json', 'pipeline.types.ts', 'update.ts', 'nlm.ts', 'mcp.ts']) {
+    for (const name of ['package.json', 'pipeline.types.ts', 'update.ts', 'nlm.ts']) {
         fs.copyFileSync(path.join(projectRoot, name), path.join(fixtureRoot, name));
     }
     fs.cpSync(path.join(projectRoot, 'src'), path.join(fixtureRoot, 'src'), {
@@ -60,40 +60,33 @@ try {
         assert.match(value.releaseId, /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/i);
         return path.join(toolsDir, 'nlm-releases', value.releaseId);
     };
-    const checkWrappers = (version: string): void => {
+    const checkWrapper = (version: string): void => {
         assert(cli('nlm.ts', ['--version']).stdout.includes(`nlm version ${version}`));
-        const mcp = cli('mcp.ts', ['--help']);
-        assert.match(mcp.stdout, /^usage:.*notebooklm-mcp/im);
-        assert.match(mcp.stdout, /--transport/);
-        assert.match(mcp.stdout, /stdio/);
-        assert.match(mcp.stdout, /--port/);
-        assert.doesNotMatch(mcp.stdout, /\[(?:NLM|UPDATE|OK|AVISO)\]/, 'O wrapper MCP deve manter stdout limpo.');
     };
 
     const npm = resolveExecutable('npm', fixtureRoot);
     assert(npm, 'O npm precisa estar disponível no PATH do job.');
     invoke(npm, ['run', '--silent', 'update', '--', '--version', '0.16.9']);
     const previous = release('0.16.9');
-    checkWrappers('0.16.9');
+    checkWrapper('0.16.9');
     cli('update.ts', ['--version', '0.18.2']);
     const current = release('0.18.2');
     assert.notEqual(current, previous);
-    checkWrappers('0.18.2');
+    checkWrapper('0.18.2');
 
     // Entrypoints contain absolute interpreter paths: the previous environment must remain in place.
     const extension = process.platform === 'win32' ? '.exe' : '';
     assert(invoke(path.join(previous, 'bin', `nlm${extension}`), ['--version']).stdout.includes('nlm version 0.16.9'));
-    assert.match(invoke(path.join(previous, 'bin', `notebooklm-mcp${extension}`), ['--help']).stdout, /--transport/);
     const activeContents = fs.readFileSync(pointer, 'utf8');
     cli('update.ts', ['--version', '9999.9999.9999'], false);
     assert.equal(fs.readFileSync(pointer, 'utf8'), activeContents, 'Uma instalação rejeitada não troca o ponteiro.');
     assert.equal(release('0.18.2'), current);
-    checkWrappers('0.18.2');
+    checkWrapper('0.18.2');
     for (const [file, contents] of preserved) {
         assert.equal(fs.readFileSync(file, 'utf8'), contents, 'A atualização não modifica o perfil existente.');
     }
     console.log(
-        `Update real: ${process.platform}; NLM/MCP 0.16.9 → 0.18.2, versão anterior preservada e falha sem trocar instalação ativa.`,
+        `Update real: ${process.platform}; NLM 0.16.9 → 0.18.2, versão anterior preservada e falha sem trocar instalação ativa.`,
     );
 } finally {
     fs.rmSync(fixtureRoot, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

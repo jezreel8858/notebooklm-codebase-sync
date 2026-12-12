@@ -12,10 +12,8 @@ interface Settings {
     latest?: string;
     reportedVersion?: string;
     failInstall?: boolean;
-    failMcp?: boolean;
-    missingMcp?: boolean;
+    missingNlm?: boolean;
     badCapabilities?: boolean;
-    badMcpHelp?: boolean;
 }
 
 interface Capture {
@@ -36,7 +34,7 @@ const projectSecret = 'fixture-project-secret-123';
 function fixture(t: TestContext, withConfig = true) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'nlm update ação '));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    for (const name of ['package.json', 'pipeline.types.ts', 'update.ts', 'nlm.ts', 'mcp.ts'])
+    for (const name of ['package.json', 'pipeline.types.ts', 'update.ts', 'nlm.ts'])
         fs.copyFileSync(path.join(projectRoot, name), path.join(root, name));
     fs.cpSync(path.join(projectRoot, 'src'), path.join(root, 'src'), { recursive: true, filter: () => true });
     const mock = path.join(root, 'mock tool.cjs');
@@ -70,18 +68,12 @@ if (tool === 'uv') {
         const spec = args.find(arg => arg.startsWith('notebooklm-mcp-cli'));
         if (!spec || !process.env.UV_TOOL_BIN_DIR) throw new Error('unexpected installer arguments');
         const installed = settings.reportedVersion || (spec.includes('==') ? spec.split('==')[1] : settings.latest || '0.17.0');
-        launcher(process.env.UV_TOOL_BIN_DIR, 'nlm', installed);
-        if (!settings.missingMcp) launcher(process.env.UV_TOOL_BIN_DIR, 'notebooklm-mcp', installed);
+        if (!settings.missingNlm) launcher(process.env.UV_TOOL_BIN_DIR, 'nlm', installed);
     }
 } else if (tool === 'nlm' && args[0] === '--version') {
     console.log('nlm version ' + version);
 } else if (tool === 'nlm' && args.at(-1) === '--help') {
     console.log(settings.badCapabilities ? 'Usage: nlm' : 'Usage: nlm --json --file --notebook --confirm');
-} else if (tool === 'notebooklm-mcp' && args[0] === '--help') {
-    if (settings.failMcp) {
-        console.error('mock MCP failed fixture-project-secret-123');
-        process.exitCode = 8;
-    } else console.log('notebooklm-mcp ' + version + (settings.badMcpHelp ? '' : ' --transport stdio'));
 } else throw new Error('unexpected command; update must not log in or access a notebook');
 `,
     );
@@ -198,7 +190,7 @@ function expectExit(result: SpawnSyncReturns<string>, code: number): void {
     assert.equal(result.status, code, result.stdout + result.stderr);
 }
 
-test('update activates both managed entrypoints with isolated installer/probe data and preserves project files', (t) => {
+test('update activates the managed CLI with isolated installer/probe data and preserves project files', (t) => {
     const f = fixture(t);
     const result = f.invoke('update.ts');
     expectExit(result, 0);
@@ -207,7 +199,6 @@ test('update activates both managed entrypoints with isolated installer/probe da
     const installer = captures.find(({ tool }) => tool === 'uv');
     assert(installer);
     assert(installer.args.includes('notebooklm-mcp-cli'));
-    assert(captures.some(({ tool, args }) => tool === 'notebooklm-mcp' && args.join(' ') === '--help'));
     assert(captures.some(({ tool, args }) => tool === 'nlm' && args.join(' ') === 'source add --help'));
     for (const capture of captures) {
         for (const key of ['GIT_TOKEN', 'NLM_TOKEN', 'UPDATE_API_KEY']) assert.equal(capture.env[key], null);
@@ -223,9 +214,6 @@ test('update activates both managed entrypoints with isolated installer/probe da
     const nlm = f.invoke('nlm.ts', ['--version']);
     expectExit(nlm, 0);
     assert.match(nlm.stdout, /nlm version 0\.17\.0/);
-    const mcp = f.invoke('mcp.ts', ['--help']);
-    expectExit(mcp, 0);
-    assert.match(mcp.stdout, /^notebooklm-mcp 0\.17\.0 --transport stdio\s*$/);
 });
 
 test('update selects exact versions, keeps old releases and leaves a healthy same-version pointer unchanged', (t) => {
@@ -308,16 +296,14 @@ test('update honors its own lock without modifying the active installation or la
     f.assertPreserved();
 });
 
-test('failed installation or candidate checks preserve the previous active pair and redact diagnostics', async (t) => {
+test('failed installation or candidate checks preserve the previous active CLI and redact diagnostics', async (t) => {
     const f = fixture(t);
     expectExit(f.invoke('update.ts', ['--version', '0.16.9']), 0);
     const pointer = fs.readFileSync(f.manifestFile);
     for (const settings of [
         { failInstall: true },
-        { missingMcp: true },
-        { failMcp: true },
+        { missingNlm: true },
         { badCapabilities: true },
-        { badMcpHelp: true },
         { reportedVersion: '0.18.0' },
     ] satisfies Settings[]) {
         await t.test(JSON.stringify(settings), () => {
@@ -331,9 +317,6 @@ test('failed installation or candidate checks preserve the previous active pair 
             const old = f.invoke('nlm.ts', ['--version']);
             expectExit(old, 0);
             assert.match(old.stdout, /nlm version 0\.16\.9/);
-            const mcp = f.invoke('mcp.ts', ['--help']);
-            expectExit(mcp, 0);
-            assert.match(mcp.stdout, /notebooklm-mcp 0\.16\.9/);
         });
     }
 });

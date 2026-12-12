@@ -12,7 +12,6 @@ export interface ManagedNlmCandidate {
     releaseId: string;
     releaseDir: string;
     nlmExecutable: string;
-    mcpExecutable: string;
 }
 
 const releaseIdPattern = /^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/;
@@ -80,7 +79,7 @@ export function readManagedNlmRelease(toolsDir: string): ManagedNlmRelease | nul
     }
 }
 
-export function resolveManagedNlmExecutables(
+export function resolveManagedNlmExecutable(
     toolsDir: string,
     resolve: (candidate: string) => string | null,
 ): (ManagedNlmCandidate & { version: string }) | null {
@@ -88,11 +87,10 @@ export function resolveManagedNlmExecutables(
     if (!release) return null;
     const { releaseDir, binDir } = managedNlmReleasePaths(toolsDir, release.releaseId);
     const nlmExecutable = resolve(path.join(binDir, 'nlm'));
-    const mcpExecutable = resolve(path.join(binDir, 'notebooklm-mcp'));
-    if (!nlmExecutable || !mcpExecutable) {
+    if (!nlmExecutable) {
         throw new Error(
             `Instalação ativa do NLM ${release.version} incompleta em ${releaseDir}. Execute npm run update para repará-la.`,
         );
     }
-    return { releaseId: release.releaseId, releaseDir, version: release.version, nlmExecutable, mcpExecutable };
+    return { releaseId: release.releaseId, releaseDir, version: release.version, nlmExecutable };
 }

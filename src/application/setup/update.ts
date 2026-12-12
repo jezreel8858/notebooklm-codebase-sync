@@ -5,7 +5,6 @@ import { loadPipelineConfig } from '../../infrastructure/config/config.ts';
 import { loadEnvFile } from '../../infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../../infrastructure/runtime/process-diagnostics.ts';
 import { projectRoot } from '../../shared/project-root.ts';
-import { errorMessage } from '../../shared/validation.ts';
 import { checkCapabilities, probe } from './tool-probe.ts';
 import { updateManagedNlm, validateNlmVersion } from './update-managed-nlm.ts';
 
@@ -21,9 +20,8 @@ function printHelp(): void {
     console.log(`npm run update [-- --version <versão>]
                [--probe-timeout-ms <ms>] [--install-timeout-ms <ms>]
 
-Atualiza a instalação gerenciada de notebooklm-mcp-cli, que fornece
-os executáveis nlm e notebooklm-mcp. Sem --version, busca a versão estável
-mais recente. A nova instalação só é ativada após validar os dois comandos.
+Atualiza a instalação gerenciada da CLI nlm. Sem --version, busca a versão
+estável mais recente. A nova instalação só é ativada após validar a CLI.
 
 --version <versão>       Instala uma versão estável específica do pacote.
 --probe-timeout-ms <ms>  Limite de cada verificação: 1 a 600000 ms; padrão 60000.
@@ -35,7 +33,7 @@ O comando preserva configurações, autenticação e estado de publicação.
 Não realiza login nem acessa notebooks.`);
 }
 
-/** Upgrade the managed CLI/server together without rewriting local configuration or account data. */
+/** Upgrade the managed CLI without rewriting local configuration or account data. */
 export async function runUpdate(argv: readonly string[] = process.argv.slice(2)): Promise<void> {
     const { values } = parseArgs({
         args: argv,
@@ -82,14 +80,6 @@ export async function runUpdate(argv: readonly string[] = process.argv.slice(2))
             if (!detected) throw new Error('A CLI candidata não informou uma versão NLM reconhecível.');
             const installedVersion = validateNlmVersion(detected);
             checkCapabilities('nlm', candidate.nlmExecutable, options);
-            try {
-                const help = probe('nlm', candidate.mcpExecutable, ['--help'], options);
-                const helpOptions: string[] = help.match(/--[\w-]+/g) ?? [];
-                if (!helpOptions.includes('--transport') || !/\bstdio\b/i.test(help))
-                    throw new Error('Interface incompatível: a ajuda não apresenta --transport e stdio.');
-            } catch (error) {
-                throw new Error(`Validação de notebooklm-mcp falhou: ${errorMessage(error)}`, { cause: error });
-            }
             return installedVersion;
         },
     });
@@ -103,5 +93,4 @@ export async function runUpdate(argv: readonly string[] = process.argv.slice(2))
     if (result.changed && result.previousVersion)
         console.log(sanitize(`[ANTERIOR] ${result.previousVersion} preservada no disco.`));
     console.log(sanitize(`[NLM] ${result.nlmExecutable}`));
-    console.log(sanitize(`[MCP] ${result.mcpExecutable}`));
 }

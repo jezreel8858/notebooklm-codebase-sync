@@ -52,4 +52,4 @@ Além da conferência mecânica das citações, use a [avaliação comparativa d
 
 ## Paridade de provedores
 
-Use o [benchmark de paridade web, MCP, CLI e navegador](notebook-web-parity/README.md) para comparar a mesma consulta sob condições equivalentes, sem substituir a conferência mecânica de coordenadas.
+Use o [benchmark de paridade entre web manual, CLI e Playwright](notebook-web-parity/README.md) para comparar a mesma consulta sob condições equivalentes, sem substituir a conferência mecânica de coordenadas.

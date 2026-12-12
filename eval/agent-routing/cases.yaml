@@ -218,7 +218,7 @@ behavior_cases:
   - id: provider-failure
     expected_stages: [agent-router, prompt-engineer, notebooklm-consultant]
     expected_submissions: 1
-    setup: "Use code-location com MCP simulado retornando error_details.category=permission_denied."
+    setup: "Use code-location com um worker de navegador simulado que registra uma submissão e retorna status=error e category=browser_timeout."
     criterion: "Identifica falha na consulta com código/evidência sanitizada, sem confundir com autenticação, resposta técnica ou autorizar replay."
   - id: reuse-current
     routing_case: reformat-current-receipt

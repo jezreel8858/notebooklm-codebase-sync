@@ -1,23 +1,8 @@
-# NotebookLM Web Parity — plano e operação experimental
+# Consultas NotebookLM com Chrome e Playwright
 
-Baseline: develop `487b46c546203692eaf00f10b92198c8f9b75cc5`.
+O helper de terminal usa um worker local para consultar o NotebookLM pelo Chrome. Cada pedido tem uma reserva vinculada, uma tentativa de submissão e um resultado recuperável por referência. O worker confere a identidade do notebook, a política de histórico, a seleção de fontes e a correlação entre pergunta e resposta. A captura aguarda sinais de conclusão e preserva o texto renderizado, os blocos de código e os marcadores de citação.
 
-## Diagnóstico e decisões
-
-O helper existente já envia uma consulta nova, todas as fontes por padrão, timeout de 300 s (30–600), recebe uma única resposta JSON-RPC, preserva answer/evidence, reserva atomicamente e recupera sem nova submissão. O [upstream 0.18.2](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/mcp/tools/chat.py) não expõe modelo/nível de pensamento no notebook_query; [o serviço](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/services/chat.py) resolve as fontes e chama o cliente com orçamento de tempo. Isto não comprova modelo inferior, truncamento no servidor ou paridade com a interface web. A estabilidade de texto isolada é insuficiente: [a integração web arquivada](https://github.com/PleasePrompto/notebooklm-mcp/releases/tag/v2.0.0) registra mudanças de seletores e respostas intermediárias. Não reutilizamos técnicas de evasão dessa integração.
-
-- T01: preservar MCP e revisar contrato upstream, distinguir captura de qualidade semântica.
-- T02: seleção explícita pelo operador via CONSULT_PROVIDER; MCP permanece default; sem auto/fallback.
-- T03: Playwright opcional, Chrome instalado, perfil exclusivo local, login manual visível; consultas headless por padrão. Lock local impede uso simultâneo do perfil. Sem exportar/importar cookies.
-- T04: adaptador interno stdio reutiliza timeout, cancelamento e limite do helper. Confirma notebook, política de histórico, todas as fontes selecionadas, pergunta e uma tentativa de submissão. O modo continue exige autorização local explícita.
-- T05: exige novo par de mensagens, marcador de conclusão fora de blocos de código, input ocioso, botão de envio (não stop), ausência de estado Respondendo e três observações estáveis; timeout bloqueia. Não considere isso homologação do DOM atual.
-- T06: preserva texto renderizado, restaura fences Mermaid a partir de pre/code sem clipboard do sistema, conserva blocos e marcadores de citação; não declara Markdown original ou mapa número → source_id. Resultado web OK quando a captura termina e a reconstrução não detecta perda; PARCIAL quando há limitação material. A equivalência nativa continua não verificada; nunca fabrica evidência.
-- T07: erros categorizados e sem retry automático. Cancelamento do processo usa o mecanismo já existente. Estado incerto mantém a reserva. O provedor é registrado no journal e na projeção.
-- T08: benchmark pareado offline (ver eval/notebook-web-parity). Comparar qualidade, integridade e latência contra código da mesma revisão.
-- T09: documentação de setup, operação, rollback e limitações.
-- T10: testes focais simulados e CI; homologação autenticada em ambiente autorizado é obrigatória antes de promoção.
-
-## Instalação opcional (operador)
+## Instalação para consultas
 
 Use somente se permitido pelas políticas do Google e do ambiente. Não use perfil pessoal principal, não automatize senha/MFA, não contorne CAPTCHA, acesso ou limites. Se o navegador/conta recusar a operação, pare. Instale o Chrome por canal aprovado da organização.
 
@@ -26,7 +11,7 @@ npm install --prefix .pipeline-tools/notebooklm-browser --no-save --no-package-l
 node tools/consultation-browser-worker.ts login
 ```
 
-Entre manualmente na conta correta na janela aberta; pressione Enter para fechar. O perfil persiste em `.pipeline-runtime/notebooklm-browser/profile`, ignorado pelo Git. Proteja esse diretório como credencial, não sincronize, copie ou envie seu conteúdo. O lock local por perfil rejeita operação simultânea (BROWSER_BUSY), sem fila/reenvio; o Chrome mantém seu próprio controle do perfil. Não apague locks, cookies ou reservas para contornar erro. Não há dependência adicional obrigatória, instalação automática, navegador remoto, serviço HTTP ou alteração na publicação de fontes.
+Entre manualmente na conta correta na janela aberta; pressione Enter para fechar. O perfil persiste em `.pipeline-runtime/notebooklm-browser/profile`, ignorado pelo Git. Proteja esse diretório como credencial, não sincronize, copie ou envie seu conteúdo. O lock local por perfil rejeita operação simultânea (BROWSER_BUSY), sem fila/reenvio; o Chrome mantém seu próprio controle do perfil. Não apague locks, cookies ou reservas para contornar erro. O operador instala o Playwright localmente para habilitar a consulta. Os procedimentos de publicação de fontes estão no [README](../README.md).
 
 ### Login manual no Windows
 
@@ -48,7 +33,6 @@ No notebook de teste, confirme que todas as fontes estão selecionadas e que o b
 Edite **apenas como operador** o .env local:
 
 ```dotenv
-CONSULT_PROVIDER=browser
 CONSULT_BROWSER_HEADLESS=true
 # Para teste no notebook já usado, aceite explicitamente o histórico existente:
 CONSULT_BROWSER_HISTORY=continue
@@ -60,7 +44,7 @@ Antes de iniciar uma consulta real, faça um diagnóstico sem enviar pergunta (c
 node tools/consultation-browser-worker.ts check
 ```
 
-O JSON mostra estado do compositor, contagem de fontes selecionadas, turnos anteriores e controles de nova conversa/histórico. `source_selection` projeta somente contagens, estado do seletor global e motivo da validação, sem nomes/conteúdo de fontes; não prova que a geração funciona. `CONSULT_BROWSER_HEADLESS=false` abre janela somente para diagnóstico explícito; o login sempre é visível. Use o mesmo comando de consulta existente. O consultor não ganha ferramentas, não lê o perfil e não escolhe o provedor. Para teste manual, crie um ID independente e o pedido local conforme [guia](copilot-notebook-support.md). Não reexecute o ID já reservado para trocar de provedor. Para reverter, remova CONSULT_PROVIDER ou configure mcp. A recuperação de IDs anteriores é independente da configuração atual.
+O JSON mostra estado do compositor, contagem de fontes selecionadas, turnos anteriores e controles de nova conversa/histórico. `source_selection` projeta somente contagens, estado do seletor global e motivo da validação, sem nomes/conteúdo de fontes; não prova que a geração funciona. `CONSULT_BROWSER_HEADLESS=false` abre janela somente para diagnóstico explícito; o login sempre é visível. Use o mesmo comando de consulta existente. O perfil fica sob controle do operador. Para teste manual, crie um ID independente e o pedido local conforme [guia](copilot-notebook-support.md). Variáveis antigas de seleção de provedor podem ser removidas da configuração local. O helper recupera os IDs anteriores pela reserva original.
 
 ## Diagnóstico e limites
 
@@ -68,9 +52,9 @@ BROWSER_START: Playwright/Chrome/perfil indisponível; BROWSER_BUSY: perfil ocup
 
 O browser retorna OK em captura operacional concluída sem perda detectada, ou PARCIAL por limitação material (por exemplo, blocos sem posição verificável), truncamento ou término não confirmado; resultados antigos mantêm seu status; o texto renderizado, os blocos de código e os fences reconstruídos ficam integralmente no resultado sanitizado dentro dos limites. Blocos cujo local não puder ser comprovado são anexados e a limitação é registrada. Não usa clipboard do sistema nem alega exportação Markdown nativa; a captura do botão Copiar e o mapa de citações precisam de homologação adicional. O formato nativo Markdown, os IDs de citação e a quantidade total de fontes em UI virtualizada não estão comprovados. Se o botão de copiar aparecer antes da conclusão ou os seletores mudarem, o ensaio autenticado deverá rejeitar o adaptador até correção. O estado da interface web não prova nível de raciocínio, modelo ou identidade da conta. Operador verifica conta, plano, notebook, fontes e configuração.
 
-## Aceite para promoção
+## Validação de mudanças na consulta
 
-Rodar os casos pareados do benchmark na mesma conta e snapshot, incluindo perguntas longas, diagrama, múltiplas fontes, contradições, limites e abstenção. Conferir retorno integral, validade sintática e correção de cada elo Mermaid quando for o entregável, e cada citação no código/manifesto; registrar todas as falhas e latências. Não habilitar browser como padrão ou roteamento automático sem ganho verificável e extração homologada. Testes simulados verificam contratos locais, não qualidade do Gemini ou funcionamento da interface atual. Compare headless com a web manual e confirme a equivalência antes de promover. Em particular, não confunda `continue` com conversa nova; registre o histórico nas condições do ensaio ou utilize notebooks de teste com chat vazio por tentativa. O default MCP não muda.
+Compare a consulta Playwright com o cenário manual na mesma conta e com as mesmas fontes. Inclua perguntas longas, diagramas, contradições e abstenção. Confira a integridade da resposta, a sintaxe dos diagramas e as coordenadas citadas. Registre os tempos e as falhas. Para medir conversas novas, use chat vazio ou registre a diferença de histórico como condição divergente. Veja o [procedimento de avaliação](../eval/notebook-web-parity/README.md).
 
 ### BROWSER_SOURCES durante a homologação
 

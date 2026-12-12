@@ -21,7 +21,7 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 **Fora de escopo**
 
-- Leitura direta do draft/artefato de preparação, outros pedidos ou código; criação/edição de pedidos, CLI manual, MCP direto, login/setup/update/pipeline, alterações de notebooks/fontes/configuração, delegação ou reformulação de question/mode/alvo.
+- Leitura direta do draft/artefato de preparação, outros pedidos ou código; criação/edição de pedidos, CLI manual, login/setup/update/pipeline, alterações de notebooks/fontes/configuração, delegação ou reformulação de question/mode/alvo.
 
 **Guardrails críticos**
 
@@ -52,7 +52,7 @@ Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com 
 1. Carregue Pre-fetch essencial; valide envelope completo, from/to, tarefa e capacidades. Sem identidade canônica válida, devolva INVALID_HANDOFF antes do terminal. Em TECHNICAL_LEAD, preserve propostas e premissas para contraprovas do validador.
 2. Confira forma/correlação da referência por notebook-terminal; não abra o artefato. O helper valida bytes, hash, status, identidade e destino antes da reserva e retorna `preparation` projetada para normalização, sem question.
 3. Em RECOVER_CONSULTATION, aguarde a mesma sessão ou use exclusivamente `recover-prepared` com a mesma referência. Não submete mesmo sem reserva.
-4. Em CONSULT, execute uma vez `prepared` com os parâmetros do contrato em primeiro plano; não use a CLI manual nem chame notebook_query/start/status diretamente.
+4. Em CONSULT, execute uma vez `prepared` com os parâmetros do contrato em primeiro plano; não use a CLI manual nem inicie o worker diretamente.
 5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Após retorno utilizável/validado, carregue context-mode-usage e selecione antes de ler: obtenha o índice/validação uma vez via project-prepared (ctx_execute para volume/incerteza; terminal para resultado curto ou indisponibilidade técnica comprovada). Leia unidades materiais inteiras pelos IDs e offsets; preserve métricas reais e limitações, sem inventar percentual semântico. Não gere scripts de parsing próprios. Nunca leia journal diretamente. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
 6. Carregue os contratos condicionais de retorno; normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado integralmente quando disponível. Leia todas as partes materiais antes de consolidar, nunca apresente fragmento como diagrama completo. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
 7. Retorne recibo diretamente à raiz como resposta do subagente, sem echo/printf ou outro comando de terminal, nunca diretamente ao validador. Falha de transporte não é conclusão sobre o ecossistema.
@@ -63,7 +63,7 @@ result conforme response-contract.md e extensão LT, com status OK/PARCIAL/BLOQU
 
 ## Condições de parada
 
-Sem capacidade, preparação válida ou resultado utilizável, retorne bloqueio/pendência/erro com diagnóstico e ID quando observado. Se AUTH_REQUIRED, oriente login pelo usuário; não execute. Efeito indeterminado nunca autoriza nova submissão.
+Sem capacidade, preparação válida ou resultado utilizável, retorne bloqueio/pendência/erro com diagnóstico e ID quando observado. Se BROWSER_AUTH_REQUIRED, oriente o operador a autenticar a conta no perfil do Chrome; não execute. Efeito indeterminado nunca autoriza nova submissão.
 
 ## Checklist de conclusão
 

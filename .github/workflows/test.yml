@@ -66,5 +66,5 @@ jobs:
         with:
           version: '0.13.14'
           enable-cache: false
-      - name: Atualizar CLI e MCP reais e preservar instalação anterior em falha
+      - name: Atualizar CLI real e preservar instalação anterior em falha
         run: node tools/test-nlm-update-smoke.ts

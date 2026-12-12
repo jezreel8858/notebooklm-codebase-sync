@@ -278,14 +278,9 @@ test('reference-only consumer sends exact prepared question once through a real 
         [
             "const fs = require('node:fs');",
             "const readline = require('node:readline');",
-            "const send = value => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));",
             "readline.createInterface({input:process.stdin}).on('line', line => {",
-            '  const m = JSON.parse(line);',
-            "  if (m.method === 'initialize') send({id:m.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}}}});",
-            "  else if (m.method === 'tools/call') {",
-            "    fs.appendFileSync(process.argv[2], JSON.stringify(m.params)+'\\n');",
-            "    send({id:m.id,result:{structuredContent:{status:'success',answer:'resposta'}}});",
-            '  }',
+            "  fs.appendFileSync(process.argv[2], line+'\\n');",
+            "  console.log(JSON.stringify({status:'success',answer:'resposta'}));",
             '});',
         ].join('\n'),
     );
@@ -301,8 +296,9 @@ test('reference-only consumer sends exact prepared question once through a real 
     );
     assert.equal(result.status, 'OK');
     assert.deepEqual(JSON.parse(fs.readFileSync(calls, 'utf8').trim()), {
-        name: 'notebook_query',
-        arguments: { notebook_id: notebookId, query: question, timeout: 30, new_conversation: true },
+        notebookId,
+        question,
+        timeoutSeconds: 30,
     });
     const replay = await runPreparedConsultation(directory, ref, root, async () => assert.fail('replayed provider'));
     assert.deepEqual(replay, result);
