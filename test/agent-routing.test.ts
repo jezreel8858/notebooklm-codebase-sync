@@ -104,8 +104,12 @@ test('only roots delegate and Jira collection and publication have isolated tool
         } else {
             assert(!tools.includes('run_subagent'));
         }
-        if (entry.role === 'router' || id === 'prompt-engineer') {
+        if (entry.role === 'router') {
             assert.deepEqual(tools, ['read_file']);
+        } else if (id === 'prompt-engineer') {
+            assert.deepEqual([...tools].sort(), ['create_file', 'read_file', 'run_in_terminal']);
+        } else if (id === 'notebooklm-consultant') {
+            assert.deepEqual([...tools].sort(), ['context-mode/ctx_execute', 'read_file', 'run_in_terminal']);
         }
         const jira = tools.filter((tool) => tool.startsWith('mcp-atlassian'));
         if (id === 'source-discovery') {

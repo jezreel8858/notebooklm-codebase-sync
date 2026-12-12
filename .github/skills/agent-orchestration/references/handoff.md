@@ -22,7 +22,7 @@ receipt:
     question: null
 ```
 
-Exemplo estrutural simplificado; payload vazio não autoriza execução. id identifica turno/etapa/tentativa na sessão; from é a raiz real e to o ID canônico. O filho valida destinatário, task, insumos, autorização, território e capacidade antes de operar. Não altere a identidade/correlação. O payload inclui somente campos do contrato de domínio, objetivo, escopo/autorizações, rota/workflow/modalidade após triagem, output_requirements e insumos indispensáveis. Preserve question, payload aprovado e IDs exatos quando exigidos.
+Exemplo estrutural simplificado; payload vazio não autoriza execução. id identifica turno/etapa/tentativa na sessão; from é a raiz real e to o ID canônico. O filho valida destinatário, task, insumos, autorização, território e capacidade antes de operar. Não altere a identidade/correlação. O payload inclui somente campos do contrato de domínio, objetivo, escopo/autorizações, rota/workflow/modalidade após triagem, output_requirements e insumos indispensáveis. Preserve referências de artefato, payload aprovado e IDs exatos quando exigidos. Para CONSULT/RECOVER_CONSULTATION use prepared_ref original pelo contrato de prompt; não replique question nem reconstrua o recibo.
 
 | Destinatário | task |
 | --- | --- |

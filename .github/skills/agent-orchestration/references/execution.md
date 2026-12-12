@@ -29,7 +29,7 @@ INVALID_HANDOFF e CAPABILITY_UNAVAILABLE seguem [handoff.md](handoff.md). Não c
 
 ## Tracking compacto (somente sessão)
 
-Guarde somente turno, raiz, decisão/escopo/formato, etapa, estado, handoff_id/tentativa, origem do despacho, recibos/IDs necessários, lacunas e request_id quando observado. Estados: not_started, running, completed, partial, pending, blocked, failed. Antes da triagem válida, route_id/delivery_mode são null. Exemplo fictício:
+Guarde somente turno, raiz, decisão/escopo/formato, etapa, estado, handoff_id/tentativa, origem do despacho, recibos/IDs necessários, lacunas, prepared_ref publicada e request_id quando observado. Estados: not_started, running, completed, partial, pending, blocked, failed. Antes da triagem válida, route_id/delivery_mode são null. Exemplo fictício:
 
 ```yaml
 workflow_tracking:
@@ -42,6 +42,7 @@ workflow_tracking:
     - {agent: agent-router, status: completed, handoff_id: T01-01-01}
     - {agent: prompt-engineer, status: completed, handoff_id: T01-02-01}
     - {agent: notebooklm-consultant, status: pending, handoff_id: T01-03-01}
+  prepared_ref: null  # preservar a referência original assim que READY
   request_id: null
 ```
 
@@ -52,7 +53,7 @@ Preserve o vínculo ao retomar; novo id só para nova tentativa legítima da mes
 O catálogo fornece o contrato exato; preserve sua entrada/retorno sem duplicar regras:
 
 - source-discovery: fatos Dxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
-- prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório com question integral; NEEDS_CLARIFICATION suspende e retoma conforme continuidade, BLOCKED não consulta. Não sintetize no root.
-- NotebookLM: receba o READY pelo retorno original e envie question exata com metadados necessários à normalização, incluindo output_requirements. Não envie anexos, Base64, código novo, segredos ou dados brutos. Separe transporte de sustentação; AUTH_REQUIRED orienta login NLM pelo usuário.
+- prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório com prepared_ref publicada pelo helper e metadados projetados; NEEDS_CLARIFICATION suspende e retoma conforme continuidade, BLOCKED não consulta. Compare a origem, rota, workflow, modo, rodada, escopo/alvo e formato com a decisão e briefing autorizados. Não sintetize no root.
+- NotebookLM: encaminhe somente payload.prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O consultor lê os metadados locais e o helper submete a question persistida; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; AUTH_REQUIRED orienta login NLM pelo usuário.
 - TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Sem descoberta, normalize só texto humano; com descoberta, reutilize o intake. Entregue R/AC/lacunas ao prompt-engineer; somente READY em TECHNICAL_LEAD/SOLUTION_ADVISORY permite consulta. Lacuna material não vira requisito. Com resposta utilizável, despache lt-code-validator com o mesmo intake, recibo original, request_id e referência local exata. Exija contraprovas; se indisponível, não declare solução validada. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), preserve readiness, evidências e origens distintas Dxx; não renumere R/AC. Autoria reutiliza parecer, sem repetir validação.
 - SUPPORT: consolide conforme [contrato consultivo](../../notebook-grounding/references/response-contract.md), preservando Mermaid/tipo solicitado, passos e evidências por elo; sem inventar relações. Em descoberta externa isolada, não alegue consulta Gemini ou leitura de código.

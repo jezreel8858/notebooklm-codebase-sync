@@ -31,7 +31,7 @@ Usuário → agent-root (ou lt-root)
          ├→ etapas do catálogo, em ordem:
          │    source-discovery (quando previsto)
          │    prompt-engineer (antes de toda nova consulta)
-         │    notebooklm-consultant (question READY; uma submissão)
+         │    notebooklm-consultant (prepared_ref READY; uma submissão)
          │    lt-code-validator (somente LT)
          │    docs-engineer (se entrega documental/Jira)
          │    jira-publisher (se publicação; prévia/autorizar/aplicar)
@@ -55,7 +55,7 @@ Exemplo: "Quero o Mermaid sequencial do login do frontend sistema-x, integraçõ
 
 ## Preparação da pergunta
 
-A raiz envia o pedido original e insumos normalizados ao prompt-engineer depois da descoberta prevista; o sintetizador devolve READY, NEEDS_CLARIFICATION ou BLOCKED. Só READY autoriza avançar à etapa de consulta no escopo já autorizado; o root preserva a pergunta exata e medeia as dúvidas materiais. Não reclassifique intenção no especialista nem faça discovery adicional. A retomada de uma consulta existente não repete a síntese. Consulte [engenharia de prompts](prompt-refinement.md).
+A raiz envia o pedido original e insumos normalizados ao prompt-engineer depois da descoberta prevista; o sintetizador devolve READY, NEEDS_CLARIFICATION ou BLOCKED. Só READY com preparação publicada autoriza avançar à consulta no escopo já autorizado; o root preserva a referência/hash e medeia dúvidas materiais. O helper transporta a question original sem o root reconstruí-la. Não reclassifique intenção no especialista nem faça discovery adicional. A retomada de uma consulta existente não repete a síntese. Consulte [engenharia de prompts](prompt-refinement.md).
 
 ## Instruções globais e descoberta progressiva
 

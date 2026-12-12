@@ -1,0 +1,340 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import type { TestContext } from 'node:test';
+import { consultNotebook, parseRequest } from '../tools/consultation-client.ts';
+import type { ConsultationResult } from '../tools/consultation-client.ts';
+import { readReservedConsultation, runConsultationOnce } from '../tools/consultation-journal.ts';
+import {
+    allocatePreparation,
+    consultationsDirectory,
+    loadPreparedConsultation,
+    prepareConsultation,
+    PreparationError,
+    runPreparedConsultation,
+} from '../tools/consultation-preparation.ts';
+import type { PreparedReference } from '../tools/consultation-preparation.ts';
+
+const root = 'agent-root';
+const receiptId = 'T01-02-01';
+const notebookId = '11111111-2222-3333-4444-555555555555';
+const question = '## Tarefa\nRastreie a ação "login", & %PATH% $(ignored).\n## Saída\nMermaid sequenceDiagram.';
+const answer: ConsultationResult = {
+    status: 'OK',
+    notebookId,
+    answer: 'resposta',
+    conversationId: null,
+    evidence: '{}',
+    truncated: false,
+};
+
+function workspace(t: TestContext): string {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-consult-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    return consultationsDirectory(directory);
+}
+
+function artifact(id: string) {
+    return {
+        schemaVersion: 1,
+        requestId: id,
+        timeoutSeconds: 30,
+        receipt: {
+            id: receiptId,
+            agent: 'prompt-engineer',
+            return_to: root,
+            task: 'REFINE_PROMPT',
+            outcome: 'completed',
+            result: {
+                status: 'READY',
+                route_id: 'SUPPORT_NOTEBOOK',
+                workflow: 'SUPPORT',
+                mode: 'FLOW_TRACING',
+                refinement_round: 1,
+                notebook_id: null,
+                objective: 'Rastrear login',
+                scope: { repositories: [], revision: null, environment: null, target_hints: ['frontend'] },
+                output_requirements: {
+                    format: 'mermaid',
+                    diagram_type: 'sequenceDiagram',
+                    requirements: ['frontend, backend e tabelas'],
+                },
+                refinements: [],
+                assumptions: [],
+                limitations: [],
+                clarification: null,
+                question,
+            },
+        },
+    };
+}
+
+function draft(directory: string, id: string, value: unknown): void {
+    fs.writeFileSync(path.join(directory, id + '.draft.json'), JSON.stringify(value), { encoding: 'utf8', flag: 'wx' });
+}
+
+function prepare(directory: string): PreparedReference {
+    const { request_id: id } = allocatePreparation(directory);
+    draft(directory, id, artifact(id));
+    return prepareConsultation(directory, id, root, receiptId).prepared_ref;
+}
+
+function errorCode(code: string) {
+    return (error: unknown): boolean => error instanceof PreparationError && error.code === code;
+}
+
+test('producer publishes once; root receives metadata/reference without copying question and IDs are session-independent', (t) => {
+    const directory = workspace(t);
+    const { request_id: id, draft_path } = allocatePreparation(directory);
+    assert.equal(draft_path, '.pipeline-runtime/consultations/' + id + '.draft.json');
+    const original = artifact(id);
+    draft(directory, id, original);
+    const result = prepareConsultation(directory, id, root, receiptId);
+    assert.equal(result.status, 'READY');
+    assert.equal(result.prepared_ref.source_receipt_id, receiptId);
+    assert.deepEqual(result.output_requirements, original.receipt.result.output_requirements);
+    assert.equal(result.refinement_round, 1);
+    assert(!JSON.stringify(result).includes(question));
+    assert(!Object.hasOwn(result, 'question'));
+    assert.deepEqual(prepareConsultation(directory, id, root, receiptId), result);
+    const other = prepare(directory);
+    assert.notEqual(other.request_id, id);
+    assert.equal(other.source_receipt_id, receiptId);
+    assert.notEqual(other.sha256, result.prepared_ref.sha256);
+    assert.equal(loadPreparedConsultation(directory, result.prepared_ref, root).request.question, question);
+    assert(!fs.existsSync(path.join(directory, id + '.started')));
+    assert(!fs.existsSync(path.join(directory, id + '.result.json')));
+    // A second publication of different bytes cannot replace the first.
+    original.receipt.result.question = 'different';
+    fs.writeFileSync(path.join(directory, id + '.draft.json'), JSON.stringify(original));
+    assert.throws(() => prepareConsultation(directory, id, root, receiptId), errorCode('PREPARATION_CONFLICT'));
+    assert.equal(loadPreparedConsultation(directory, result.prepared_ref, root).request.question, question);
+});
+
+test('invalid, missing, oversized or non-READY drafts never publish an executable artifact', (t) => {
+    const directory = workspace(t);
+    const modifications: ((value: ReturnType<typeof artifact>) => void)[] = [
+        (value) => {
+            value.receipt.result.status = 'NEEDS_CLARIFICATION';
+        },
+        (value) => {
+            value.receipt.outcome = 'pending';
+        },
+        (value) => {
+            value.receipt.id = 'T01-02-02';
+        },
+        (value) => {
+            value.receipt.result.refinement_round = 4;
+        },
+        (value) => {
+            value.receipt.result.route_id = 'DIRECT';
+        },
+        (value) => {
+            value.receipt.result.workflow = 'TECHNICAL_LEAD';
+        },
+        (value) => {
+            value.receipt.result.question = 'x'.repeat(3501);
+        },
+        (value) => {
+            value.receipt.result.question = ' ' + question;
+        },
+        (value) => {
+            value.timeoutSeconds = 601;
+        },
+        (value) => {
+            Reflect.deleteProperty(value.receipt.result, 'output_requirements');
+        },
+        (value) => {
+            Reflect.deleteProperty(value.receipt.result, 'refinement_round');
+        },
+    ];
+    for (const modify of modifications) {
+        const { request_id: id } = allocatePreparation(directory);
+        const value = artifact(id);
+        modify(value);
+        draft(directory, id, value);
+        assert.throws(() => prepareConsultation(directory, id, root, receiptId), errorCode('INVALID_PREPARATION'));
+        assert(!fs.existsSync(path.join(directory, id + '.prepared.json')));
+        assert(!fs.existsSync(path.join(directory, id + '.started')));
+    }
+    const { request_id: missing } = allocatePreparation(directory);
+    assert.throws(() => prepareConsultation(directory, missing, root, receiptId), errorCode('PREPARATION_NOT_FOUND'));
+    draft(directory, missing, { data: 'x'.repeat(32 * 1024) });
+    assert.throws(() => prepareConsultation(directory, missing, root, receiptId), errorCode('INVALID_PREPARATION'));
+    assert.throws(
+        () => prepareConsultation(directory, '../outside', root, receiptId),
+        errorCode('INVALID_PREPARATION'),
+    );
+});
+
+test('consumer rejects missing references, mixed sessions, altered bytes, wrong root or receipt before any reservation', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    const other = prepare(directory);
+    const missing = allocatePreparation(directory).request_id;
+    const fail = async (): Promise<ConsultationResult> => assert.fail('provider must not be called');
+    const cases: { ref: PreparedReference; root: string; code: string }[] = [
+        { ref: { ...ref, request_id: missing }, root, code: 'PREPARATION_NOT_FOUND' },
+        { ref: { ...ref, sha256: other.sha256 }, root, code: 'PREPARATION_INTEGRITY' },
+        { ref: { ...ref, source_receipt_id: 'T01-02-02' }, root, code: 'INVALID_PREPARATION' },
+        { ref, root: 'lt-root', code: 'INVALID_PREPARATION' },
+        { ref: { ...ref, request_id: '../outside' }, root, code: 'INVALID_PREPARATION' },
+    ];
+    for (const item of cases) {
+        await assert.rejects(runPreparedConsultation(directory, item.ref, item.root, fail), errorCode(item.code));
+    }
+    fs.appendFileSync(path.join(directory, ref.request_id + '.prepared.json'), '\n');
+    await assert.rejects(runPreparedConsultation(directory, ref, root, fail), errorCode('PREPARATION_INTEGRITY'));
+    assert(!fs.readdirSync(directory).some((name) => name.endsWith('.started')));
+});
+
+test('LT metadata survives the reference and requires the solution-advisory mode', (t) => {
+    const directory = workspace(t);
+    const { request_id: id } = allocatePreparation(directory);
+    const support = artifact(id);
+    const normalization = {
+        work_item: { type: 'STORY', key: null, title: 'Sintético' },
+        requirement_ids: ['R01'],
+        acceptance_ids: ['AC01'],
+    };
+    const value = {
+        ...support,
+        receipt: {
+            ...support.receipt,
+            return_to: 'lt-root',
+            result: {
+                ...support.receipt.result,
+                route_id: 'LT_NOTEBOOK',
+                workflow: 'TECHNICAL_LEAD',
+                mode: 'SOLUTION_ADVISORY',
+                notebook_id: notebookId,
+                normalization,
+            },
+        },
+    };
+    draft(directory, id, value);
+    const ready = prepareConsultation(directory, id, 'lt-root', receiptId);
+    assert.deepEqual(ready.normalization, normalization);
+    const loaded = loadPreparedConsultation(directory, ready.prepared_ref, 'lt-root');
+    assert.equal(loaded.request.notebookId, notebookId);
+    assert.equal(loaded.summary.mode, 'SOLUTION_ADVISORY');
+    assert.deepEqual(loaded.summary.normalization, normalization);
+    const another = allocatePreparation(directory).request_id;
+    value.requestId = another;
+    value.receipt.result.mode = 'FLOW_TRACING';
+    draft(directory, another, value);
+    assert.throws(
+        () => prepareConsultation(directory, another, 'lt-root', receiptId),
+        errorCode('INVALID_PREPARATION'),
+    );
+});
+
+test('reference-only consumer sends exact prepared question once through a real stdio fixture', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    const fixture = path.join(directory, 'server.cjs');
+    const calls = path.join(directory, 'calls.jsonl');
+    fs.writeFileSync(
+        fixture,
+        [
+            "const fs = require('node:fs');",
+            "const readline = require('node:readline');",
+            "const send = value => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));",
+            "readline.createInterface({input:process.stdin}).on('line', line => {",
+            '  const m = JSON.parse(line);',
+            "  if (m.method === 'initialize') send({id:m.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}}}});",
+            "  else if (m.method === 'tools/call') {",
+            "    fs.appendFileSync(process.argv[2], JSON.stringify(m.params)+'\\n');",
+            "    send({id:m.id,result:{structuredContent:{status:'success',answer:'resposta'}}});",
+            '  }',
+            '});',
+        ].join('\n'),
+    );
+    const result = await runPreparedConsultation(directory, ref, root, (request) =>
+        consultNotebook(parseRequest(request, notebookId), {
+            executable: process.execPath,
+            args: [fixture, calls],
+            cwd: directory,
+            env: process.env,
+            signal: new AbortController().signal,
+            sanitize: (text) => text,
+        }),
+    );
+    assert.equal(result.status, 'OK');
+    assert.deepEqual(JSON.parse(fs.readFileSync(calls, 'utf8').trim()), {
+        name: 'notebook_query',
+        arguments: { notebook_id: notebookId, query: question, timeout: 30, new_conversation: true },
+    });
+    const replay = await runPreparedConsultation(directory, ref, root, async () => assert.fail('replayed provider'));
+    assert.deepEqual(replay, result);
+});
+
+test('bound reservation protects concurrent submissions, read-only recovery and altered-artifact replays', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    const fail = async (): Promise<ConsultationResult> => assert.fail('provider must not be called');
+    const before = await runPreparedConsultation(directory, ref, root, fail, true);
+    assert.equal(before.status, 'BLOQUEADO');
+    assert.equal('code' in before && before.code, 'PREPARATION_NOT_SUBMITTED');
+    assert(!fs.existsSync(path.join(directory, ref.request_id + '.started')));
+    let calls = 0;
+    let release: (value: ConsultationResult) => void = () => assert.fail('gate not initialized');
+    const gate = new Promise<ConsultationResult>((resolve) => {
+        release = resolve;
+    });
+    const first = runPreparedConsultation(directory, ref, root, () => {
+        calls++;
+        return gate;
+    });
+    assert.equal((await runPreparedConsultation(directory, ref, root, fail)).status, 'PENDENTE');
+    assert.equal((await runPreparedConsultation(directory, ref, root, fail, true)).status, 'PENDENTE');
+    release(answer);
+    assert.deepEqual(await first, answer);
+    assert.deepEqual(await runPreparedConsultation(directory, ref, root, fail, true), answer);
+    assert.equal(calls, 1);
+    // A replacement hash cannot read an older result or authorize a new submission.
+    const file = path.join(directory, ref.request_id + '.prepared.json');
+    fs.appendFileSync(file, '\n');
+    const changed = { ...ref, sha256: createHash('sha256').update(fs.readFileSync(file)).digest('hex') };
+    const mismatch = await runPreparedConsultation(directory, changed, root, fail);
+    assert.equal('code' in mismatch && mismatch.code, 'PREPARATION_BINDING_MISMATCH');
+    const unbound = await runConsultationOnce(directory, ref.request_id, fail);
+    assert.equal('code' in unbound && unbound.code, 'PREPARATION_BINDING_MISMATCH');
+});
+
+test('legacy manual reservation and prepared recovery retain existing no-replay behavior', async (t) => {
+    const directory = workspace(t);
+    const fail = async (): Promise<ConsultationResult> => assert.fail('provider must not be called');
+    assert.deepEqual(await runConsultationOnce(directory, 'manual-01', async () => answer), answer);
+    assert.deepEqual(await runConsultationOnce(directory, 'manual-01', fail), answer);
+    const ref = prepare(directory);
+    fs.writeFileSync(path.join(directory, ref.request_id + '.started'), 'RESERVED\n' + ref.sha256 + '\n');
+    assert.equal(readReservedConsultation(directory, ref.request_id, ref.sha256)?.status, 'PENDENTE');
+    assert.equal((await runPreparedConsultation(directory, ref, root, fail, true)).status, 'PENDENTE');
+});
+
+test('redirected runtime directory is rejected before creating a child outside the workspace', (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-redirect-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const checkout = path.join(directory, 'checkout');
+    const outside = path.join(directory, 'outside');
+    fs.mkdirSync(checkout);
+    fs.mkdirSync(outside);
+    fs.symlinkSync(
+        outside,
+        path.join(checkout, '.pipeline-runtime'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    assert.throws(() => consultationsDirectory(checkout), errorCode('INVALID_PREPARATION'));
+    assert(!fs.existsSync(path.join(outside, 'consultations')));
+});
+
+test('prepared lookup without an existing runtime directory does not create one', (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-read-only-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    assert.throws(() => consultationsDirectory(directory, false), errorCode('PREPARATION_NOT_FOUND'));
+    assert(!fs.existsSync(path.join(directory, '.pipeline-runtime')));
+});
