@@ -134,6 +134,12 @@ const providerCategories: Readonly<Record<string, readonly [string, string]>> = 
         'BROWSER_TURN_CORRELATION',
         'Após tentativa de envio, o novo par de mensagens não pôde ser correlacionado.',
     ],
+    browser_turn_question: ['BROWSER_TURN_QUESTION', 'Pergunta exibida não corresponde à preparação após envio web.'],
+    browser_turn_order: ['BROWSER_TURN_ORDER', 'Não foi identificado um único par ordenado de pergunta e resposta.'],
+    browser_turn_newness: [
+        'BROWSER_TURN_NEWNESS',
+        'Resposta encontrada sem evidência suficiente de que pertence ao novo envio.',
+    ],
     browser_sources: [
         'BROWSER_SOURCES',
         'Seleção de todas as fontes não comprovada antes do envio web. Operador: execute o diagnóstico check.',

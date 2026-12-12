@@ -12,6 +12,9 @@ export type BrowserFailureCode =
     | 'browser_history_changed'
     | 'browser_prompt_changed'
     | 'browser_turn_correlation'
+    | 'browser_turn_question'
+    | 'browser_turn_order'
+    | 'browser_turn_newness'
     | 'browser_sources'
     | 'browser_ui'
     | 'browser_timeout'
@@ -170,6 +173,61 @@ export function classifyNewTurn(baseline: BrowserHistoryObservation, current: Br
     return users === 1 && answers === 1 ? 'appended' : 'pending';
 }
 
+export interface BrowserTranscriptTurn {
+    role: 'user' | 'answer';
+    matchesQuestion: boolean;
+}
+
+/** Project rendered turn order; this is not a provider conversation ID. */
+export function summarizeBrowserTranscript(turns: readonly BrowserTranscriptTurn[]) {
+    let lastUser = -1;
+    let userTurns = 0;
+    let answers = 0;
+    let matchingUsers = 0;
+    for (const [index, turn] of turns.entries()) {
+        if (turn.role === 'user') {
+            lastUser = index;
+            userTurns++;
+            if (turn.matchesQuestion) matchingUsers++;
+        } else {
+            answers++;
+        }
+    }
+    const after = lastUser === -1 ? [] : turns.slice(lastUser + 1);
+    return {
+        userTurns,
+        answers,
+        matchingUsers,
+        latestUserMatches: lastUser !== -1 && turns[lastUser]?.matchesQuestion === true,
+        answersAfterLatestUser: after.length,
+        latestAnswerIndex: lastUser !== -1 && after.length === 1 ? answers - 1 : null,
+    };
+}
+
+export function correlateBrowserTranscript(
+    before: readonly BrowserTranscriptTurn[],
+    after: readonly BrowserTranscriptTurn[],
+    activeMatchingTurnObserved: boolean,
+) {
+    const baseline = summarizeBrowserTranscript(before);
+    const current = summarizeBrowserTranscript(after);
+    const newMatch = current.matchingUsers === baseline.matchingUsers + 1;
+    const exactAppend =
+        after.length === before.length + 2 &&
+        before.every((turn, index) => {
+            const next = after[index];
+            return next?.role === turn.role && next.matchesQuestion === turn.matchesQuestion;
+        }) &&
+        after[before.length]?.role === 'user' &&
+        after[before.length + 1]?.role === 'answer';
+    if (!current.latestUserMatches) return { answerIndex: null, reason: 'question' as const };
+    if (current.answersAfterLatestUser !== 1) return { answerIndex: null, reason: 'order' as const };
+    if (!newMatch || (!exactAppend && !activeMatchingTurnObserved)) {
+        return { answerIndex: null, reason: 'newness' as const };
+    }
+    return { answerIndex: current.latestAnswerIndex, reason: 'matched' as const };
+}
+
 export function parseBrowserHistory(value: string | undefined): BrowserHistoryPolicy {
     if (value === undefined || value === 'fresh') return 'fresh';
     if (value === 'continue') return 'continue';
@@ -211,6 +269,16 @@ export function isComposerIdle(state: ComposerState): boolean {
         !/stop|parar|interromper|cancel/i.test(state.buttonLabel) &&
         !/^(stop|stop_circle|square|cancel)$/i.test(state.icon) &&
         (sendRecognized || knownControl)
+    );
+}
+
+/** Positive generation signal; an unrecognized button or disabled input alone is insufficient. */
+export function isComposerGenerating(state: ComposerState): boolean {
+    return (
+        state.stopVisible ||
+        /^(respondendo|responding|gerando|generating|thinking|pensando)(?:\s|[.…]|$)/i.test(state.placeholder) ||
+        /^(stop|parar|interromper|cancelar)(?:\s|$)/i.test(state.buttonLabel) ||
+        /^(stop|stop_circle|square|cancel)$/i.test(state.icon)
     );
 }
 

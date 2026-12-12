@@ -9,12 +9,15 @@ import {
     waitForBrowserSources,
     waitForBrowserHistory,
     sameTurnCounts,
-    classifyNewTurn,
+    correlateBrowserTranscript,
+    isComposerGenerating,
+    summarizeBrowserTranscript,
     type BrowserChat,
     type BrowserCheckboxState,
     type BrowserHistoryPolicy,
     type BrowserHistoryObservation,
     type BrowserSnapshot,
+    type BrowserTranscriptTurn,
     type ComposerState,
 } from './consultation-browser-core.ts';
 import { hasErrorCode } from '../src/shared/validation.ts';
@@ -36,6 +39,7 @@ interface Locator {
     evaluate<T>(fn: (element: HTMLElement) => T): Promise<T>;
     evaluate<T, A>(fn: (element: HTMLElement, arg: A) => T, arg: A): Promise<T>;
     evaluateAll<T>(fn: (elements: HTMLElement[]) => T): Promise<T>;
+    evaluateAll<T, A>(fn: (elements: HTMLElement[], arg: A) => T, arg: A): Promise<T>;
 }
 
 interface Page {
@@ -191,6 +195,23 @@ async function observeHistory(page: Page, question: Locator): Promise<BrowserHis
         question.inputValue({ timeout: actionTimeout }),
     ]);
     return { userTurns, answers, draftPresent: input !== '' };
+}
+
+/** Compare complete rendered question variants; never accept substring or fuzzy matches. */
+async function observeTranscript(page: Page, question: string): Promise<BrowserTranscriptTurn[]> {
+    return page.locator(ui.userTurns + ', ' + ui.answers).evaluateAll((nodes, expected) => {
+        const normalize = (value: string): string => value.normalize('NFC').replace(/\s+/g, ' ').trim();
+        const wanted = normalize(expected);
+        return nodes.map((node): BrowserTranscriptTurn => {
+            if (!node.matches('.from-user-container')) return { role: 'answer', matchesQuestion: false };
+            const body = node.querySelector<HTMLElement>('.message-text-content');
+            const variants = [body?.innerText, body?.textContent, node.innerText, node.textContent];
+            return {
+                role: 'user',
+                matchesQuestion: variants.some((text) => typeof text === 'string' && normalize(text) === wanted),
+            };
+        });
+    }, question);
 }
 
 function stableHistory(page: Page, question: Locator) {
@@ -460,14 +481,27 @@ async function clickSend(
 function inspectAnswer(container: HTMLElement, capture: boolean) {
     const body = container.querySelector<HTMLElement>('.message-text-content');
     const copy = Array.from(container.querySelectorAll('button')).some((button) => {
-        const label = button.getAttribute('aria-label') ?? button.getAttribute('title') ?? '';
-        const icon = button.querySelector('mat-icon')?.textContent?.trim();
+        const label =
+            button.getAttribute('aria-label') ??
+            button.getAttribute('title') ??
+            button.getAttribute('mattooltip') ??
+            '';
+        const material = button.querySelector('mat-icon');
+        const svg = button.querySelector('svg');
+        const icon = (
+            material?.getAttribute('data-mat-icon-name') ??
+            material?.getAttribute('svgicon') ??
+            material?.textContent ??
+            svg?.getAttribute('data-icon') ??
+            ''
+        ).trim();
         return (
             !button.disabled &&
             !button.closest('pre, code') &&
             button.getClientRects().length > 0 &&
-            (/^(copy|copy response|copy answer|copiar|copiar resposta|copiar texto)$/i.test(label) ||
-                icon === 'content_copy')
+            (/^(copy response|copy answer|copiar resposta)$/i.test(label) ||
+                (!body?.contains(button) &&
+                    (/^(copy|copiar|copiar texto)$/i.test(label) || /^(content_copy|file_copy|copy)$/i.test(icon))))
         );
     });
     const complete =
@@ -497,7 +531,12 @@ function inspectAnswer(container: HTMLElement, capture: boolean) {
 }
 
 /** Operator-only read-only check. No fresh-chat click, prompt, or query is issued. */
-export async function checkBrowserNotebook(page: Page, notebookId: string, historyPolicy: BrowserHistoryPolicy) {
+export async function checkBrowserNotebook(
+    page: Page,
+    notebookId: string,
+    historyPolicy: BrowserHistoryPolicy,
+    expectedQuestion?: string,
+) {
     await page.goto('https://notebook.google.com/notebook/' + notebookId, {
         waitUntil: 'domcontentloaded',
         timeout: 30000,
@@ -515,6 +554,14 @@ export async function checkBrowserNotebook(page: Page, notebookId: string, histo
     const previous =
         priorAnswers > 0 ? await page.locator(ui.answers).nth(priorAnswers - 1).evaluate(inspectAnswer, false) : null;
     const composer = composerDiagnostics(await observeComposer(question));
+    const transcript =
+        expectedQuestion === undefined
+            ? null
+            : summarizeBrowserTranscript(await observeTranscript(page, expectedQuestion));
+    const matchedAnswer =
+        transcript?.latestUserMatches && transcript.latestAnswerIndex !== null
+            ? await page.locator(ui.answers).nth(transcript.latestAnswerIndex).evaluate(inspectAnswer, false)
+            : null;
     return {
         notebook_target_verified: true,
         history_policy: historyPolicy,
@@ -538,6 +585,20 @@ export async function checkBrowserNotebook(page: Page, notebookId: string, histo
         fresh_chat_control: (await newChat.count()) === 1,
         history_control: (await history.count()) === 1,
         query_submitted: false,
+        ...(transcript
+            ? {
+                  inspected_turn: {
+                      matching_questions: transcript.matchingUsers,
+                      latest_question_matches: transcript.latestUserMatches,
+                      answers_after_latest_question: transcript.answersAfterLatestUser,
+                      answer_body_present: matchedAnswer?.body_present ?? false,
+                      answer_complete: matchedAnswer?.complete ?? false,
+                      code_blocks: matchedAnswer?.code_block_count ?? 0,
+                      citation_markers: matchedAnswer?.citation_marker_count ?? 0,
+                      request_attribution: 'NOT_VERIFIED',
+                  },
+              }
+            : {}),
     };
 }
 
@@ -549,6 +610,8 @@ export function browserChat(
     const question = page.locator(ui.question);
     let preparedSourceCount = 0;
     let baseline: BrowserHistoryObservation = { userTurns: 0, answers: 0, draftPresent: false };
+    let transcriptBeforeClick: BrowserTranscriptTurn[] = [];
+    let activeMatchingTurnObserved = false;
     let divergentSignature = '';
     let divergentObservations = 0;
     const verifyPreparedHistory = async (): Promise<void> => {
@@ -584,39 +647,63 @@ export function browserChat(
             if ((await selectedSourceCount(page)) !== preparedSourceCount) throw new BrowserFailure('browser_sources');
             await verifyPreparedHistory();
             checkTarget(page, request.notebookId);
-            await clickSend(question, page, request.notebookId, verifyPreparedHistory);
+            await clickSend(question, page, request.notebookId, async () => {
+                await verifyPreparedHistory();
+                transcriptBeforeClick = await observeTranscript(page, request.question);
+                const observed = summarizeBrowserTranscript(transcriptBeforeClick);
+                if (observed.userTurns !== baseline.userTurns || observed.answers !== baseline.answers) {
+                    throw new BrowserFailure('browser_history_changed');
+                }
+                await verifyPreparedHistory();
+            });
         },
         async snapshot(): Promise<BrowserSnapshot | null> {
             checkTarget(page, request.notebookId);
-            if (!(await composerIdle(question))) {
+            const { state } = await observeComposer(question);
+            const transcript = await observeTranscript(page, request.question);
+            const current = summarizeBrowserTranscript(transcript);
+            const prior = summarizeBrowserTranscript(transcriptBeforeClick);
+            const answers = page.locator(ui.answers);
+            if (isComposerGenerating(state)) {
+                // Hydration/reordering requires positive evidence of this question during generation.
+                if (current.latestUserMatches && current.matchingUsers === prior.matchingUsers + 1) {
+                    const candidate = current.latestAnswerIndex;
+                    if (
+                        current.answersAfterLatestUser === 0 ||
+                        (candidate !== null && !(await answers.nth(candidate).evaluate(inspectAnswer, false)).complete)
+                    ) {
+                        activeMatchingTurnObserved = true;
+                    }
+                }
                 divergentSignature = '';
                 divergentObservations = 0;
                 return null;
             }
-            const current = await observeHistory(page, question);
-            const turnState = classifyNewTurn(baseline, current);
-            if (turnState === 'divergent') {
-                const signature = JSON.stringify(current);
-                divergentObservations = signature === divergentSignature ? divergentObservations + 1 : 1;
-                divergentSignature = signature;
-                // A transient redraw is not a history conflict. Never accept an uncorrelated answer.
-                if (divergentObservations >= 3) throw new BrowserFailure('browser_turn_correlation');
+            if (state.inputEmpty !== true || !isComposerIdle(state)) return null;
+            const correlation = correlateBrowserTranscript(
+                transcriptBeforeClick,
+                transcript,
+                activeMatchingTurnObserved,
+            );
+            if (correlation.answerIndex === null) {
+                // Do not immediately fail a transient redraw.
+                const signature = JSON.stringify(transcript);
+                if (current.answers > 0 && signature !== JSON.stringify(transcriptBeforeClick)) {
+                    divergentObservations = signature === divergentSignature ? divergentObservations + 1 : 1;
+                    divergentSignature = signature;
+                    if (divergentObservations >= 3) {
+                        if (correlation.reason === 'question') throw new BrowserFailure('browser_turn_question');
+                        if (correlation.reason === 'order') throw new BrowserFailure('browser_turn_order');
+                        throw new BrowserFailure('browser_turn_newness');
+                    }
+                }
                 return null;
             }
             divergentSignature = '';
             divergentObservations = 0;
-            if (turnState !== 'appended') return null;
-            const turns = page.locator(ui.userTurns);
-            const answers = page.locator(ui.answers);
-            const observedQuestion = await turns.nth(baseline.userTurns).evaluate((turn) => {
-                return turn.querySelector<HTMLElement>('.message-text-content')?.innerText ?? turn.innerText;
-            });
-            const normalizedQuestion = (value: string): string => value.replace(/\s+/g, ' ').trim();
-            if (normalizedQuestion(observedQuestion) !== normalizedQuestion(request.question)) {
-                throw new BrowserFailure('browser_turn_correlation');
-            }
-            const snapshot = await answers.nth(baseline.answers).evaluate(inspectAnswer, true);
-            if (!sameTurnCounts(current, await observeHistory(page, question))) return null;
+            const snapshot = await answers.nth(correlation.answerIndex).evaluate(inspectAnswer, true);
+            const afterCapture = await observeTranscript(page, request.question);
+            if (JSON.stringify(afterCapture) !== JSON.stringify(transcript)) return null;
             return {
                 answer: snapshot.answer,
                 codeBlocks: snapshot.codeBlocks,

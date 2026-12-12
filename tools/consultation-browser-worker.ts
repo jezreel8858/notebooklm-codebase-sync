@@ -11,6 +11,13 @@ import path from 'node:path';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
+import { parsePreparedArguments } from './consultation-arguments.ts';
+import {
+    consultationTargetPolicy,
+    consultationsDirectory,
+    loadPreparedConsultation,
+    readPreparedResult,
+} from './consultation-preparation.ts';
 
 function record(value: unknown): Record<string, unknown> | undefined {
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
@@ -131,10 +138,56 @@ async function check(): Promise<void> {
     }
 }
 
+/** Operator-only, read-only diagnosis of an existing failed browser consultation. */
+async function inspectTurn(): Promise<void> {
+    const parsed = parsePreparedArguments('inspect-prepared', process.argv.slice(3));
+    if (parsed.command !== 'inspect-prepared') throw new BrowserFailure('browser_ui');
+    const { ref, rootAgent } = parsed;
+    const directory = consultationsDirectory(projectRoot, false);
+    const { result } = readPreparedResult(projectRoot, ref, rootAgent);
+    if (
+        result.status !== 'BLOQUEADO' ||
+        result.provider !== 'browser' ||
+        ![
+            'BROWSER_TURN_CORRELATION',
+            'BROWSER_TURN_QUESTION',
+            'BROWSER_TURN_ORDER',
+            'BROWSER_TURN_NEWNESS',
+            'BROWSER_TIMEOUT',
+        ].includes(result.code)
+    ) {
+        throw new BrowserFailure('browser_turn_correlation');
+    }
+    const { request, summary } = loadPreparedConsultation(directory, ref, rootAgent);
+    loadEnvFile(path.join(projectRoot, '.env'));
+    const target = summary.resolved_notebook_id;
+    if (!target || !consultationTargetPolicy(process.env).allowedNotebookIds.includes(target)) {
+        throw new BrowserFailure('browser_target');
+    }
+    const headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
+    const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
+    const context = await openBrowser(headless);
+    try {
+        const observed = await checkBrowserNotebook(await browserPage(context), target, history, request.question);
+        console.log(JSON.stringify({ headless, original_code: result.code, ...observed }, null, 2));
+    } finally {
+        await context.close();
+    }
+}
+
 const command = process.argv[2];
-const operation = command === 'serve' ? serve : command === 'login' ? login : command === 'check' ? check : undefined;
-if (!operation || process.argv.length !== 3) {
-    process.stderr.write('Use login/check (operador) ou serve (helper interno).\n');
+const operation =
+    command === 'serve'
+        ? serve
+        : command === 'login'
+          ? login
+          : command === 'check'
+            ? check
+            : command === 'inspect-turn'
+              ? inspectTurn
+              : undefined;
+if (!operation || (command !== 'inspect-turn' && process.argv.length !== 3)) {
+    process.stderr.write('Use login/check/inspect-turn (operador) ou serve (helper interno).\n');
     process.exitCode = 1;
 } else {
     operation().catch((error: unknown) => {

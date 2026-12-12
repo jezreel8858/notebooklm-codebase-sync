@@ -11,6 +11,10 @@ import {
     waitForBrowserSources,
     waitForBrowserHistory,
     classifyNewTurn,
+    correlateBrowserTranscript,
+    isComposerGenerating,
+    summarizeBrowserTranscript,
+    type BrowserTranscriptTurn,
     sameTurnCounts,
     type BrowserSnapshot,
     type BrowserSourceObservation,
@@ -303,4 +307,44 @@ test('browser history diagnostics distinguish pre-click rejection from post-clic
         assert.equal(result.code, code);
         assert.equal(result.diagnostic?.submission, 'reply_received');
     }
+});
+
+test('ordered transcript pairs the exact new question and rejects old or ambiguous answers', () => {
+    const older: BrowserTranscriptTurn[] = [
+        { role: 'user', matchesQuestion: false },
+        { role: 'answer', matchesQuestion: false },
+    ];
+    const query: BrowserTranscriptTurn = { role: 'user', matchesQuestion: true };
+    const reply: BrowserTranscriptTurn = { role: 'answer', matchesQuestion: false };
+    const current = [...older, query, reply];
+    assert.deepEqual(correlateBrowserTranscript(older, current, false), { answerIndex: 1, reason: 'matched' });
+    assert.equal(correlateBrowserTranscript(current, current, true).reason, 'newness');
+    assert.equal(correlateBrowserTranscript(older, [...older, query, reply, reply], true).reason, 'order');
+    assert.equal(correlateBrowserTranscript(older, [...older, ...older], false).reason, 'question');
+    assert.equal(summarizeBrowserTranscript(current).matchingUsers, 1);
+});
+
+test('late history hydration needs positive generation evidence for the matching question', () => {
+    const user: BrowserTranscriptTurn = { role: 'user', matchesQuestion: false };
+    const match: BrowserTranscriptTurn = { role: 'user', matchesQuestion: true };
+    const reply: BrowserTranscriptTurn = { role: 'answer', matchesQuestion: false };
+    const hydrated = [user, reply, user, reply, match, reply];
+    assert.equal(correlateBrowserTranscript([], hydrated, false).reason, 'newness');
+    assert.deepEqual(correlateBrowserTranscript([], hydrated, true), { answerIndex: 2, reason: 'matched' });
+    assert.equal(correlateBrowserTranscript([], [match, reply, match, reply], true).reason, 'newness');
+    assert.equal(correlateBrowserTranscript([match, reply], [user, reply, match, reply], true).reason, 'newness');
+});
+
+test('generation is observed only from positive busy indicators, not arbitrary disabled controls', () => {
+    const idle = {
+        inputReady: true,
+        placeholder: 'Faça uma pergunta ou crie algo',
+        buttonVisible: true,
+        buttonLabel: 'Enviar',
+        icon: 'arrow_upward',
+        stopVisible: false,
+    };
+    assert.equal(isComposerGenerating({ ...idle, inputReady: false }), false);
+    assert.equal(isComposerGenerating({ ...idle, placeholder: 'Respondendo...' }), true);
+    assert.equal(isComposerGenerating({ ...idle, stopVisible: true }), true);
 });
