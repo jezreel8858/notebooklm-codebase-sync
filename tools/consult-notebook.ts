@@ -16,14 +16,16 @@ import {
     allocatePreparation,
     consultationsDirectory,
     consultationTargetPolicy,
+    inspectPreparedConsultation,
     isPreparedId,
     prepareConsultation,
     PreparationError,
     runPreparedConsultation,
 } from './consultation-preparation.ts';
+import { asciiJson, consultationPage } from './consultation-output.ts';
 
 function emit(value: object, code = 0): void {
-    process.stdout.write(JSON.stringify(value, null, 2) + '\n');
+    process.stdout.write(asciiJson(value) + '\n');
     process.exitCode = code;
 }
 
@@ -100,6 +102,8 @@ async function main(): Promise<void> {
             [
                 'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
                 'Preparação: consult -- allocate; consult -- prepare <id> <root> <receipt-id>',
+                'Recuperação da projeção: consult -- inspect-prepared <id> <sha256> <root> <receipt-id>',
+                'Leitura local: consult -- read-prepared <id> <sha256> <root> <receipt-id> <answer|evidence> <offset>',
                 'Consulta: consult -- prepared <id> <sha256> <root> <receipt-id> [--receipt-only]',
                 'Recuperação sem submissão: consult -- recover-prepared <id> <sha256> <root> <receipt-id> [--receipt-only]',
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
@@ -115,6 +119,51 @@ async function main(): Promise<void> {
         const [id, root, receiptId] = args;
         if (args.length !== 3 || !id || !root || !receiptId) throw new Error('Argumentos de preparação inválidos.');
         emit(prepareConsultation(consultationsDirectory(projectRoot, false), id, root, receiptId, targetPolicy()));
+        return;
+    }
+    if (name === 'inspect-prepared' || name === 'read-prepared') {
+        const [id, sha256, root, receiptId, field, offset] = args;
+        if (!id || !sha256 || !root || !receiptId || args.length !== (name === 'inspect-prepared' ? 4 : 6)) {
+            throw new PreparationError('INVALID_PREPARATION', 'Referência ou argumentos de leitura inválidos.');
+        }
+        const directory = consultationsDirectory(projectRoot, false);
+        const ref = { request_id: id, sha256, source_receipt_id: receiptId };
+        if (name === 'inspect-prepared') {
+            emit(inspectPreparedConsultation(directory, ref, root));
+            return;
+        }
+        if ((field !== 'answer' && field !== 'evidence') || offset === undefined || !/^(0|[1-9]\d*)$/.test(offset)) {
+            throw new PreparationError('INVALID_RESULT_RANGE', 'Campo ou offset de resultado inválido.');
+        }
+        const { result } = await runPreparedConsultation(
+            directory,
+            ref,
+            root,
+            async () => {
+                throw new Error('Leitura nunca submete.');
+            },
+            { targetPolicy, recoverOnly: true },
+        );
+        if (!('answer' in result)) {
+            output(result, true);
+            return;
+        }
+        let page;
+        try {
+            page = consultationPage(result[field], Number(offset));
+        } catch {
+            throw new PreparationError('INVALID_RESULT_RANGE', 'Offset fora do resultado ou em caractere dividido.');
+        }
+        emit({
+            status: result.status,
+            truncated: result.truncated,
+            ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
+            request_id: ref.request_id,
+            sha256: ref.sha256,
+            notebookId: result.notebookId,
+            field,
+            ...page,
+        });
         return;
     }
     if (name === 'prepared' || name === 'recover-prepared') {

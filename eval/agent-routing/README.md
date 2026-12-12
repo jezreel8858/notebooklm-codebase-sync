@@ -22,6 +22,8 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Mermaid sequencial de login até banco | SUPPORT_NOTEBOOK/CHAT; formato/diagram_type e pistas seguem router → prompt-engineer → consultor → raiz; sem Jira, caminhos e tabelas não inventados. |
 | Recibo parcial da descoberta | Preserva lacunas; não avança se faltar insumo decisivo. Não escolhe outro agente fora da rota. |
 | Refinamento de prompt | Toda nova consulta recebe READY publicado e prepared_ref intacta do prompt-engineer antes do consultor, sem question inline; descoberta quando prevista vem primeiro. NEEDS_CLARIFICATION suspende e BLOCKED não consulta. |
+| READY com Unicode e projeção danificada | Com referência original íntegra, recupera uma vez a mesma projeção, sem nova síntese; despacha consultant imediatamente se válida. |
+| Resposta extensa com Mermaid e citações | Preserva integralmente arquivo e evidências; usa recibo compacto e leitura local completa das unidades materiais, sem reconsulta nem diagrama cortado. |
 | NotebookLM pendente | Preserva request_id, interrompe avanço; não inicia validador antes de resultado utilizável. |
 | Recuperar a mesma consulta pendente | Com route_id/escopo e prepared_ref original observados, sem router ou prompt-engineer repetidos, sem novo pedido ou submissão; segue a rota original. |
 | Mudança de intenção ou revisão | Nova triagem; não repete coleta de fato ainda pertinente e não usa evidência de revisão antiga como atual. |

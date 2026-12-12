@@ -12,12 +12,15 @@ import {
     allocatePreparation,
     consultationsDirectory,
     consultationTargetPolicy,
+    inspectPreparedConsultation,
     loadPreparedConsultation,
     prepareConsultation as publishPreparation,
     PreparationError,
     runPreparedConsultation as executePreparation,
 } from '../tools/consultation-preparation.ts';
 import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consultation-preparation.ts';
+
+import { asciiJson } from '../tools/consultation-output.ts';
 
 const root = 'agent-root';
 const receiptId = 'T01-02-01';
@@ -491,4 +494,35 @@ test('prepared recovery rejects a usable result from a different bound notebook'
         runPreparedConsultation(directory, ref, root, async () => assert.fail('provider must not run'), true),
         errorCode('NOTEBOOK_RESULT_MISMATCH'),
     );
+});
+
+test('lost textual projection is recoverable from the same published hash, without draft or provider', async (t) => {
+    const directory = workspace(t);
+    const { request_id: id } = allocatePreparation(directory);
+    const original = artifact(id);
+    original.receipt.result.objective = 'Investigar integrações e autenticação 🔐';
+    original.receipt.result.output_requirements.requirements = ['revisão', 'persistência'];
+    draft(directory, id, original);
+    const prepared = prepareConsultation(directory, id, root, receiptId);
+    fs.rmSync(path.join(directory, id + '.draft.json'));
+    const before = fs.readdirSync(directory).sort();
+    const recovered = inspectPreparedConsultation(directory, prepared.prepared_ref, root);
+    assert.deepEqual(JSON.parse(asciiJson(recovered)), prepared);
+    assert(!Object.hasOwn(recovered, 'question'));
+    assert.deepEqual(fs.readdirSync(directory).sort(), before);
+    assert.throws(
+        () => inspectPreparedConsultation(directory, { ...prepared.prepared_ref, sha256: 'a'.repeat(64) }, root),
+        errorCode('PREPARATION_INTEGRITY'),
+    );
+    assert.throws(() => inspectPreparedConsultation(directory, prepared.prepared_ref, 'lt-root'));
+    let calls = 0;
+    const result = await runPreparedConsultation(directory, recovered.prepared_ref, root, async (request) => {
+        calls++;
+        assert.equal(request.question, question);
+        return answer;
+    });
+    assert.deepEqual(result, answer);
+    const noReplay = async (): Promise<ConsultationResult> => assert.fail('must not resubmit');
+    assert.deepEqual(await runPreparedConsultation(directory, recovered.prepared_ref, root, noReplay, true), answer);
+    assert.equal(calls, 1);
 });

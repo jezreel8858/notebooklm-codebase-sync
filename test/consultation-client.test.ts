@@ -26,7 +26,7 @@ test('consultation validates notebook scope, prompt length and deadline', () => 
     }
 });
 
-test('MCP result supports structured and text envelopes, preserves references and limits output', () => {
+test('MCP result supports structured and text envelopes and preserves references without clipping', () => {
     const payload = {
         status: 'success',
         answer: 'evidência',
@@ -44,7 +44,7 @@ test('MCP result supports structured and text envelopes, preserves references an
         structured,
     );
     const longReply = { structuredContent: { ...payload, answer: 'x'.repeat(12001) } };
-    assert.equal(normalizeReply(longReply, notebookId, (value) => value).status, 'PARCIAL');
+    assert.equal(normalizeReply(longReply, notebookId, (value) => value).status, 'OK');
 });
 
 test('receipt-only output preserves status and omissions without returning the stored answer or evidence', () => {

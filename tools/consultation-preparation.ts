@@ -327,6 +327,12 @@ export function loadPreparedConsultation(directory: string, ref: PreparedReferen
     return parseArtifact(bytes, ref.request_id, root, ref.source_receipt_id);
 }
 
+/** Reproject the same published preparation without reading the draft, policy or provider. */
+export function inspectPreparedConsultation(directory: string, ref: PreparedReference, root: string) {
+    const { summary } = loadPreparedConsultation(directory, ref, root);
+    return { ...summary, prepared_ref: ref };
+}
+
 /** Validate before reading results or reserving; return only the projected metadata, never the question. */
 export async function runPreparedConsultation(
     directory: string,

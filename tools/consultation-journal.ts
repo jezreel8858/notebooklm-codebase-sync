@@ -3,6 +3,7 @@ import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { blocked, isConsultationDiagnostic, type ConsultationResult } from './consultation-client.ts';
+import { CONSULTATION_MAX_RESULT_BYTES } from './consultation-output.ts';
 
 /** Read a bounded regular file and reject symbolic links or a changed file identity. */
 export function readLocalBytes(file: string, limit: number): Buffer {
@@ -15,14 +16,14 @@ export function readLocalBytes(file: string, limit: number): Buffer {
         if (!opened.isFile() || opened.size > limit || opened.dev !== stat.dev || opened.ino !== stat.ino) {
             throw new Error('Arquivo local inválido, alterado ou acima do limite.');
         }
-        const buffer = Buffer.alloc(limit + 1);
+        const buffer = Buffer.alloc(opened.size + 1);
         let offset = 0;
         while (offset < buffer.length) {
             const count = fs.readSync(fd, buffer, offset, buffer.length - offset, null);
             if (!count) break;
             offset += count;
         }
-        if (offset > limit) throw new Error('Arquivo local acima do limite.');
+        if (offset !== opened.size) throw new Error('Arquivo local alterado durante a leitura.');
         return buffer.subarray(0, offset);
     } finally {
         fs.closeSync(fd);
@@ -32,7 +33,7 @@ export function readLocalBytes(file: string, limit: number): Buffer {
 export function readLocalJson(file: string, limit: number): unknown {
     const bytes = readLocalBytes(file, limit);
     try {
-        return JSON.parse(bytes.toString('utf8'));
+        return JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes));
     } catch {
         throw new Error('JSON local inválido.');
     }
@@ -73,7 +74,7 @@ function pending(): ConsultationResult {
 }
 
 function readResult(file: string): ConsultationResult {
-    const value = readLocalJson(file, 256 * 1024);
+    const value = readLocalJson(file, CONSULTATION_MAX_RESULT_BYTES);
     if (typeof value !== 'object' || value === null || !('status' in value)) {
         throw new Error('Resultado local inválido; preserve a reserva.');
     }
@@ -88,7 +89,8 @@ function readResult(file: string): ConsultationResult {
         'evidence' in value &&
         typeof value.evidence === 'string' &&
         'truncated' in value &&
-        typeof value.truncated === 'boolean'
+        typeof value.truncated === 'boolean' &&
+        (!('terminationUnconfirmed' in value) || value.terminationUnconfirmed === true)
     ) {
         return {
             status: value.status,
@@ -97,6 +99,7 @@ function readResult(file: string): ConsultationResult {
             conversationId: value.conversationId,
             evidence: value.evidence,
             truncated: value.truncated,
+            ...('terminationUnconfirmed' in value ? { terminationUnconfirmed: true as const } : {}),
         };
     }
     if (
@@ -168,6 +171,10 @@ export async function runConsultationOnce(
             phase: 'local',
             submission: 'unknown',
         });
+    }
+    // The disk bound exceeds the wire bound to allow nested JSON escaping. Never persist a clipped success.
+    if (Buffer.byteLength(JSON.stringify(result, null, 2)) > CONSULTATION_MAX_RESULT_BYTES) {
+        throw new Error('Resultado acima do limite seguro de persistência; preserve a reserva.');
     }
     writeJsonAtomic(path.join(directory, name + '.result.json'), result);
     return result;
