@@ -15,6 +15,7 @@ import { readLocalJson, runConsultationOnce } from './consultation-journal.ts';
 import {
     allocatePreparation,
     consultationsDirectory,
+    consultationTargetPolicy,
     isPreparedId,
     prepareConsultation,
     PreparationError,
@@ -26,11 +27,21 @@ function emit(value: object, code = 0): void {
     process.exitCode = code;
 }
 
-function output(result: ConsultationResult, receiptOnly = false): void {
-    emit(consultationOutput(result, receiptOnly), result.status === 'OK' || result.status === 'PARCIAL' ? 0 : 1);
+function output(result: ConsultationResult, receiptOnly = false, preparation?: object): void {
+    const value = consultationOutput(result, receiptOnly);
+    emit(
+        preparation ? { ...value, preparation } : value,
+        result.status === 'OK' || result.status === 'PARCIAL' ? 0 : 1,
+    );
 }
 
-/** Only the reserved execution path loads credentials or starts a provider process. */
+/** Only trusted helper code reads local configuration; no configuration contents are emitted. */
+function targetPolicy() {
+    loadEnvFile(path.join(projectRoot, '.env'));
+    return consultationTargetPolicy(process.env);
+}
+
+/** Only the reserved execution path starts a provider process. */
 async function execute(input: () => unknown): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const sanitize = createDiagnosticSanitizer(envResult.secrets);
@@ -87,7 +98,7 @@ async function main(): Promise<void> {
     if (name === 'prepare') {
         const [id, root, receiptId] = args;
         if (args.length !== 3 || !id || !root || !receiptId) throw new Error('Argumentos de preparação inválidos.');
-        emit(prepareConsultation(consultationsDirectory(projectRoot, false), id, root, receiptId));
+        emit(prepareConsultation(consultationsDirectory(projectRoot, false), id, root, receiptId, targetPolicy()));
         return;
     }
     if (name === 'prepared' || name === 'recover-prepared') {
@@ -102,14 +113,14 @@ async function main(): Promise<void> {
         ) {
             throw new PreparationError('INVALID_PREPARATION', 'Referência ou argumentos de consulta inválidos.');
         }
-        const result = await runPreparedConsultation(
+        const { result, preparation } = await runPreparedConsultation(
             consultationsDirectory(projectRoot, false),
             { request_id: id, sha256, source_receipt_id: receiptId },
             root,
             (request) => execute(() => request),
-            name === 'recover-prepared',
+            { targetPolicy, recoverOnly: name === 'recover-prepared' },
         );
-        output(result, flag === '--receipt-only');
+        output(result, flag === '--receipt-only', preparation);
         return;
     }
     const [flag] = args;

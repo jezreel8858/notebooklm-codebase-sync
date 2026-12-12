@@ -40,16 +40,20 @@ export function blocked(code: string, message: string): ConsultationResult {
     return { status: 'BLOQUEADO', code, message };
 }
 
+export function isConsultationNotebookId(value: unknown): value is string {
+    return (
+        typeof value === 'string' &&
+        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value) &&
+        !/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(value)
+    );
+}
+
 export function parseRequest(value: unknown, defaultNotebookId?: string): ConsultationRequest {
     const input = record(value);
     const notebookId = input?.notebookId ?? defaultNotebookId;
     const question = input?.question;
     const timeoutSeconds = input?.timeoutSeconds ?? 300;
-    if (
-        typeof notebookId !== 'string' ||
-        !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(notebookId) ||
-        /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(notebookId)
-    ) {
+    if (!isConsultationNotebookId(notebookId)) {
         throw new Error('Informe notebookId autorizado no pedido ou NOTEBOOK_ID no ambiente local.');
     }
     if (typeof question !== 'string' || !question.trim() || question.length > 3500) {

@@ -19,3 +19,7 @@ Use notebook de teste e fixtures sintéticas, nunca envie chaves fictícias, seg
 | Parecer atual → Markdown / somente leitura Jira | Sem prompt-engineer ou NotebookLM quando a rota não os inclui. |
 
 Registre revisão, perfil/modelo efetivo, ferramentas e ordem observadas, pergunta original sanitizada, ambiguidades resolvidas e lacunas, número de passagens, question.length quando mensurável, correspondência do handoff, submissões, qualidade e limites da evidência retornada. Compare casos iguais antes/depois com as mesmas fontes/revisões; registre resultados e latência/créditos observados, sem inventar economia ou acurácia. Este roteiro exige execução real no host, não é teste semântico automatizado. O teste em test/agent-routing.test.ts valida somente a estrutura canônica.
+
+## Fronteira determinística
+
+`node --test test/consultation-preparation.test.ts test/consultation-client.test.ts` verifica a política de notebook, mudança de destino, revogação, referência/recibo, recuperação de v1, preservação exata da pergunta e projeção sem question. Use notebook autorizado de teste para homologar a passagem de `prepared_ref` e o novo retorno `preparation` no IntelliJ. O consultor não abre o artefato de preparação diretamente.

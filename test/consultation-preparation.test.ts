@@ -6,17 +6,18 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { consultNotebook, parseRequest } from '../tools/consultation-client.ts';
-import type { ConsultationResult } from '../tools/consultation-client.ts';
+import type { ConsultationRequest, ConsultationResult } from '../tools/consultation-client.ts';
 import { readReservedConsultation, runConsultationOnce } from '../tools/consultation-journal.ts';
 import {
     allocatePreparation,
     consultationsDirectory,
+    consultationTargetPolicy,
     loadPreparedConsultation,
-    prepareConsultation,
+    prepareConsultation as publishPreparation,
     PreparationError,
-    runPreparedConsultation,
+    runPreparedConsultation as executePreparation,
 } from '../tools/consultation-preparation.ts';
-import type { PreparedReference } from '../tools/consultation-preparation.ts';
+import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consultation-preparation.ts';
 
 const root = 'agent-root';
 const receiptId = 'T01-02-01';
@@ -30,6 +31,29 @@ const answer: ConsultationResult = {
     evidence: '{}',
     truncated: false,
 };
+
+const defaultPolicy = consultationTargetPolicy({ NOTEBOOK_ID: notebookId });
+
+function prepareConsultation(
+    directory: string,
+    id: string,
+    owner: string,
+    origin: string,
+    policy: ConsultationTargetPolicy = defaultPolicy,
+) {
+    return publishPreparation(directory, id, owner, origin, policy);
+}
+
+async function runPreparedConsultation(
+    directory: string,
+    ref: PreparedReference,
+    owner: string,
+    run: (request: ConsultationRequest) => Promise<ConsultationResult>,
+    recoverOnly = false,
+) {
+    return (await executePreparation(directory, ref, owner, run, { targetPolicy: () => defaultPolicy, recoverOnly }))
+        .result;
+}
 
 function workspace(t: TestContext): string {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-consult-'));
@@ -97,6 +121,8 @@ test('producer publishes once; root receives metadata/reference without copying 
     assert.equal(result.prepared_ref.source_receipt_id, receiptId);
     assert.deepEqual(result.output_requirements, original.receipt.result.output_requirements);
     assert.equal(result.refinement_round, 1);
+    assert.equal(result.notebook_id, null);
+    assert.equal(result.resolved_notebook_id, notebookId);
     assert(!JSON.stringify(result).includes(question));
     assert(!Object.hasOwn(result, 'question'));
     assert.deepEqual(prepareConsultation(directory, id, root, receiptId), result);
@@ -337,4 +363,132 @@ test('prepared lookup without an existing runtime directory does not create one'
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     assert.throws(() => consultationsDirectory(directory, false), errorCode('PREPARATION_NOT_FOUND'));
     assert(!fs.existsSync(path.join(directory, '.pipeline-runtime')));
+});
+
+test('operator policy rejects arbitrary explicit targets and binds the default or an explicitly allowed notebook', (t) => {
+    const directory = workspace(t);
+    const other = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const bad = '00000000-0000-0000-0000-000000000000';
+    const explicitId = allocatePreparation(directory).request_id;
+    const explicit = artifact(explicitId);
+    draft(directory, explicitId, {
+        ...explicit,
+        receipt: {
+            ...explicit.receipt,
+            result: { ...explicit.receipt.result, notebook_id: other },
+        },
+    });
+    assert.throws(
+        () => prepareConsultation(directory, explicitId, root, receiptId),
+        errorCode('NOTEBOOK_TARGET_DENIED'),
+    );
+    assert(!fs.existsSync(path.join(directory, explicitId + '.prepared.json')));
+    const policy = consultationTargetPolicy({
+        NOTEBOOK_ID: notebookId,
+        CONSULT_ALLOWED_NOTEBOOK_IDS: ' ' + other.toUpperCase() + ', ' + notebookId,
+    });
+    const approved = prepareConsultation(directory, explicitId, root, receiptId, policy);
+    assert.equal(approved.resolved_notebook_id, other);
+    const unbound = allocatePreparation(directory).request_id;
+    draft(directory, unbound, artifact(unbound));
+    assert.throws(
+        () => prepareConsultation(directory, unbound, root, receiptId, consultationTargetPolicy({ NOTEBOOK_ID: bad })),
+        errorCode('NOTEBOOK_TARGET_UNAVAILABLE'),
+    );
+    assert.throws(
+        () => consultationTargetPolicy({ NOTEBOOK_ID: notebookId, CONSULT_ALLOWED_NOTEBOOK_IDS: 'invalid' }),
+        errorCode('NOTEBOOK_POLICY_INVALID'),
+    );
+    assert(!fs.readdirSync(directory).some((name) => name.endsWith('.started')));
+});
+
+test('changed default and revoked explicit authorization fail before reservation or provider execution', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    const other = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const changed = consultationTargetPolicy({ NOTEBOOK_ID: other, CONSULT_ALLOWED_NOTEBOOK_IDS: notebookId });
+    const provider = async (): Promise<ConsultationResult> => assert.fail('provider must not run');
+    await assert.rejects(
+        executePreparation(directory, ref, root, provider, { targetPolicy: () => changed }),
+        errorCode('NOTEBOOK_TARGET_CHANGED'),
+    );
+    const id = allocatePreparation(directory).request_id;
+    const value = artifact(id);
+    draft(directory, id, {
+        ...value,
+        receipt: { ...value.receipt, result: { ...value.receipt.result, notebook_id: other } },
+    });
+    const ready = prepareConsultation(directory, id, root, receiptId, changed);
+    await assert.rejects(
+        executePreparation(directory, ready.prepared_ref, root, provider, { targetPolicy: () => defaultPolicy }),
+        errorCode('NOTEBOOK_TARGET_DENIED'),
+    );
+    assert(!fs.readdirSync(directory).some((name) => name.endsWith('.started')));
+});
+
+test('validated consumer returns bound target and normalization without exposing the question; recovery needs no policy', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    const result = await executePreparation(
+        directory,
+        ref,
+        root,
+        async (request) => {
+            assert.equal(request.notebookId, notebookId);
+            assert.equal(request.question, question);
+            return answer;
+        },
+        { targetPolicy: () => defaultPolicy },
+    );
+    assert.deepEqual(result.result, answer);
+    assert.deepEqual(result.preparation.prepared_ref, ref);
+    assert.equal(result.preparation.resolved_notebook_id, notebookId);
+    assert.equal(result.preparation.output_requirements.diagram_type, 'sequenceDiagram');
+    assert(!Object.hasOwn(result.preparation, 'question'));
+    const recovered = await executePreparation(directory, ref, root, async () => assert.fail('provider must not run'), {
+        targetPolicy: () => assert.fail('recovery must not load configuration'),
+        recoverOnly: true,
+    });
+    assert.deepEqual(recovered, result);
+});
+
+test('legacy unbound prepared artifact is recovery-only and cannot silently use a new default', async (t) => {
+    const directory = workspace(t);
+    const id = allocatePreparation(directory).request_id;
+    const bytes = Buffer.from(JSON.stringify(artifact(id)), 'utf8');
+    fs.writeFileSync(path.join(directory, id + '.prepared.json'), bytes);
+    const ref = {
+        request_id: id,
+        source_receipt_id: receiptId,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+    const provider = async (): Promise<ConsultationResult> => assert.fail('provider must not run');
+    await assert.rejects(
+        executePreparation(directory, ref, root, provider, { targetPolicy: () => defaultPolicy }),
+        errorCode('PREPARATION_TARGET_UNBOUND'),
+    );
+    assert(!fs.existsSync(path.join(directory, id + '.started')));
+    fs.writeFileSync(path.join(directory, id + '.started'), 'RESERVED\n' + ref.sha256 + '\n');
+    fs.writeFileSync(path.join(directory, id + '.result.json'), JSON.stringify(answer));
+    const recovered = await executePreparation(directory, ref, root, provider, {
+        targetPolicy: () => assert.fail('recovery must not load configuration'),
+        recoverOnly: true,
+    });
+    assert.deepEqual(recovered.result, answer);
+    assert.equal(recovered.preparation.resolved_notebook_id, null);
+});
+
+test('prepared recovery rejects a usable result from a different bound notebook', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    await runPreparedConsultation(directory, ref, root, async () => answer);
+    const other = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    fs.writeFileSync(
+        path.join(directory, ref.request_id + '.result.json'),
+        JSON.stringify({ ...answer, notebookId: other }),
+    );
+    await assert.rejects(
+        runPreparedConsultation(directory, ref, root, async () => assert.fail('provider must not run'), true),
+        errorCode('NOTEBOOK_RESULT_MISMATCH'),
+    );
 });
