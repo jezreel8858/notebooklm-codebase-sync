@@ -576,3 +576,107 @@ test('wrong workspace argument is rejected; corrected reference recovers and sub
     assert.deepEqual(await runPreparedConsultation(directory, corrected.ref, corrected.rootAgent, provider), answer);
     assert.equal(calls, 1);
 });
+
+test('direct and mediated clarification history survives preparation and inspection, without leaking into consumer projection', async (t) => {
+    const directory = workspace(t);
+    const id = allocatePreparation(directory).request_id;
+    const value = artifact(id);
+    const clarification_history = [
+        {
+            handoff_id: 'T01-02-01',
+            channel: 'ask_questions',
+            question: 'Qual é a condição esperada?',
+            answer: 'Bloquear sem orçamento 🔐.',
+        },
+        {
+            handoff_id: 'T01-02-01',
+            channel: 'root_chat',
+            question: 'Qual mensagem deve aparecer?',
+            answer: 'Informe a razão da rejeição.',
+        },
+    ];
+    const result = {
+        ...value.receipt.result,
+        refinement_round: 3,
+        clarification_history,
+        question: question + '\nComportamento esperado: bloquear sem orçamento e informar o motivo.',
+    };
+    const resumedReceiptId = 'T01-02-02';
+    draft(directory, id, { ...value, receipt: { ...value.receipt, id: resumedReceiptId, result } });
+    const prepared = prepareConsultation(directory, id, root, resumedReceiptId);
+    assert.equal(prepared.refinement_round, 3);
+    assert.equal(prepared.root_agent, root);
+    assert.deepEqual(prepared.clarification_history, clarification_history);
+    assert.deepEqual(JSON.parse(asciiJson(prepared)), prepared);
+    assert(!Object.hasOwn(prepared, 'question'));
+    assert.deepEqual(inspectPreparedConsultation(directory, prepared.prepared_ref, root), prepared);
+    let calls = 0;
+    const executed = await executePreparation(
+        directory,
+        prepared.prepared_ref,
+        root,
+        async (request) => {
+            calls++;
+            assert.equal(request.question, result.question);
+            return answer;
+        },
+        { targetPolicy: () => defaultPolicy },
+    );
+    assert.equal(calls, 1);
+    assert.equal(executed.preparation.root_agent, root);
+    assert(!Object.hasOwn(executed.preparation, 'clarification_history'));
+    assert(!Object.hasOwn(executed.preparation, 'question'));
+    assert.deepEqual(executed.result, answer);
+});
+
+test('new multi-round drafts require correlated, distinct and nonempty clarification entries', (t) => {
+    const directory = workspace(t);
+    const good = { handoff_id: receiptId, channel: 'ask_questions', question: 'Qual regra?', answer: 'Bloquear.' };
+    const cases = [
+        { round: 2, history: undefined },
+        { round: 1, history: [good] },
+        { round: 3, history: [good] },
+        { round: 2, history: null },
+        { round: 2, history: [{ ...good, handoff_id: 'T02-02-01' }] },
+        { round: 2, history: [{ ...good, handoff_id: 'invalid' }] },
+        { round: 2, history: [{ ...good, channel: 'model' }] },
+        { round: 2, history: [{ ...good, question: ' ' }] },
+        { round: 2, history: [{ ...good, answer: ' ' }] },
+        { round: 2, history: [{ ...good, raw: 'private' }] },
+        { round: 3, history: [good, { ...good, question: ' Qual regra? ', answer: 'Outra.' }] },
+        { round: 4, history: [good, good, good] },
+    ];
+    for (const { round, history } of cases) {
+        const id = allocatePreparation(directory).request_id;
+        const value = artifact(id);
+        draft(directory, id, {
+            ...value,
+            receipt: {
+                ...value.receipt,
+                result: { ...value.receipt.result, refinement_round: round, clarification_history: history },
+            },
+        });
+        assert.throws(() => prepareConsultation(directory, id, root, receiptId), errorCode('INVALID_PREPARATION'));
+        assert(!fs.existsSync(path.join(directory, id + '.prepared.json')));
+        assert(!fs.existsSync(path.join(directory, id + '.started')));
+    }
+});
+
+test('single-pass drafts and previously published multi-round artifacts remain compatible', (t) => {
+    const directory = workspace(t);
+    const single = prepare(directory);
+    assert.equal(inspectPreparedConsultation(directory, single, root).refinement_round, 1);
+    const id = allocatePreparation(directory).request_id;
+    const value = artifact(id);
+    value.receipt.result.refinement_round = 2;
+    const bytes = Buffer.from(JSON.stringify({ ...value, schemaVersion: 2, resolvedNotebookId: notebookId }));
+    fs.writeFileSync(path.join(directory, id + '.prepared.json'), bytes);
+    const ref = {
+        request_id: id,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+        source_receipt_id: receiptId,
+    };
+    const inspected = inspectPreparedConsultation(directory, ref, root);
+    assert.equal(inspected.refinement_round, 2);
+    assert(!Object.hasOwn(inspected, 'clarification_history'));
+});

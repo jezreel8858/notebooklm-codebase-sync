@@ -14,7 +14,7 @@ Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamo
 | lt-root | Entrada compatível com preferência LT; mesmo protocolo, sem delegar a agent-root. | GPT-6.1 Terra |
 | agent-router | Classificação e escolha de route_id e delivery_mode, sem investigação. | Claude Haiku 5.5 |
 | source-discovery | Coleta externa focal e intake/evidências. | Claude Haiku 5.5 |
-| prompt-engineer | Delimita Problem Space e consolida pergunta para a consulta. | GPT-6.1 Terra |
+| prompt-engineer | Delimita Problem Space, elicita decisões humanas materiais e consolida pergunta para a consulta. | GPT-6.1 Terra |
 | notebooklm-consultant | Consulta única com question exata e recibo. | Claude Haiku 5.5 |
 | lt-code-validator | Contraprovas no código, solução/plano verificáveis. | GPT-6.2 Sol |
 | docs-engineer | Autoria e materialização Markdown; prévia textual Jira. | Claude Haiku 5.5 |
@@ -55,7 +55,7 @@ Exemplo: "Quero o Mermaid sequencial do login do frontend sistema-x, integraçõ
 
 ## Preparação da pergunta
 
-A raiz envia o pedido original e insumos normalizados ao prompt-engineer depois da descoberta prevista; o sintetizador devolve READY, NEEDS_CLARIFICATION ou BLOCKED. Só READY com preparação publicada autoriza avançar à consulta no escopo já autorizado; o root preserva a referência/hash e medeia dúvidas materiais. O helper transporta a question original sem o root reconstruí-la. Não reclassifique intenção no especialista nem faça discovery adicional. A retomada de uma consulta existente não repete a síntese. Consulte [engenharia de prompts](prompt-refinement.md).
+A raiz envia o pedido original e insumos normalizados ao prompt-engineer depois da descoberta prevista; o sintetizador devolve READY, NEEDS_CLARIFICATION ou BLOCKED. Só READY com preparação publicada autoriza avançar à consulta no escopo já autorizado; o prompt-engineer elicita decisões materiais por ask_questions na própria invocação. A raiz preserva a referência/hash, confere o histórico de respostas e medeia somente fallback ou mudança material. O helper transporta a question original sem o root reconstruí-la. Não reclassifique intenção no especialista nem faça discovery adicional. A retomada de uma consulta existente não repete a síntese. Consulte [engenharia de prompts](prompt-refinement.md).
 
 ## Instruções globais e descoberta progressiva
 

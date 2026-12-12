@@ -184,6 +184,51 @@ function readArtifact(file: string): Buffer {
     }
 }
 
+interface Clarification {
+    handoff_id: string;
+    channel: 'ask_questions' | 'root_chat';
+    question: string;
+    answer: string;
+}
+
+/** Bound the reported interaction history to this turn. This does not authenticate a human reply. */
+function parseClarificationHistory(
+    value: unknown,
+    round: number,
+    receiptId: string,
+    draft: boolean,
+): Clarification[] | undefined {
+    // Previously published artifacts and single-pass legacy drafts did not carry a history.
+    if (value === undefined && (!draft || round === 1)) return undefined;
+    if (!Array.isArray(value) || value.length !== round - 1) {
+        return invalid('Histórico de esclarecimento incompatível com a rodada de refinamento.');
+    }
+    const questions = new Set<string>();
+    return value.map((item: unknown) => {
+        if (
+            !isRecord(item) ||
+            Object.keys(item).some((key) => !['handoff_id', 'channel', 'question', 'answer'].includes(key)) ||
+            typeof item.handoff_id !== 'string' ||
+            !receiptIdPattern.test(item.handoff_id) ||
+            item.handoff_id.split('-')[0] !== receiptId.split('-')[0] ||
+            (item.channel !== 'ask_questions' && item.channel !== 'root_chat') ||
+            !nonempty(item.question) ||
+            !nonempty(item.answer)
+        ) {
+            return invalid('Esclarecimento sem resposta, canal ou correlação válidos.');
+        }
+        const question = item.question.trim();
+        if (questions.has(question)) return invalid('Pergunta de esclarecimento repetida.');
+        questions.add(question);
+        return {
+            handoff_id: item.handoff_id,
+            channel: item.channel,
+            question: item.question,
+            answer: item.answer,
+        };
+    });
+}
+
 function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: string, draft = false) {
     let value: unknown;
     try {
@@ -268,6 +313,7 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     ) {
         return invalid('Recibo READY incompleto, escopo divergente ou question não normalizada.');
     }
+    const clarificationHistory = parseClarificationHistory(result.clarification_history, round, receiptId, draft);
     // Version 1 is the draft format and legacy published format. Only version 2 binds a resolved target.
     let resolvedNotebookId: string | null = null;
     if (value.schemaVersion === 2) {
@@ -319,7 +365,7 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
         limitations: result.limitations,
         ...(lt ? { normalization } : {}),
     };
-    return { artifact: value, request, summary };
+    return { artifact: value, request, summary, clarificationHistory };
 }
 
 /** Publish the validated receipt and its fixed target exclusively; the decoded question is unchanged. */
@@ -337,7 +383,7 @@ export function prepareConsultation(
     const resolvedNotebookId = resolveTarget(request.notebookId, policy);
     const bytes = Buffer.from(JSON.stringify({ ...artifact, schemaVersion: 2, resolvedNotebookId }), 'utf8');
     if (bytes.length > maxPreparationBytes) return invalid('Preparação publicada acima de 32 KiB.');
-    const { summary } = parseArtifact(bytes, id, rootAgent, receiptId);
+    const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
     if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
         throw new PreparationError(
             'PREPARATION_CONFLICT',
@@ -345,7 +391,11 @@ export function prepareConsultation(
         );
     }
     const prepared_ref: PreparedReference = { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId };
-    return { ...summary, prepared_ref };
+    return {
+        ...summary,
+        ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
+        prepared_ref,
+    };
 }
 
 /** Validate the original artifact by reference; no prompt or target supplied by the consumer can replace it. */
@@ -360,8 +410,12 @@ export function loadPreparedConsultation(directory: string, ref: PreparedReferen
 
 /** Reproject the same published preparation without reading the draft, policy or provider. */
 export function inspectPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
-    const { summary } = loadPreparedConsultation(directory, ref, rootAgent);
-    return { ...summary, prepared_ref: ref };
+    const { summary, clarificationHistory } = loadPreparedConsultation(directory, ref, rootAgent);
+    return {
+        ...summary,
+        ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
+        prepared_ref: ref,
+    };
 }
 
 /** Validate before reading results or reserving; return only the projected metadata, never the question. */
