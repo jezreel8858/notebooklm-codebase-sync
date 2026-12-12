@@ -121,7 +121,10 @@ export function validatePreparationIdentity(id: string, rootAgent: string, sourc
 export function validatePreparedReference(ref: PreparedReference, rootAgent: string): void {
     validatePreparationIdentity(ref.request_id, rootAgent, ref.source_receipt_id);
     if (!digestPattern.test(ref.sha256)) {
-        throw new PreparationError('INVALID_PREPARATION_HASH', 'SHA-256 deve conter 64 dígitos hexadecimais minúsculos.');
+        throw new PreparationError(
+            'INVALID_PREPARATION_HASH',
+            'SHA-256 deve conter 64 dígitos hexadecimais minúsculos.',
+        );
     }
 }
 
