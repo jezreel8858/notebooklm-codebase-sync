@@ -22,7 +22,7 @@ receipt:
     question: null
 ```
 
-Exemplo estrutural simplificado; payload vazio não autoriza execução. id identifica turno/etapa/tentativa na sessão; from é a raiz real e to o ID canônico. O filho valida destinatário, task, insumos, autorização, território e capacidade antes de operar. Não altere a identidade/correlação. O payload inclui somente campos do contrato de domínio, objetivo, escopo/autorizações, rota/workflow/modalidade após triagem, output_requirements e insumos indispensáveis. Preserve referências de artefato, payload aprovado e IDs exatos quando exigidos. Para CONSULT/RECOVER_CONSULTATION use prepared_ref original pelo contrato de prompt; não replique question nem reconstrua o recibo.
+Exemplo estrutural; payload vazio não autoriza execução. id = turno/etapa/tentativa; from = raiz real; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: prepared_ref original, sem question ou reconstrução. Preserve payload aprovado, referências e IDs exatos.
 
 | Destinatário | task |
 | --- | --- |
@@ -48,4 +48,4 @@ Prevalece a condição mais restritiva do domínio. outcome não eleva status/re
 
 ## Diagnóstico do especialista
 
-Em falha/bloqueio, inclua diagnostic: code, observed (evidência concreta sanitizada), next_step. Use INVALID_HANDOFF se entrada/identidade/tarefa inválida; CAPABILITY_UNAVAILABLE se ferramenta/permissão necessária indisponível. Não invente código do provedor nem tente contornar. A raiz trata falha de transporte, seleção e retorno conforme [execution.md](execution.md); especialistas não carregam esse procedimento.
+Em falha/bloqueio, inclua diagnostic: code, observed (fronteira, evidência sanitizada e estado do efeito quando observáveis), next_step seguro. INVALID_HANDOFF: entrada/identidade/task inválida; CAPABILITY_UNAVAILABLE: ferramenta/permissão ausente. Preserve código/diagnóstico real do helper; não invente causa nem exponha dados brutos. Seleção/transporte/retorno do host: raiz segue [execution.md](execution.md).

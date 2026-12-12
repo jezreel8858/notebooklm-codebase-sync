@@ -1,6 +1,6 @@
 ---
 name: jira-writing-patterns
-description: Redige e refina texto de cards Jira por tipo, com seções, aceites verificáveis e formatação portátil Cloud/Server/DC; não concede acesso ou publicação.
+description: "Use para redigir proposta textual de item Jira conforme tipo e objetivo; não para executar publicação."
 ---
 
 # Redação de cards Jira

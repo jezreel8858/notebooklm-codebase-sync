@@ -1,6 +1,6 @@
 ---
 name: lt-solution-design
-description: Use para elaborar e revisar uma solução técnica de Jira baseada em requisitos, alternativas, código verificado, impactos, critérios de aceite e plano de implementação, sem executar mudanças.
+description: "Use para estruturar parecer ou solução técnica LT sustentada pela validação; não para executar código."
 ---
 
 # Solução técnica pronta para revisão do LT
@@ -13,7 +13,7 @@ O validador realiza a análise técnica pesada e retorna uma recomendação fund
 2. Compare alternativas materiais (inclusive reutilizar o mecanismo atual ou não mudar quando viável); explique trade-offs e escolha. Carregue [riscos e qualidade](references/risk-checklist.md) para decisões pertinentes, não como lista obrigatória de todos os padrões.
 3. Defina contratos afetados: entradas/saídas, regras, dados, erros, integrações, segurança, compatibilidade, operação e migração/reversão quando relevantes. Cite as evidências que justificam fronteiras; decisões de negócio em aberto permanecem com o LT/PO.
 4. Decomponha em entregas verticais coerentes: épico em capacidades completas, história em poucos passos executáveis, enabler com capacidade e consumidor, spike com pergunta/experimento/decisão. Identifique arquivos/símbolos existentes (evidência V) e novos (PROPOSED), ordem, dependências, critérios e testes. Não fragmente por camada ou por arquivo sem benefício.
-5. Gere o parecer pela [estrutura de entrega](references/solution-contract.md). Mapeie R/AC → decisão → alterações → teste. Testes são planejados, não executados. Para bugs, proponha reproduzir/regressão antes da correção; para mudanças, cobertura positiva, negativa e compatibilidade conforme risco.
+5. Gere parecer pela [estrutura de entrega](references/solution-contract.md), mapeando R/AC → decisão → alteração → teste. Use as três perspectivas do ledger antes de concluir: aderência, bordas materiais e lacunas de verificação. Para bugs, proponha reprodução/regressão antes da correção. Testes planejados, não executados.
 
 ## Consolidação pelo host
 

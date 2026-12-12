@@ -12,7 +12,7 @@ Retorne um Markdown técnico compacto ou YAML legível com os campos abaixo. Nã
 - `to_be`, `contracts`, `impacts`: responsabilidades, fluxo, interfaces, dados, efeitos em outros projetos, riscos e compatibilidade pertinentes. Diagramas opcionais com elos previstos diferenciados dos confirmados.
 - `delivery`: fatias/etapas Txx com objetivo, dependências, arquivos/símbolos atuais com Vxx ou propostos NEW, alteração concreta, critérios de aceite e verificação. Para épico, entregas verticais com dependências; para spike, investigação/experimento, critério de decisão e limites.
 - `acceptance_trace`: R/AC → D/T → verificações planejadas; lacunas explícitas.
-- `validation_plan`, `not_executed`, `risks`, `open_questions`, `recommended_next_step`: validações comportamentais focais, efeitos de migração/reversão/operação e decisões necessárias.
+- `validation_plan`, `not_executed`, `risks`, `open_questions`, `recommended_next_step`: para cada teste focal relevante, comportamento/condição e resultado esperado, regressão que detectaria e R/AC ou risco correspondente; reutilize testes existentes quando suficientes. Migração/reversão/operação e decisões necessárias conforme risco.
 
 Use readiness conforme ledger. Não promova PARTIAL a COMPLETE por conveniência; premissa crítica não validada mantém CONDITIONAL/BLOCKED. Refutação corrigida com nova evidência pode habilitar READY_FOR_LT_REVIEW, sem apagar a refutação. Readiness não é autorização de implementação ou aceite humano.
 
@@ -27,4 +27,4 @@ Use readiness conforme ledger. Não promova PARTIAL a COMPLETE por conveniência
 7. **Riscos, migração, rollback e questões em aberto**: somente relevantes, com condição que bloqueia e ação recomendada.
 8. **Referências**: evidências locais Vxx com revisão, caminho e linhas; IDs de Jira/consultas somente no âmbito autorizado. Evite despejar recibos brutos, caminhos redundantes ou métricas inventadas.
 
-A apresentação pode ser reduzida para perguntas simples; preserve conclusão, sustentação e lacunas. Não publique automaticamente no Jira. Se a modalidade solicitar artefato ou publicação, reutilize este parecer no contrato de entrega do docs-engineer e preserve readiness e referências. A responsabilidade final pela decisão é do LT.
+Calibre a apresentação à demanda: uma mudança focal pode ter uma decisão, poucos passos e testes decisivos; investigação complexa exige contratos, impactos e alternativas pertinentes. Preserve conclusão, sustentação, readiness, R/AC e lacunas, não seções vazias. Zero defeitos após revisão fundamentada é válido; não invente achados. Não publique automaticamente no Jira. Se a modalidade solicitar artefato ou publicação, reutilize este parecer no contrato de entrega do docs-engineer e preserve readiness e referências. A responsabilidade final pela decisão é do LT.

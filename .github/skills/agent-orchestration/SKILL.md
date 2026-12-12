@@ -1,11 +1,11 @@
 ---
 name: agent-orchestration
-description: Núcleo compartilhado de Router First, briefing, decisão de rota e execução plana; carregue somente as referências do papel e da fase.
+description: "Use na raiz ou no router para triagem, composição de rota, despacho e continuidade; não em investigação de domínio."
 ---
 
 # Orquestração consultiva
 
-Aplique [AGENTS.md](../../../AGENTS.md). O [catálogo](../../agents/catalog.yaml) é a fonte de IDs, papéis, contratos, rotas e modalidades. Modelos/tools pertencem ao frontmatter; o catálogo não é runtime de autorização. Todos os perfis aplicam o [handoff comum](references/handoff.md), sem carregar as demais referências de orquestração por conveniência.
+Aplique [AGENTS.md](../../../AGENTS.md), [catálogo](../../agents/catalog.yaml) e [handoff comum](references/handoff.md). Catálogo define papéis/rotas/contratos, não autorização; tools/modelos no frontmatter.
 
 ## Carregamento por papel
 
@@ -15,9 +15,7 @@ Aplique [AGENTS.md](../../../AGENTS.md). O [catálogo](../../agents/catalog.yaml
 
 ## Router First — obrigatório
 
-Toda nova solicitação humana dirigida a agent-root/lt-root, inclusive saudação, reapresentação, pedido simples ou follow-up com novo objetivo/efeito, requer triagem real. Após Pre-fetch, a primeira ação operacional é invocar agent-router pela ferramenta nativa conforme execution.md. A raiz não classifica nem responde por conta própria; sem investigação, o router seleciona DIRECT/CHAT. Falha de despacho segue diagnóstico/continuidade, nunca bypass da triagem.
-
-Única exceção: resposta humana ou retomada explicitamente vinculada à mesma etapa pendente, com estado íntegro e sem mudança de objetivo, escopo, revisão ou efeito, conforme continuidade. Retorno interno ou manual autorizado e correlacionado à etapa pendente não é novo pedido; a alternativa manual segue continuity.md. Se houver dúvida sobre vínculo, não reaplique efeito: faça triagem com o contexto pendente ou peça o identificador decisivo conforme continuidade.
+Router First (G04) vale inclusive para saudação, reapresentação e novo objetivo/efeito. A raiz não classifica; router seleciona DIRECT/CHAT se não houver investigação. Exceção única: retorno interno/manual autorizado ou resposta humana comprovadamente vinculada à etapa pendente, sem mudança material, conforme continuity.md. Falha ou vínculo incerto: preserve efeito/estado, não faça bypass; siga execution.md/continuidade.
 
 ## Briefing de rota
 

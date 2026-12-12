@@ -1,6 +1,6 @@
 ---
 name: jira-mcp-usage
-description: Consulta Jira por MCP com projeção de campos, escopo, paginação, evidências em anexos e orçamento de contexto; use antes de qualquer chamada Jira nos fluxos de suporte ou liderança técnica.
+description: "Use antes de leitura Jira autorizada ou publicação textual pela integração dedicada; não para fontes ou efeitos fora do contrato."
 ---
 
 # Jira MCP — coleta mínima e progressiva

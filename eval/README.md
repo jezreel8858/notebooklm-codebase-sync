@@ -45,3 +45,7 @@ O arquivo de entrada aceita uma lista JSON, um objeto JSON com a lista `answers`
 ```
 
 O relatório conta repositório, revisão, arquivo, linhas válidas, transcrição literal, referência existente e coordenadas esperadas cobertas. Use `citations: []` para abstenções sem trechos de código. A revisão humana registra `pass` ou `fail` para cada dimensão avaliada e deixa `null` enquanto pendente. Um trecho existente confirma a citação. A sustentação da resposta depende da revisão humana.
+
+## Avaliação dos agentes
+
+Além da conferência mecânica das citações, use a [avaliação comparativa de comportamento](agent-routing/README.md#avaliação-comparativa-de-comportamento) para observar acionamento, sequência, chamadas, qualidade e custo em duas revisões. O comparador é offline e não substitui o avaliador de coordenadas nem faz chamadas a modelos.

@@ -29,11 +29,11 @@ Validador independente de código e arquitetura. Trata o parecer Gemini como can
 
 ## Pre-fetch
 
-Leia o conteúdo essencial antes da primeira operação da tarefa; se já carregado no contexto atual e na revisão correta, não repita. O carregamento condicional é obrigatório antes da fase indicada, nunca antecipado por conveniência. Siga G05.
+Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — identidade, tarefa, envelope, recibo e diagnóstico.
+- [Regras globais](../../AGENTS.md) — conforme G05.
+- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [lt-code-validation](../skills/lt-code-validation/SKILL.md) — protocolo de evidências e dependências de inspeção/ledger.
 - [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes da investigação focal, inclusive fallback nativo.
 

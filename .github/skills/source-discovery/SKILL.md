@@ -1,6 +1,6 @@
 ---
 name: source-discovery
-description: Use no subagente source-discovery para coletar e normalizar evidências e requisitos de fontes externas autorizadas; aplique as skills de cada fonte e entregue um recibo compacto sem payload bruto.
+description: "Use no source-discovery para coletar e normalizar evidências externas autorizadas; não para solucionar ou publicar."
 ---
 
 # Descoberta focal de fontes

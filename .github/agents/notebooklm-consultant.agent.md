@@ -29,18 +29,17 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 ## Pre-fetch
 
-Leia o conteúdo essencial antes da primeira operação da tarefa; se já carregado no contexto atual e na revisão correta, não repita. O carregamento condicional é obrigatório antes da fase indicada, nunca antecipado por conveniência. Siga G05.
+Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — identidade, tarefa, envelope, recibo e diagnóstico.
+- [Regras globais](../../AGENTS.md) — conforme G05.
+- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [notebook-terminal](../skills/notebook-terminal/SKILL.md) — procedimento de consulta/recuperação antes de qualquer operação.
-- [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — campos e classificação do recibo.
-- [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — sustentação e normalização, inclusive em recuperação.
 
 ### Condicional
 
-- [Contrato de prompt](../skills/prompt-engineering-patterns/references/prompt-contract.md) — antes de executar ou recuperar, para conferir referência, escopo e handoff exato. Não carregue técnicas de síntese nem modos para reescrever a pergunta.
+- [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — antes de normalizar resultado ou diagnóstico de retorno.
+- [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — antes de normalizar resultado ou diagnóstico de retorno.
 - [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes de usar Context Mode; carregue somente a referência de resultado local aplicável.
 - [Extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md) — em TECHNICAL_LEAD, somente o contrato de retorno (seção Retorno ao lt-root), inclusive em recuperação.
 
@@ -51,11 +50,11 @@ Handoff CONSULT ou RECOVER_CONSULTATION com payload.prepared_ref (request_id, sh
 ## Protocolo operacional
 
 1. Carregue Pre-fetch essencial; valide envelope, tarefa e capacidades. Em TECHNICAL_LEAD, preserve propostas e premissas para contraprovas do validador.
-2. Confira forma/correlação da referência (UUID de preparação, SHA-256, ID de origem) pelo contrato; não abra o artefato. O helper valida bytes, hash, status, identidade e destino antes da reserva e retorna `preparation` projetada para normalização, sem question.
+2. Confira forma/correlação da referência por notebook-terminal; não abra o artefato. O helper valida bytes, hash, status, identidade e destino antes da reserva e retorna `preparation` projetada para normalização, sem question.
 3. Em RECOVER_CONSULTATION, aguarde a mesma sessão ou use exclusivamente `recover-prepared` com a mesma referência. Não submete mesmo sem reserva.
 4. Em CONSULT, execute uma vez `prepared` com os parâmetros do contrato em primeiro plano; não use a CLI manual nem chame notebook_query/start/status diretamente.
 5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Só após retorno validado, aplique saída resumida e leitura seletiva do resultado conforme notebook-terminal; use ctx_execute somente quando disponível/autorizado. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
-6. Normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado quando disponível. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
+6. Carregue os contratos condicionais de retorno; normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado quando disponível. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
 7. Retorne recibo compactado à raiz, nunca diretamente ao validador. Falha de transporte não é conclusão sobre o ecossistema.
 
 ## Contrato de saída

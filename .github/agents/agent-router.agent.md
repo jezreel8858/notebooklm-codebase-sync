@@ -29,10 +29,10 @@ Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a 
 
 ## Pre-fetch
 
-Siga G05; reuse instruções integrais atuais, sem ampliar o Pre-fetch.
+Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
+- [Regras globais](../../AGENTS.md) — conforme G05.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope, tarefas, recibo.
 - [agent-orchestration](../skills/agent-orchestration/SKILL.md) — briefing e recibo de rota.
 - [Catálogo](catalog.yaml) — IDs e rotas.
@@ -51,7 +51,7 @@ CLASSIFY_INTENT conforme núcleo e handoff: preferência, pedido sanitizado, obj
 
 ## Contrato de saída
 
-Receipt conforme núcleo: resultado READY de triagem com rota, modalidade, alvo, objetivo, motivo, formato, escopo, lacunas e pergunta quando aplicável.
+Recibo READY de triagem conforme núcleo e handoff; não inclua sequência reconstruída.
 
 ## Condições de parada
 

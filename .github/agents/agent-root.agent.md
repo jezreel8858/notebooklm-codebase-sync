@@ -29,10 +29,10 @@ Identidade: agent-root; preferência AUTO. Orquestrador consultivo plano.
 
 ## Pre-fetch
 
-Siga G05: essencial na ativação, condicional antes da fase. Reuse instruções integrais atuais no próprio contexto.
+Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
+- [Regras globais](../../AGENTS.md) — conforme G05.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope, tarefas, recibo.
 - [agent-orchestration](../skills/agent-orchestration/SKILL.md) — contrato de entrada/recibo e exceções.
 - [Catálogo](catalog.yaml) — antes de qualquer despacho técnico.
@@ -50,11 +50,10 @@ Pedido humano original sanitizado, contexto mínimo e estado/recibos íntegros q
 
 ## Protocolo operacional
 
-1. Carregue Pre-fetch; reconheça somente continuidade comprovada da etapa pendente conforme continuity.md.
-2. Em pedido novo, invoque realmente agent-router pelo schema nativo e valide decisão/recibo conforme execution.md.
-3. Resolva sequência e tracking pelo catálogo. Despache a próxima etapa com seu contrato e handoff mínimo; delivery.md governa o segmento de entrega.
-4. Valide retorno original, identidade, correlação e condição de avanço; preserve IDs e lacunas. Pendência, falha ou efeito incerto seguem continuidade, sem replay.
-5. Consolide no formato solicitado, com evidências e limites. Não refaça investigação nem triagem após retorno interno.
+1. Carregue Pre-fetch; nova solicitação exige despacho real do router, salvo continuidade válida.
+2. Valide decisão/recibo e execute a sequência pelo catálogo e execution.md, com handoff mínimo e tracking.
+3. Antes de avançar, confira retorno original e condições do contrato. Falha/pendência segue continuidade, sem replay.
+4. Consolide conforme contrato de entrega e formato solicitado; verifique evidências e suficiência.
 
 ## Contrato de saída
 
@@ -62,7 +61,7 @@ Resposta em português conforme rota, modalidade e output_requirements; preserve
 
 ## Condições de parada
 
-Aplique execution.md e continuidade: sem recibo válido, identidade/capacidade ou insumo/autorização indispensáveis, não avance. Nunca compense falha assumindo outro papel.
+Sem pré-condição ou retorno válido, aplique execution.md/continuity.md; não assuma o papel ausente.
 
 ## Checklist de conclusão
 

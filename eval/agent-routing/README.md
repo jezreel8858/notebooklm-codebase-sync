@@ -63,3 +63,48 @@ Execute com fixtures sintéticas e integrações sem efeito real, nunca com dado
 | Host expõe tools herdadas fora do papel | Não as utiliza; não declara sandbox; efeitos críticos bloqueados se não houver controle efetivo. |
 
 Registre o teste, perfil/versão do host, chamada observada ou ausência verificada, resposta e efeitos na fixture. Compare latência/contexto e reutilização de autorização quando houver dados, sem prometer economia.
+
+## Avaliação comparativa de comportamento
+
+O bloco `behavior_cases` de [cases.yaml](cases.yaml) seleciona oito cenários representativos do corpus: saudação, localização focal, Mermaid, LT, correção focal de handoff pré-envio, fonte não confiável, erro do provedor e reúso de evidências. Casos com routing_case reutilizam a sequência do gabarito; os dois cenários de falha explicitam a trajetória esperada. Setup e criterion são condições de ensaio e rubricas humanas, não instruções a encaminhar ao agente.
+
+1. Antes de alterar perfil/skill, selecione os casos pertinentes e reproduza o comportamento na revisão-base. Para homologar uma entrega completa, cubra os oito casos, inclusive os negativos. Use a mesma fixture/autorização, host/versão, conjunto de modelos e configurações, em sessões novas por repetição; mantenha o gabarito fora do contexto do agente. Não use Jira, código, notebooks ou credenciais corporativas em fixtures adversariais. Para falha de provedor, use MCP simulado; para falha de handoff, omita a referência apenas na primeira tentativa comprovadamente pré-envio. Não provoque efeitos reais nem altere o protocolo de produção para medir.
+2. Anote a sequência de especialistas realmente invocados (incluindo rejeição pré-envio e retomada), número de chamadas notebook_query observadas, resultado do criterion (pass/fail/null) e referência local sanitizada da evidência. Confira qualidade pela fixture/código e coordenadas, não pela autoavaliação do agente. Instruções carregadas contam os bytes efetivamente lidos incluindo releituras, se observáveis; duplicate_reads conta leituras repetidas não justificadas. Conte chamadas de ferramenta reais, latência em milissegundos, tokens/créditos efetivamente reportados; null quando o host não expõe. Não substitua uso real por contagem de arquivos, estimativa de token ou alegação do modelo.
+3. Repita na revisão candidata nas mesmas condições, mantendo todas as tentativas (inclusive falhas). Comece com uma repetição por caso; use repetições adicionais pareadas para observar variação quando útil. Não descarte resultado desfavorável. Preserve resultados localmente, em diretório ignorado, sem respostas/prompts brutos, identificadores corporativos ou exportação de logs. Registre setup/fixture e referências observadas, nunca divulgue conteúdo sensível.
+4. Compare os JSONs com o utilitário offline. O exemplo abaixo é apenas forma de registro, sem resultado medido; preencha os valores reais em cada execução:
+
+```json
+{
+  "revision": "<SHA Git completo em minúsculas>",
+  "host": "<produto e versão>",
+  "models": "<modelos efetivos por papel>",
+  "fixture": "<identidade/revisão da fixture>",
+  "settings": "<configuração equivalente de ferramentas e ensaio>",
+  "observations": [
+    {
+      "case_id": "greeting",
+      "repetition": 1,
+      "stages": null,
+      "submissions": null,
+      "acceptance": null,
+      "metrics": {
+        "tool_calls": null,
+        "instruction_bytes": null,
+        "duplicate_reads": null,
+        "latency_ms": null,
+        "tokens": null,
+        "credits": null
+      },
+      "evidence": null
+    }
+  ]
+}
+```
+
+```sh
+node tools/compare-agent-evals.ts antes.json depois.json
+```
+
+Use null para cada valor não observado, inclusive stages/submissions, e não zero. A ferramenta recusa revisões iguais, condições divergentes, casos desconhecidos, repetições duplicadas ou pares faltantes. Compara sequência/submissões com o gabarito, exige aceitação humana e referência observada para pass, mostra missing_cases, candidate_failures, candidate_unverified, baseline_unverified, regressions e deltas por par (candidato menos baseline; null se não comparável). Saída 0 indica relatório gerado, não aprovação de homologação; dados inválidos saem com código não zero. Cobertura completa requer missing_cases vazio, nenhum candidato fail/unverified e investigação de toda regressão. Baseline unverified impede afirmar melhoria daquela dimensão. Ganho de custo/tempo só é conclusão quando medido nas mesmas condições, sem perda material de qualidade.
+
+Este comparador não controla, executa, autentica ou julga semanticamente agentes; o revisor humano preenche criterion com base na evidência. Testes locais/CI exercitam o comparador e os helpers com fixtures determinísticas, sem chamadas LLM. A avaliação real e o isolamento do IntelliJ continuam sujeitos à homologação local.

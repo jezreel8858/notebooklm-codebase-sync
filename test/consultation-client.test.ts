@@ -81,10 +81,19 @@ test('MCP errors do not return sensitive raw diagnostics or fabricate an answer'
             status: 'BLOQUEADO',
             code: 'AUTH_REQUIRED',
             message: 'Sessão NLM inválida. O usuário deve executar npm run nlm -- login.',
+            diagnostic: { phase: 'query', submission: 'reply_received' },
         },
     );
     const emptyReply = { structuredContent: { status: 'success' } };
-    assert.equal(normalizeReply(emptyReply, notebookId, (value) => value).status, 'BLOQUEADO');
+    assert.deepEqual(
+        normalizeReply(emptyReply, notebookId, (value) => value),
+        {
+            status: 'BLOQUEADO',
+            code: 'EMPTY_ANSWER',
+            message: 'O MCP não retornou uma resposta utilizável.',
+            diagnostic: { phase: 'normalization', submission: 'reply_received' },
+        },
+    );
 });
 
 test('terminal client waits for exactly one real stdio tool call and preserves arguments', async (t) => {
@@ -182,4 +191,118 @@ test('lost response and local errors do not permit a replay of the same request'
     assert.doesNotMatch(JSON.stringify(failure), /private-token/);
     const replay = await runConsultationOnce(directory, 'failed', async () => assert.fail('must not submit'));
     assert.deepEqual(replay, failure);
+});
+
+test('provider errors use structured metadata in supported envelopes without leaking diagnostics or retry hints', () => {
+    const cases = [
+        { details: { category: 'invalid_argument' }, expected: 'QUERY_INVALID_ARGUMENT' },
+        { details: { provider_code: 5 }, expected: 'NOTEBOOK_NOT_FOUND' },
+        { details: { debug_code: 'query_permission_denied' }, expected: 'NOTEBOOK_ACCESS_DENIED' },
+        { details: { category: 'resource_exhausted' }, expected: 'QUERY_RATE_LIMIT' },
+        { details: { category: 'unavailable' }, expected: 'QUERY_PROVIDER_UNAVAILABLE' },
+        { details: { provider_code: '13' }, expected: 'QUERY_PROVIDER_INTERNAL' },
+        { details: { category: 'deadline_exceeded' }, expected: 'TIMEOUT' },
+        { details: { provider_code: 16 }, expected: 'AUTH_REQUIRED' },
+        { details: { category: 'cancelled' }, expected: 'CANCELLED' },
+        { details: { category: '__proto__', provider_code: 999 }, expected: 'QUERY_FAILED' },
+    ];
+    for (const { details, expected } of cases) {
+        const payload = {
+            status: 'error',
+            error: 'private-token',
+            hint: 'private-token',
+            error_details: { ...details, retryable: true, suggested_action: 'private-token' },
+        };
+        const envelopes = [
+            { structuredContent: payload, isError: true },
+            { structuredContent: { result: payload } },
+            { content: [{ type: 'text', text: JSON.stringify(payload) }] },
+        ];
+        for (const envelope of envelopes) {
+            const result = normalizeReply(envelope, notebookId, (text) => text);
+            assert.equal(result.status, 'BLOQUEADO');
+            assert('code' in result);
+            assert.equal(result.code, expected);
+            assert.deepEqual(result.diagnostic, { phase: 'query', submission: 'reply_received' });
+            assert.doesNotMatch(JSON.stringify(result), /private-token|retryable|suggested_action/);
+        }
+    }
+    const legacyCases = [
+        { text: 'SSL: CERTIFICATE_VERIFY_FAILED private-token', expected: 'TLS_CERTIFICATE' },
+        { text: 'no sources to query private-token', expected: 'EMPTY_NOTEBOOK' },
+        { text: 'query timed out private-token', expected: 'TIMEOUT' },
+        { text: 'unexpected failure private-token', expected: 'QUERY_FAILED' },
+    ];
+    for (const { text, expected } of legacyCases) {
+        const result = normalizeReply({ content: [{ type: 'text', text }] }, notebookId, (value) => value);
+        assert('code' in result);
+        assert.equal(result.code, expected);
+        assert.doesNotMatch(JSON.stringify(result), /private-token/);
+    }
+});
+
+test('stdio failure distinguishes initialization from a query with unknown effect and an observed RPC reply', async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consult-diagnostic-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const fixture = path.join(directory, 'server.cjs');
+    fs.writeFileSync(
+        fixture,
+        [
+            "const readline = require('node:readline');",
+            "const send = value => console.log(JSON.stringify({jsonrpc:'2.0', ...value}));",
+            "readline.createInterface({input:process.stdin}).on('line', line => {",
+            '  const m = JSON.parse(line);',
+            "  if (m.method === 'initialize') {",
+            "    if (process.argv[2] === 'initialize') { process.exit(1); }",
+            "    send({id:m.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}}}});",
+            "  } else if (m.method === 'tools/call') {",
+            "    if (process.argv[2] === 'query') { process.exit(1); }",
+            "    send({id:m.id,error:{code:-32602,message:'private-token'}});",
+            '  }',
+            '});',
+        ].join('\n'),
+    );
+    for (const [mode, phase, submission, code] of [
+        ['initialize', 'initialize', 'not_sent', 'MCP_EXIT'],
+        ['query', 'query', 'unknown', 'MCP_EXIT'],
+        ['rpc', 'query', 'reply_received', 'MCP_INVALID_PARAMS'],
+    ] as const) {
+        const result = await consultNotebook(
+            { notebookId, question: 'synthetic', timeoutSeconds: 30 },
+            {
+                executable: process.execPath,
+                args: [fixture, mode],
+                cwd: directory,
+                env: process.env,
+                signal: new AbortController().signal,
+                sanitize: (text) => text,
+            },
+        );
+        assert('code' in result);
+        assert.equal(result.code, code);
+        assert.deepEqual(result.diagnostic, { phase, submission });
+        assert.doesNotMatch(JSON.stringify(result), /private-token/);
+    }
+});
+
+test('journal preserves new diagnostics, accepts legacy failures and never replays on recovery', async (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consult-diagnostic-journal-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const result = normalizeReply(
+        { structuredContent: { status: 'error', error_details: { category: 'permission_denied' } } },
+        notebookId,
+        (value) => value,
+    );
+    assert.deepEqual(await runConsultationOnce(directory, 'denied', async () => result), result);
+    const fail = async (): Promise<ConsultationResult> => assert.fail('must not submit');
+    assert.deepEqual(await runConsultationOnce(directory, 'denied', fail), result);
+    const legacy = { status: 'BLOQUEADO', code: 'QUERY_FAILED', message: 'legacy' };
+    fs.writeFileSync(path.join(directory, 'legacy.started'), 'RESERVED\n');
+    fs.writeFileSync(path.join(directory, 'legacy.result.json'), JSON.stringify(legacy));
+    assert.deepEqual(await runConsultationOnce(directory, 'legacy', fail), legacy);
+    fs.writeFileSync(
+        path.join(directory, 'denied.result.json'),
+        JSON.stringify({ ...result, diagnostic: { phase: 'query', submission: 'unknown', raw: 'private-token' } }),
+    );
+    await assert.rejects(runConsultationOnce(directory, 'denied', fail));
 });

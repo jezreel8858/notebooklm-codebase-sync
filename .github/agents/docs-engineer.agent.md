@@ -29,11 +29,11 @@ Especialista em autoria e curadoria documental. Transforma fatos/pareceres utili
 
 ## Pre-fetch
 
-Siga G05: carregue o essencial antes de operar e as referências condicionais antes da fase. Reuse conteúdo atual no próprio contexto.
+Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — quando não estiverem integralmente presentes.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — identidade, tarefa, envelope, recibo e diagnóstico.
+- [Regras globais](../../AGENTS.md) — conforme G05.
+- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [documentation-writing-patterns](../skills/documentation-writing-patterns/SKILL.md) — redação e integridade documental.
 - [Contrato de entrega](../skills/documentation-writing-patterns/references/delivery-contract.md) — entrada, retorno e limites.
 

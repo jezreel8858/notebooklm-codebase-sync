@@ -321,7 +321,15 @@ test('prompt authoring and consultation load only their respective instructions'
     assert(author.essential.includes(engineering));
     assert(![...author.essential, ...author.conditional].includes(terminal));
     assert(consumer.essential.includes(terminal));
-    assert(consumer.conditional.includes(contract));
+    assert(![...consumer.essential, ...consumer.conditional].includes(contract));
+    const response = '.github/skills/notebook-grounding/references/response-contract.md';
+    const evidence = '.github/skills/notebook-grounding/references/evidence-policy.md';
+    for (const profile of [author, consumer]) {
+        assert(profile.conditional.includes(response));
+        assert(profile.conditional.includes(evidence));
+        assert(!profile.essential.includes(response));
+        assert(!profile.essential.includes(evidence));
+    }
     assert(![...consumer.essential, ...consumer.conditional].includes(grounding));
     assert(![...consumer.essential, ...consumer.conditional].includes(engineering));
 });

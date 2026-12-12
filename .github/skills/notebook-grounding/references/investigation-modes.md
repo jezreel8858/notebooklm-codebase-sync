@@ -6,7 +6,7 @@ Escolha pelo resultado que o usuário precisa, não por palavras-chave isoladas.
 
 Use para falhas, comportamento inesperado, erros de integração e investigação de causa.
 - Separe sintomas informados pelo usuário, condições de reprodução conhecidas, comportamento esperado e comportamento inferido do código.
-- Rastreie o caminho até o ponto de falha e ordene hipóteses pela evidência, sem inventar percentuais. Indique evidências favoráveis, contrárias e o que ainda falta.
+- Rastreie fronteiras do fluxo (entrada/saída, contrato, revisão/ambiente), compare caso funcional e falho quando houver dados e localize a primeira divergência comprovada. Ordene hipóteses pela evidência, indique contraprovas e o que falta; proponha uma verificação discriminante mínima, sem corrigir por tentativa ou repetir efeito incerto.
 - Identifique possível causa raiz, projetos/usuários/funcionalidades afetados (sem estimar impacto real sem dados), teste ou observação que discrimine as hipóteses e eventual mitigação com riscos.
 - Código compatível com uma falha não comprova que ela ocorreu. Só declare causa confirmada se houver evidência causal suficiente no escopo.
 

@@ -29,11 +29,11 @@ Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica
 
 ## Pre-fetch
 
-Siga G05; antes de qualquer chamada, obtenha os contratos atuais, não repita leituras já válidas.
+Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — quando não estiverem integralmente presentes.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — identidade, tarefa, envelope, recibo e diagnóstico.
+- [Regras globais](../../AGENTS.md) — conforme G05.
+- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md) — regras comuns de escopo e projeção; para escrita use o procedimento específico.
 - [Contrato de publicação](../skills/jira-mcp-usage/references/publication-contract.md) — prévia, autorização, resultado e continuidade.
 - [Operações de escrita](../skills/jira-mcp-usage/references/write-operations.md) — preflight e ferramentas autorizadas.

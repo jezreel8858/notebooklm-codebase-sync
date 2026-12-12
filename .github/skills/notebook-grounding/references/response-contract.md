@@ -15,7 +15,13 @@ Peça Markdown em português, com esta base comum:
 
 Acrescente somente as seções pertinentes ao modo: fluxo/relações, diagnóstico causal e hipóteses, impactos, regras de negócio, linhagem de dados, alternativas, recomendações e verificações. Use Mermaid quando solicitado (obrigatório preservar o tipo indicado, por exemplo sequenceDiagram) ou útil, com relações sustentadas e lacunas rotuladas. Solicite referências por elo, sem transformar caminho hipotético em confirmado. Não exija YAML do Gemini.
 
-Meta de resposta: cerca de 4.000 caracteres em perguntas simples e até 8.000 em investigações complexas; não omita referências decisivas silenciosamente. O helper limita o texto a 12.000 caracteres e compacta metadados nativos. Trate truncamento/omissão como limitação, nunca como ausência de evidência.
+## Profundidade proporcional (não é rota, campo ou novo estado)
+
+- Focal: localização, regra ou dúvida específica. Peça resposta direta, poucos trechos/símbolos decisivos e lacunas; não exija arquitetura, diagrama, alternativas ou plano sem necessidade. Alvo até 4.000 caracteres, frequentemente menos.
+- Investigativa: incidentes, fluxos, impacto e integrações. Peça evidência por elo/hipótese, condições relevantes, contraprovas e cobertura solicitada; até cerca de 8.000 caracteres. Preserve Mermaid quando pedido.
+- Aprofundada: solução LT ou investigação de alto impacto. Peça premissas falsificáveis, contratos, riscos, alternativas materiais e critérios de validação; LT conserva validador independente e R/AC. Divida a apresentação em fatias pertinentes, não novas chamadas.
+
+O prompt-engineer adapta a pergunta; consultor e raiz preservam essa intenção no recibo/entrega. Não use tamanho como meta de preenchimento ou teto semântico: preserve evidência, limitações e cobertura decisivas. O helper limita texto a 12.000 caracteres e compacta metadados; truncamento é limitação, não ausência de evidência.
 
 ## Recibo do notebooklm-consultant para agent-root
 
@@ -73,7 +79,7 @@ Regras de status:
 - `transport_status` copia o status do helper, se disponível. Ele descreve transporte/retorno, não validade da análise. Se a IDE não entregou resultado, use PENDENTE; não invente sucesso.
 - `status: OK` indica resposta utilizável que atende ao recorte solicitado com referências suficientes para a conclusão apresentada; não certifica cobertura total, verdade semântica ou atualidade.
 - `status: PARCIAL` para resposta utilizável com truncamento, ausência material de evidência/coordenadas, contradição não resolvida ou cobertura insuficiente. Nunca promova PARCIAL do helper a OK.
-- `status: BLOQUEADO` ou `PENDENTE` quando não há resposta utilizável, a consulta falhou ou seu resultado é indeterminado. Informe request_id, modo, estado/código e orientação operacional; não invente conclusão/achados nem apresente erro como resposta do ecossistema.
+- `status: BLOQUEADO` ou `PENDENTE` quando não há resposta utilizável, a consulta falhou ou seu resultado é indeterminado. Informe request_id, modo, código e mensagem reais; preserve phase/submission do diagnostic do helper quando disponíveis em diagnostic.observed do recibo, com próximo passo seguro. Não invente conclusão/achados nem apresente erro como resposta do ecossistema.
 
 Use grounding da política de evidências em cada afirmação material. Todos os evidence_refs devem apontar a IDs declarados, sem inventar entradas. Em citation_mapping, use MATCHED somente quando o mapa nativo disponível confirma a associação número → source_id, CONFLICTING quando divergir e NOT_CHECKED quando indisponível. MATCHED não é validação semântica.
 
