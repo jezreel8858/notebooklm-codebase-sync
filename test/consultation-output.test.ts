@@ -9,15 +9,15 @@ import { asciiJson, consultationPage } from '../tools/consultation-output.ts';
 
 const notebookId = '11111111-2222-3333-4444-555555555555';
 
-test('ASCII transport preserves Unicode, quotes, backslashes and literal escapes through a legacy code page', () => {
-    const value = { objective: 'Integrações 🔐 — revisão', 'citação': ['linha\nseguinte', '"\\u00e7"'] };
+test('ASCII transport preserves Unicode and literal escapes through a legacy code page', () => {
+    const value = { objective: 'Integrações 🔐 — revisão', citação: ['linha\nseguinte', '"\\u00e7"'] };
     const serialized = asciiJson(value);
     assert.ok([...serialized].every((character) => character.charCodeAt(0) < 128));
     const legacy = Buffer.from(serialized, 'utf8').toString('latin1');
     assert.deepEqual(JSON.parse(legacy), value);
 });
 
-test('pages reconstruct both long lines and multiline Unicode without gaps or divided surrogate pairs', () => {
+test('pages reconstruct Unicode text without gaps or divided surrogate pairs', () => {
     const value = 'x'.repeat(1023) + '🔐' + '\nIntegrações\n'.repeat(600) + 'END';
     let offset = 0;
     const parts: string[] = [];
