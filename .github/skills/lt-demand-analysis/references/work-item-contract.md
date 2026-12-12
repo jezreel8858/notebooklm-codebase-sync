@@ -2,7 +2,7 @@
 
 ## Origem Jira
 
-A [skill jira-mcp-usage](../../jira-mcp-usage/SKILL.md) é a regra canônica de coleta remota, executada somente por source-discovery. O especialista devolve esta estrutura de intake no [recibo de descoberta](../../source-discovery/references/receipt.md) para TECHNICAL_LEAD. O lt-root a reutiliza e complementa fatos humanos sem perder IDs e origem. Sem MCP seguro/disponível, utilize o texto do LT com a cobertura real. Não execute chamadas HTTP por terminal, não procure tokens e não escreva comentários, transições ou novos itens.
+A [skill jira-mcp-usage](../../jira-mcp-usage/SKILL.md) é a regra canônica de coleta remota, executada somente por source-discovery. O especialista devolve esta estrutura de intake no [recibo de descoberta](../../source-discovery/references/receipt.md) para TECHNICAL_LEAD. O agent-root a reutiliza e complementa fatos humanos sem perder IDs e origem. Sem MCP seguro/disponível, utilize o texto do LT com a cobertura real. Não execute chamadas HTTP por terminal, não procure tokens e não escreva comentários, transições ou novos itens.
 
 Não assuma que Enabler é um tipo nativo ou uma hierarquia universal do Jira. Use tipo e vínculo reais da squad. Capture critérios explícitos, inclusive campos customizados quando retornados, e identifique critérios propostos separadamente.
 

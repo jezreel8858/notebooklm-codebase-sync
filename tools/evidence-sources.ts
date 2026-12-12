@@ -1,3 +1,4 @@
+import { activeRoot } from './agent-communication.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
@@ -193,6 +194,7 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
             locked(async () => {
                 check(
                     pack.digest === digest &&
+                        pack.manifest.root === activeRoot &&
                         pack.manifest.request === ref.request_id &&
                         !readReservedConsultation(base, ref.request_id, ref.sha256),
                     'Referência reservada ou pacote divergente.',
@@ -269,7 +271,9 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
             locked(async () => {
                 const j = load();
                 check(
-                    j.phase === 'ready' && (env.CONSULT_BROWSER_HISTORY ?? 'fresh') === 'fresh',
+                    pack.manifest.root === activeRoot &&
+                        j.phase === 'ready' &&
+                        (env.CONSULT_BROWSER_HISTORY ?? 'fresh') === 'fresh',
                     'Sessão exige fontes prontas e conversa fresh.',
                 );
                 await verify(j, pack);

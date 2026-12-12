@@ -19,18 +19,30 @@ function code(expected: string) {
         error instanceof PreparationError && error.code === expected && error.diagnostic.submission === 'not_sent';
 }
 
-test('all prepared commands accept explicit agent identities and preserve legacy syntax', () => {
+test('only local reads and recovery accept the retired root in named and positional syntax', () => {
     for (const rootAgent of ['agent-root', 'lt-root']) {
         const ref = { request_id: id, sha256, source_receipt_id: sourceReceiptId };
         const prepare = { command: 'prepare', requestId: id, rootAgent, sourceReceiptId };
-        assert.deepEqual(parsePreparedArguments('prepare', [id, ...named(rootAgent)]), prepare);
-        assert.deepEqual(parsePreparedArguments('prepare', [id, rootAgent, sourceReceiptId]), prepare);
+        for (const args of [
+            [id, ...named(rootAgent)],
+            [id, rootAgent, sourceReceiptId],
+        ]) {
+            const parse = () => parsePreparedArguments('prepare', args);
+            if (rootAgent === 'agent-root') assert.deepEqual(parse(), prepare);
+            else assert.throws(parse, code('INVALID_ROOT_AGENT'));
+        }
         const inspect = { command: 'inspect-prepared', ref, rootAgent };
         assert.deepEqual(parsePreparedArguments('inspect-prepared', [id, sha256, ...named(rootAgent)]), inspect);
         assert.deepEqual(parsePreparedArguments('inspect-prepared', [id, sha256, rootAgent, sourceReceiptId]), inspect);
         for (const command of ['prepared', 'recover-prepared'] as const) {
             const expected = { command, ref, rootAgent, receiptOnly: true };
             const args = [id, sha256, ...named(rootAgent), '--receipt-only'];
+            if (command === 'prepared' && rootAgent === 'lt-root') {
+                for (const input of [args, [...args, '--report'], [id, sha256, rootAgent, sourceReceiptId]]) {
+                    assert.throws(() => parsePreparedArguments(command, input), code('INVALID_ROOT_AGENT'));
+                }
+                continue;
+            }
             assert.deepEqual(parsePreparedArguments(command, args), expected);
             assert.deepEqual(parsePreparedArguments(command, [...args, '--report']), { ...expected, report: true });
             assert.throws(

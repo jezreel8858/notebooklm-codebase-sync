@@ -1,3 +1,4 @@
+import { activeRoot } from './agent-communication.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../src/shared/validation.ts';
@@ -84,16 +85,12 @@ export function importChat(inbox: string, folder: string | undefined, file: unkn
 }
 
 export function buildPack(base: string, id: string, root: string, mask: (text: string) => string) {
+    check(root === activeRoot, 'A montagem de evidências exige agent-root.');
     const directory = evidenceDirectory(base, id);
     const inbox = evidenceInbox(base, id);
     const plan = readLocalJson(path.join(directory, 'inventory.json'), 128 * 1024);
     fields(plan, ['issue', 'request', 'context', 'items']);
-    check(
-        ['agent-root', 'lt-root'].includes(root) &&
-            Array.isArray(plan.items) &&
-            plan.items.length > 0 &&
-            plan.items.length <= 128,
-    );
+    check(Array.isArray(plan.items) && plan.items.length > 0 && plan.items.length <= 128);
     const issue = plan.issue ?? null;
     check(issue === null || (typeof issue === 'string' && jiraKey.test(issue)));
     const clean = sanitizer(mask);

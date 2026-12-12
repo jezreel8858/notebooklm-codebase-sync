@@ -21,6 +21,7 @@ import {
     composeEvidence,
     reportEvidence,
 } from '../tools/evidence-pack.ts';
+import { runConsultationOnce } from '../tools/consultation-journal.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
 import { collectJira } from '../tools/evidence-jira.ts';
 import { extractText, sanitizer, sha } from '../tools/evidence-content.ts';
@@ -52,7 +53,8 @@ function workspace(t: TestContext) {
     }
     return { base, id, inbox, plan };
 }
-function prepare(t: TestContext, long = false, root = 'agent-root') {
+function prepare(t: TestContext, long = false) {
+    const root = 'agent-root';
     const { base, id, inbox, plan } = workspace(t);
     const data = '[{"token":"segredo","msg":"' + (long ? '🐞'.repeat(180000) : 'erro') + '"}]';
     fs.writeFileSync(path.join(inbox, 'events.json'), data);
@@ -149,34 +151,84 @@ test('every inbox file must be included or marked as optional and explicitly omi
 });
 
 test('inline binds both origins and delivers coverage, omissions and answer to the original host without replay', async (t) => {
-    for (const host of ['agent-root', 'lt-root']) {
-        const { base, ref, root, options, prepared, pack, id } = prepare(t, false, host);
-        assert.equal(prepared.evidence_mode, 'inline');
-        const { request } = loadPreparedConsultation(base, ref, root);
-        assert.match(request.question, /DEMO-1#76/);
-        assert.doesNotMatch(request.question, /segredo/);
-        assert.equal(request.question, composeEvidence(pack, 'Analise.').question);
-        let attempts = 0;
-        const submit = async () => {
-            attempts++;
-            return answer;
-        };
-        const first = await runPreparedConsultation(base, ref, root, submit, options);
-        const replay = await runPreparedConsultation(base, ref, root, submit, { ...options, recoverOnly: true });
-        assert.equal(attempts, 1);
-        assert.deepEqual(first.review, replay.review);
-        assert.equal(first.review?.return_to, root);
-        assert.equal(first.review?.status, 'AWAITING_USER_DECISION');
-        const md = fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8');
-        assert.match(md, /ATT01 .*pergunta .*sim/);
-        assert.match(md, /ATT02 .*pergunta .*não/);
-        assert.match(md, /ATT03 .*não enviado .*ZIP/);
-        assert.match(md, /ATT01 foi observado/);
-        assert.doesNotMatch(md, /segredo/);
-    }
+    const { base, ref, root, options, prepared, pack, id } = prepare(t);
+    assert.equal(prepared.evidence_mode, 'inline');
+    const { request } = loadPreparedConsultation(base, ref, root);
+    assert.match(request.question, /DEMO-1#76/);
+    assert.doesNotMatch(request.question, /segredo/);
+    assert.equal(request.question, composeEvidence(pack, 'Analise.').question);
+    let attempts = 0;
+    const submit = async () => {
+        attempts++;
+        return answer;
+    };
+    const first = await runPreparedConsultation(base, ref, root, submit, options);
+    const replay = await runPreparedConsultation(base, ref, root, submit, { ...options, recoverOnly: true });
+    assert.equal(attempts, 1);
+    assert.deepEqual(first.review, replay.review);
+    assert.equal(first.review?.return_to, root);
+    assert.equal(first.review?.status, 'AWAITING_USER_DECISION');
+    const md = fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8');
+    assert.match(md, /ATT01 .*pergunta .*sim/);
+    assert.match(md, /ATT02 .*pergunta .*não/);
+    assert.match(md, /ATT03 .*não enviado .*ZIP/);
+    assert.match(md, /ATT01 foi observado/);
+    assert.doesNotMatch(md, /segredo/);
+});
+test('historical sources remain bound to the original report and only receipted copies can be cleaned', async (t) => {
+    // Recreate the previous on-disk format in a disposable workspace, without publishing anything.
+    const { base, id, pack, binding, options } = prepare(t, true);
+    const root = 'lt-root';
+    const manifest = JSON.stringify({ ...pack.manifest, root }, null, 2);
+    const digest = sha(manifest);
+    fs.writeFileSync(path.join(pack.directory, 'manifest.json'), manifest);
+    const file = path.join(base, id + '.prepared.json');
+    const artifact = fs.readFileSync(file, 'utf8').replace('agent-root', root).replace(binding.digest, digest);
+    fs.writeFileSync(file, artifact);
+    const ref = { ...binding.ref, sha256: sha(artifact) };
+    await runConsultationOnce(base, id, async () => answer, ref.sha256);
+    const { review } = await runPreparedConsultation(base, ref, root, async () => assert.fail('provider'), {
+        ...options,
+        recoverOnly: true,
+        targetPolicy: () => assert.fail('policy'),
+    });
+    assert(review);
+    assert.equal(review.source_cleanup, 'CHECK_JOURNAL');
+    assert.equal(review.return_to, root);
+    assert.deepEqual(checkReview(base, root, review.checkpoint, identity).review, review);
+    assert.match(fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8'), /ATT01 .*fonte/);
+    const { api, all, removed } = remote();
+    const session = sourceSession({ base, ref, digest, notebook }, env, api);
+    const folder = path.join(base, 'source-sessions');
+    const key = sha([id, ref.sha256, digest, notebook].join(':'));
+    const name = pack.manifest.assets[0]!.name;
+    const copy = 'temporary';
+    all.push({ id: copy, title: name, status: 2 });
+    fs.writeFileSync(path.join(folder, notebook + '.owner'), key);
+    fs.writeFileSync(
+        path.join(folder, id + '.json'),
+        JSON.stringify({
+            binding: key,
+            notebook,
+            baseline: ['original'],
+            created: [{ id: copy, name }],
+            phase: 'cleaning',
+            pending: null,
+        }),
+    );
+    await assert.rejects(session.cleanup());
+    assert.deepEqual(removed, []);
+    fs.writeFileSync(path.join(folder, id + '-' + sha(copy) + '.receipt'), sha(key + ':' + copy + ':' + name));
+    await session.cleanup();
+    assert.deepEqual(removed, [copy]);
+    assert.deepEqual(
+        all.map((source) => source.id),
+        ['original'],
+    );
 });
 test('mismatched host, altered asset and wrong history block before reservation', async (t) => {
     const { base, id, ref, root, options, pack, binding } = prepare(t);
+    assert.throws(() => buildPack(base, id, 'lt-root', identity), /agent-root/);
     assert.throws(() => loadPack(base, id, 'lt-root', binding.digest));
     await assert.rejects(
         runPreparedConsultation(base, ref, root, async () => answer, {
@@ -208,9 +260,13 @@ test('large pack is verified, sent once and cleaned after durable result, includ
             { ...options, evidenceRemote: api },
         );
     await assert.rejects(run());
+    const retired = { ...pack, manifest: { ...pack.manifest, root: 'lt-root' } };
+    await assert.rejects(session.publish(retired));
     await session.publish(pack);
     await session.publish(pack);
     assert.equal(all.length, 3);
+    await assert.rejects(session.consult(retired, async () => answer));
+    assert.equal(removed.length, 0);
     all.push({ id: 'other', title: 'outro', status: 2 });
     await assert.rejects(run());
     all.pop();
@@ -386,10 +442,12 @@ test('new inventories separate attachment IDs from findings and decisions, keepi
     fs.writeFileSync(source, content);
     const legacy = JSON.stringify({
         ...pack.manifest,
+        root: 'lt-root',
         assets: [{ ...asset, sha256: sha(content), bytes: content.length }],
     }).replaceAll('ATT01', 'D01');
     fs.writeFileSync(file, legacy);
-    const previous = loadPack(base, id, 'agent-root', sha(Buffer.from(legacy)));
+    assert.throws(() => loadPack(base, id, 'agent-root', sha(Buffer.from(legacy))));
+    const previous = loadPack(base, id, 'lt-root', sha(Buffer.from(legacy)));
     assert(!previous.markdown.includes('ATT01'));
     assert.match(composeEvidence(previous, 'teste').question, /IDs D utilizados/);
     assert.match(reportEvidence(previous, 'inline', 'D01'), /D01 .*pergunta .*sim/);

@@ -47,7 +47,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ## Contrato de entrada
 
-Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com prepared_ref (request_id, sha256, source_receipt_id) publicado pelo prompt-engineer no payload. A identidade --root-agent deriva exclusivamente de handoff.from (agent-root ou lt-root), nunca do workspace. A referência identifica o recibo e os metadados exatos; não exija question inline. Ausência, divergência ou referência de outra etapa bloqueiam antes do terminal.
+Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com prepared_ref (request_id, sha256, source_receipt_id) publicado pelo prompt-engineer no payload. A identidade --root-agent deriva exclusivamente de handoff.from (agent-root), nunca do workspace. A referência identifica o recibo e os metadados exatos; não exija question inline. Ausência, divergência ou referência de outra etapa bloqueiam antes do terminal.
 
 ## Protocolo operacional
 

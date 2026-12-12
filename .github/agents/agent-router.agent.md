@@ -40,7 +40,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ## Contrato de entrada
 
-CLASSIFY_INTENT conforme núcleo e handoff: preferência, pedido sanitizado, objetivo/formato, escopo, fatos e restrições. Pistas não são identidade de projeto.
+CLASSIFY_INTENT conforme núcleo e handoff: pedido sanitizado, objetivo/formato, escopo, fatos e restrições. Pistas não são identidade de projeto.
 
 ## Protocolo operacional
 

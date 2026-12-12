@@ -20,6 +20,7 @@ import {
     isPreparedId,
     loadPreparedConsultation,
     readPreparedResult,
+    validatePreparedReference,
 } from './consultation-preparation.ts';
 
 function record(value: unknown): Record<string, unknown> | undefined {
@@ -140,6 +141,7 @@ async function inspectTurn(): Promise<void> {
     const parsed = parsePreparedArguments('inspect-prepared', args);
     if (parsed.command !== 'inspect-prepared') throw new BrowserFailure('browser_ui');
     const { ref, rootAgent } = parsed;
+    validatePreparedReference(ref, rootAgent);
     const { result } = readPreparedResult(projectRoot, ref, rootAgent);
     if (
         result.status !== 'BLOQUEADO' ||

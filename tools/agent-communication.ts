@@ -2,6 +2,8 @@ import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
 import { isPreparedId } from './consultation-paths.ts';
 
+export const activeRoot = 'agent-root';
+export const historicalRoot = 'lt-root';
 export const receiptIdPattern = /^T\d{1,8}-\d{1,8}-\d{1,8}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
 export const tasks = {
@@ -19,12 +21,12 @@ function text(v: unknown): v is string {
 }
 
 /** Correlation only. A valid envelope cannot authenticate the host or authorize a dispatch. */
-export function matchesReceipt(h: unknown, r: unknown) {
+export function matchesReceipt(h: unknown, r: unknown, source: 'handoff' | 'stored' = 'handoff') {
     return (
         isRecord(h) &&
         text(h.id) &&
         receiptIdPattern.test(h.id) &&
-        (h.from === 'agent-root' || h.from === 'lt-root') &&
+        (h.from === activeRoot || (source === 'stored' && h.from === historicalRoot && h.task === 'REFINE_PROMPT')) &&
         text(h.to) &&
         Object.hasOwn(tasks, h.to) &&
         text(h.task) &&

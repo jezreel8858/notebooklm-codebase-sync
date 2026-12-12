@@ -14,8 +14,7 @@ Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamo
 
 | Perfil | Papel | Modelo solicitado |
 | --- | --- | --- |
-| agent-root | Entrada principal AUTO; execução da rota e síntese. | GPT-6.1 Terra |
-| lt-root | Entrada compatível com preferência LT; mesmo protocolo, sem delegar a agent-root. | GPT-6.1 Terra |
+| agent-root | Entrada única para suporte e liderança técnica. Executa a rota e consolida os recibos. | GPT-6.1 Terra |
 | agent-router | Classificação e escolha de route_id e delivery_mode, sem investigação. | Claude Haiku 5.5 |
 | source-discovery | Coleta externa focal e intake/evidências. | Claude Haiku 5.5 |
 | prompt-engineer | Delimita Problem Space, elicita decisões humanas materiais e consolida pergunta para a consulta. | GPT-6.1 Terra |
@@ -29,7 +28,7 @@ A escolha inicial de Haiku para triagem é proporcional ao trabalho de classific
 ## Execução e descoberta de agentes
 
 ```text
-Usuário → agent-root (ou lt-root)
+Usuário → agent-root
          ├→ agent-router: intenção + escopo mínimo
          │← route_id + delivery_mode + output_requirements + motivo/lacunas
          ├→ etapas do catálogo, em ordem:
@@ -50,6 +49,8 @@ Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já 
 
 Router First vale para toda nova solicitação, inclusive saudações, reapresentação e novos efeitos; DIRECT/CHAT resolve pedidos sem investigação. Só resposta/retomada comprovadamente vinculada à mesma etapa pendente dispensa nova triagem, conforme continuidade, sem repetir efeitos. Novo artefato ou efeito exige nova seleção, ainda que DIRECT reutilize evidências. Não há retorno obrigatório ao router depois de cada especialista. Em falha, a raiz preserva estado, informa lacuna e não assume o papel. O custo extra de uma triagem é compensado quando evita coleta, reenvio ou validação indevidos; medir, não prometer economia.
 
+Use agent-root na mesma conversa para investigar e pedir uma solução. O router considera o objetivo atual. “Apenas leia o chamado” permanece em suporte mesmo após uma proposta técnica. “Elabore uma solução técnica” seleciona liderança técnica. Se a entrega estiver indefinida e mudar as etapas, a raiz apresenta a pergunta focal do router.
+
 ## Avaliação da resposta pelo desenvolvedor
 
 Toda resposta, inclusive parcial ou recuperada, volta à raiz que iniciou a consulta. A raiz mostra o link para o Markdown autocontido e reproduz a resposta no chat quando couber. O estado AWAITING_USER_DECISION interrompe a sequência antes da validação e de qualquer entrega adicional. A resposta continua consultiva. A validação independente permanece obrigatória para emitir uma solução LT validada.
@@ -61,16 +62,29 @@ Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar 
 Guarde a referência compacta review.checkpoint apresentada ao lado do relatório. Ela identifica os artefatos locais e não contém a resposta. Se perder a sessão, confira a referência no mesmo checkout, com a raiz original. Exemplo para o operador, substituindo o marcador pelo valor exato recebido:
 
 ```powershell
-npm run --silent consult -- check-review lt-root "<checkpoint>"
+npm run --silent consult -- check-review agent-root "<checkpoint>"
 ```
 
 A conferência valida preparação, reserva, resultado e bytes do Markdown. Não consulta o provedor, não escreve, não restaura decisões anteriores e não atesta autoria. Se o arquivo faltar, houver divergência ou a sanitização atual produzir bytes diferentes, preserve a reserva. A recuperação normal da referência original por recover-prepared pode materializar um relatório ausente, sem substituir um divergente. Para relatórios anteriores sem checkpoint use essa recuperação com a referência original.
 
 Solicite à mesma raiz que recupere a consulta indicada, fornecendo o resultado da conferência local e o recorte desejado. Confira novamente o relatório antes de solicitar validação. Em fontes temporárias, CHECK_JOURNAL requer conferência separada pelo operador. Não há retomada automática de publicação.
 
+### Consultas históricas
+
+O antigo perfil `lt-root` foi desativado. Somente o operador usa esse identificador para conferir uma consulta que já pertencia a ele. Use a referência original, no mesmo checkout, após confirmar a procedência e o escopo. Exemplos com marcadores a substituir pelos valores recebidos da consulta antiga.
+
+```powershell
+npm run --silent consult -- check-review lt-root "<checkpoint>"
+npm run --silent consult -- recover-prepared "<request_id>" "<sha256>" --root-agent lt-root --source-receipt-id "<receipt_id>" --receipt-only --report
+```
+
+Use a conferência quando houver checkpoint e relatório. A recuperação local pode materializar o Markdown ausente a partir de um resultado já reservado. Sem reserva, preserve a preparação. Não submeta novamente. A inspeção, a leitura e a projeção locais também preservam a identidade original.
+
+Entregue o relatório ao desenvolvedor para avaliação. O recibo mantém `return_to: lt-root` como dado histórico. O agent-root não assume a identidade antiga nem herda a autorização ou as etapas pendentes. Qualquer novo pedido passa pelo router com escopo e insumos autorizados, sem repetir a consulta antiga. Para fontes temporárias já publicadas, siga a [limpeza confirmada pelo operador](investigation-evidence.md).
+
 ## Protocolo operacional e handoff
 
-Todos os nove perfis seguem a mesma organização: Perfil operacional, Escopo e Guardrails, Pre-fetch, Contrato de entrada, Protocolo operacional numerado, Contrato de saída, Condições de parada e Checklist de conclusão. As duas raízes mantêm passos curtos; execution.md é o protocolo comum, sem cópia integral nos perfis. O handoff compartilhado contém somente correlação, tarefas, estados e diagnóstico do especialista; diagnóstico de seleção/transporte fica na execução da raiz. O detalhamento de domínio é carregado na fase pertinente. Escopo e Guardrails tem quatro blocos canônicos: Responsabilidades permitidas; Território e capacidades; Fora de escopo; Guardrails críticos. Regras globais de autoridade e segurança ficam em AGENTS.md, protocolos e orçamentos nas skills; os perfis explicitam fronteiras específicas sem repetir todo o procedimento. A adaptação se baseia também no [protocolo da raiz do Deep Agents](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-root.agent.md) e no [contrato de despacho](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/references/dispatch-runtime.md), sem importar controlador, manifests ou gates daquele projeto.
+Todos os oito perfis seguem a mesma organização: Perfil operacional, Escopo e Guardrails, Pre-fetch, Contrato de entrada, Protocolo operacional numerado, Contrato de saída, Condições de parada e Checklist de conclusão. A raiz segue o protocolo de execution.md. O handoff compartilhado contém somente correlação, tarefas, estados e diagnóstico do especialista; diagnóstico de seleção/transporte fica na execução da raiz. O detalhamento de domínio é carregado na fase pertinente. Escopo e Guardrails tem quatro blocos canônicos: Responsabilidades permitidas; Território e capacidades; Fora de escopo; Guardrails críticos. Regras globais de autoridade e segurança ficam em AGENTS.md, protocolos e orçamentos nas skills; os perfis explicitam fronteiras específicas sem repetir todo o procedimento. A adaptação se baseia também no [protocolo da raiz do Deep Agents](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-root.agent.md) e no [contrato de despacho](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/references/dispatch-runtime.md), sem importar controlador, manifests ou gates daquele projeto.
 
 O [handoff comum](../.github/skills/agent-orchestration/references/handoff.md) correlaciona id, origem, destinatário, task e payload com receipt.id, agent, return_to, task, outcome e result. O resultado de domínio mantém seus status e identificadores; o envelope não é prova de execução. O [protocolo de execução](../.github/skills/agent-orchestration/references/execution.md) conserva tracking compacto na sessão e exige recibo válido antes de avançar. Em pendência, preserve IDs e fase; não crie journal/telemetria adicionais.
 
@@ -88,7 +102,7 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 
 | Perfil | Base de operação | Condicional |
 | --- | --- | --- |
-| agent-root / lt-root | Núcleo de orquestração, catálogo, execução | Continuidade; contratos da etapa e intake LT quando aplicável. |
+| agent-root | Núcleo de orquestração, catálogo, execução | Continuidade; contratos da etapa e intake LT quando aplicável. |
 | agent-router | Núcleo, catálogo, referência de triagem | Nenhuma investigação do domínio. |
 | source-discovery | Skill e recibo de descoberta | Skill da fonte antes do acesso; intake LT quando necessário; mídia só quando pertinente. |
 | prompt-engineer | Engenharia de prompts, contrato de prompt e grounding | Antes da síntese READY: contrato de resposta, política de evidências, modo e extensão LT quando pertinente. |
@@ -97,7 +111,7 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 | docs-engineer | Redação e contrato de entrega | Templates de documento/card e materialização somente quando aplicável. |
 | jira-publisher | Jira e contratos de publicação/escrita | Formato instalado quando houver descrição. |
 
-A skill [agent-orchestration](../.github/skills/agent-orchestration/SKILL.md) contém o núcleo e a decisão de rota; o handoff comum define os envelopes de todos os papéis. [routing.md](../.github/skills/agent-orchestration/references/routing.md) pertence ao router, [execution.md](../.github/skills/agent-orchestration/references/execution.md) às raízes e [continuity.md](../.github/skills/agent-orchestration/references/continuity.md) somente à retomada/mudança material. O catálogo não duplica listas de skills; os perfis são a fonte canônica de Pre-fetch e frontmatter.
+A skill [agent-orchestration](../.github/skills/agent-orchestration/SKILL.md) contém o núcleo e a decisão de rota; o handoff comum define os envelopes de todos os papéis. [routing.md](../.github/skills/agent-orchestration/references/routing.md) pertence ao router, [execution.md](../.github/skills/agent-orchestration/references/execution.md) à raiz e [continuity.md](../.github/skills/agent-orchestration/references/continuity.md) somente à retomada/mudança material. O catálogo não duplica listas de skills; os perfis são a fonte canônica de Pre-fetch e frontmatter.
 
 A otimização de entrada (instruções, schemas de ferramentas e briefing) complementa a de saída (projeção Jira, Context Mode e recibos). Não habilite MCPs desnecessários apenas para ler instruções. Não crie agentes redundantes, índice de skills ou carregador runtime sem necessidade demonstrada. Esta é uma política de carregamento explícita, não uma garantia de injeção automática da IDE. Antes de criar/alterar skill, verifique responsabilidade existente, dependências reais, consumidores, referências e regressões no mesmo PR.
 
@@ -105,7 +119,7 @@ A otimização de entrada (instruções, schemas de ferramentas e briefing) comp
 
 O IntelliJ pode fazer subagentes herdarem modelo e ferramentas da sessão principal: consulte [subagents JetBrains](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) e [custom agents JetBrains](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-custom-agents?tool=jetbrains). Confirme o ID efetivo, contexto separado e capacidades por etapa em Configure Agents/Tools na homologação. Na execução, tente o despacho nomeado pelo schema realmente exposto, mesmo sem inventário de agentes; não invente parâmetros. Os códigos DELEGATION_TOOL_UNAVAILABLE, AGENT_NOT_FOUND, AGENT_DISPATCH_FAILED, AGENT_IDENTITY_UNVERIFIED, INVALID_HANDOFF, INVALID_RECEIPT e CAPABILITY_UNAVAILABLE distinguem evidências e próximos passos. O primeiro não implica o segundo. Não adicione wildcard, não tente ler o perfil para simular o agente e não prometa enforcement do catálogo. Se o host não permitir despacho nomeado comprovável, siga [continuidade manual autorizada](../.github/skills/agent-orchestration/references/continuity.md#continuidade-manual-autorizada): preserve a etapa, autorize explicitamente a alternativa, use o perfil selecionado no mesmo workspace/revisão e devolva recibo original correlacionado. A raiz registra origem manual, não repete efeito incerto nem avança em retorno inválido. A alternativa não contorna permissão/capacidade de escrita nem substitui triagem.
 
-O [verificador de trocas sintéticas](../eval/agent-routing/README.md#conferência-de-uma-troca-sintética) confere pares individuais. A verificação estática `node --test test/agent-routing.test.ts` confere cobertura do catálogo, referências de perfis, fronteiras de ferramentas, Pre-fetch, estrutura dos protocolos, correlação dos exemplos e sequências dos casos de referência, incluindo a triagem inicial. Não executa agentes nem prova acurácia semântica ou sandbox. A allowlist de tools é verificada exatamente para todos os nove perfis; capacidades efetivas, limites de argumentos e destino precisam de homologação no host. Os [cenários de homologação](../eval/agent-routing/README.md) testam a classificação e a execução reais, com evidências sintéticas e sem consultas desnecessárias ao Jira/Gemini. O CI preserva os testes existentes. Nenhuma alteração no código da pipeline ou dependências.
+O [verificador de trocas sintéticas](../eval/agent-routing/README.md#conferência-de-uma-troca-sintética) confere pares individuais. A verificação estática `node --test test/agent-routing.test.ts` confere cobertura do catálogo, referências de perfis, fronteiras de ferramentas, Pre-fetch, estrutura dos protocolos, correlação dos exemplos e sequências dos casos de referência, incluindo a triagem inicial. Não executa agentes nem prova acurácia semântica ou sandbox. A allowlist de tools é verificada exatamente para todos os oito perfis; capacidades efetivas, limites de argumentos e destino precisam de homologação no host. Os [cenários de homologação](../eval/agent-routing/README.md) testam a classificação e a execução reais, com evidências sintéticas e sem consultas desnecessárias ao Jira/Gemini. O CI preserva os testes existentes. Nenhuma alteração no código da pipeline ou dependências.
 
 ## Guardrails e fronteiras efetivas
 

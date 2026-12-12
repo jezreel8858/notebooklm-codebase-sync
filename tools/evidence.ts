@@ -1,3 +1,4 @@
+import { activeRoot } from './agent-communication.ts';
 import path from 'node:path';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
@@ -26,6 +27,8 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
         id && isPreparedId(id) && root && !extra.length,
         'Use init, chat, jira, build, publish ou cleanup. Consulte docs/investigation-evidence.md.',
     );
+    if (command === 'publish' || command === 'build')
+        check(root === activeRoot, 'Use agent-root para novas evidências.');
     const base = consultationsDirectory(projectRoot, false);
     const env = loadEnvFile(path.join(projectRoot, '.env'));
     if (command === 'chat' && receipt && hash === undefined) {

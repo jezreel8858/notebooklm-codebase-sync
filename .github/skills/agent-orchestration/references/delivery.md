@@ -1,4 +1,4 @@
-# Execução da modalidade de entrega — raízes
+# Execução da modalidade de entrega — agent-root
 
 Use após investigação suficiente ou DIRECT. Em rota com consulta, exija a decisão de entrega após a apresentação do relatório (G11). O Markdown operacional da consulta independe da modalidade MARKDOWN_FILE. O catálogo define a sequência; não crie nova rota ou despacho por conta própria. CHAT não usa esta referência. Preserve readiness e lacunas do parecer; não execute entrega técnica como verificada se a investigação decisiva estiver bloqueada.
 
