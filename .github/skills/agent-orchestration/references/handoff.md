@@ -4,13 +4,15 @@ Contrato instrucional, não runtime, sandbox ou prova de identidade/efeito. Dele
 
 ## Entrada e retorno
 
+Use um objeto YAML por mensagem, com uma única chave externa handoff ou receipt. Mantenha os tipos dos dados, cite strings ambíguas e use bloco literal para Markdown multilinha. Helpers locais preservam seus contratos JSON. O envelope contém somente os campos do exemplo e, em falha ou bloqueio, receipt.diagnostic. O destinatário nunca define a próxima etapa.
+
 ```yaml
 handoff:
   id: T01-02-01
   from: agent-root
   to: prompt-engineer
   task: REFINE_PROMPT
-  payload: {}
+  payload: {objective: "Delimitar o incidente no ambiente indicado"}
 receipt:
   id: T01-02-01
   agent: prompt-engineer
@@ -22,7 +24,7 @@ receipt:
     question: null
 ```
 
-Exemplo estrutural; payload vazio não autoriza execução. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root` ou `lt-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
+Exemplo estrutural abreviado. Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root` ou `lt-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
 
 | Destinatário | task |
 | --- | --- |
@@ -48,6 +50,10 @@ A conclusão de CONSULT/RECOVER_CONSULTATION com resposta suspende a orquestraç
 
 Prevalece a condição mais restritiva do domínio. outcome não eleva status/readiness nem concede escrita. PREVIEW_READY exige aplicação separada da mesma etapa, nos termos do contrato.
 
+## Rastreabilidade
+
+Preserve os IDs e a origem por investigação. F01 identifica achado externo, ATT01 anexo, E01 evidência consultiva, A01 afirmação, V01 verificação local, D01 decisão técnica, R/AC requisitos e aceites, T01 tarefa do plano. Ao transformar uma conclusão mantenha referências decisivas, revisão, contradições e lacunas. Exemplo de cadeia possível: F01 observado em ATT01 → A01 com E01 → contraponto V01 → D01 para R01. Não crie elos por coincidência de número. Em material legado qualifique D pelo domínio e recibo de origem sem alterar bytes nem inferir equivalência. Referência ambígua decisiva exige esclarecimento.
+
 ## Diagnóstico do especialista
 
-Em falha/bloqueio, inclua diagnostic: code, observed (fronteira, evidência sanitizada e estado do efeito quando observáveis), next_step seguro. INVALID_HANDOFF: entrada/identidade/task inválida; CAPABILITY_UNAVAILABLE: ferramenta/permissão ausente. Preserve código/diagnóstico real do helper; não invente causa nem exponha dados brutos. Seleção/transporte/retorno do host: raiz segue [execution.md](execution.md).
+Em falha/bloqueio, inclua receipt.diagnostic com os textos code, observed (fronteira, evidência sanitizada e estado do efeito quando observáveis), next_step seguro. INVALID_HANDOFF: entrada/identidade/task inválida; CAPABILITY_UNAVAILABLE: ferramenta/permissão ausente. Preserve código/diagnóstico real do helper; não invente causa nem exponha dados brutos. Seleção/transporte/retorno do host: raiz segue [execution.md](execution.md).

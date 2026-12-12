@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
+import { inspectExchange } from './agent-communication.ts';
 
 const optionalMetrics = ['context_mode_calls', 'tool_input_bytes', 'tool_output_bytes'] as const;
 const metrics = [
@@ -204,20 +205,37 @@ export function compareAgentEvals(corpus: BehaviorCorpus, baseline: unknown, can
     };
 }
 
+/** A synthetic YAML fixture on stdin. Never echo payloads or parser diagnostics. */
+export function checkExchangeFixture(input: string) {
+    try {
+        const value: unknown = parse(input, { maxAliasCount: 0 });
+        if (isRecord(value) && Object.keys(value).length === 2) return inspectExchange(value.handoff, value.receipt);
+    } catch {
+        // A syntax error can include the original message.
+    }
+    return 'INVALID_RECEIPT';
+}
+
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
     try {
         const [before, after, ...extra] = process.argv.slice(2);
-        if (!before || !after || extra.length)
-            throw new Error('Uso: node tools/compare-agent-evals.ts antes.json depois.json');
-        const corpus = parse(
-            fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8'),
-        ) as BehaviorCorpus;
-        const report = compareAgentEvals(
-            corpus,
-            JSON.parse(fs.readFileSync(before, 'utf8')) as unknown,
-            JSON.parse(fs.readFileSync(after, 'utf8')) as unknown,
-        );
-        console.log(JSON.stringify(report, null, 2));
+        if (before === '--exchange' && after === undefined) {
+            const disposition = checkExchangeFixture(fs.readFileSync(0, 'utf8'));
+            console.log(disposition);
+            if (disposition === 'INVALID_RECEIPT') process.exitCode = 1;
+        } else {
+            if (!before || !after || extra.length)
+                throw new Error('Uso: node tools/compare-agent-evals.ts antes.json depois.json');
+            const corpus = parse(
+                fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8'),
+            ) as BehaviorCorpus;
+            const report = compareAgentEvals(
+                corpus,
+                JSON.parse(fs.readFileSync(before, 'utf8')) as unknown,
+                JSON.parse(fs.readFileSync(after, 'utf8')) as unknown,
+            );
+            console.log(JSON.stringify(report, null, 2));
+        }
     } catch {
         // Invalid observations may contain private data; do not dump content or paths.
         console.error('Comparação inválida. Confira o corpus, observações pareadas e condições no guia de avaliação.');

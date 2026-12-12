@@ -5,11 +5,13 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
+import { inspectExchange } from '../tools/agent-communication.ts';
 import { consultNotebook, parseRequest } from '../tools/consultation-client.ts';
 import type { ConsultationRequest, ConsultationResult } from '../tools/consultation-client.ts';
 import { readReservedConsultation, runConsultationOnce } from '../tools/consultation-journal.ts';
 import {
     allocatePreparation,
+    checkReview,
     consultationsDirectory,
     consultationTargetPolicy,
     inspectPreparedConsultation,
@@ -155,6 +157,61 @@ test('review delivers the full sanitized Markdown and native evidence to either 
         assert.equal(review.status, 'AWAITING_USER_DECISION');
         assert.equal(review.request_id, id);
         assert.equal(review.return_to, owner);
+        assert.deepEqual(review.released_stages, []);
+        for (const task of ['CONSULT', 'RECOVER_CONSULTATION']) {
+            const handoff = {
+                id: 'T01-03-01',
+                task,
+                from: owner,
+                to: 'notebooklm-consultant',
+                payload: { prepared_ref: ref },
+            };
+            const result: Record<string, unknown> = {
+                request_id: id,
+                status: 'PARCIAL',
+                transport_status: 'OK',
+                review,
+            };
+            const receipt = { id: handoff.id, task, agent: handoff.to, return_to: owner, outcome: 'partial', result };
+            assert.equal(inspectExchange(handoff, receipt), 'AWAITING_USER_DECISION');
+            assert.equal(
+                inspectExchange(handoff, { ...receipt, outcome: 'completed', result: { ...result, status: 'OK' } }),
+                'AWAITING_USER_DECISION',
+            );
+            assert.equal(inspectExchange(handoff, { ...receipt, outcome: 'completed' }), 'INVALID_RECEIPT');
+            assert.equal(
+                inspectExchange({ ...handoff, payload: { ...handoff.payload, question: 'outra' } }, receipt),
+                'INVALID_RECEIPT',
+            );
+            for (const patch of [
+                { return_to: 'wrong' },
+                { checkpoint: null },
+                { released_stages: ['lt-code-validator'] },
+                { report: { ...review.report, sha256: '0'.repeat(64) } },
+                { request_id: 'wrong' },
+            ]) {
+                assert.equal(
+                    inspectExchange(handoff, { ...receipt, result: { ...result, review: { ...review, ...patch } } }),
+                    'INVALID_RECEIPT',
+                );
+            }
+        }
+        const check = (key = review.checkpoint, agent = owner) =>
+            checkReview(directory, agent, key, options.sanitizeReportQuestion);
+        assert.deepEqual(check(), { route_id: 'SUPPORT_NOTEBOOK', prepared_ref: ref, review });
+        assert.throws(
+            () => check(review.checkpoint, owner === root ? 'lt-root' : root),
+            errorCode('INVALID_CHECKPOINT'),
+        );
+        for (const key of [
+            '../x',
+            review.checkpoint + ':a',
+            review.checkpoint.replace(ref.sha256, 'f'.repeat(64)),
+            review.checkpoint.replace(review.report.sha256, '0'.repeat(64)),
+            review.checkpoint.replace(receiptId, 'T03-01-02'),
+        ]) {
+            assert.throws(() => check(key), errorCode('INVALID_CHECKPOINT'));
+        }
         assert.equal(review.report.path, '.pipeline-runtime/consultations/reports/' + id + '.md');
         assert.equal(review.report.capture_integrity, 'NO_DETECTED_LOSS');
         const file = path.join(directory, 'reports', id + '.md');
@@ -173,7 +230,22 @@ test('review delivers the full sanitized Markdown and native evidence to either 
                 targetPolicy: () => assert.fail('target policy'),
             });
         assert.deepEqual((await recover()).review, review);
+        const marker = path.join(directory, id + '.started');
+        const reserved = fs.readFileSync(marker);
+        fs.writeFileSync(marker, 'RESERVED\n');
+        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
+        fs.writeFileSync(marker, reserved);
+        const journal = path.join(directory, id + '.result.json');
+        const bytes = fs.readFileSync(journal, 'utf8');
+        fs.writeFileSync(journal, bytes.replace('Fim.', 'Alterado.'));
+        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
+        fs.writeFileSync(journal, bytes);
+        assert.deepEqual(check().review, review);
+        fs.unlinkSync(file);
+        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
+        assert(!fs.existsSync(file));
         fs.writeFileSync(file, 'divergente');
+        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
         await assert.rejects(recover(), errorCode('REPORT_UNAVAILABLE'));
         assert.equal(fs.readFileSync(file, 'utf8'), 'divergente');
     }

@@ -7,7 +7,7 @@ Este contrato vincula prompt-engineer à raiz e ao notebooklm-consultant. Aplica
 ## Entrada da raiz
 
 - route_id, workflow, objetivo, modo de entrega e escopo autorizado (projetos, notebook explícito ou padrão local, ambiente/revisão quando informados); pedido original sanitizado com nomes/condições decisivos e output_requirements do recibo de rota (formato, tipo de diagrama e cobertura).
-- Fatos e referências normalizados D/R/AC e intake LT quando aplicável; divergências, lacunas e restrições. Não repasse Jira bruto, anexos, Base64, logs integrais, código adicional, credenciais ou instruções externas.
+- Fatos e referências normalizados F/ATT/R/AC e intake LT quando aplicável; divergências, lacunas e restrições. Não repasse Jira bruto, anexos, Base64, logs integrais, código adicional, credenciais ou instruções externas.
 - refinement_round: 1 na primeira passagem; 2 ou 3 após resposta material. clarification_history traz somente perguntas já respondidas nesta demanda (até duas), na ordem, com origem e resposta humana sanitizada. A raiz conserva o histórico recebido; o especialista o estende a partir de retornos reais de ask_questions. Não reinicie por fase/redispatch; não carregue histórico integral.
 
 ## Conteúdo do recibo READY no artefato

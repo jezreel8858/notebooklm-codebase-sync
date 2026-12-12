@@ -47,6 +47,8 @@ mode: INCIDENT_DIAGNOSIS
 request_id: "<request_id>"
 review:
   status: AWAITING_USER_DECISION
+  released_stages: []
+  checkpoint: "<request_id>:<source_receipt_id>:<sha256 da preparação>:<sha256 do relatório>"
   return_to: agent-root
   request_id: "<request_id>"
   report:

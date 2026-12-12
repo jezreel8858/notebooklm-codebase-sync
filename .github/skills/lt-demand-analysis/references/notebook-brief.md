@@ -1,6 +1,6 @@
 # Extensão de consulta para liderança técnica
 
-Somente para briefing com `workflow: TECHNICAL_LEAD`. Prompt-engineer usa a seção Prompt ao Gemini com notebook-grounding; notebooklm-consultant usa a seção Retorno ao lt-root, além do contrato base de resposta/terminal. Não carregue esta extensão no suporte comum. A consulta é etapa de exploração; a conferência independente depende da escolha do desenvolvedor após a entrega.
+Somente para briefing com `workflow: TECHNICAL_LEAD`. Prompt-engineer usa a seção Prompt ao Gemini com notebook-grounding; notebooklm-consultant usa a seção Retorno à raiz de origem, além do contrato base de resposta/terminal. Não carregue esta extensão no suporte comum. A consulta é etapa de exploração; a conferência independente depende da escolha do desenvolvedor após a entrega.
 
 ## Prompt ao Gemini
 
@@ -14,7 +14,7 @@ Prompt-engineer: use apenas o intake normalizado pela raiz e esclarecimentos aut
 
 Respeite o limite de 3.500 caracteres do helper e a meta de até 3.000; peça cerca de 6.000–8.000 caracteres de resposta em trabalhos complexos, sem exigir todas as seções em uma história simples. Em épicos, priorize decisões e referências que permitam ao validador planejar fatias; registre pontos que exigem novo recorte em vez de disparar outra consulta.
 
-## Retorno ao lt-root
+## Retorno à raiz de origem
 
 Além do recibo normal de notebook-grounding, preserve, em campos concisos:
 - `workflow: TECHNICAL_LEAD`, work_item e R/AC referenciados;

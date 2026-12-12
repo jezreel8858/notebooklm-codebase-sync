@@ -54,7 +54,7 @@ Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validat
 
 ## Controle de contexto do Jira
 
-Anexos de sub-bugs podem acompanhar o intake por [pacote de evidências](investigation-evidence.md) do operador. Preserve IDs Dxx e origem separadamente de R/AC. A leitura de anexos no MCP segue restrita a SUPPORT. O fluxo LT aceita material já disponibilizado pelo host ou autorizado pelo operador.
+Anexos de sub-bugs podem acompanhar o intake por [pacote de evidências](investigation-evidence.md) do operador. Preserve IDs ATTxx e origem separadamente de R/AC. A leitura de anexos no MCP segue restrita a SUPPORT. O fluxo LT aceita material já disponibilizado pelo host ou autorizado pelo operador.
 
 A coleta Jira pelos agentes pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. Nenhuma raiz executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
 

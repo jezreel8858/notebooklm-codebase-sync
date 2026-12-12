@@ -38,6 +38,8 @@ A CLI confere a [issue](https://developer.atlassian.com/cloud/jira/platform/rest
 
 ## 2. Inventariar e preparar
 
+Use ATT seguido de 2 a 5 dígitos por anexo, inclusive para imagens e omissões. Referencie achados F e decisões D separadamente. Se houver um inventário antigo ainda sem build, atualize os IDs de anexos e suas referências antes de prepará-lo. Para pacotes já publicados com D, mantenha arquivos e manifesto originais. A recuperação preserva a contagem textual legada, potencialmente ambígua.
+
 Crie `.pipeline-runtime/consultations/evidence/<id>/inventory.json` em UTF-8, ao lado da inbox. Exemplo com um log, um print, uma exportação do chat e um anexo Jira sem relação com o erro.
 
 ```json
@@ -46,10 +48,10 @@ Crie `.pipeline-runtime/consultations/evidence/<id>/inventory.json` em UTF-8, ao
   "request": "Investigue a falha ao salvar parâmetros.",
   "context": "O ticket relata uma falha após preencher o formulário.",
   "items": [
-    {"id":"D01","origin":"jira","attachment":"42","file":"jira-42.log","lines":[10,90]},
-    {"id":"D02","origin":"jira","attachment":"43","file":"jira-43.png","description":"Tela de cadastro exibe erro 500.","reviewedImage":"reviewed-43.png"},
-    {"id":"D03","origin":"chat","file":"eventos.json"},
-    {"id":"D04","origin":"jira","attachment":"99","name":"arquivo.zip","required":false,"omit":"Fora do período investigado"}
+    {"id":"ATT01","origin":"jira","attachment":"42","file":"jira-42.log","lines":[10,90]},
+    {"id":"ATT02","origin":"jira","attachment":"43","file":"jira-43.png","description":"Tela de cadastro exibe erro 500.","reviewedImage":"reviewed-43.png"},
+    {"id":"ATT03","origin":"chat","file":"eventos.json"},
+    {"id":"ATT04","origin":"jira","attachment":"99","name":"arquivo.zip","required":false,"omit":"Fora do período investigado"}
   ]
 }
 ```
@@ -65,7 +67,7 @@ Crie `.pipeline-runtime/consultations/evidence/<id>/inventory.json` em UTF-8, ao
 npm run --silent evidence -- build $id $root
 ```
 
-Confira `manifest.json` e os arquivos listados na pasta da investigação. O manifesto liga cada Dxx à origem, tamanho e hash quando há arquivo, posição, recorte ou omissão. `build` devolve o hash do manifesto e maxInlineQuestionChars. Se o orçamento for zero ou insuficiente para a pergunta, escolha o destino dedicado antes do draft. Para inline use o notebook comum. Não reutilize o ID para material diferente.
+Confira `manifest.json` e os arquivos listados na pasta da investigação. O manifesto liga cada ATTxx à origem, tamanho e hash quando há arquivo, posição, recorte ou omissão. `build` devolve o hash do manifesto e maxInlineQuestionChars. Se o orçamento for zero ou insuficiente para a pergunta, escolha o destino dedicado antes do draft. Para inline use o notebook comum. Não reutilize o ID para material diferente.
 
 ## 3. Vincular o prompt e autorizar as fontes
 
@@ -89,4 +91,4 @@ npm run --silent evidence -- cleanup $id $root $sourceReceiptId $preparedSha256 
 
 A limpeza não apaga o histórico remoto nem os dados locais. Consulte o registro em `.pipeline-runtime/consultations/source-sessions/<id>.json`. Em falha, preserve também a reserva e evite nova consulta. A recuperação pelo consultor é local.
 
-O Markdown inclui solicitação, contexto fornecido, evidências textuais, descrição das imagens, lacunas, modo de envio, menções explícitas aos IDs, pergunta, resposta integral sanitizada e referências disponíveis. Não incorpora binários. Menção a Dxx não comprova que o modelo analisou o arquivo. A raiz aguarda o desenvolvedor antes de validar, documentar ou encaminhar implementação.
+O Markdown inclui solicitação, contexto fornecido, evidências textuais, descrição das imagens, lacunas, modo de envio, menções explícitas aos IDs, pergunta, resposta integral sanitizada e referências disponíveis. Não incorpora binários. Menção a ATTxx não comprova que o modelo analisou o arquivo. A raiz aguarda o desenvolvedor antes de validar, documentar ou encaminhar implementação.

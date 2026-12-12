@@ -15,6 +15,7 @@ import {
 import { readLocalJson, runConsultationOnce } from './consultation-journal.ts';
 import {
     allocatePreparation,
+    checkReview,
     consultationsDirectory,
     consultationTargetPolicy,
     inspectPreparedConsultation,
@@ -142,11 +143,25 @@ async function main(): Promise<void> {
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
+                'Conferência local: consult -- check-review <root-agent> <checkpoint>',
                 'Projeção: project-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--unit <index|answer|evidence|mermaid-N|section-N>] [--offset <n>]',
                 'root-agent = agent-root ou lt-root (handoff.from), nunca o diretório do workspace.',
                 'Sintaxe posicional anterior continua aceita para operadores.',
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
             ].join('\n'),
+        );
+        return;
+    }
+    if (name === 'check-review') {
+        if (args.length !== 2)
+            throw new PreparationError('INVALID_CHECKPOINT', 'Informe a raiz e a referência de avaliação.');
+        emit(
+            checkReview(
+                consultationsDirectory(projectRoot, false),
+                args[0] ?? '',
+                args[1] ?? '',
+                sanitizeReportQuestion,
+            ),
         );
         return;
     }

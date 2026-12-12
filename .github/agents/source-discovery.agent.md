@@ -59,7 +59,7 @@ Handoff DISCOVER da raiz, com workflow SUPPORT ou TECHNICAL_LEAD, objetivo, font
 
 ## Contrato de saída
 
-result segue receipt.md: COMPLETE_FOR_SCOPE, PARTIAL ou BLOCKED; intake LT quando aplicável. Preserve Dxx e R/AC, sem payload bruto, anexos, Base64 ou logs integrais.
+result segue receipt.md: COMPLETE_FOR_SCOPE, PARTIAL ou BLOCKED; intake LT quando aplicável. Preserve Fxx, ATTxx e R/AC, sem payload bruto, anexos, Base64 ou logs integrais.
 
 ## Condições de parada
 
