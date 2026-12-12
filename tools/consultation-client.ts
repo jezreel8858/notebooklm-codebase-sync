@@ -198,7 +198,9 @@ function sanitizeEvidence(value: unknown, sanitize: (text: string) => string): u
     if (Array.isArray(value)) return value.map((item: unknown) => sanitizeEvidence(item, sanitize));
     const item = record(value);
     if (!item) return value;
-    const entries = Object.entries(item).map(([key, child]) => [sanitize(key), sanitizeEvidence(child, sanitize)] as const);
+    const entries = Object.entries(item).map(([key, child]) => {
+        return [sanitize(key), sanitizeEvidence(child, sanitize)] as const;
+    });
     if (new Set(entries.map(([key]) => key)).size !== entries.length) {
         throw new Error('Chaves de evidência ambíguas após sanitização.');
     }
@@ -248,7 +250,7 @@ export function normalizeReply(
             ),
         );
     } catch {
-        return blocked('INVALID_EVIDENCE', 'Metadados de evidência inválidos; não reenvie automaticamente.', normalization);
+        return blocked('INVALID_EVIDENCE', 'Metadados de evidência inválidos; não reenvie.', normalization);
     }
     const truncated = payload.truncated === true;
     const invalidEvidence =
@@ -402,7 +404,7 @@ export async function consultNotebook(
             if (result || finished) return;
             received += chunk.length;
             if (received > CONSULTATION_MAX_TRANSPORT_BYTES) {
-                finish(transportFailure('OUTPUT_LIMIT', 'Resposta MCP acima de 8 MiB; nenhum resultado parcial aceito.'));
+                finish(transportFailure('OUTPUT_LIMIT', 'Resposta MCP acima de 8 MiB; resultado recusado.'));
                 return;
             }
             try {
