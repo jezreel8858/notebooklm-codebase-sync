@@ -23,6 +23,7 @@ import {
 } from '../tools/evidence-pack.ts';
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
+import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { collectJira } from '../tools/evidence-jira.ts';
 import { extractText, sanitizer, sha } from '../tools/evidence-content.ts';
 
@@ -53,7 +54,7 @@ function workspace(t: TestContext) {
     }
     return { base, id, inbox, plan };
 }
-function prepare(t: TestContext, long = false) {
+function prepare(t: TestContext, long = false, selected = false) {
     const root = 'agent-root';
     const { base, id, inbox, plan } = workspace(t);
     const data = '[{"token":"segredo","msg":"' + (long ? '🐞'.repeat(180000) : 'erro') + '"}]';
@@ -65,6 +66,7 @@ function prepare(t: TestContext, long = false) {
     ]);
     const digest = buildPack(base, id, root, identity).sha256;
     const pack = loadPack(base, id, root, digest);
+    const catalog = selected ? sourceCatalog(notebook, 'Dedicado', remote().all, {}, identity) : undefined;
     fs.writeFileSync(
         path.join(base, id + '.draft.json'),
         JSON.stringify({
@@ -92,15 +94,27 @@ function prepare(t: TestContext, long = false) {
                     limitations: [],
                     clarification: null,
                     question: 'Analise.',
+                    ...(catalog
+                        ? {
+                              source_selection: {
+                                  method: 'single',
+                                  groups: 'all',
+                                  catalog_sha256: saveCatalog(base, catalog),
+                              },
+                          }
+                        : {}),
                     evidence_sha256: digest,
                 },
             },
         }),
     );
-    const targetPolicy = () => consultationTargetPolicy(long ? env : { NOTEBOOK_ID: notebook });
+    const targetPolicy = () => ({
+        ...consultationTargetPolicy(long ? env : { NOTEBOOK_ID: notebook }),
+        legacyAllSources: !selected,
+    });
     const prepared = prepareConsultation(base, id, root, receipt, targetPolicy());
     const ref = prepared.prepared_ref;
-    const binding = { base, ref, notebook, digest };
+    const binding = { base, ref, notebook, digest, ...(catalog ? { catalog } : {}) };
     const options = { targetPolicy, sanitizeReportQuestion: identity, evidenceEnv: long ? env : {} };
     return { base, id, root, pack, ref, binding, options, prepared };
 }
@@ -297,7 +311,7 @@ test('mismatched host, altered asset and wrong history block before reservation'
     assert(!fs.existsSync(path.join(base, id + '.started')));
 });
 test('large pack is verified, sent once and cleaned after durable result, including after recovery', async (t) => {
-    const { base, ref, root, options, pack, prepared, binding } = prepare(t, true);
+    const { base, ref, root, options, pack, prepared, binding } = prepare(t, true, true);
     assert.equal(prepared.evidence_mode, 'sources');
     assert.equal(pack.manifest.assets.length, 2);
     assert.equal(pack.markdown.match(/🐞/gu)?.length, 180000);
@@ -310,6 +324,8 @@ test('large pack is verified, sent once and cleaned after durable result, includ
             root,
             async (request) => {
                 assert(request.question.includes(ref.request_id) && request.question.length < 3500);
+                assert.deepEqual(request.sourcePlan?.selected, ['original', 'id0', 'id1']);
+                assert.deepEqual(request.sourcePlan?.temporary, ['id0', 'id1']);
                 assert.equal(all.length, 3);
                 return answer;
             },
@@ -318,6 +334,10 @@ test('large pack is verified, sent once and cleaned after durable result, includ
     await assert.rejects(run());
     const retired = { ...pack, manifest: { ...pack.manifest, root: 'lt-root' } };
     await assert.rejects(session.publish(retired));
+    all[0]!.title = 'outro.md';
+    await assert.rejects(session.publish(pack), /alterado/);
+    assert.equal(all.length, 1);
+    all[0]!.title = 'codigo.md';
     await session.publish(pack);
     await session.publish(pack);
     assert.equal(all.length, 3);

@@ -1,0 +1,44 @@
+# Escolher notebooks e fontes pelo chat
+
+Use `agent-root`. Para começar, peça “Liste os notebooks e deixe-me escolher um” ou solicite diretamente a investigação. A rota `NOTEBOOK_CATALOG` termina após a listagem ou escolha. Quando há uma pergunta, o `prompt-engineer` faz a seleção antes de publicar a preparação. O desenvolvedor continua recebendo o Markdown integral para decidir o próximo passo.
+
+## Como escolher
+
+- Escolha o notebook pelo título. Se houver homônimos, confira o identificador. Uma indicação inequívoca ou um único destino elegível dispensa a pergunta de notebook. Um destino explícito indisponível bloqueia a investigação.
+- Escolha um ou mais grupos no seletor de fontes. Quando houver só uma fonte, o agente a informa e seleciona. Você pode escolher todas, procurar por título ou navegar pelas páginas. O número do grupo é estável no catálogo apresentado. Em caso de empate de nomes, identifique o grupo pelo número. “Todas” inclui os grupos de todas as páginas.
+- O agente pode sugerir projetos a partir do pedido e do ticket. Por exemplo, um erro ao salvar pode envolver tanto a interface quanto a API. Se não conhecer o serviço responsável, considere também as bibliotecas e integrações. A sugestão depende da decisão do desenvolvedor.
+- Sem `ask_questions` ou multisseleção no host, a raiz apresenta opções numeradas no chat. Essas escolhas ficam fora do limite de esclarecimentos técnicos. Se cancelar, não há envio.
+- Para continuar, peça “Aprofunde a hipótese A03”. Para ampliar, peça “Inclua também o domínio comum e reavalie A03”. A [pergunta complementar](agent-orchestration.md#perguntas-complementares) mantém o notebook, a revisão e o escopo. Uma mudança de fontes pede nova decisão. Para trocar de notebook, inicie outra investigação. A seleção não vira uma preferência global do chat.
+- Com [anexos](investigation-evidence.md), o modo inline usa o catálogo comum. O modo sources exige destino dedicado, pacote e aprovação separada do operador. As fontes temporárias verificadas entram obrigatoriamente, além das permanentes escolhidas, e seguem a limpeza do pacote. A rodada seguinte não reutiliza seus uploads.
+
+## Configuração pelo operador
+
+1. Autentique a CLI `nlm` do projeto e o [perfil do Chrome](notebooklm-web-parity.md#instalação-para-consultas) com acesso ao mesmo notebook. Use `CONSULT_BROWSER_HISTORY=fresh` para as seleções vinculadas.
+2. Mantenha `NOTEBOOK_ID` e, para outros destinos, configure `CONSULT_ALLOWED_NOTEBOOK_IDS` com UUIDs separados por vírgulas. Para montar a linha completa em terminal interativo privado, use `npm run --silent consult -- suggest-notebook-policy`. Confirme a listagem da conta e escolha os números dos destinos adicionais. Revise e aplique a linha no ambiente local. O comando não edita arquivos. Uma vez autorizados, os destinos podem ser alternados pelo chat. Permissões da pipeline de publicação não concedem acesso consultivo.
+3. Para destinos de investigação dedicados, configure também `EVIDENCE_ISOLATED_NOTEBOOK_IDS`. O padrão não pode ser dedicado. Mantenha os títulos adequados para exposição ao chat. A lista do agente só contém destinos permitidos presentes na conta da CLI. O agente não lê nem modifica a configuração.
+4. Opcionalmente use `CONSULT_NOTEBOOK_DESCRIPTIONS` como objeto JSON de UUID em minúsculas para descrição local. Sem descrição, o catálogo mostra uma prévia de IA se o operador tiver solicitado `npm run --silent consult -- describe-notebook <uuid>`. Essa operação chama o provedor e armazena até 280 caracteres sanitizados para uso nas próximas listagens. Renove explicitamente a prévia quando o conteúdo mudar. Na ausência das duas, ficam título e contagem.
+5. A pipeline pode dividir um projeto em várias partes. O agrupamento compara IDs, títulos e publicação confirmada no arquivo `.pipeline-state.json` da raiz. Se necessário, indique o caminho do arquivo de estado em `CONSULT_STATE_FILE`. Sem vínculo verificável, cada fonte vira uma opção avulsa. Listagens incompletas ou fontes ainda em processamento exigem conferência.
+6. Antes de homologar um ambiente, execute `node tools/consultation-browser-worker.ts check <uuid>` em um notebook autorizado de teste. Confira `source_identity.matched` e os demais indicadores do navegador. O diagnóstico não marca fontes nem envia perguntas.
+
+Não publique configurações, títulos reais, catálogos ou respostas em issues e PRs. Proteja `.pipeline-runtime/consultations/`. Os catálogos locais contêm metadados sanitizados. As preparações publicadas incluem sua própria cópia dos grupos para conferência offline.
+
+## Inspeção do catálogo
+
+Na raiz, use `npm run --silent consult --` seguido de um dos comandos.
+
+| Comando | Retorno |
+|---|---|
+| `list-notebooks` | Primeira página de destinos comuns com hash |
+| `list-notebooks --isolated` | Destinos dedicados |
+| `list-sources <hash-dos-notebooks> <uuid>` | Novo hash, total de fontes e grupos numerados |
+| `catalog-page <hash> <offset> [filtro]` | Página local de até 12 itens, busca por trecho de título |
+
+Cada atualização explícita gera uma nova leitura. O filtro de um termo admite até 64 letras, números, pontos, hífens ou sublinhados. Não use valores externos em comandos de shell. O limite é de 1.000 fontes permanentes e 512 KiB por catálogo. A seleção utiliza o hash das **fontes**. O [contrato do agente](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md#seleção-de-contexto) define os campos do draft e o caminho de mediação.
+
+## Verificação e limites
+
+O helper vincula os grupos e o UUID à preparação. Antes da reserva confere o inventário de IDs e títulos. Uma troca, remoção ou inclusão exige escolha atualizada. Antes de enviar, o navegador verifica a seleção exata, inclusive as temporárias. A recuperação lê o resultado original, sem consultar o catálogo remoto. Preparações históricas sem seleção mantêm as regras anteriores.
+
+A confirmação por IDs depende do DOM autenticado e precisa de [homologação no ambiente de uso](notebooklm-web-parity.md#browser_sources-durante-a-homologação). O helper preserva a resposta mesmo se a restauração da interface não puder ser confirmada. Em `CHECK_REQUIRED`, confira o perfil dedicado antes da próxima operação. O hash comprova integridade e vínculo. A observação de quem respondeu à pergunta depende do host.
+
+O Markdown registra a seleção e os tempos de preparação do navegador e de envio até a captura. Eles excluem a escolha humana, a listagem na CLI, a inicialização do Chrome e a restauração. Para avaliar desempenho, compare a mesma pergunta com todas as fontes e com recortes menores, usando conteúdo e histórico equivalentes. Registre separadamente o tempo total percebido, a correção das citações, as dependências omitidas e a causa raiz verificada no código. A seleção, por si só, não mede qualidade nem garante menor latência.

@@ -41,6 +41,7 @@ export interface BrowserSnapshot {
 }
 
 export interface BrowserChat {
+    restoreSources?: () => Promise<string>;
     prepare(): Promise<number>;
     submit(): Promise<void>;
     snapshot(): Promise<BrowserSnapshot | null>;
@@ -369,7 +370,8 @@ export function renderBrowserAnswer(snapshot: BrowserSnapshot) {
 
 /** Stability alone is not completion. Require a positive, answer-scoped UI completion signal. */
 export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clock: BrowserClock = realClock) {
-    const deadline = clock.now() + timeoutMs;
+    const started = clock.now();
+    const deadline = started + timeoutMs;
     const checkDeadline = (): void => {
         if (clock.now() >= deadline) throw new BrowserFailure('browser_timeout');
     };
@@ -379,6 +381,7 @@ export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clo
         throw new BrowserFailure('browser_sources');
     }
     // Exactly one submit attempt. No retries even if the click or subsequent observation fails.
+    const sending = clock.now();
     await chat.submit();
     let previous = '';
     let stable = 0;
@@ -408,6 +411,13 @@ export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clo
                         unplaced_code_blocks: rendered.unplacedBlocks,
                         native_markdown: 'NOT_CHECKED',
                         selected_source_count: selectedSources,
+                        ...(chat.restoreSources
+                            ? {
+                                  preparation_ms: Math.round(sending - started),
+                                  response_ms: Math.round(clock.now() - sending),
+                                  total_ms: Math.round(clock.now() - started),
+                              }
+                            : {}),
                         citation_mapping: 'NOT_CHECKED',
                         code_blocks: snapshot.codeBlocks,
                         ...(snapshot.history ? { history: snapshot.history } : {}),

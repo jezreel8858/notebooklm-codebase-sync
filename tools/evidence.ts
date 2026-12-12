@@ -48,7 +48,7 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
                 (command === 'cleanup' && consent === '--confirm')),
     );
     const ref = { request_id: id, source_receipt_id: receipt, sha256: hash };
-    const { summary } = loadPreparedConsultation(base, ref, root);
+    const { summary, selection } = loadPreparedConsultation(base, ref, root);
     const { resolved_notebook_id: notebook, evidence_sha256: digest } = summary;
     check(
         notebook &&
@@ -56,7 +56,11 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
             summary.evidence_mode === 'sources' &&
             consultationTargetPolicy(process.env).allowedNotebookIds.includes(notebook),
     );
-    const session = sourceSession({ base, ref, notebook, digest }, process.env, evidenceClient());
+    const session = sourceSession(
+        { base, ref, notebook, digest, ...(selection ? { catalog: selection.catalog } : {}) },
+        process.env,
+        evidenceClient(),
+    );
     if (command === 'cleanup') return session.cleanup();
     check((process.env.CONSULT_BROWSER_HISTORY ?? 'fresh') === 'fresh');
     verifyFollowUp(base, id, summary, createDiagnosticSanitizer(env.secrets));

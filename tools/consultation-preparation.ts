@@ -1,5 +1,12 @@
 import { activeRoot, historicalRoot, digestPattern, receiptIdPattern, matchesReceipt } from './agent-communication.ts';
 import { composeEvidence, loadPack, reportEvidence } from './evidence-pack.ts';
+import {
+    bindChoice,
+    checkInventory,
+    readSourceCatalog,
+    resolveChoice,
+    type SourceSelection,
+} from './consultation-selection.ts';
 import { jiraKey } from './evidence-jira.ts';
 import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
@@ -21,7 +28,8 @@ import {
     runConsultationOnce,
 } from './consultation-journal.ts';
 
-const maxPreparationBytes = 32 * 1024;
+const maxDraftBytes = 32 * 1024;
+const maxPreparationBytes = maxDraftBytes + 512 * 1024;
 const defaultTargetProbe = '11111111-1111-4111-8111-111111111111';
 
 export interface PreparedReference {
@@ -37,6 +45,8 @@ interface PreparedRequest {
 }
 
 export interface ConsultationTargetPolicy {
+    /** Reproduce historical fixtures only. No CLI switch or environment setting can opt out. */
+    legacyAllSources?: boolean;
     defaultNotebookId: string | null;
     allowedNotebookIds: readonly string[];
     isolatedNotebookIds?: readonly string[];
@@ -143,14 +153,14 @@ export function allocatePreparation(directory: string): { request_id: string; dr
     return invalid('Não foi possível alocar um identificador novo.');
 }
 
-function readArtifact(file: string): Buffer {
+function readArtifact(file: string, limit = maxPreparationBytes): Buffer {
     try {
-        return readLocalBytes(file, maxPreparationBytes);
+        return readLocalBytes(file, limit);
     } catch (error) {
         if (isRecord(error) && error.code === 'ENOENT') {
             throw new PreparationError('PREPARATION_NOT_FOUND', 'Artefato da preparação não encontrado.');
         }
-        return invalid('Artefato local inválido, ilegível ou acima de 32 KiB.');
+        return invalid('Artefato local inválido, ilegível ou acima do limite.');
     }
 }
 
@@ -256,7 +266,10 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
                 !['schemaVersion', 'requestId', 'receipt', 'timeoutSeconds'].includes(key) &&
                 !(
                     value.schemaVersion === 2 &&
-                    (key === 'resolvedNotebookId' || (key === 'reportVersion' && value.reportVersion === 2))
+                    (key === 'sourceCatalog' ||
+                        key === 'previousSources' ||
+                        key === 'resolvedNotebookId' ||
+                        (key === 'reportVersion' && value.reportVersion === 2))
                 ),
         )
     ) {
@@ -313,7 +326,10 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
         !Array.isArray(scope.repositories) ||
         (scope.revision !== null && typeof scope.revision !== 'string') ||
         (scope.environment !== null && typeof scope.environment !== 'string') ||
-        ('notebook_id' in scope && scope.notebook_id !== notebookId) ||
+        // A null routing hint precedes the human picker. Keep it unchanged throughout linked rounds.
+        ('notebook_id' in scope &&
+            scope.notebook_id !== notebookId &&
+            !(scope.notebook_id === null && result.source_selection !== undefined)) ||
         !isRecord(requirements) ||
         !nonempty(requirements.format) ||
         !stringList(requirements.requirements) ||
@@ -385,7 +401,17 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     ) {
         return invalid('Referência de evidências inválida.');
     }
+    const selection =
+        !draft && (value.sourceCatalog !== undefined || result.source_selection !== undefined)
+            ? resolveChoice(
+                  readSourceCatalog(value.sourceCatalog, resolvedNotebookId ?? ''),
+                  result.source_selection,
+                  true,
+                  value.previousSources,
+              )
+            : undefined;
     const summary = {
+        ...(selection ? { source_selection: selection.summary } : {}),
         investigation: investigationFor(id, draft ? undefined : result.follow_up),
         ...(typeof digest === 'string'
             ? { evidence_sha256: digest, evidence_mode: channel as 'inline' | 'sources' }
@@ -405,7 +431,7 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
         limitations: result.limitations,
         ...(lt ? { normalization } : {}),
     };
-    return { artifact: value, receipt, result, request, summary, clarificationHistory };
+    return { artifact: value, receipt, result, request, summary, clarificationHistory, selection };
 }
 
 /** Seal the task, selected follow-up context and any explicitly bound evidence, in this order. */
@@ -426,9 +452,10 @@ export function prepareConsultation(
         receipt,
         result,
         summary: draftSummary,
-    } = parseArtifact(readArtifact(draft), id, rootAgent, receiptId, true);
+    } = parseArtifact(readArtifact(draft, maxDraftBytes), id, rootAgent, receiptId, true);
     const resolvedNotebookId = resolveTarget(request.notebookId, policy);
     const follow = result.follow_up;
+    let previousSelection: SourceSelection | undefined;
     if (follow !== undefined) {
         if (
             !sanitize ||
@@ -442,6 +469,7 @@ export function prepareConsultation(
         )
             return invalid('Informe a investigação, o checkpoint anterior e o contexto sanitizado.');
         const chain = verifiedChain(directory, rootAgent, follow.parent_checkpoint, sanitize);
+        previousSelection = chain.at(-1)?.selection;
         const link = {
             investigation_id: follow.investigation_id,
             parent_checkpoint: follow.parent_checkpoint,
@@ -454,6 +482,18 @@ export function prepareConsultation(
         if (request.question.length > 3500) return invalid('Reduza o contexto sem omitir evidência decisiva.');
         result.follow_up = link;
         result.question = request.question;
+    }
+    if (!policy.legacyAllSources && result.source_selection === undefined && !fs.existsSync(target))
+        return invalid('Selecione as fontes para esta investigação antes de preparar.');
+    if (previousSelection && result.source_selection === undefined)
+        return invalid('Indique reuso ou uma nova decisão de fontes.');
+    const selection =
+        result.source_selection === undefined
+            ? undefined
+            : bindChoice(directory, resolvedNotebookId, result.source_selection, previousSelection);
+    if (selection) {
+        if (!request.notebookId) return invalid('Seleção exige notebook explícito.');
+        result.source_selection = selection.receipt;
     }
     if (draftSummary.evidence_sha256) {
         try {
@@ -483,13 +523,22 @@ export function prepareConsultation(
     }
     // Pin the Markdown renderer in the hashed artifact. Re-publishing the same old draft
     // must retain its original preparation hash and all dependent review checkpoints.
-    const bound = { ...artifact, schemaVersion: 2, resolvedNotebookId };
+    if (selection && policy.isolatedNotebookIds?.includes(resolvedNotebookId) && !draftSummary.evidence_sha256)
+        return invalid('Notebook dedicado exige fontes temporárias autorizadas.');
+    const bound = {
+        ...artifact,
+        schemaVersion: 2,
+        resolvedNotebookId,
+        ...(selection ? { sourceCatalog: selection.catalog } : {}),
+        ...(previousSelection ? { previousSources: previousSelection.ids } : {}),
+    };
     const legacy = Buffer.from(JSON.stringify(bound));
     const bytes =
         fs.existsSync(target) && readArtifact(target).equals(legacy)
             ? legacy
             : Buffer.from(JSON.stringify({ ...bound, reportVersion: 2 }));
-    if (bytes.length > maxPreparationBytes) return invalid('Preparação publicada acima de 32 KiB.');
+    if (bytes.length > (selection ? maxPreparationBytes : maxDraftBytes))
+        return invalid('Preparação publicada acima do limite.');
     const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
     if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
         throw new PreparationError(
@@ -527,7 +576,7 @@ export function inspectPreparedConsultation(directory: string, ref: PreparedRefe
 
 /** Share the identity, journal binding and target checks across submission and local reads. */
 function readPreparedState(directory: string, ref: PreparedReference, rootAgent: string) {
-    const { request, summary, artifact } = loadPreparedConsultation(directory, ref, rootAgent);
+    const { request, summary, artifact, selection } = loadPreparedConsultation(directory, ref, rootAgent);
     const preparation = { ...summary, prepared_ref: ref };
     const finish = (result: ConsultationResult) => {
         if (
@@ -543,7 +592,7 @@ function readPreparedState(directory: string, ref: PreparedReference, rootAgent:
         return { result, preparation };
     };
     const existing = readReservedConsultation(directory, ref.request_id, ref.sha256);
-    return { request, preparation, existing, finish, reportVersion: artifact.reportVersion };
+    return { request, preparation, existing, finish, selection, reportVersion: artifact.reportVersion };
 }
 
 function recoverPreparedState(state: ReturnType<typeof readPreparedState>) {
@@ -572,7 +621,7 @@ function verifiedReview(directory: string, rootAgent: string, checkpoint: string
         const review = buildReview(directory, state, result, sanitize, undefined, report);
         // Older preparations may identify the ticket only in their sealed evidence manifest.
         if (review.issue_key) preparation.scope = { ...preparation.scope, issue_key: review.issue_key };
-        return { preparation, review };
+        return { preparation, review, selection: state.selection };
     } catch {
         throw new PreparationError(
             'INVALID_CHECKPOINT',
@@ -655,6 +704,11 @@ export function verifyFollowUp(
     if (investigation.parent_checkpoint) {
         const chain = verifiedChain(directory, root_agent, investigation.parent_checkpoint, sanitize);
         checkParent(chain, investigation, scope, resolved_notebook_id, id);
+        if (
+            summary.source_selection?.method === 'reuse' &&
+            chain.at(-1)?.preparation.source_selection?.selected_sha256 !== summary.source_selection.selected_sha256
+        )
+            return invalid('Reuso divergente da seleção anterior.');
     }
 }
 
@@ -704,6 +758,8 @@ function buildReview(
             expectedHash,
             state.preparation.investigation,
             state.reportVersion === 2 ? preparedRequirements(state.preparation) : undefined,
+            state.selection,
+            channel === 'sources' ? pack?.manifest.assets.length : 0,
         ),
         ...(channel === 'sources' ? { source_cleanup: cleanup ?? ('CHECK_JOURNAL' as const) } : {}),
     };
@@ -762,9 +818,25 @@ export async function runPreparedConsultation(
             'Destino padrão mudou desde a preparação; não houve submissão.',
         );
     }
-    const submit = () =>
-        runConsultationOnce(directory, ref.request_id, () => run({ ...request, notebookId: target }), ref.sha256);
+    const { selection } = state;
+    const submit = (temporary: string[] = []) => {
+        const sourcePlan = selection
+            ? {
+                  available: [...selection.catalog.groups.flatMap((g) => g.ids), ...temporary],
+                  selected: [...selection.ids, ...temporary],
+                  temporary,
+              }
+            : undefined;
+        return runConsultationOnce(
+            directory,
+            ref.request_id,
+            () => run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }),
+            ref.sha256,
+        );
+    };
     const env = options.evidenceEnv ?? process.env;
+    if (selection && (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh'))
+        return invalid('Seleção vinculada exige relatório e histórico fresh.');
     if (preparation.investigation.parent_checkpoint) {
         if (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh')
             return invalid('Aprofundamento exige relatório e conversa fresh.');
@@ -783,7 +855,13 @@ export async function runPreparedConsultation(
         if (channel === 'sources') {
             try {
                 const session = sourceSession(
-                    { base: directory, ref, notebook: target, digest },
+                    {
+                        base: directory,
+                        ref,
+                        notebook: target,
+                        digest,
+                        ...(selection ? { catalog: selection.catalog } : {}),
+                    },
                     env,
                     options.evidenceRemote ?? evidenceClient(),
                 );
@@ -801,6 +879,14 @@ export async function runPreparedConsultation(
     }
     if (isolated(target, env) || fs.existsSync(path.join(directory, 'source-sessions', target + '.owner'))) {
         return invalid('Destino reservado para investigações com fontes.');
+    }
+    if (selection) {
+        try {
+            checkInventory(selection.catalog, await (options.evidenceRemote ?? evidenceClient()).list(target, 30000));
+        } catch (error) {
+            if (error instanceof PreparationError) throw error;
+            return invalid('Não foi possível revalidar as fontes antes da reserva.');
+        }
     }
     return finish(await submit());
 }

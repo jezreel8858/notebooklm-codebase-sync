@@ -1,3 +1,4 @@
+import { sourceControls, sourceIdentityCheck } from './consultation-browser-sources.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -517,6 +518,7 @@ export async function checkBrowserNotebook(
     notebookId: string,
     historyPolicy: BrowserHistoryPolicy,
     expectedQuestion?: string,
+    expectedSources?: string[],
 ) {
     await page.goto('https://notebook.google.com/notebook/' + notebookId, {
         waitUntil: 'domcontentloaded',
@@ -526,6 +528,8 @@ export async function checkBrowserNotebook(
     const question = page.locator(ui.question);
     await uniqueVisible(question);
     const sourceDiagnostics = await sourceSelection(page);
+    const identity = expectedSources ? await sourceIdentityCheck(page.locator(ui.sources), expectedSources) : undefined;
+    checkTarget(page, notebookId);
     const newChat = page.getByRole('button', { name: ui.newChat });
     const history = page.getByRole('button', { name: ui.history });
     const settled = await stableHistory(page, question, expectedQuestion !== undefined);
@@ -568,6 +572,7 @@ export async function checkBrowserNotebook(
         composer,
         selected_sources: sourceDiagnostics.selected_sources,
         source_selection: sourceDiagnostics,
+        ...(identity ? { source_identity: identity } : {}),
         fresh_chat_control: (await newChat.count()) === 1,
         history_control: (await history.count()) === 1,
         query_submitted: false,
@@ -596,6 +601,15 @@ export function browserChat(
     request: ConsultationRequest,
     historyPolicy: BrowserHistoryPolicy,
 ): BrowserChat {
+    if (request.sourcePlan && historyPolicy !== 'fresh') throw new BrowserFailure('browser_fresh_chat');
+    const controls = request.sourcePlan
+        ? sourceControls(
+              page.locator(ui.sources),
+              request.sourcePlan,
+              () => checkTarget(page, request.notebookId),
+              () => observeSources(page),
+          )
+        : undefined;
     const question = page.locator(ui.question);
     let preparedSourceCount = 0;
     let baseline: BrowserHistoryObservation = { userTurns: 0, answers: 0, draftPresent: false };
@@ -612,6 +626,7 @@ export function browserChat(
         }
     };
     return {
+        ...(controls ? { restoreSources: controls.restore } : {}),
         async prepare() {
             await page.goto('https://notebook.google.com/notebook/' + request.notebookId, {
                 waitUntil: 'domcontentloaded',
@@ -619,8 +634,8 @@ export function browserChat(
             });
             checkTarget(page, request.notebookId);
             await uniqueVisible(question);
-            preparedSourceCount = await selectedSourceCount(page);
             baseline = await historyBaseline(page, question, historyPolicy);
+            preparedSourceCount = controls ? await controls.apply() : await selectedSourceCount(page);
             checkTarget(page, request.notebookId);
             if (!(await composerIdle(question))) throw new BrowserFailure('browser_ui');
             // Recheck immediately before filling; hydration must not silently change the anchor.
@@ -633,7 +648,8 @@ export function browserChat(
         },
         async submit() {
             checkTarget(page, request.notebookId);
-            if ((await selectedSourceCount(page)) !== preparedSourceCount) throw new BrowserFailure('browser_sources');
+            if (!controls && (await selectedSourceCount(page)) !== preparedSourceCount)
+                throw new BrowserFailure('browser_sources');
             await verifyPreparedHistory();
             checkTarget(page, request.notebookId);
             await clickSend(question, page, request.notebookId, async () => {
@@ -643,6 +659,7 @@ export function browserChat(
                 if (observed.userTurns !== baseline.userTurns || observed.answers !== baseline.answers) {
                     throw new BrowserFailure('browser_history_changed');
                 }
+                if (controls) await controls.verify();
                 await verifyPreparedHistory();
             });
         },
