@@ -41,7 +41,9 @@ interface MermaidApi {
 /** Optional local parser: no Google session, rendering, network, or installation at query time. */
 export async function validateMermaid(codes: readonly string[]): Promise<MermaidSyntax[]> {
     const results: MermaidSyntax[] = codes.map((code) =>
-        code.trim() ? { status: 'NOT_CHECKED', reason: 'PARSER_LIMIT' } : { status: 'REJECTED', reason: 'EMPTY_DIAGRAM' },
+        code.trim()
+            ? { status: 'NOT_CHECKED', reason: 'PARSER_LIMIT' }
+            : { status: 'REJECTED', reason: 'EMPTY_DIAGRAM' },
     );
     const selected = codes
         .map((code, index) => ({ code, index }))
@@ -77,33 +79,36 @@ export async function validateMermaid(codes: readonly string[]): Promise<Mermaid
             await page.route('**/*', (route) => route.abort());
             await page.setContent('<!doctype html><html><body></body></html>', { timeout: 3000 });
             await page.addScriptTag({ path: bundle });
-            return page.evaluate(async (items) => {
-                const api = (globalThis as typeof globalThis & { mermaid?: MermaidApi | { default: MermaidApi } })
-                    .mermaid;
-                const mermaid = api && 'default' in api ? api.default : api;
-                if (!mermaid?.parse) throw new Error('PARSER_UNAVAILABLE');
-                mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', maxTextSize: 65536 });
-                // Calibrate the parser before classifying any user-supplied diagram.
-                if (!(await mermaid.parse('sequenceDiagram\n A->>B: test', { suppressErrors: true }))) {
-                    throw new Error('PARSER_UNAVAILABLE');
-                }
-                const checked: MermaidSyntax[] = [];
-                for (const code of items) {
-                    // Do not let untrusted frontmatter or directives configure even the isolated parser.
-                    if (/^\s*---(?:\r?\n|$)|%%\{/m.test(code)) {
-                        checked.push({ status: 'NOT_CHECKED', reason: 'DIAGRAM_DIRECTIVES' });
-                        continue;
+            return page.evaluate(
+                async (items) => {
+                    const api = (globalThis as typeof globalThis & { mermaid?: MermaidApi | { default: MermaidApi } })
+                        .mermaid;
+                    const mermaid = api && 'default' in api ? api.default : api;
+                    if (!mermaid?.parse) throw new Error('PARSER_UNAVAILABLE');
+                    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', maxTextSize: 65536 });
+                    // Calibrate the parser before classifying any user-supplied diagram.
+                    if (!(await mermaid.parse('sequenceDiagram\n A->>B: test', { suppressErrors: true }))) {
+                        throw new Error('PARSER_UNAVAILABLE');
                     }
-                    try {
-                        mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', maxTextSize: 65536 });
-                        const parsed = await mermaid.parse(code, { suppressErrors: true });
-                        checked.push({ status: parsed ? 'VALID' : 'REJECTED' });
-                    } catch {
-                        checked.push({ status: 'NOT_CHECKED', reason: 'PARSER_ERROR' });
+                    const checked: MermaidSyntax[] = [];
+                    for (const code of items) {
+                        // Do not let untrusted frontmatter or directives configure even the isolated parser.
+                        if (/^\s*---(?:\r?\n|$)|%%\{/m.test(code)) {
+                            checked.push({ status: 'NOT_CHECKED', reason: 'DIAGRAM_DIRECTIVES' });
+                            continue;
+                        }
+                        try {
+                            mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', maxTextSize: 65536 });
+                            const parsed = await mermaid.parse(code, { suppressErrors: true });
+                            checked.push({ status: parsed ? 'VALID' : 'REJECTED' });
+                        } catch {
+                            checked.push({ status: 'NOT_CHECKED', reason: 'PARSER_ERROR' });
+                        }
                     }
-                }
-                return checked;
-            }, selected.map(({ code }) => code));
+                    return checked;
+                },
+                selected.map(({ code }) => code),
+            );
         };
         const deadline = new Promise<never>((_resolve, reject) => {
             timer = setTimeout(() => reject(new Error('PARSER_TIMEOUT')), 12000);

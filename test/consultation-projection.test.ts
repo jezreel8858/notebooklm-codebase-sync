@@ -96,14 +96,9 @@ test('ambiguous labels, unclosed fences, wrong type and rejected syntax do not i
 
 test('unavailable parser stays not checked and historical partial is never rewritten', async () => {
     const legacy = { ...result(answer, 'PARCIAL'), evidence: '{"browser_capture":{"format":"rendered_markdown"}}' };
-    const report = await projectConsultationResult(
-        legacy,
-        { format: 'mermaid' },
-        ref,
-        'index',
-        0,
-        async () => [{ status: 'NOT_CHECKED', reason: 'PARSER_NOT_INSTALLED' }],
-    );
+    const report = await projectConsultationResult(legacy, { format: 'mermaid' }, ref, 'index', 0, async () => [
+        { status: 'NOT_CHECKED', reason: 'PARSER_NOT_INSTALLED' },
+    ]);
     assert('validation' in report);
     assert.equal(report.status, 'PARCIAL');
     assert.equal(report.validation.integrity.capture, 'NOT_CHECKED');

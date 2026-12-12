@@ -35,7 +35,10 @@ export function diagramType(code: string): string | null {
 function sectionTitle(line: string): string | null {
     const heading = /^ {0,3}#{1,6}\s+(.+?)\s*#*\s*$/.exec(line);
     if (heading?.[1]) return heading[1];
-    const plain = line.trim().replace(/^\d+[.)]\s+/, '').replace(/^\*\*|\*\*$/g, '');
+    const plain = line
+        .trim()
+        .replace(/^\d+[.)]\s+/, '')
+        .replace(/^\*\*|\*\*$/g, '');
     return plain.length <= 120 && supportedHeading.test(plain) ? plain : null;
 }
 
@@ -209,6 +212,10 @@ export function analyzeNativeEvidence(evidence: string) {
 export function matchesDiagramType(actual: string | null | undefined, requested: string | null): boolean {
     if (requested === null) return true;
     if (!actual) return false;
-    const normalize = (value: string) => value.toLowerCase().replace(/^graph$/, 'flowchart').replace(/-v2$/, '');
+    const normalize = (value: string) =>
+        value
+            .toLowerCase()
+            .replace(/^graph$/, 'flowchart')
+            .replace(/-v2$/, '');
     return normalize(actual) === normalize(requested);
 }
