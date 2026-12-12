@@ -17,7 +17,7 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 **Território e capacidades**
 
-- `read_file` somente instruções aplicáveis; `run_in_terminal` exclusivamente `npm run --silent consult -- prepared` ou `consult -- recover-prepared` com referência e raiz observadas; Context Mode somente leitura focal do resultado exato após validação pelo helper. Metadados vêm da projeção validada do helper.
+- `read_file` somente instruções aplicáveis; `run_in_terminal` exclusivamente `npm run --silent consult -- prepared` ou `consult -- recover-prepared` com referência e raiz observadas, e `consult -- read-prepared` somente para leitura local do resultado vinculado; Context Mode somente leitura focal do resultado exato após validação pelo helper. Metadados vêm da projeção validada do helper.
 
 **Fora de escopo**
 
@@ -54,7 +54,7 @@ Handoff CONSULT ou RECOVER_CONSULTATION com payload.prepared_ref (request_id, sh
 3. Em RECOVER_CONSULTATION, aguarde a mesma sessão ou use exclusivamente `recover-prepared` com a mesma referência. Não submete mesmo sem reserva.
 4. Em CONSULT, execute uma vez `prepared` com os parâmetros do contrato em primeiro plano; não use a CLI manual nem chame notebook_query/start/status diretamente.
 5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Só após retorno validado, aplique saída resumida e leitura seletiva do resultado conforme notebook-terminal; use ctx_execute somente quando disponível/autorizado. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
-6. Carregue os contratos condicionais de retorno; normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado quando disponível. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
+6. Carregue os contratos condicionais de retorno; normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado integralmente quando disponível. Leia todas as partes materiais antes de consolidar, nunca apresente fragmento como diagrama completo. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
 7. Retorne recibo compactado à raiz, nunca diretamente ao validador. Falha de transporte não é conclusão sobre o ecossistema.
 
 ## Contrato de saída
