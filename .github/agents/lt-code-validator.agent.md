@@ -35,7 +35,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 - [Regras globais](../../AGENTS.md) — conforme G05.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [lt-code-validation](../skills/lt-code-validation/SKILL.md) — protocolo de evidências e dependências de inspeção/ledger.
-- [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes da investigação focal, inclusive fallback nativo.
+- [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes da escolha da ferramenta de investigação, inclusive fallback nativo.
 
 ### Condicional
 
@@ -49,7 +49,7 @@ Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, intake normalizado, recibo cons
 ## Protocolo operacional
 
 1. Carregue Pre-fetch, valide handoff, revisão/território e insumos. Fixe notebook, ambiente, projetos e revisões com helper local; pasta não comprova identidade.
-2. Inspecione candidatos por símbolo/arquivo/contrato; use helper para revisões, caminhos e linhas e Context Mode para análise focal. Não varra repos/ ou artefatos Markdown gigantes. Investigue revisão divergente separadamente.
+2. Planeje premissas/alvos; priorize ctx_execute para buscas independentes agrupadas e projeção de lotes volumosos no território fixado. Use leitura nativa em trecho curto, ctx_search só com fonte atual/sessão comprovadas. Helper verifica revisões, caminhos e linhas. Não faça discovery global nem amplie índice; revisão divergente separada.
 3. Confronte todas as premissas materiais, consumidores, contratos, casos negativos, regras, dependências e alternativas; busque contraprovas, não ratificação. Código novo proposto não é alucinação.
 4. Registre ledger CONFIRMED/REFUTED/STALE/UNVERIFIED/PROPOSED, evidências locais, limites e efeito na decisão. Citação ou teste existente não comprova execução.
 5. Carregue skill de solução e riscos pertinentes; desenvolva recomendação corrigida, componentes, contratos, alternativas, plano, compatibilidade, riscos e testes propostos que comprovem R/AC.
@@ -66,6 +66,6 @@ Baseline, escopo ou evidência material insuficientes: CONDITIONAL/BLOCKED confo
 
 ## Checklist de conclusão
 
-- [ ] Revisões e afirmações materiais verificadas/limitadas explicitamente.
+- [ ] Revisões e afirmações materiais verificadas/limitadas; seleção de ferramenta proporcional, sem buscas repetidas sem progresso.
 - [ ] Contraprovas, rastreabilidade, readiness e testes planejados distintos de execução.
 - [ ] Parecer correlacionado à raiz; nenhuma mutação nos clones.

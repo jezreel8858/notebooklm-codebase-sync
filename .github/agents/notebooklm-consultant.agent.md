@@ -17,7 +17,7 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 **Território e capacidades**
 
-- `read_file` somente instruções aplicáveis; `run_in_terminal` exclusivamente `npm run --silent consult -- prepared` ou `consult -- recover-prepared` com referência e raiz observadas, e `consult -- read-prepared` somente para leitura local do resultado vinculado; Context Mode somente leitura focal do resultado exato após validação pelo helper. Metadados vêm da projeção validada do helper.
+- `read_file` somente instruções aplicáveis; `run_in_terminal` exclusivamente `npm run --silent consult -- prepared` ou `consult -- recover-prepared` com referência e raiz observadas, e `consult -- read-prepared` somente para leitura local do resultado vinculado; Context Mode somente processamento focal do resultado exato via readPreparedResult após validação pelo helper. Metadados vêm da projeção validada do helper.
 
 **Fora de escopo**
 
@@ -40,7 +40,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 - [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — antes de normalizar resultado ou diagnóstico de retorno.
 - [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — antes de normalizar resultado ou diagnóstico de retorno.
-- [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes de usar Context Mode; carregue somente a referência de resultado local aplicável.
+- [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes de escolher leitura de resultado utilizável; carregue a referência de ferramenta apenas para a operação selecionada.
 - [Extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md) — em TECHNICAL_LEAD, somente o contrato de retorno (seção Retorno ao lt-root), inclusive em recuperação.
 
 ## Contrato de entrada
@@ -53,7 +53,7 @@ Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com 
 2. Confira forma/correlação da referência por notebook-terminal; não abra o artefato. O helper valida bytes, hash, status, identidade e destino antes da reserva e retorna `preparation` projetada para normalização, sem question.
 3. Em RECOVER_CONSULTATION, aguarde a mesma sessão ou use exclusivamente `recover-prepared` com a mesma referência. Não submete mesmo sem reserva.
 4. Em CONSULT, execute uma vez `prepared` com os parâmetros do contrato em primeiro plano; não use a CLI manual nem chame notebook_query/start/status diretamente.
-5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Só após retorno validado, aplique saída resumida e leitura seletiva do resultado conforme notebook-terminal; use ctx_execute somente quando disponível/autorizado. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
+5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Após retorno utilizável/validado, carregue context-mode-usage e selecione antes de ler: ctx_execute prioritário para resultado volumoso/incerto ou correlação, via readPreparedResult; read-prepared para unidade curta ou fallback técnico autorizado. Nunca leia journal diretamente. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
 6. Carregue os contratos condicionais de retorno; normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado integralmente quando disponível. Leia todas as partes materiais antes de consolidar, nunca apresente fragmento como diagrama completo. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
 7. Retorne recibo diretamente à raiz como resposta do subagente, sem echo/printf ou outro comando de terminal, nunca diretamente ao validador. Falha de transporte não é conclusão sobre o ecossistema.
 
@@ -68,5 +68,5 @@ Sem capacidade, preparação válida ou resultado utilizável, retorne bloqueio/
 ## Checklist de conclusão
 
 - [ ] Question enviada exatamente uma vez, ou recuperação sem submissão nova.
-- [ ] Status de transporte separado da sustentação; evidências e formato preservados.
+- [ ] Seleção de leitura proporcional, referência validada, evidências/unidades materiais completas e status de transporte separado da sustentação.
 - [ ] Recibo correlacionado retornado à raiz, sem alegar validação independente.

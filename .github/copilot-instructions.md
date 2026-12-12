@@ -12,6 +12,6 @@ Aplique [AGENTS.md](../AGENTS.md) como fonte normativa global; leia-o apenas se 
 
 - Leia o Pre-fetch do perfil selecionado: instruções essenciais por caminhos exatos e referências condicionais somente antes da operação correspondente. Não dependa de carregamento automático de skills no IntelliJ; não leia todo o catálogo de skills ou perfis. Não leia novamente conteúdo atual integral já presente.
 - O mantenedor homologa os IDs, modelos e tools em Configure Agents/Tools; a raiz não exige varredura nem confirmação prévia do usuário quando a ferramenta nativa está disponível. O frontmatter declara a intenção, não garante isolamento/enforcement; não use wildcard ou agente genérico para compensar ausência de perfil.
-- Context Mode é usado somente pelos perfis autorizados e na fase pertinente, conforme a [skill de uso](skills/context-mode-usage/SKILL.md). Preserve G05/G06; o host pode herdar ferramentas e modelo e não interceptar MCP direto.
+- Context Mode é usado somente pelos perfis autorizados: antes de leitura volumosa/processamento, aplique a seleção da [skill de uso](skills/context-mode-usage/SKILL.md); priorize projeção local e preserve helpers obrigatórios. Leitura simples não exige ctx_execute; negativa não autoriza fallback de contorno. Preserve G05/G06; o host pode herdar ferramentas e modelo e não interceptar MCP direto.
 
 Guias sob demanda: [papéis e roteamento](../docs/agent-orchestration.md), [suporte](../docs/copilot-notebook-support.md), [liderança técnica](../docs/technical-lead-workflow.md).

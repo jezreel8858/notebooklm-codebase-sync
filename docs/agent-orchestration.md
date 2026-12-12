@@ -69,8 +69,8 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 | agent-router | Núcleo, catálogo, referência de triagem | Nenhuma investigação do domínio. |
 | source-discovery | Skill e recibo de descoberta | Skill da fonte antes do acesso; intake LT quando necessário; mídia só quando pertinente. |
 | prompt-engineer | Engenharia de prompts, contrato de prompt e grounding | Antes da síntese READY: contrato de resposta, política de evidências, modo e extensão LT quando pertinente. |
-| notebooklm-consultant | Procedimento de terminal (contrato do consumidor) | Antes de normalizar: contrato/política de evidências e extensão LT; Context Mode somente para resultado validado. Não carrega contrato de autoria. |
-| lt-code-validator | Validação local e Context Mode | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
+| notebooklm-consultant | Procedimento de terminal (contrato do consumidor) | Antes de normalizar: contrato/política de evidências e extensão LT; Context Mode: seleção antes da leitura de resultado utilizável/validado, com readPreparedResult para projeção volumosa. Não carrega contrato de autoria. |
+| lt-code-validator | Validação local e seleção de Context Mode antes da investigação | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
 | docs-engineer | Redação e contrato de entrega | Templates de documento/card e materialização somente quando aplicável. |
 | jira-publisher | Jira e contratos de publicação/escrita | Formato instalado quando houver descrição. |
 

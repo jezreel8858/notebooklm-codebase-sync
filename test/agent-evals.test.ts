@@ -59,6 +59,9 @@ test('paired comparison detects regression and missing corpus coverage without i
         latency_ms: 0,
         tokens: null,
         credits: null,
+        context_mode_calls: null,
+        tool_input_bytes: null,
+        tool_output_bytes: null,
     });
 });
 
@@ -95,4 +98,23 @@ test('all comparative cases resolve to valid expectations and fully observed syn
     assert.deepEqual(result.missing_cases, []);
     assert.equal(result.candidate_failures, 0);
     assert.equal(result.candidate_unverified, 0);
+});
+
+test('Context Mode metrics compare measured bytes and calls, keeping legacy observations compatible', () => {
+    const before = {
+        ...observation,
+        metrics: { ...observation.metrics, context_mode_calls: 0, tool_input_bytes: 200, tool_output_bytes: 12000 },
+    };
+    const after = {
+        ...observation,
+        metrics: { ...observation.metrics, context_mode_calls: 1, tool_input_bytes: 500, tool_output_bytes: 3000 },
+    };
+    const result = compareAgentEvals(corpus, run('a', [before]), run('b', [after]));
+    assert.equal(result.pairs[0]?.delta.context_mode_calls, 1);
+    assert.equal(result.pairs[0]?.delta.tool_input_bytes, 300);
+    assert.equal(result.pairs[0]?.delta.tool_output_bytes, -9000);
+    const legacy = compareAgentEvals(corpus, run('a'), run('b', [after]));
+    assert.equal(legacy.pairs[0]?.delta.tool_output_bytes, null);
+    const invalid = { ...after, metrics: { ...after.metrics, tool_output_bytes: -1 } };
+    assert.throws(() => compareAgentEvals(corpus, run('a', [before]), run('b', [invalid])));
 });
