@@ -23,6 +23,7 @@ import {
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
+import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -101,11 +102,12 @@ async function main(): Promise<void> {
         console.log(
             [
                 'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
-                'Preparação: consult -- allocate; consult -- prepare <id> <root> <receipt-id>',
-                'Recuperação da projeção: consult -- inspect-prepared <id> <sha256> <root> <receipt-id>',
-                'Leitura local: consult -- read-prepared <id> <sha256> <root> <receipt-id> <answer|evidence> <offset>',
-                'Consulta: consult -- prepared <id> <sha256> <root> <receipt-id> [--receipt-only]',
-                'Recuperação sem submissão: consult -- recover-prepared <id> <sha256> <root> <receipt-id> [--receipt-only]',
+                'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
+                'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
+                'Recuperação: substitua prepared por recover-prepared (somente leitura) ou inspect-prepared (projeção).',
+                'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
+                'root-agent = agent-root ou lt-root (handoff.from), nunca o diretório do workspace.',
+                'Sintaxe posicional anterior continua aceita para operadores.',
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
             ].join('\n'),
         );
@@ -115,77 +117,67 @@ async function main(): Promise<void> {
         emit(allocatePreparation(consultationsDirectory(projectRoot)));
         return;
     }
-    if (name === 'prepare') {
-        const [id, root, receiptId] = args;
-        if (args.length !== 3 || !id || !root || !receiptId) throw new Error('Argumentos de preparação inválidos.');
-        emit(prepareConsultation(consultationsDirectory(projectRoot, false), id, root, receiptId, targetPolicy()));
-        return;
-    }
-    if (name === 'inspect-prepared' || name === 'read-prepared') {
-        const [id, sha256, root, receiptId, field, offset] = args;
-        if (!id || !sha256 || !root || !receiptId || args.length !== (name === 'inspect-prepared' ? 4 : 6)) {
-            throw new PreparationError('INVALID_PREPARATION', 'Referência ou argumentos de leitura inválidos.');
-        }
+    if (isPreparedCommand(name)) {
+        // Reject malformed input before resolving the local directory, policy or provider.
+        const parsed = parsePreparedArguments(name, args);
         const directory = consultationsDirectory(projectRoot, false);
-        const ref = { request_id: id, sha256, source_receipt_id: receiptId };
-        if (name === 'inspect-prepared') {
-            emit(inspectPreparedConsultation(directory, ref, root));
+        if (parsed.command === 'prepare') {
+            emit(
+                prepareConsultation(
+                    directory,
+                    parsed.requestId,
+                    parsed.rootAgent,
+                    parsed.sourceReceiptId,
+                    targetPolicy(),
+                ),
+            );
             return;
         }
-        if ((field !== 'answer' && field !== 'evidence') || offset === undefined || !/^(0|[1-9]\d*)$/.test(offset)) {
-            throw new PreparationError('INVALID_RESULT_RANGE', 'Campo ou offset de resultado inválido.');
-        }
-        const { result } = await runPreparedConsultation(
-            directory,
-            ref,
-            root,
-            async () => {
-                throw new Error('Leitura nunca submete.');
-            },
-            { targetPolicy, recoverOnly: true },
-        );
-        if (!('answer' in result)) {
-            output(result, true);
+        const { ref, rootAgent } = parsed;
+        if (parsed.command === 'inspect-prepared') {
+            emit(inspectPreparedConsultation(directory, ref, rootAgent));
             return;
         }
-        let page;
-        try {
-            page = consultationPage(result[field], Number(offset));
-        } catch {
-            throw new PreparationError('INVALID_RESULT_RANGE', 'Offset fora do resultado ou em caractere dividido.');
-        }
-        emit({
-            status: result.status,
-            truncated: result.truncated,
-            ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
-            request_id: ref.request_id,
-            sha256: ref.sha256,
-            notebookId: result.notebookId,
-            field,
-            ...page,
-        });
-        return;
-    }
-    if (name === 'prepared' || name === 'recover-prepared') {
-        const [id, sha256, root, receiptId, flag] = args;
-        if (
-            !id ||
-            !sha256 ||
-            !root ||
-            !receiptId ||
-            args.length > 5 ||
-            (flag !== undefined && flag !== '--receipt-only')
-        ) {
-            throw new PreparationError('INVALID_PREPARATION', 'Referência ou argumentos de consulta inválidos.');
+        if (parsed.command === 'read-prepared') {
+            const { result } = await runPreparedConsultation(
+                directory,
+                ref,
+                rootAgent,
+                async () => {
+                    throw new Error('Leitura nunca submete.');
+                },
+                { targetPolicy, recoverOnly: true },
+            );
+            if (!('answer' in result)) {
+                output(result, true);
+                return;
+            }
+            let page;
+            try {
+                page = consultationPage(result[parsed.field], parsed.offset);
+            } catch {
+                throw new PreparationError('INVALID_RESULT_RANGE', 'Offset fora do resultado ou em caractere dividido.');
+            }
+            emit({
+                status: result.status,
+                truncated: result.truncated,
+                ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
+                request_id: ref.request_id,
+                sha256: ref.sha256,
+                notebookId: result.notebookId,
+                field: parsed.field,
+                ...page,
+            });
+            return;
         }
         const { result, preparation } = await runPreparedConsultation(
-            consultationsDirectory(projectRoot, false),
-            { request_id: id, sha256, source_receipt_id: receiptId },
-            root,
+            directory,
+            ref,
+            rootAgent,
             (request) => execute(() => request),
-            { targetPolicy, recoverOnly: name === 'recover-prepared' },
+            { targetPolicy, recoverOnly: parsed.command === 'recover-prepared' },
         );
-        output(result, flag === '--receipt-only', preparation);
+        output(result, parsed.receiptOnly, preparation);
         return;
     }
     const [flag] = args;
@@ -209,10 +201,7 @@ async function main(): Promise<void> {
 main().catch((error: unknown) => {
     output(
         error instanceof PreparationError
-            ? blocked(error.code, error.message, {
-                  phase: error.code === 'NOTEBOOK_RESULT_MISMATCH' ? 'normalization' : 'preparation',
-                  submission: 'unknown',
-              })
+            ? blocked(error.code, error.message, error.diagnostic)
             : blocked(
                   'LOCAL_FAILURE',
                   'Falha local na preparação, consulta ou registro. Confira o guia e preserve a reserva.',
