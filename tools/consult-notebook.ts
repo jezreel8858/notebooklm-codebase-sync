@@ -1,4 +1,6 @@
 import path from 'node:path';
+import fs from 'node:fs';
+import { isolated } from './evidence-sources.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
@@ -52,7 +54,7 @@ function sanitizeReportQuestion(text: string) {
 }
 
 /** Only the reserved execution path starts the browser worker. */
-async function execute(input: () => unknown): Promise<ConsultationResult> {
+async function execute(input: () => unknown, sourceSession = false): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const controller = new AbortController();
     const abort = (): void => controller.abort();
@@ -65,6 +67,24 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
             request = parseRequest(input(), process.env.NOTEBOOK_ID);
         } catch {
             return blocked('INVALID_REQUEST', 'Pedido local inválido. Confira os parâmetros sem alterar a reserva.', {
+                phase: 'preparation',
+                submission: 'not_sent',
+            });
+        }
+        if (
+            !sourceSession &&
+            (isolated(request.notebookId, process.env) ||
+                fs.existsSync(
+                    path.join(
+                        projectRoot,
+                        '.pipeline-runtime',
+                        'consultations',
+                        'source-sessions',
+                        request.notebookId + '.owner',
+                    ),
+                ))
+        ) {
+            return blocked('EVIDENCE_SESSION', 'Destino reservado para fontes de investigação.', {
                 phase: 'preparation',
                 submission: 'not_sent',
             });
@@ -198,7 +218,7 @@ async function main(): Promise<void> {
             directory,
             ref,
             rootAgent,
-            (request) => execute(() => request),
+            (request) => execute(() => request, true),
             {
                 targetPolicy,
                 recoverOnly: parsed.command === 'recover-prepared',

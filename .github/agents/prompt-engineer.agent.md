@@ -17,7 +17,7 @@ Especialista em engenharia de prompt consultivo. Delimita o Problem Space antes 
 
 **Território e capacidades**
 
-- `read_file` somente instruções; `create_file` exclusivamente draft novo no caminho alocado em .pipeline-runtime/consultations/; `run_in_terminal` somente `npm run --silent consult -- allocate` e `consult -- prepare` para nova preparação; em RECOVER_PREPARATION, somente `consult -- inspect-prepared` com referência e raiz observadas. `ask_questions` somente em REFINE_PROMPT para elicitação material; use pedido sanitizado e insumos autorizados.
+- `read_file` somente instruções; `create_file` para inventory.json novo conforme evidence-preparation e draft novo no caminho alocado em .pipeline-runtime/consultations/; `run_in_terminal` somente helpers locais evidence init/build conforme evidence-preparation e `npm run --silent consult -- allocate` e `consult -- prepare` para nova preparação; em RECOVER_PREPARATION, somente `consult -- inspect-prepared` com referência e raiz observadas. `ask_questions` somente em REFINE_PROMPT para elicitação material; use pedido sanitizado e insumos autorizados.
 
 **Fora de escopo**
 
@@ -39,6 +39,8 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 - [notebook-grounding](../skills/notebook-grounding/SKILL.md) — construção da pergunta e modos.
 
 ### Condicional
+
+- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
 - [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — antes da síntese READY (não para esclarecimento).
 - [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — antes da síntese READY (não para esclarecimento).
 - [Modos de investigação](../skills/notebook-grounding/references/investigation-modes.md) — leia somente o modo principal e, se indispensável, um complemento.
@@ -55,7 +57,7 @@ Handoff REFINE_PROMPT da raiz (ou RECOVER_PREPARATION com a referência original
 3. Aplique o critério de suficiência da skill. Se faltar decisão material, use ask_questions real, uma pergunta por rodada, e incorpore a resposta humana observada antes de reavaliar. Sem ferramenta ou rejeição comprovadamente anterior à apresentação, devolva NEEDS_CLARIFICATION à raiz. Cancelamento, resposta incerta ou mudança material seguem o contrato; não prepare consulta especulativa.
 4. Se suficiente, carregue as referências condicionais de síntese, selecione o modo e calibre a profundidade pelo objetivo; LT exige SOLUTION_ADVISORY e extensão LT. Preserve formato e cobertura.
 5. Componha question autossuficiente dentro do teto de 3.500 caracteres, meta 3.000; não corte condições decisivas nem inclua dados brutos/segredos. Solicite evidência e contraprovas proporcionais, sem impor hipótese como requisito.
-6. Revise criticamente fidelidade, ausência de ambiguidade material, formato, escopo e orçamento. Somente se READY, materialize a preparação conforme prompt-contract.md: aloque ID, crie draft JSON com recibo original e publique pelo helper. Nenhuma consulta nesta etapa.
+6. Revise criticamente fidelidade, ausência de ambiguidade material, formato, escopo e orçamento. Somente se READY, materialize a preparação conforme prompt-contract.md: aloque ID ou reuse o ID da investigação vinculada, crie draft JSON com recibo original e publique pelo helper. Nenhuma consulta nesta etapa.
 7. Retorne exclusivamente à raiz o recibo YAML do handoff comum, conforme o contrato de prompt. Em READY, converta somente a apresentação do result JSON do helper para YAML, preservando integralmente os valores decodificados, tipos, campos e prepared_ref. Não retorne question integral nem monte novo arquivo de consulta; a raiz encaminha a referência, nunca o texto.
 
 ## Contrato de saída

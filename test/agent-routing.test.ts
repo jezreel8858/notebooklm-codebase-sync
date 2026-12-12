@@ -28,6 +28,14 @@ interface Delivery {
 interface Catalog {
     version: number;
     entry_stage: string;
+    evidence_policy: {
+        contract: string;
+        origins: string[];
+        workflows: Workflow[];
+        bind_at: string;
+        modes: string[];
+        publication: string;
+    };
     review_policy: {
         after_stage: string;
         status: string;
@@ -363,6 +371,18 @@ test('only Context Mode consumers load its policy before choosing the relevant o
             assert(conditional.includes(policy), id);
             assert(!essential.includes(policy), id);
         }
+    }
+});
+
+test('both hosts and evidence specialists load the attachment contract without widening agent access', () => {
+    const policy = catalog.evidence_policy;
+    assert.deepEqual(policy.origins, ['chat', 'jira']);
+    assert.deepEqual(policy.workflows, ['SUPPORT', 'TECHNICAL_LEAD']);
+    assert.deepEqual(policy.modes, ['inline', 'sources']);
+    assert.equal(policy.publication, 'explicit_operator_only');
+    assert.equal(policy.bind_at, 'prompt-engineer');
+    for (const id of ['agent-root', 'lt-root', 'source-discovery', policy.bind_at, 'notebooklm-consultant']) {
+        assert(prefetchPaths(catalog.agents[id]!.profile).conditional.includes(policy.contract), id);
     }
 });
 

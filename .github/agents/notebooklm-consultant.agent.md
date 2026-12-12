@@ -38,6 +38,8 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Condicional
 
+- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
+
 - [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — antes de normalizar resultado ou diagnóstico de retorno.
 - [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — antes de normalizar resultado ou diagnóstico de retorno.
 - [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes de escolher leitura de resultado utilizável; carregue a referência de ferramenta apenas para a operação selecionada.

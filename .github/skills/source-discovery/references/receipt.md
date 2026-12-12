@@ -49,6 +49,8 @@ limitations: []
 
 Status COMPLETE_FOR_SCOPE significa evidência suficiente para o recorte pedido, não leitura exaustiva da fonte. PARTIAL indica lacunas/omissões com fatos utilizáveis. BLOCKED indica impedimento sem evidência suficiente para responder à lacuna; informe motivo e próximo dado necessário, preservando fatos já obtidos. Não invente contagens, nomes, datas ou referências; desconhecido é null/omitido. Registre chamadas inclusive falhas e diferencie item listado de lido, campo não pedido, ausente e vazio.
 
+Para anexos, vincule cada Dxx à origem, ID de anexo Jira quando aplicável, cobertura da leitura e lacuna. Diferencie descrição observada, arquivo disponível ao host e ausência do conteúdo. Não indique envio ao notebook no recibo de descoberta.
+
 Tipos de achado: OBSERVED (texto/valor efetivamente lido, inclusive mídia legível), REPORTED (afirmação de pessoa/ticket sem confirmação independente), INFERRED (interpretação com suporte e limite), CONFLICT (fontes discordantes, preserve ambas). Use IDs D01... para achados, referência à chave/campo, comentário ou nome/ID de anexo e coordenada temporal quando observada. Identidade de componente não é prova de implementação. Não converta inferência em fato observado.
 
 ## Extensão TECHNICAL_LEAD

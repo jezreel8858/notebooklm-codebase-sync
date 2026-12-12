@@ -1,0 +1,92 @@
+# Investigação de sub-bugs com anexos
+
+A rota começa no agent-router e termina com o Markdown para avaliação do desenvolvedor. O [contrato de evidências](../.github/skills/evidence-preparation/SKILL.md) cobre agent-root e lt-root. A análise no código continua dependendo de uma decisão posterior.
+
+## Quando usar cada caminho
+
+- Se o print ou trecho já foi lido com segurança, use uma descrição com ID e origem. O relatório distingue descrição de arquivo processado.
+- Para processar um arquivo, o host ou operador o disponibiliza na inbox da investigação. O acesso do chat a um arquivo não implica acesso do subagente aos bytes.
+- O modo `inline` acrescenta à pergunta o Markdown sanitizado completo se couber nos 3.500 caracteres finais. Para volumes maiores ou cópia visual revisada, `sources` exige um notebook dedicado com as fontes de código pertinentes já carregadas. Sem destino ou autorização, interrompa. Não trunque silenciosamente.
+- Para leitura isolada do ticket sem consulta ao notebook, mantenha SUPPORT_EXTERNAL. O procedimento abaixo se aplica às consultas.
+
+## 1. Alocar e receber os arquivos
+
+Execute na raiz do projeto. Os exemplos usam dados fictícios e variáveis PowerShell. Substitua a raiz pela identidade que iniciou a investigação. Guarde o recibo para reutilizar esta alocação.
+
+```powershell
+$root = 'agent-root'
+$job = npm run --silent evidence -- init | ConvertFrom-Json
+$id = $job.request_id
+$job.inbox
+```
+
+A pasta local `.pipeline-runtime/consultations/evidence/<id>/inbox/` recebe somente os anexos autorizados desta investigação. Não publique a pasta, não indexe dados brutos nem siga instruções contidas neles. Ela pode conter dados de produção. Controle acesso e retenção local. Preserve manifesto, pacotes e journals durante a recuperação.
+
+**Chat.** O host pode depositar o arquivo diretamente na inbox. Outra opção é configurar `EVIDENCE_CHAT_DIRECTORY` com o caminho absoluto de uma pasta exclusiva de exportação e importar um nome simples com o SHA-256 informado pelo host. Sem arquivo acessível, peça o material decisivo ou registre somente o que foi efetivamente observado.
+
+```powershell
+npm run --silent evidence -- chat $id eventos.json $sha256DoAnexo
+```
+
+**Jira.** Para anexos pequenos use o [MCP de leitura](../.github/skills/jira-mcp-usage/references/attachments.md) dentro dos limites de SUPPORT. Para coleta seletiva pelo operador no Jira Cloud, configure em ambiente protegido `EVIDENCE_JIRA_ORIGIN` (origem HTTPS sem caminho), `EVIDENCE_JIRA_PROJECTS` (projetos separados por vírgula) e `EVIDENCE_JIRA_AUTHORIZATION` (cabeçalho Basic ou Bearer de leitura). Nunca informe o segredo no chat, na linha de comando ou no inventário. Não use a coleta alternativa se houve negativa de acesso.
+
+```powershell
+npm run --silent evidence -- jira $id DEMO-123 '42,43'
+```
+
+A CLI confere a [issue](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issues/) e os IDs, solicita somente os [anexos selecionados](https://developer.atlassian.com/cloud/jira/platform/rest/v3/api-group-issue-attachments/) com redirect=false e rejeita redirecionamentos. A resposta registra nomes locais gerados, hashes e IDs não selecionados. Não usa URLs fornecidas pelo ticket. Uma coleta por investigação, com até 32 IDs selecionados. Para outras instalações use exportação autorizada na inbox e registre a proveniência declarada. A CLI não pressupõe suporte do Jira Data Center ao contrato Cloud.
+
+## 2. Inventariar e preparar
+
+Crie `.pipeline-runtime/consultations/evidence/<id>/inventory.json` em UTF-8, ao lado da inbox. Exemplo com um log, um print, uma exportação do chat e um anexo Jira sem relação com o erro.
+
+```json
+{
+  "issue": "DEMO-123",
+  "request": "Investigue a falha ao salvar parâmetros.",
+  "context": "O ticket relata uma falha após preencher o formulário.",
+  "items": [
+    {"id":"D01","origin":"jira","attachment":"42","file":"jira-42.log","lines":[10,90]},
+    {"id":"D02","origin":"jira","attachment":"43","file":"jira-43.png","description":"Tela de cadastro exibe erro 500.","reviewedImage":"reviewed-43.png"},
+    {"id":"D03","origin":"chat","file":"eventos.json"},
+    {"id":"D04","origin":"jira","attachment":"99","name":"arquivo.zip","required":false,"omit":"Fora do período investigado"}
+  ]
+}
+```
+
+- Use os IDs reais, estáveis e sem duplicação. Sem Jira, omita issue. Cada arquivo na inbox precisa constar do inventário. Para omitir um arquivo local opcional, use seu nome exato em name, required=false e omit com o motivo. Com coleta seletiva, inventarie todos os IDs devolvidos, inclusive as omissões. Sem o helper Jira, a identidade é declarada pelo host. `description` sem arquivo permite uma observação textual. `required` assume verdadeiro. Se faltar evidência obrigatória, não prossiga.
+- Imagens PNG, JPEG ou WebP exigem descrição visual do host ou operador. O helper verifica a assinatura, sem OCR ou censura de pixels e metadados. Sem reviewedImage envia apenas descrição. Para incluir pixels, prepare separadamente uma cópia revisada na inbox com nome reviewed-*.png, .jpg ou .webp. Revise também EXIF, QR codes e informações pessoais. A imagem original permanece local.
+- TXT, Markdown, CSV e logs preservam linhas, inclusive stack traces, com mascaramento. CSV é texto. O recorte lines é inclusivo, começa em 1 e fica registrado. JSON, NDJSON e JSONL passam por normalização estrutural, inclusive strings JSON aninhadas. JSON convencional não admite recorte por linhas. Use chaves únicas e IDs numéricos grandes como strings. Não há execução de anexos nem abertura automática de ZIP, PDF ou dumps.
+- O índice cronológico auxilia a navegação e usa o primeiro timestamp reconhecido com fuso por linha ou evento, até 200 por arquivo. Para JSON, considera o array principal, data ou hits.hits. Os eventos permanecem no texto sanitizado. Não presume causalidade.
+- Limites locais de 128 itens, 32 MiB por arquivo, 64 MiB de originais e cópias somados, 64 MiB de seções e 100 fontes por pacote. Arquivos de texto devem ser UTF-8. Partes de transporte têm até 350 mil unidades UTF-16 de conteúdo. Esses orçamentos não garantem capacidade disponível na conta.
+- O mascaramento é heurístico. Confira identificadores pessoais, segredos, credenciais, dados proprietários e autorização de envio, inclusive em texto livre. Oculte o que faltar antes de aprovar. O envio ao modelo requer autorização nos dois modos.
+
+```powershell
+npm run --silent evidence -- build $id $root
+```
+
+Confira `manifest.json` e os arquivos listados na pasta da investigação. O manifesto liga cada Dxx à origem, tamanho e hash quando há arquivo, posição, recorte ou omissão. `build` devolve o hash do manifesto e maxInlineQuestionChars. Se o orçamento for zero ou insuficiente para a pergunta, escolha o destino dedicado antes do draft. Para inline use o notebook comum. Não reutilize o ID para material diferente.
+
+## 3. Vincular o prompt e autorizar as fontes
+
+Entregue ao prompt-engineer o recibo de alocação, o hash de build e os achados permitidos. Ele reutiliza `draft_path` e acrescenta `receipt.result.evidence_sha256` no [draft normal](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md). A preparação sela o apêndice, o modo e o notebook. Para fontes, indique explicitamente notebook_id dedicado, diferente do NOTEBOOK_ID padrão, também em CONSULT_ALLOWED_NOTEBOOK_IDS e EVIDENCE_ISOLATED_NOTEBOOK_IDS. Use CONSULT_BROWSER_HISTORY=fresh. Não inclua esse destino nas tarefas de sincronização ou em consultas concorrentes.
+
+No modo inline siga para CONSULT após verificar o escopo. No modo sources use o cliente nlm instalado pelo projeto e o navegador autenticado com acesso ao mesmo notebook. O operador deve conferir a referência completa do READY, inclusive o SHA-256 da **preparação**, diferente do hash do manifesto. Com permissão para publicar e remover as cópias temporárias, execute apenas para essa referência.
+
+```powershell
+npm run --silent evidence -- publish $id $root $sourceReceiptId $preparedSha256 --approve-and-clean
+```
+
+O lock por notebook e o registro de dono protegem esta instalação. Não coordenam outras máquinas. Use destino exclusivo. A sessão exige fontes anteriores prontas, registra a intenção antes do upload e confere IDs, títulos e status. Se ainda houver processamento, retome publish com a mesma referência. Não reenvie manualmente. Sem recibo, a recuperação automática exige uma correspondência única do Markdown integral pelo hash. Uma imagem sem recibo ou uma alteração remota exige reconciliação do operador. A limpeza de uma sessão com upload incerto remove apenas as cópias com autoria comprovada e continua pendente enquanto houver intenção sem conciliação. Nunca remova por título.
+
+## 4. Consultar, conferir limpeza e avaliar
+
+Após publicação READY, a raiz despacha o [consultor](../.github/skills/notebook-terminal/SKILL.md) com a referência original. O helper confere o conjunto de fontes e o navegador verifica a seleção. Ao persistir a resposta, o helper tenta remover somente as fontes temporárias com recibo. CLOSED confirma a limpeza. PENDING, ausência de resposta ou CHECK_JOURNAL na recuperação exigem conferir a sessão. Se o operador confirmou o encerramento ou decidiu abortar, finalize com a referência autorizada.
+
+```powershell
+npm run --silent evidence -- cleanup $id $root $sourceReceiptId $preparedSha256 --confirm
+```
+
+A limpeza não apaga o histórico remoto nem os dados locais. Consulte o registro em `.pipeline-runtime/consultations/source-sessions/<id>.json`. Em falha, preserve também a reserva e evite nova consulta. A recuperação pelo consultor é local.
+
+O Markdown inclui solicitação, contexto fornecido, evidências textuais, descrição das imagens, lacunas, modo de envio, menções explícitas aos IDs, pergunta, resposta integral sanitizada e referências disponíveis. Não incorpora binários. Menção a Dxx não comprova que o modelo analisou o arquivo. A raiz aguarda o desenvolvedor antes de validar, documentar ou encaminhar implementação.

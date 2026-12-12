@@ -22,6 +22,8 @@ raiz → lt-code-validator (somente LT) → raiz
 raiz → entrega prevista (opcional)
 ```
 
+Quando houver [anexos](investigation-evidence.md), o helper acrescenta o bloco de evidências ou a referência das fontes antes de selar a preparação. O limite se aplica à pergunta completa. O consultor não a modifica.
+
 As quatro rotas com NotebookLM incluem o sintetizador depois da descoberta e antes do consultor. DIRECT, leitura Jira sem consulta, manutenção e rotas terminais não o invocam. O router resolve intenção e território; o sintetizador não muda rota, não escolhe solução, não consulta fontes ou despacha outro agente. O perfil solicita GPT-6.1 Terra, read_file para instruções, create_file somente para o draft alocado e run_in_terminal somente para allocate/prepare e inspect-prepared em recuperação focal, e ask_questions exclusivamente para decisões materiais na preparação, porque deve preservar nuances, conflitos e critérios de sucesso sem ferramentas de domínio. Haiku continua no consultor para execução e normalização. Confirme modelos e tools realmente expostos na IDE.
 
 ## Contrato e uso

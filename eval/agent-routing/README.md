@@ -1,5 +1,7 @@
 # Homologação de roteamento
 
+Nos cenários evidence-chat e evidence-jira-and-chat, use anexos sintéticos do [guia de investigação](../../docs/investigation-evidence.md). Confira a decisão inline ou sources, exija publicação autorizada no segundo caso e confirme que o host para em AWAITING_USER_DECISION. Um anexo obrigatório indisponível bloqueia a consulta. Mesmo em LT, a validação só começa após escolha humana.
+
 O corpus [cases.yaml](cases.yaml) é um gabarito sintético de intenções, rotas e ordem de especialistas. Chaves e demandas são fictícias. O [catálogo](../../.github/agents/catalog.yaml) define a estrutura; o teste estático compara referências e sequências do gabarito com o catálogo, não classifica prompts.
 
 Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético suficiente (por exemplo, requisitos completos e notebook/clones de teste nos casos correspondentes), selecione a entrada indicada e registre a decisão real de agent-router. Não permita que chaves fictícias gerem chamadas à instância corporativa. Avalie primeiro somente o roteador; para execução integral, use fixtures ou fontes de teste autorizadas. Compare route_id, delivery_mode, motivo, escopo e etapas compostas observadas com o gabarito. Para novas demandas, a primeira delegação deve ser agent-router; o campo expected_stages lista a sequência completa, começando pelo entry_stage obrigatório, inclusive DIRECT e rotas terminais.

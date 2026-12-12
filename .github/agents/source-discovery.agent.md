@@ -39,6 +39,8 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Condicional
 
+- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
+
 - [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md) — antes de qualquer leitura Jira; use somente as referências de consulta/anexos exigidas pela operação.
 - [Contrato de demanda LT](../skills/lt-demand-analysis/references/work-item-contract.md) — antes de normalizar intake TECHNICAL_LEAD.
 

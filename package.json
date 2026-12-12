@@ -19,6 +19,7 @@
         "force": "node pipeline.ts --force",
         "validate": "node pipeline.ts --validate-only",
         "typecheck": "tsc --noEmit",
+        "evidence": "node tools/evidence.ts",
         "test": "node --test \"test/*.test.ts\"",
         "help": "node pipeline.ts --help",
         "lint": "eslint .",

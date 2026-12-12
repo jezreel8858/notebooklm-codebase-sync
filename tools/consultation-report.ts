@@ -32,6 +32,7 @@ export function publishConsultationReport(
     rootAgent: string,
     sanitizedQuestion: string,
     result: Answer,
+    attachments?: string,
 ) {
     const { capture } = analyzeNativeEvidence(result.evidence);
     const integrity = browserCaptureIntegrity(
@@ -59,6 +60,7 @@ export function publishConsultationReport(
         '- Truncamento informado pelo provedor — ' + (result.truncated ? 'sim' : 'não'),
         ...(result.terminationUnconfirmed ? ['- Término do processo sem confirmação'] : []),
         '',
+        ...(attachments ? [attachments, ''] : []),
         '## Pergunta submetida (sanitizada)',
         '',
         literalBlock(sanitizedQuestion),

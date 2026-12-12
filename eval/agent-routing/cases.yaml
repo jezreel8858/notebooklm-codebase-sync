@@ -1,5 +1,17 @@
 # expected_stages mostra a sequência total autorizável. Após cada consultor, aguarde decisão humana.
 cases:
+  - id: evidence-chat
+    entry: agent-root
+    request: "Use o log já fornecido no chat para investigar no notebook a falha ao salvar. Não acesse o Jira."
+    expected_route: SUPPORT_NOTEBOOK
+    expected_delivery: CHAT
+    expected_stages: [agent-router, prompt-engineer, notebooklm-consultant]
+  - id: evidence-jira-and-chat
+    entry: lt-root
+    request: "Leia o sub-bug autorizado DEMO-123, correlacione os anexos preparados com o JSON do chat e proponha solução técnica com validação no código."
+    expected_route: LT_EXTERNAL_NOTEBOOK
+    expected_delivery: CHAT
+    expected_stages: [agent-router, source-discovery, prompt-engineer, notebooklm-consultant, lt-code-validator]
   - id: review-existing-answer
     entry: agent-root
     request: "Valide no código somente A03 da resposta já apresentada nesta sessão."
