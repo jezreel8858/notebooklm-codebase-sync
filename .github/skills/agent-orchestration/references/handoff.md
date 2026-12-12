@@ -4,7 +4,13 @@ Contrato instrucional, não runtime, sandbox ou prova de identidade/efeito. Dele
 
 ## Entrada e retorno
 
-Use um objeto YAML por mensagem, com uma única chave externa handoff ou receipt. Mantenha os tipos dos dados, cite strings ambíguas e use bloco literal para Markdown multilinha. Helpers locais preservam seus contratos JSON. O envelope contém somente os campos do exemplo e, em falha ou bloqueio, receipt.diagnostic. O destinatário nunca define a próxima etapa.
+Em toda delegação e em todo retorno, inclusive pendência, recuperação, bloqueio e falha, envie **um único bloco Markdown** sem texto externo. Abra com três crases seguidas de `yaml` e feche com três crases, em linhas próprias. A raiz envia somente `handoff`. O especialista devolve somente `receipt`. Não ecoe a entrada nem envie JSON, prosa ou apenas o resultado.
+
+Use um documento YAML em bloco, dois espaços por nível e uma única chave externa. Mantenha o envelope e os campos de payload, result e diagnostic em bloco. Listas curtas e valores internos podem ser compactos. Preserve tipos, ordem das listas e valores decodificados. Cite strings ambíguas e hashes. Para Markdown multilinha, preserve as quebras com escalar literal recuado ou string com escapes, inclusive quando houver código cercado no conteúdo. Use apenas os campos do exemplo e, em falha ou bloqueio, receipt.diagnostic.
+
+A regra vale para o texto entre agentes. Preserve argumentos nativos das ferramentas, JSON dos helpers e artefatos, perguntas ao humano e entregas ao desenvolvedor conforme seus contratos. O destinatário nunca define a próxima etapa.
+
+Envio da raiz (exemplo abreviado)
 
 ```yaml
 handoff:
@@ -12,7 +18,13 @@ handoff:
   from: agent-root
   to: prompt-engineer
   task: REFINE_PROMPT
-  payload: {objective: "Delimitar o incidente no ambiente indicado"}
+  payload:
+    objective: "Delimitar o incidente no ambiente indicado"
+```
+
+Retorno do especialista (outra mensagem, abreviada)
+
+```yaml
 receipt:
   id: T01-02-01
   agent: prompt-engineer
@@ -22,9 +34,15 @@ receipt:
   result:
     status: NEEDS_CLARIFICATION
     question: null
+    refinement_round: 1
+    clarification_history: []
+    clarification:
+      question: "Em qual ambiente ocorreu o incidente?"
+      reason: "O ambiente determina o recorte da investigação."
+      missing: "Ambiente afetado"
 ```
 
-Exemplo estrutural abreviado. Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
+Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
 
 | Destinatário | task |
 | --- | --- |

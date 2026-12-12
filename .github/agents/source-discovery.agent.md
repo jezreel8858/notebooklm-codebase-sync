@@ -59,6 +59,8 @@ Handoff DISCOVER da raiz, com workflow SUPPORT ou TECHNICAL_LEAD, objetivo, font
 
 ## Contrato de saída
 
+Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+
 result segue receipt.md: COMPLETE_FOR_SCOPE, PARTIAL ou BLOCKED; intake LT quando aplicável. Preserve Fxx, ATTxx e R/AC, sem payload bruto, anexos, Base64 ou logs integrais.
 
 ## Condições de parada

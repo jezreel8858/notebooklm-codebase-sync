@@ -12,7 +12,9 @@
 
 ## Matriz de avanço
 
-Confira seleção real, envelope e resultado conforme handoff.md e o contrato da etapa. Use a primeira condição aplicável. Registre autorização e decisão apenas quando observadas no canal humano.
+Antes de enviar, confira o bloco YAML do handoff comum. Confira seleção real, envelope e resultado conforme handoff.md e o contrato da etapa. Use a primeira condição aplicável. Registre autorização e decisão apenas quando observadas no canal humano.
+
+Se apenas a apresentação divergir (por exemplo, faltam as cercas Markdown), preserve o original. Com objeto único, íntegro, inequívoco e correlacionado, corrija só a representação para exibição ou retransmissão, mantendo valores, tipos e tentativa. Se o host ocultou a formatação, registre a limitação sem inferir falha do agente. Jamais repita operação, consulta ou escrita para formatar. Em caso de ambiguidade, perda ou divergência, aplique INVALID_RECEIPT e a recuperação específica da etapa. A apresentação por si só não libera avanço.
 
 | Condição | Ação da raiz |
 | --- | --- |
@@ -94,7 +96,7 @@ Leia o contrato da etapa pelo catálogo apenas antes da fase. Preserve entrada/r
     payload:
       prepared_ref:
         request_id: prep-11111111-2222-4333-8444-555555555555
-        sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         source_receipt_id: T01-02-01
   ```
 

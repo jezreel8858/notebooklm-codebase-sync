@@ -59,6 +59,8 @@ Pedido humano original sanitizado, contexto mínimo e estado/recibos íntegros q
 
 ## Contrato de saída
 
+Em cada delegação, envie `handoff` em bloco YAML conforme o handoff comum e confira o `receipt` recebido antes de avançar.
+
 Resposta em português conforme rota, modalidade e output_requirements; preserve readiness LT e efeitos observados. Tracking interno por padrão. Em bloqueio, informe etapa, causa observada e próximo passo.
 
 ## Condições de parada
