@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isRecord } from '../src/shared/validation.ts';
+import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
 import type { ConsultationDiagnostic, ConsultationRequest, ConsultationResult } from './consultation-client.ts';
 import {
@@ -16,18 +17,6 @@ const defaultTargetProbe = '11111111-1111-4111-8111-111111111111';
 const preparedIdPattern = /^prep-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const digestPattern = /^[0-9a-f]{64}$/;
 const receiptIdPattern = /^T\d{1,8}-\d{1,8}-\d{1,8}$/;
-const modes = new Set([
-    'INCIDENT_DIAGNOSIS',
-    'FLOW_TRACING',
-    'IMPACT_ANALYSIS',
-    'BUSINESS_RULES',
-    'DATA_LINEAGE',
-    'INTEGRATION_ANALYSIS',
-    'ARCHITECTURE_ANALYSIS',
-    'CODE_LOCATION',
-    'SOLUTION_ADVISORY',
-    'GENERAL_SUPPORT',
-]);
 
 export class PreparationError extends Error {
     readonly code: string;
@@ -276,8 +265,7 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     if (
         (!support && !lt) ||
         workflow !== (lt ? 'TECHNICAL_LEAD' : 'SUPPORT') ||
-        typeof mode !== 'string' ||
-        !modes.has(mode) ||
+        !isInvestigationMode(mode) ||
         (lt && mode !== 'SOLUTION_ADVISORY')
     ) {
         return invalid('Rota, workflow ou modo de preparação incompatível.');

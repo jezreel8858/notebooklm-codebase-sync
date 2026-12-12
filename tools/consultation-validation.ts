@@ -1,4 +1,9 @@
 import { isRecord } from '../src/shared/validation.ts';
+import {
+    validateInvestigationMode,
+    type ExpectedIntake,
+    type InvestigationMode,
+} from './consultation-mode-validation.ts';
 
 export interface TextUnit {
     id: string;
@@ -57,7 +62,8 @@ function percent(numerator: number, denominator: number): number | null {
     return denominator ? (numerator * 100) / denominator : null;
 }
 
-export function analyzeResponse(answer: string) {
+export function analyzeResponse(answer: string, mode?: InvestigationMode, intake?: ExpectedIntake) {
+    const prose: Array<string | null> = [];
     const sections: TextUnit[] = [];
     const diagrams: TextUnit[] = [];
     const declarations = new Map<string, number>();
@@ -113,6 +119,7 @@ export function analyzeResponse(answer: string) {
         }
         const opening = /^ {0,3}(`{3,}|~{3,})(?:[ \t]*([^ \t]+))?.*$/.exec(line);
         if (opening?.[1]) {
+            if (mode) prose.push(null);
             fence = {
                 marker: opening[1][0]!,
                 length: opening[1].length,
@@ -122,6 +129,7 @@ export function analyzeResponse(answer: string) {
             };
             continue;
         }
+        if (mode) prose.push(line);
         const heading = sectionTitle(line);
         if (heading !== null) {
             finishSection(start);
@@ -147,6 +155,7 @@ export function analyzeResponse(answer: string) {
         sections,
         diagrams,
         unclosedFences,
+        ...(mode ? { modeValidation: validateInvestigationMode(mode, prose, declarations, intake) } : {}),
         evidenceLabels: {
             basis: 'RECOGNIZED_E_LABELS_ONLY' as const,
             declared: declarations.size,

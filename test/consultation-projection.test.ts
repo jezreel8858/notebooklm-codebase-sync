@@ -165,3 +165,31 @@ test('workspace check rejects a parent or relative directory instead of importin
     assert.throws(() => assertProjectionWorkspace(path.dirname(projectRoot)), /Workspace/);
     assert.throws(() => assertProjectionWorkspace('.'), /Workspace/);
 });
+
+test('mode validation applies without Mermaid, preserves transport and exact pages, and stays within output budget', async () => {
+    const text = 'V01\nresposta: contrato consultado\nevidencias: E01\nE01: fonte\n';
+    const stored = result(text);
+    const requirements = { format: 'markdown', mode: 'GENERAL_SUPPORT' as const };
+    const index = await projectConsultationResult(stored, requirements, ref, 'index', 0, async () => {
+        assert.fail('no diagram: no parser');
+    });
+    assert('validation' in index);
+    assert.equal(index.validation.mode_validation?.mode, 'GENERAL_SUPPORT');
+    assert.equal(index.validation.mode_validation?.record_structure_percent, 100);
+    assert.equal(index.validation.semantic_quality.accuracy_percent, null);
+    assert.equal(index.status, 'OK');
+    assert(Buffer.byteLength(asciiJson(index) + '\n') <= PROJECTION_MAX_BYTES);
+    const legacy = await projectConsultationResult(result('Texto livre.', 'PARCIAL'), requirements, ref);
+    assert('validation' in legacy);
+    assert.equal(legacy.status, 'PARCIAL');
+    assert.equal(legacy.validation.mode_validation?.status, 'NOT_CHECKED');
+    const missing = await projectConsultationResult(result('V01\nresposta: teste'), requirements, ref);
+    assert('validation' in missing);
+    assert.equal(missing.status, 'OK');
+    assert.equal(missing.validation.structural_status, 'PARTIAL');
+    assert(missing.validation.issues.includes('MODE_RECORDS_INCOMPLETE'));
+    const page = await projectConsultationResult(stored, requirements, ref, 'answer');
+    assert('text' in page);
+    assert.equal(page.text, text);
+    assert(!('validation' in page));
+});

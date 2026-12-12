@@ -7,12 +7,16 @@ import { PreparationError, readPreparedResult, type PreparedReference } from './
 import { analyzeNativeEvidence, analyzeResponse, matchesDiagramType } from './consultation-validation.ts';
 import type { MermaidSyntax, MermaidValidator, TextUnit } from './consultation-validation.ts';
 import { MERMAID_VERSION, validateMermaid } from './consultation-mermaid.ts';
+import type { ExpectedIntake, InvestigationMode } from './consultation-mode-validation.ts';
+import { isRecord } from '../src/shared/validation.ts';
 
 export const PROJECTION_MAX_BYTES = 8192;
 type AnswerResult = Extract<ConsultationResult, { answer: string }>;
 
 interface Requirements {
     format: string;
+    mode?: InvestigationMode;
+    intake?: ExpectedIntake;
     diagram_type?: string | null;
 }
 
@@ -98,7 +102,11 @@ export async function projectConsultationResult(
         unit,
     };
     if (unit === 'answer' || unit === 'evidence') return boundedProjectionPage(result[unit], offset, metadata);
-    const analysis = analyzeResponse(result.answer);
+    const analysis = analyzeResponse(
+        result.answer,
+        unit === 'index' ? requirements.mode : undefined,
+        requirements.intake,
+    );
     const allUnits = [...analysis.diagrams, ...analysis.sections];
     if (unit !== 'index') {
         const selected = allUnits.find((item) => item.id === unit);
@@ -145,10 +153,11 @@ export async function projectConsultationResult(
         issues.push('EVIDENCE_LABELS_INCONSISTENT');
     }
     if (native.conflicting) issues.push('NATIVE_CITATION_CONFLICT');
+    if (analysis.modeValidation?.status === 'PARTIAL') issues.push('MODE_RECORDS_INCOMPLETE');
     const validation = {
         structural_status: issues.length
             ? 'PARTIAL'
-            : complete.length > valid + rejected
+            : complete.length > valid + rejected || analysis.modeValidation?.status === 'NOT_CHECKED'
               ? 'NOT_CHECKED'
               : 'NO_DETECTED_ISSUES',
         issues,
@@ -183,6 +192,7 @@ export async function projectConsultationResult(
             conflicting: native.conflicting,
             unavailable: native.unavailable,
         },
+        ...(analysis.modeValidation ? { mode_validation: analysis.modeValidation } : {}),
         semantic_quality: { assessment: 'NOT_MEASURED', accuracy_percent: null },
     };
     const projection = {
@@ -250,9 +260,25 @@ export async function projectPreparedResult(
     if (!('answer' in result)) return result;
     const { format, diagram_type: diagramType } = preparation.output_requirements;
     if (typeof format !== 'string') throw new PreparationError('INVALID_PREPARATION', 'Formato não validado.');
+    const normalization = 'normalization' in preparation ? preparation.normalization : null;
+    const intake =
+        preparation.mode === 'SOLUTION_ADVISORY' &&
+        isRecord(normalization) &&
+        Array.isArray(normalization.requirement_ids) &&
+        Array.isArray(normalization.acceptance_ids)
+            ? {
+                  requirementIds: normalization.requirement_ids.filter((id): id is string => typeof id === 'string'),
+                  acceptanceIds: normalization.acceptance_ids.filter((id): id is string => typeof id === 'string'),
+              }
+            : undefined;
     return projectConsultationResult(
         result,
-        { format, ...(typeof diagramType === 'string' || diagramType === null ? { diagram_type: diagramType } : {}) },
+        {
+            format,
+            mode: preparation.mode,
+            ...(intake ? { intake } : {}),
+            ...(typeof diagramType === 'string' || diagramType === null ? { diagram_type: diagramType } : {}),
+        },
         ref,
         unit,
         offset,

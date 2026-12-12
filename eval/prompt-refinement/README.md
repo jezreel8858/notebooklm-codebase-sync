@@ -37,3 +37,5 @@ Registre revisão, perfil/modelo efetivo, ferramentas e ordem observadas, chamad
 ## Profundidade e carregamento tardio
 
 Compare a dúvida focal de localização (caminhos/símbolos e evidências decisivos, sem desenho obrigatório) com login sequencial (elos, integrações, persistência e lacunas) e LT (premissas falsificáveis, impactos e R/AC). Pedido que exige esclarecimento não carrega contratos de resposta/evidências até síntese READY; o consultor não carrega contrato de autoria e normaliza apenas após retorno. Observe as leituras efetivas e preserve uma submissão por preparação. Use [avaliação comparativa](../agent-routing/README.md#avaliação-comparativa-de-comportamento).
+
+Na síntese, peça somente os registros V1 do modo principal, com campos condicionais pertinentes, integrados aos achados. Confira que a pergunta continua dentro de 3.500 caracteres e conserva escopo, requisitos, diagrama e evidências. A resposta geral curta usa um registro compacto; a proposta LT conserva menções exatas aos IDs R/AC existentes. Não imponha uma tabela ou serialização de código ao Gemini.
