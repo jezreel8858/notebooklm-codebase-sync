@@ -114,9 +114,13 @@ O [handoff comum](../.github/skills/agent-orchestration/references/handoff.md) c
 
 Exemplo: "Quero o Mermaid sequencial do login do frontend sistema-x, integrações, backend e banco." A rota esperada é SUPPORT_NOTEBOOK/CHAT, com agent-router → prompt-engineer → notebooklm-consultant, todos despachados pela raiz. O router preserva o tipo sequenceDiagram e os alvos como pistas; o prompt-engineer pede rastreamento/evidência por elo, não pede ao usuário o nome da tabela a descobrir. O consultor preserva diagrama/passos e referências; a raiz formata a entrega, rotulando elos não demonstrados. Se o usuário pedir arquivo .md, a modalidade muda; se pedir solução técnica validada, a rota LT mantém o validador. Não faça Jira por padrão.
 
+## Seleção por investigação
+
+Para listar ou escolher o contexto sem fazer uma consulta, peça ao agent-root “Liste os notebooks disponíveis”. O router seleciona NOTEBOOK_CATALOG e a raiz despacha SELECT_CONTEXT ao prompt-engineer, com entrega CHAT. A decisão vale para a próxima investigação indicada. Em rotas com consulta, REFINE_PROMPT inclui a [escolha de notebook e fontes](notebook-selection.md) após a descoberta pertinente. O consultor recebe apenas prepared_ref. Uma seleção nunca autoriza publicação ou execução de etapas após G11.
+
 ## Preparação da pergunta
 
-A raiz envia o pedido original e insumos normalizados ao prompt-engineer depois da descoberta prevista; o sintetizador devolve READY, NEEDS_CLARIFICATION ou BLOCKED. Só READY com preparação publicada autoriza avançar à consulta no escopo já autorizado; o prompt-engineer elicita decisões materiais por ask_questions na própria invocação. A raiz preserva a referência/hash, confere o histórico de respostas e medeia somente fallback ou mudança material. O helper transporta a question original sem o root reconstruí-la. Não reclassifique intenção no especialista nem faça discovery adicional. A retomada de uma consulta existente não repete a síntese. Consulte [engenharia de prompts](prompt-refinement.md).
+A raiz envia o pedido original e insumos normalizados ao prompt-engineer depois da descoberta prevista; o sintetizador devolve READY, NEEDS_SELECTION, NEEDS_CLARIFICATION ou BLOCKED. Só READY com preparação publicada autoriza avançar à consulta no escopo já autorizado; o prompt-engineer elicita decisões materiais por ask_questions na própria invocação. A raiz preserva a referência/hash, confere o histórico de respostas e medeia somente fallback ou mudança material. O helper transporta a question original sem o root reconstruí-la. Não reclassifique intenção no especialista nem faça discovery adicional. A retomada de uma consulta existente não repete a síntese. Consulte [engenharia de prompts](prompt-refinement.md).
 
 ## Instruções globais e descoberta progressiva
 

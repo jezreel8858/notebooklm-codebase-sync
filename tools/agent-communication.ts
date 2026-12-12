@@ -9,7 +9,7 @@ export const digestPattern = /^[0-9a-f]{64}$/;
 export const tasks = {
     'agent-router': ['CLASSIFY_INTENT'],
     'source-discovery': ['DISCOVER'],
-    'prompt-engineer': ['REFINE_PROMPT', 'RECOVER_PREPARATION'],
+    'prompt-engineer': ['REFINE_PROMPT', 'RECOVER_PREPARATION', 'SELECT_CONTEXT'],
     'notebooklm-consultant': ['CONSULT', 'RECOVER_CONSULTATION'],
     'lt-code-validator': ['VALIDATE_CODE'],
     'docs-engineer': ['AUTHOR_DELIVERABLE'],
@@ -185,6 +185,26 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
                 : 'INVALID_RECEIPT';
         case 'agent-router':
         case 'prompt-engineer':
+            if (
+                (h.task === 'SELECT_CONTEXT' || h.task === 'REFINE_PROMPT') &&
+                status === 'NEEDS_SELECTION' &&
+                outcome === 'pending'
+            )
+                return text(result.question) &&
+                    Array.isArray(result.options) &&
+                    result.options.length > 0 &&
+                    text(result.catalog_sha256) &&
+                    digestPattern.test(result.catalog_sha256)
+                    ? 'WAIT_FOR_ANSWER'
+                    : 'INVALID_RECEIPT';
+            if (h.task === 'SELECT_CONTEXT')
+                return status === 'CATALOG_READY' &&
+                    outcome === 'completed' &&
+                    text(result.catalog_sha256) &&
+                    digestPattern.test(result.catalog_sha256) &&
+                    !('prepared_ref' in result)
+                    ? 'COMPLETE'
+                    : 'INVALID_RECEIPT';
             if (h.task === 'REFINE_PROMPT' && status === 'NEEDS_CLARIFICATION' && outcome === 'pending')
                 return 'WAIT_FOR_ANSWER';
             return status === 'READY' && outcome === 'completed' ? 'COMPLETE' : 'INVALID_RECEIPT';

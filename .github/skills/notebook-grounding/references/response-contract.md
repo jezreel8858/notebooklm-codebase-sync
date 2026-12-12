@@ -124,7 +124,7 @@ Meta do recibo: até 6.000 caracteres quando suficiente, não um teto. Priorize 
 
 Mostre os indicadores do Markdown com suas lacunas e denominadores. Não recalcule nem agregue rodadas. Um esclarecimento em texto livre sem registros V1 fica `NOT_CHECKED` quanto aos registros. Isso por si só não exige PARCIAL ou nova consulta. Preserve limitações independentes, inclusive estrutura explicitamente exigida, conflitos e referências vazias ou ausentes.
 
-Preserve a projeção review integral, inclusive investigation e issue_key quando presente. Siga G11 e review_policy. Apresente o Markdown do helper e, quando disponível, answer_markdown fiel. Indique limitações e aguarde decisão. Mesmo em LT, a resposta original antecede a análise e a validação.
+Preserve a projeção review integral, inclusive investigation, issue_key e source_selection quando presentes. Em rodadas com seleção informe o UUID resolvido em notebook_id. Distinga grupos selecionados de fontes citadas. Falta de cobertura pode motivar nova rodada com fontes adicionais por decisão do desenvolvedor. Siga G11 e review_policy. Apresente o Markdown do helper e, quando disponível, answer_markdown fiel. Indique limitações e aguarde decisão. Mesmo em LT, a resposta original antecede a análise e a validação.
 
 ## Síntese posterior solicitada à raiz
 

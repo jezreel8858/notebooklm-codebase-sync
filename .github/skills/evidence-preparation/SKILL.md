@@ -22,7 +22,7 @@ O source-discovery mantém suas ferramentas e limites. Use [anexos Jira](../jira
 
 O prompt-engineer usa o [contrato do prompt](../prompt-engineering-patterns/references/prompt-contract.md). Para observações textuais já autorizadas e suficientes, pode executar `npm run --silent evidence -- init` no lugar de allocate, criar apenas o inventário novo no caminho da investigação e executar `npm run --silent evidence -- build <id> <raiz>`. Use o formato do guia. Para arquivos já preparados pelo operador, reutilize o recibo de build e o draft_path dessa alocação. Não leia a inbox, não execute chat, jira, publish ou cleanup. Não sobrescreva inventários nem copie anexos para o draft.
 
-No draft adicione `receipt.result.evidence_sha256` do build. Preserve ATTxx. Para pacote que exige fontes confirme o notebook explícito antes de preparar. Não escreva evidence_mode. O helper decide o modo pelo tamanho final e existência de imagem revisada. Repasse a projeção READY completa à raiz, sem perguntas, conteúdo de anexos ou credenciais.
+No draft adicione `receipt.result.evidence_sha256` do build. Preserve ATTxx. Para pacote que exige fontes, aplique a seleção de contexto em modo dedicado antes de preparar. O helper une os IDs temporários confirmados aos permanentes escolhidos. Escolher o destino não autoriza upload. Não escreva evidence_mode. O helper decide o modo pelo tamanho final e existência de imagem revisada. Repasse a projeção READY completa à raiz, sem perguntas, conteúdo de anexos ou credenciais.
 
 ## Consulta e recuperação
 

@@ -10,6 +10,8 @@ import {
     inspectChatLayout,
 } from './consultation-browser-dom.ts';
 import { matchesBrowserInput } from './consultation-browser-core.ts';
+import { sourceControls, sourceIdentityCheck } from './consultation-browser-sources.ts';
+import { browserChat } from './consultation-browser-ui.ts';
 
 interface SmokeLocator {
     fill(value: string): Promise<void>;
@@ -56,13 +58,15 @@ const answer =
     '<p>Conclusão preservada</p></element-list-renderer></labs-tailwind-doc-viewer>' +
     '</div></mat-card-content><button aria-label="Copiar resposta">Copiar</button></mat-card>';
 
-test('Chromium DOM smoke: cards, unique turns, final answer and exact Mermaid', async () => {
+test('Chromium DOM smoke: exact source selection and submit guard, cards, unique turns, final answer and Mermaid', async () => {
     const playwright = require(
         path.join(projectRoot, '.pipeline-tools', 'notebooklm-browser', 'node_modules', 'playwright'),
     ) as SmokePlaywright;
     const browser = await playwright.chromium.launch({ channel: 'chrome', headless: true });
     try {
         const page = await browser.newPage();
+        await verifySelection(page);
+        await verifySubmitSelection(page);
         await page.setContent('<textarea></textarea>');
         const field = page.locator('textarea');
         const windowsQuestion = '## Tarefa\r\n    A -> B\r\n\r\nFim';
@@ -127,3 +131,117 @@ test('Chromium DOM smoke: cards, unique turns, final answer and exact Mermaid', 
         await browser.close();
     }
 });
+
+async function verifySubmitSelection(page: SmokePage) {
+    const request = {
+        notebookId: '11111111-2222-3333-4444-555555555555',
+        question: 'Pergunta de teste',
+        timeoutSeconds: 30,
+        sourcePlan: { available: ['one', 'two'], selected: ['one'], temporary: [] },
+    };
+    const html =
+        '<div class="single-source-container" data-source-id="one"><input type="checkbox" checked></div>' +
+        '<div class="single-source-container" data-source-id="two"><input type="checkbox" checked></div>' +
+        '<div><textarea class="query-box-input" placeholder="Faça uma pergunta ou crie algo"></textarea>' +
+        '<button class="submit-button" aria-label="Enviar" onclick="this.dataset.submitted=1">Enviar</button></div>';
+    // Only navigation is replaced. The adapter uses actual Chromium locators, fill and click.
+    type Page = Parameters<typeof browserChat>[0];
+    const chromium: Page = page as Page & SmokePage;
+    const local: Page = {
+        goto: () => page.setContent(html),
+        url: () => 'https://notebook.google.com/notebook/' + request.notebookId,
+        locator: (selector) => chromium.locator(selector),
+        getByRole: (role, options) => chromium.getByRole(role, options),
+    };
+    const submitted = () => page.locator('button[data-submitted]').count();
+    const chat = browserChat(local, request, 'fresh');
+    assert.equal(await chat.prepare(), 1);
+    await chat.submit();
+    assert.equal(await submitted(), 1);
+    assert.equal(await chat.restoreSources?.(), 'RESTORED');
+    const changed = browserChat(local, request, 'fresh');
+    await changed.prepare();
+    await page.locator('input').evaluateAll((elements) => elements.forEach((item) => item.click()), null);
+    await assert.rejects(changed.submit(), /browser_sources/);
+    assert.equal(await submitted(), 0);
+    assert.equal(await changed.restoreSources?.(), 'CHECK_REQUIRED');
+}
+
+async function verifySelection(page: SmokePage) {
+    const row = (id: string, checked = true) =>
+        '<div class="single-source-container" data-source-id="' +
+        id +
+        '"><input type="checkbox" ' +
+        (checked ? 'checked' : '') +
+        '></div>';
+    await page.setContent(row('one') + row('two') + row('attachment'));
+    const rows = page.locator('.single-source-container');
+    const plan = {
+        available: ['attachment', 'one', 'two'],
+        selected: ['one', 'attachment'],
+        temporary: ['attachment'],
+    };
+    const settings = {
+        master_matches: 1,
+        master_state: 'mixed' as const,
+        composer_count: 2,
+        notebook_count: 3,
+        rows_checked: 2,
+        rows_mixed: 0,
+        rows_unchecked: 1,
+        rows_unknown: 0,
+    };
+    assert.deepEqual(await sourceIdentityCheck(rows, plan.available), {
+        inventory_count: 3,
+        observed_count: 3,
+        matched: true,
+    });
+    assert.equal((await sourceIdentityCheck(rows, ['one', 'two', 'different'])).matched, false);
+    const controls = sourceControls(
+        rows,
+        plan,
+        () => {},
+        async () => settings,
+    );
+    const selected = () =>
+        rows.evaluateAll(
+            (els) => els.filter((e) => e.querySelector('input')!.checked).map((e) => e.dataset.sourceId),
+            null,
+        );
+    assert.equal(await controls.apply(), 2);
+    assert.deepEqual(await selected(), ['one', 'attachment']);
+    await page.setContent(row('two') + row('one', false) + row('attachment'));
+    await assert.rejects(controls.verify(), /browser_sources/);
+    assert.equal(await controls.restore(), 'CHECK_REQUIRED');
+    await page.setContent(row('two', false) + row('one') + row('attachment'));
+    assert.equal(await controls.verify(), 2);
+    settings.composer_count = 1;
+    await assert.rejects(controls.verify(), /browser_sources/);
+    settings.composer_count = 2;
+    assert.equal(await controls.restore(), 'RESTORED');
+    assert.deepEqual(await selected(), ['two', 'one', 'attachment']);
+    for (const html of [
+        row('one') + row('one') + row('attachment'),
+        row('one') + row('attachment'),
+        row('one') + row('two', false) + row(''),
+        row('one') + row('two', false) + row('other'),
+    ]) {
+        await page.setContent(html);
+        await assert.rejects(controls.verify(), /browser_sources/);
+    }
+    // Only two of the three rows exist at a time. IDs, not the recycled DOM position, are authoritative.
+    await page.setContent(
+        '<cdk-virtual-scroll-viewport style="display:block;height:40px;overflow:auto"><div style="height:100px"></div></cdk-virtual-scroll-viewport>',
+    );
+    await page.locator('cdk-virtual-scroll-viewport').evaluate(
+        (viewport, html) => {
+            const render = () => {
+                viewport.firstElementChild!.innerHTML = viewport.scrollTop > 20 ? html.tail : html.start;
+            };
+            viewport.addEventListener('scroll', render);
+            render();
+        },
+        { start: row('one') + row('two', false), tail: row('two', false) + row('attachment') },
+    );
+    assert.equal(await controls.verify(), 2);
+}

@@ -1,3 +1,4 @@
+import { validId } from '../src/domain/publication.ts';
 import { spawn } from 'node:child_process';
 import { watchNlmCancellation } from '../src/infrastructure/runtime/nlm-process-cancellation.ts';
 import { commandInvocation } from '../src/infrastructure/runtime/runtime.ts';
@@ -5,10 +6,34 @@ import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 
 type ConsultationProvenance = 'browser' | 'mcp'; // The journal still reads provenance from earlier releases.
 
+export interface BrowserSourcePlan {
+    available: string[];
+    selected: string[];
+    temporary: string[];
+}
+
+function parseSourcePlan(value: unknown): BrowserSourcePlan {
+    const plan = record(value);
+    const valid = (ids: unknown): ids is string[] =>
+        Array.isArray(ids) && ids.length <= 1200 && ids.every(validId) && new Set(ids).size === ids.length;
+    if (
+        !plan ||
+        !valid(plan.available) ||
+        !valid(plan.selected) ||
+        !valid(plan.temporary) ||
+        !plan.selected.length ||
+        plan.selected.some((id) => !(plan.available as string[]).includes(id)) ||
+        plan.temporary.some((id) => !(plan.selected as string[]).includes(id))
+    )
+        throw new Error('Seleção de fontes inválida.');
+    return { available: plan.available, selected: plan.selected, temporary: plan.temporary };
+}
+
 export interface ConsultationRequest {
     notebookId: string;
     question: string;
     timeoutSeconds: number;
+    sourcePlan?: BrowserSourcePlan;
 }
 
 export interface ConsultationDiagnostic {
@@ -97,7 +122,12 @@ export function parseRequest(value: unknown, defaultNotebookId?: string): Consul
     ) {
         throw new Error('timeoutSeconds deve ser um inteiro entre 30 e 600.');
     }
-    return { notebookId, question: question.trim(), timeoutSeconds };
+    return {
+        notebookId,
+        question: question.trim(),
+        timeoutSeconds,
+        ...(input?.sourcePlan === undefined ? {} : { sourcePlan: parseSourcePlan(input.sourcePlan) }),
+    };
 }
 
 const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
@@ -135,7 +165,7 @@ const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
     browser_chat_layout: ['BROWSER_CHAT_LAYOUT', 'DOM do chat não reconhecido ou ambíguo. Operador: execute check.'],
     browser_sources: [
         'BROWSER_SOURCES',
-        'Seleção de todas as fontes não comprovada antes do envio web. Operador: execute o diagnóstico check.',
+        'Seleção das fontes autorizadas não comprovada antes do envio web. Operador: execute o diagnóstico check.',
     ],
     browser_ui: ['BROWSER_UI', 'Interface web incompatível ou efeito incerto; preserve a reserva.'],
     browser_timeout: ['BROWSER_TIMEOUT', 'Prazo da consulta web excedido sem conclusão comprovada.'],
@@ -172,7 +202,14 @@ export function normalizeReply(
                 ? browserErrors[category]
                 : undefined;
         return match
-            ? blocked(match[0], match[1], queryDiagnostic)
+            ? blocked(
+                  match[0],
+                  match[1] +
+                      (payload.check_sources === true
+                          ? ' Confira manualmente a seleção anterior no perfil dedicado.'
+                          : ''),
+                  queryDiagnostic,
+              )
             : blocked('BROWSER_UI', 'Falha na consulta web. Preserve a reserva.', queryDiagnostic);
     }
     if (payload?.status !== 'success') {

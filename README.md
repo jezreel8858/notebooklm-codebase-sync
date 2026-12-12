@@ -13,6 +13,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Instalação e Configuração Inicial](#instalação-e-configuração-inicial)
 - [Integração com o NotebookLM](#integração-com-o-notebooklm)
 - [Suporte ao ecossistema com Copilot](docs/copilot-notebook-support.md)
+- [Escolher notebooks e fontes pelo chat](docs/notebook-selection.md)
 - [Investigação com anexos do chat e Jira](docs/investigation-evidence.md)
 - [Consulta web experimental e avaliação de paridade](docs/notebooklm-web-parity.md)
 - [Liderança técnica — soluções Jira verificadas no código](docs/technical-lead-workflow.md)
@@ -768,6 +769,8 @@ Dados externos entram como `unknown` e são validados antes de se tornarem contr
 
 
 ## Suporte ao ecossistema com Copilot
+
+O desenvolvedor escolhe o [notebook e as fontes](docs/notebook-selection.md) por investigação. A consulta pode abranger todos os projetos ou apenas grupos selecionados. Perguntas complementares mantêm essa seleção até que o desenvolvedor peça uma mudança.
 
 Cada resposta do NotebookLM volta à raiz solicitante como [Markdown autocontido para avaliação](docs/copilot-notebook-support.md#ler-e-decidir). A raiz aguarda a decisão do desenvolvedor antes de seguir para validação ou entrega. Uma validação posterior pode reutilizar a consulta existente.
 

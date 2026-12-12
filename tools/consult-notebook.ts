@@ -1,6 +1,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { isolated } from './evidence-sources.ts';
+import { catalogCommand, catalogCommands, suggestNotebookPolicy } from './consultation-catalog.ts';
+import { consultationNlm, isolated } from './evidence-sources.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
@@ -67,6 +68,7 @@ async function execute(input: () => unknown, sourceSession = false): Promise<Con
         let request;
         try {
             request = parseRequest(input(), process.env.NOTEBOOK_ID);
+            if (request.sourcePlan && !sourceSession) throw new Error('Seleção exige uma preparação vinculada.');
         } catch {
             return blocked('INVALID_REQUEST', 'Pedido local inválido. Confira os parâmetros sem alterar a reserva.', {
                 phase: 'preparation',
@@ -139,6 +141,8 @@ async function main(): Promise<void> {
     if (name === '--help' && !args.length) {
         console.log(
             [
+                'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> | catalog-page <hash> <offset> [filtro]',
+                'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
                 'Manual: npm run --silent consult -- <pedido> [--receipt-only [--report]]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
@@ -151,6 +155,26 @@ async function main(): Promise<void> {
                 'Sintaxe posicional anterior continua aceita para operadores.',
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
             ].join('\n'),
+        );
+        return;
+    }
+    if (name === 'suggest-notebook-policy') {
+        if (args.length || !process.stdin.isTTY || !process.stdout.isTTY)
+            throw new PreparationError('OPERATOR_ONLY', 'Use somente no terminal interativo privado, sem argumentos.');
+        const env = loadEnvFile(path.join(projectRoot, '.env'));
+        return suggestNotebookPolicy(consultationNlm(), createDiagnosticSanitizer(env.secrets));
+    }
+    if (name && catalogCommands.includes(name)) {
+        const env = loadEnvFile(path.join(projectRoot, '.env'));
+        emit(
+            await catalogCommand(name, args, {
+                directory: consultationsDirectory(projectRoot),
+                policy: consultationTargetPolicy(process.env),
+                run: consultationNlm(),
+                sanitize: createDiagnosticSanitizer(env.secrets),
+                stateFile: path.resolve(projectRoot, process.env.CONSULT_STATE_FILE || '.pipeline-state.json'),
+                descriptions: process.env.CONSULT_NOTEBOOK_DESCRIPTIONS,
+            }),
         );
         return;
     }

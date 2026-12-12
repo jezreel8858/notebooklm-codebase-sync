@@ -1,0 +1,197 @@
+import { existsSync } from 'node:fs';
+import { createInterface } from 'node:readline/promises';
+import path from 'node:path';
+import type { NlmCommandRunner } from '../src/domain/ports.ts';
+import { notebookClient } from '../src/infrastructure/notebooklm/client.ts';
+import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
+import { isRecord } from '../src/shared/validation.ts';
+import type { ConsultationTargetPolicy } from './consultation-preparation.ts';
+import { isConsultationNotebookId } from './consultation-client.ts';
+import { invalid, PreparationError, runtimeDirectory } from './consultation-paths.ts';
+import { readLocalJson } from './consultation-journal.ts';
+import { loadCatalog, readSourceCatalog, saveCatalog, sourceCatalog } from './consultation-selection.ts';
+
+export const catalogCommands = ['list-notebooks', 'list-sources', 'catalog-page', 'describe-notebook'];
+
+/** Interactive operator onboarding only. No automatic policy changes or account inventory in chat. */
+export async function suggestNotebookPolicy(run: NlmCommandRunner, sanitize: (s: string) => string) {
+    if (!process.stdin.isTTY || !process.stdout.isTTY) return invalid('Use um terminal interativo privado.');
+    const terminal = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+        const consent = await terminal.question('Exibir títulos da conta neste terminal privado? [s/N] ');
+        if (consent.trim().toLowerCase() !== 's') return;
+        const response = await run(['notebook', 'list', '--json'], 30000);
+        if (response.code !== 0) return invalid('Confira a sessão nlm.');
+        const rows: unknown = JSON.parse(response.stdout);
+        if (!Array.isArray(rows) || !rows.length) return invalid('Nenhum notebook disponível.');
+        const ids = rows.map((item: unknown, i) => {
+            if (!isRecord(item) || !isConsultationNotebookId(item.id) || typeof item.title !== 'string')
+                return invalid('Lista de notebooks inválida.');
+            console.log(
+                i + 1,
+                sanitize(item.title)
+                    .replace(/[\p{Cc}\p{Cf}]/gu, ' ')
+                    .slice(0, 160),
+                '·',
+                item.id.slice(-8),
+            );
+            return item.id.toLowerCase();
+        });
+        const choice = await terminal.question(
+            'Quais destinos adicionais deseja permitir? Use números separados por vírgula ou Enter para cancelar. ',
+        );
+        if (!choice.trim()) return;
+        const selected = choice.split(',').map((s) => {
+            const id = ids[Number(s) - 1];
+            if (!/^\d+$/.test(s.trim()) || !id) return invalid('Opção de notebook inválida.');
+            return id;
+        });
+        console.log('Revise a lista completa antes de substituir a configuração local. Nenhum arquivo foi alterado.');
+        console.log('CONSULT_ALLOWED_NOTEBOOK_IDS=' + [...new Set(selected)].join(','));
+    } finally {
+        terminal.close();
+    }
+}
+
+interface Options {
+    directory: string;
+    policy: ConsultationTargetPolicy;
+    run: NlmCommandRunner;
+    sanitize: (text: string) => string;
+    stateFile: string;
+    descriptions?: string | undefined;
+}
+
+function optionalFile(file: string): unknown {
+    return existsSync(file) ? readLocalJson(file, 16 * 1024 * 1024) : undefined;
+}
+
+function allow(id: unknown, policy: ConsultationTargetPolicy) {
+    if (!isConsultationNotebookId(id) || !policy.allowedNotebookIds.includes(id))
+        throw new PreparationError('NOTEBOOK_TARGET_DENIED', 'Destino fora da política local.');
+    return id;
+}
+
+function notebookRows(value: unknown, policy: ConsultationTargetPolicy) {
+    if (!isRecord(value) || value.kind !== 'notebooks' || !Array.isArray(value.notebooks))
+        return invalid('Referência de notebooks inválida.');
+    return value.notebooks.map((row: unknown) => {
+        if (!isRecord(row) || typeof row.title !== 'string') return invalid('Opção de notebook inválida.');
+        const id = allow(row.id, policy);
+        if (row.isolated !== (policy.isolatedNotebookIds?.includes(id) ?? false))
+            return invalid('Política alterada. Atualize a lista.');
+        return { ...row, id, title: row.title };
+    });
+}
+
+function page(value: unknown, hash: string, policy: ConsultationTargetPolicy, offset = '0', search = '') {
+    if (!/^(0|[1-9]\d{0,5})$/.test(offset) || !/^[\p{L}\p{N}_.-]{0,64}$/u.test(search))
+        return invalid('Informe offset numérico e filtro simples de título.');
+    const start = Number(offset);
+    const sources =
+        isRecord(value) && value.kind === 'sources'
+            ? readSourceCatalog(value, allow(value.notebook_id, policy))
+            : undefined;
+    const items = sources
+        ? sources.groups.map((g, i) => ({ group: i + 1, title: g.title, count: g.ids.length }))
+        : notebookRows(value, policy);
+    const matching = items.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()));
+    const next = start + 12;
+    return {
+        kind: sources ? 'sources' : 'notebooks',
+        catalog_sha256: hash,
+        total: items.length,
+        matching: matching.length,
+        ...(sources
+            ? { notebook_id: sources.notebook_id, source_count: sources.groups.flatMap((g) => g.ids).length }
+            : {}),
+        items: matching.slice(start, next),
+        next_offset: next < matching.length ? next : null,
+    };
+}
+
+export async function catalogCommand(name: string, args: string[], options: Options) {
+    const { directory, policy, run, sanitize, stateFile } = options;
+    const label = (text: string, max = 160) =>
+        sanitize(text)
+            .replace(/[\p{Cc}\p{Cf}]+/gu, ' ')
+            .replace(/\s+/g, ' ')
+            .trim()
+            .slice(0, max) || 'Sem título';
+    const cache = (id: string) => path.join(runtimeDirectory(directory, ['catalogs'], true), id + '.summary.json');
+    const publish = (value: object) => page(value, saveCatalog(directory, value), policy);
+    const json = async (params: string[]): Promise<unknown> => {
+        const result = await run(params, 30000);
+        if (result.code !== 0) return invalid('Falha na leitura do catálogo. Confira a sessão nlm.');
+        return JSON.parse(result.stdout);
+    };
+    try {
+        if (name === 'catalog-page' && args.length >= 2 && args.length <= 3) {
+            const hash = args[0]!;
+            return page(loadCatalog(directory, hash), hash, policy, args[1], args[2]);
+        }
+        if (name === 'list-notebooks' && (args.length === 0 || (args.length === 1 && args[0] === '--isolated'))) {
+            const isolated = args.length === 1;
+            const eligible = policy.allowedNotebookIds.filter(
+                (id) => (policy.isolatedNotebookIds?.includes(id) ?? false) === isolated,
+            );
+            const descriptions: unknown = JSON.parse(options.descriptions?.trim() || '{}');
+            if (!isRecord(descriptions)) return invalid('Descrições locais inválidas.');
+            const rows = eligible.length ? await json(['notebook', 'list', '--json']) : [];
+            if (!Array.isArray(rows)) return invalid('Lista de notebooks incompatível.');
+            const seen = new Set<string>();
+            const notebooks = rows.flatMap((row: unknown) => {
+                if (!isRecord(row) || !isConsultationNotebookId(row.id) || !eligible.includes(row.id.toLowerCase()))
+                    return [];
+                const id = row.id.toLowerCase();
+                if (seen.has(id) || typeof row.title !== 'string') return invalid('Inventário de notebooks ambíguo.');
+                seen.add(id);
+                const local = descriptions[id];
+                const saved = optionalFile(cache(id));
+                const custom = typeof local === 'string' && !!local.trim();
+                const description = custom ? local : isRecord(saved) && saved.id === id ? saved.summary : undefined;
+                return [
+                    {
+                        id,
+                        title: label(row.title),
+                        isolated,
+                        source_count: Number.isSafeInteger(row.source_count) ? row.source_count : null,
+                        ...(typeof description === 'string'
+                            ? {
+                                  description: label(description, 280),
+                                  description_source: custom ? 'local' : 'cached_ai',
+                              }
+                            : {}),
+                    },
+                ];
+            });
+            return publish({ kind: 'notebooks', notebooks });
+        }
+        if (name === 'list-sources' && args.length === 2) {
+            const id = allow(args[1], policy);
+            const notebook = notebookRows(loadCatalog(directory, args[0]), policy).find((n) => n.id === id);
+            if (!notebook) return invalid('Notebook ausente da lista apresentada.');
+            const sources = await notebookClient(run).list(id, 30000);
+            if (sources.some((s) => /^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title)))
+                return invalid('Há fontes de investigação no destino. Confira a limpeza antes de escolher.');
+            return publish(sourceCatalog(id, notebook.title, sources, optionalFile(stateFile), label));
+        }
+        // Operator only. Never issue one AI summary request per notebook during discovery.
+        if (name === 'describe-notebook' && args.length === 1) {
+            const id = allow(args[0], policy);
+            const data = await json(['notebook', 'describe', id, '--json']);
+            if (!isRecord(data) || typeof data.summary !== 'string' || !data.summary.trim())
+                return invalid('Resumo indisponível.');
+            const result = { id, summary: label(data.summary, 280), description_source: 'cached_ai' };
+            writeJsonAtomic(cache(id), result);
+            return result;
+        }
+        return invalid('Comando de catálogo inválido.');
+    } catch (error) {
+        if (error instanceof PreparationError) throw error;
+        throw new PreparationError(
+            'CATALOG_UNAVAILABLE',
+            'Catálogo indisponível. Confira o nlm, os metadados e as permissões locais.',
+        );
+    }
+}

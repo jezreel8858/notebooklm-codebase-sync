@@ -5,11 +5,13 @@ description: "Use no notebooklm-consultant para submissão única ou recuperaç�
 
 # Despacho único pelo terminal
 
-Use o helper na raiz deste repositório. Ele inicia um worker local que usa Chrome com Playwright e faz uma única submissão. O operador configura o modo headless e a política de histórico. O padrão fresh exige chat vazio ou novo. Aprofundamentos vinculados e pacotes de evidências exigem fresh. O modo continue captura apenas a nova resposta e registra a influência possível do histórico. O processo controla a espera e o prazo.
+Use o helper na raiz deste repositório. Ele inicia um worker local que usa Chrome com Playwright e faz uma única submissão. O operador configura o modo headless e a política de histórico. O padrão fresh exige chat vazio ou novo. Seleção de fontes vinculada, aprofundamentos e pacotes de evidências exigem fresh. O modo continue captura apenas a nova resposta e registra a influência possível do histórico. O processo controla a espera e o prazo.
 
 ## Relatório operacional obrigatório
 
 Em ambas as operações, `--report` exige `--receipt-only`. O helper produz, para cada resposta, um único Markdown local em `.pipeline-runtime/consultations/reports/<request_id>.md`, inclusive em recuperação e PARCIAL. Somente o helper pode materializar esse relatório. Não escreva ou edite o arquivo pelo agente. O comando de recuperação lê a reserva e o resultado sem alterá-los e pode criar ou conferir o relatório.
+
+Preserve `review.source_selection` quando presente. Sinalize à raiz se verified não for verdadeiro ou restoration for CHECK_REQUIRED. Não altere checkboxes diretamente, não amplie fontes nem repita a submissão por falha de seleção. Fronteira BROWSER_SOURCES exige conferência pelo operador.
 
 Copie review completo para o recibo. Valide request_id, return_to, status AWAITING_USER_DECISION e report. Se faltar o vínculo ou ocorrer REPORT_UNAVAILABLE, bloqueie a entrega e preserve o diagnóstico e a referência. Após correção, use apenas RECOVER_CONSULTATION. Nunca substitua um relatório divergente. Sem resposta, preserve BLOQUEADO/PENDENTE sem inventar relatório.
 

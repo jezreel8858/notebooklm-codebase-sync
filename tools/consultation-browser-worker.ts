@@ -1,4 +1,6 @@
 import { createInterface } from 'node:readline/promises';
+import { evidenceClient } from './evidence-sources.ts';
+import { fingerprint } from './consultation-selection.ts';
 import { createHash } from 'node:crypto';
 import { readLocalBytes } from './consultation-journal.ts';
 import {
@@ -40,17 +42,35 @@ async function serve(): Promise<void> {
     const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
     try {
         for await (const line of lines) {
-            if (Buffer.byteLength(line) > 32768) throw new BrowserFailure('browser_ui');
+            if (Buffer.byteLength(line) > 1024 * 1024) throw new BrowserFailure('browser_ui');
             const request = parseRequest(JSON.parse(line));
             let context: Awaited<ReturnType<typeof openBrowser>> | undefined;
+            let restoration: string | undefined;
             try {
                 context = await openBrowser(parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS));
                 const page = await browserPage(context);
                 const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
-                const result = await queryBrowserChat(
-                    browserChat(page, request, history),
-                    request.timeoutSeconds * 1000,
-                );
+                const chat = browserChat(page, request, history);
+                let result;
+                try {
+                    result = await queryBrowserChat(chat, request.timeoutSeconds * 1000);
+                } finally {
+                    restoration = await chat.restoreSources?.();
+                }
+                if (request.sourcePlan && restoration) {
+                    const plan = request.sourcePlan;
+                    Object.assign(result.browser_capture, {
+                        source_selection: {
+                            verified: true,
+                            selected_sha256: fingerprint(
+                                plan.selected.filter((id) => !plan.temporary.includes(id)).sort(),
+                            ),
+                            temporary_count: plan.temporary.length,
+                            temporary_sha256: fingerprint([...plan.temporary].sort()),
+                            restoration,
+                        },
+                    });
+                }
                 // The parent owns cancellation and terminates the process tree on uncertainty.
                 await context.close();
                 context = undefined;
@@ -60,6 +80,7 @@ async function serve(): Promise<void> {
                 reply({
                     status: 'error',
                     category: error instanceof BrowserFailure ? error.category : 'browser_ui',
+                    ...(restoration === 'CHECK_REQUIRED' ? { check_sources: true } : {}),
                 });
             }
             return;
@@ -85,13 +106,17 @@ async function login(): Promise<void> {
 
 async function check(): Promise<void> {
     loadEnvFile(path.join(projectRoot, '.env'));
-    const notebookId = process.env.NOTEBOOK_ID;
+    const requested = process.argv[3]?.toLowerCase();
+    const notebookId = requested ?? process.env.NOTEBOOK_ID;
     if (!isConsultationNotebookId(notebookId)) throw new BrowserFailure('browser_target');
+    if (requested && !consultationTargetPolicy(process.env).allowedNotebookIds.includes(requested))
+        throw new BrowserFailure('browser_target');
+    const ids = requested ? (await evidenceClient().list(requested, 30000)).map((s) => s.id) : undefined;
     const headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
     const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
     const context = await openBrowser(headless);
     try {
-        const result = await checkBrowserNotebook(await browserPage(context), notebookId, history);
+        const result = await checkBrowserNotebook(await browserPage(context), notebookId, history, undefined, ids);
         console.log(JSON.stringify({ headless, ...result }, null, 2));
         const historyReady =
             history === 'continue' ||
@@ -100,7 +125,7 @@ async function check(): Promise<void> {
             result.history_control;
         if (
             !result.composer_idle ||
-            !result.selected_sources ||
+            (requested ? !result.source_identity?.matched || history !== 'fresh' : !result.selected_sources) ||
             !result.history_stable ||
             !result.chat_layout_known ||
             result.draft_present ||
@@ -184,7 +209,10 @@ const operation =
             : command === 'inspect-turn'
               ? inspectTurn
               : undefined;
-if (!operation || (command !== 'inspect-turn' && process.argv.length !== 3)) {
+if (
+    !operation ||
+    (command !== 'inspect-turn' && process.argv.length !== 3 && !(command === 'check' && process.argv.length === 4))
+) {
     process.stderr.write('Use login/check/inspect-turn (operador) ou serve (helper interno).\n');
     process.exitCode = 1;
 } else {

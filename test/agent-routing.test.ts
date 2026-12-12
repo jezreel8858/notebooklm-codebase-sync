@@ -184,6 +184,21 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
     }
     assert.equal(pair('source-discovery', 'DISCOVER', 'partial', { status: 'PARTIAL' }), 'CHECK_GAPS');
     assert.equal(pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', { status: 'READY' }), 'COMPLETE');
+    const catalog_sha256 = 'a'.repeat(64);
+    assert.equal(
+        pair('prompt-engineer', 'SELECT_CONTEXT', 'completed', { status: 'CATALOG_READY', catalog_sha256 }),
+        'COMPLETE',
+    );
+    assert.equal(pair('prompt-engineer', 'SELECT_CONTEXT', 'completed', { status: 'READY' }), 'INVALID_RECEIPT');
+    assert.equal(
+        pair('prompt-engineer', 'REFINE_PROMPT', 'pending', {
+            status: 'NEEDS_SELECTION',
+            catalog_sha256,
+            question: 'Quais fontes?',
+            options: ['1. Web', '2. API'],
+        }),
+        'WAIT_FOR_ANSWER',
+    );
     assert.equal(
         pair('notebooklm-consultant', 'CONSULT', 'pending', {
             status: 'PENDENTE',
@@ -348,6 +363,10 @@ test('review policy interrupts the single root after consultation or recovery be
 test('every NotebookLM route refines the prompt immediately before its single consultation stage', () => {
     for (const [id, route] of Object.entries(catalog.routes)) {
         const index = route.stages.indexOf('notebooklm-consultant');
+        if (id === 'NOTEBOOK_CATALOG') {
+            assert.deepEqual(route.stages, ['prompt-engineer']);
+            continue;
+        }
         if (index === -1) {
             assert(!route.stages.includes('prompt-engineer'), id);
             continue;
@@ -363,7 +382,7 @@ test('every NotebookLM route refines the prompt immediately before its single co
 });
 
 test('delivery modes append only compatible specialists and terminal routes never authorize delivery', () => {
-    const terminal = new Set(['CLARIFY', 'MAINTENANCE_HANDOFF', 'OUTSIDE_SCOPE']);
+    const terminal = new Set(['CLARIFY', 'MAINTENANCE_HANDOFF', 'OUTSIDE_SCOPE', 'NOTEBOOK_CATALOG']);
     const expected: Record<string, string[]> = {
         CHAT: [],
         JIRA_DRAFT: ['docs-engineer'],

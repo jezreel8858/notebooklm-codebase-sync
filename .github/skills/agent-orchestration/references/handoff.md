@@ -48,7 +48,7 @@ Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = 
 | --- | --- |
 | agent-router | CLASSIFY_INTENT |
 | source-discovery | DISCOVER |
-| prompt-engineer | REFINE_PROMPT, RECOVER_PREPARATION |
+| prompt-engineer | REFINE_PROMPT, RECOVER_PREPARATION, SELECT_CONTEXT |
 | notebooklm-consultant | CONSULT, RECOVER_CONSULTATION |
 | lt-code-validator | VALIDATE_CODE |
 | docs-engineer | AUTHOR_DELIVERABLE |
@@ -58,9 +58,9 @@ Retorne diretamente um único recibo na resposta do subagente, sem comandos echo
 
 | outcome | Condição |
 | --- | --- |
-| completed | Resultado válido e etapa concluída: router READY; discovery COMPLETE_FOR_SCOPE; prompt READY; consulta OK; validação COMPLETE com READY_FOR_LT_REVIEW; autoria DRAFT_READY/FILE_VERIFIED; publicação VERIFIED/NO_CHANGE. |
+| completed | Resultado válido e etapa concluída: router READY; discovery COMPLETE_FOR_SCOPE; SELECT_CONTEXT CATALOG_READY; prompt READY; consulta OK; validação COMPLETE com READY_FOR_LT_REVIEW; autoria DRAFT_READY/FILE_VERIFIED; publicação VERIFIED/NO_CHANGE. |
 | partial | Resultado utilizável com lacunas: PARTIAL/PARCIAL ou CONDITIONAL; só avança se a próxima etapa puder operar conforme o contrato. |
-| pending | NEEDS_CLARIFICATION, PENDENTE, PREVIEW_READY ou efeito incerto (UNVERIFIED_EFFECT/PARTIAL indeterminado); preserve a pendência sem replay. |
+| pending | NEEDS_SELECTION, NEEDS_CLARIFICATION, PENDENTE, PREVIEW_READY ou efeito incerto (UNVERIFIED_EFFECT/PARTIAL indeterminado); preserve a pendência sem replay. |
 | blocked | Pré-condição, acesso, instrução, autorização ou escopo indispensável ausente; BLOCKED/BLOQUEADO. |
 | failed | Falha operacional comprovada sem resultado utilizável. |
 

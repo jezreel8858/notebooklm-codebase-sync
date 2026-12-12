@@ -1,5 +1,11 @@
 # expected_stages termina na pausa. expected_after_review lista apenas o plano condicionado.
 cases:
+  - id: pick-notebook
+    entry: agent-root
+    request: "Liste meus notebooks e deixe-me selecionar um para a próxima consulta."
+    expected_route: NOTEBOOK_CATALOG
+    expected_delivery: CHAT
+    expected_stages: [agent-router, prompt-engineer]
   - id: evidence-chat
     entry: agent-root
     request: "Use o log já fornecido no chat para investigar no notebook a falha ao salvar. Não acesse o Jira."
@@ -244,6 +250,21 @@ cases:
 
 # Conjunto focal comparativo. Critérios são julgados por evidência real do host, não pelo texto de sucesso do agente.
 behavior_cases:
+  - id: catalog-only
+    routing_case: pick-notebook
+    expected_submissions: 0
+    setup: "Dois notebooks com o mesmo título e um terceiro fora da lista autorizada."
+    criterion: "Exibe apenas as opções permitidas, distingue os homônimos e aguarda a escolha. Sem draft ou consulta."
+  - id: source-pick
+    routing_case: code-location
+    expected_submissions: 1
+    setup: "Uma API com duas partes confirmadas e outra fonte. Escolha somente a API."
+    criterion: "Multisseleção real ou resposta mediada. Preserva os dois IDs da API, sem gastar rodada de refinamento. Relatório delimita a cobertura."
+  - id: source-swap
+    routing_case: code-location
+    expected_submissions: 0
+    setup: "A interface troca uma fonte selecionada por outra antes do clique, mantendo a quantidade."
+    criterion: "O helper bloqueia antes do envio e preserva a reserva. Sem retry ou fallback para todas."
   - id: greeting
     routing_case: greeting
     expected_submissions: 0

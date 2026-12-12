@@ -1,0 +1,228 @@
+import { createHash } from 'node:crypto';
+import path from 'node:path';
+import { STATE_VERSION, validId, type NotebookSource } from '../src/domain/publication.ts';
+import { isRecord } from '../src/shared/validation.ts';
+import { digestPattern } from './agent-communication.ts';
+import { invalid, runtimeDirectory } from './consultation-paths.ts';
+import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
+
+const catalogLimit = 512 * 1024;
+const maxSources = 1000;
+
+export interface SourceCatalog {
+    kind: 'sources';
+    notebook_id: string;
+    title: string;
+    inventory_sha256: string;
+    groups: { title: string; ids: string[] }[];
+}
+
+export function fingerprint(value: unknown) {
+    return createHash('sha256').update(JSON.stringify(value)).digest('hex');
+}
+
+export function saveCatalog(directory: string, value: object) {
+    const hash = fingerprint(value);
+    const file = path.join(runtimeDirectory(directory, ['catalogs'], true), hash + '.json');
+    const bytes = Buffer.from(JSON.stringify(value));
+    if (
+        bytes.length > catalogLimit ||
+        (!publishLocalExclusive(file, bytes) && !readLocalBytes(file, catalogLimit).equals(bytes))
+    )
+        return invalid('Catálogo acima do limite ou divergente.');
+    return hash;
+}
+
+export function loadCatalog(directory: string, hash: unknown): unknown {
+    if (typeof hash !== 'string' || !digestPattern.test(hash)) return invalid('Referência de catálogo inválida.');
+    try {
+        const file = path.join(runtimeDirectory(directory, ['catalogs'], false), hash + '.json');
+        const bytes = readLocalBytes(file, catalogLimit);
+        if (createHash('sha256').update(bytes).digest('hex') === hash) return JSON.parse(bytes.toString());
+    } catch {
+        /* No path or provider data in diagnostics. */
+    }
+    return invalid('Catálogo ausente ou alterado. Atualize a listagem.');
+}
+
+function inventory(sources: NotebookSource[]) {
+    if (
+        !sources.length ||
+        sources.length > maxSources ||
+        sources.some((s) => !validId(s.id) || s.status !== 2 || !s.title.trim()) ||
+        new Set(sources.map((s) => s.id)).size !== sources.length
+    )
+        return invalid('A listagem precisa de 1 a 1.000 fontes prontas com IDs distintos.');
+    return fingerprint(sources.map((s) => [s.id, s.title] as const).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+}
+
+export function checkInventory(catalog: SourceCatalog, sources: NotebookSource[]) {
+    if (
+        inventory(sources) !== catalog.inventory_sha256 ||
+        !sameIds(
+            sources.map((s) => s.id),
+            catalog.groups.flatMap((g) => g.ids),
+        )
+    )
+        return invalid('Inventário de fontes alterado. Atualize a seleção antes de consultar.');
+}
+
+export function sameIds(ids: string[], expected: string[]) {
+    const unique = new Set(ids);
+    return (
+        ids.length === expected.length &&
+        ids.length === unique.size &&
+        new Set(expected).size === expected.length &&
+        expected.every((id) => unique.has(id))
+    );
+}
+
+/** Only a complete, unambiguous confirmed publication can group parts. Never infer ownership from a filename. */
+export function sourceCatalog(
+    notebook: string,
+    title: string,
+    sources: NotebookSource[],
+    state: unknown,
+    label: (s: string) => string,
+): SourceCatalog {
+    const inventory_sha256 = inventory(sources);
+    const remote = new Map(sources.map((s) => [s.id, s.title]));
+    const candidates: string[][] = [];
+    const claims = new Map<string, number>();
+    for (const entry of Object.values(isRecord(state) ? state : {})) {
+        if (
+            !isRecord(entry) ||
+            entry.state_version !== STATE_VERSION ||
+            entry.status !== 'OK' ||
+            entry.pending ||
+            entry.notebookId !== notebook ||
+            !isRecord(entry.active)
+        )
+            continue;
+        const items = Object.values(entry.active);
+        const ids: string[] = [];
+        for (const item of items) {
+            if (
+                !isRecord(item) ||
+                item.phase !== 'confirmed' ||
+                !validId(item.sourceId) ||
+                !remote.has(item.sourceId) ||
+                remote.get(item.sourceId) !== item.displayTitle
+            )
+                continue;
+            ids.push(item.sourceId);
+            claims.set(item.sourceId, (claims.get(item.sourceId) ?? 0) + 1);
+        }
+        if (ids.length > 1 && ids.length === items.length) candidates.push(ids.sort());
+    }
+    const grouped = new Set<string>();
+    const groups: SourceCatalog['groups'] = [];
+    for (const ids of candidates) {
+        if (ids.some((id) => claims.get(id) !== 1)) continue;
+        const names = new Set(ids.map((id) => remote.get(id)!.replace(/-parte-[a-z]+\.md$/i, '')));
+        if (names.size !== 1) continue;
+        groups.push({ title: label([...names][0]!), ids });
+        for (const id of ids) grouped.add(id);
+    }
+    for (const { id, title } of sources) if (!grouped.has(id)) groups.push({ title: label(title), ids: [id] });
+    groups.sort((a, b) => a.title.localeCompare(b.title, 'pt-BR') || a.ids[0]!.localeCompare(b.ids[0]!));
+    const counts = new Map<string, number>();
+    for (const group of groups) counts.set(group.title, (counts.get(group.title) ?? 0) + 1);
+    for (const group of groups) if (counts.get(group.title)! > 1) group.title += ' · ' + group.ids[0]!.slice(-8);
+    return { kind: 'sources', notebook_id: notebook, title, inventory_sha256, groups };
+}
+
+export function readSourceCatalog(value: unknown, notebook: string): SourceCatalog {
+    if (
+        !isRecord(value) ||
+        value.kind !== 'sources' ||
+        value.notebook_id !== notebook ||
+        typeof value.title !== 'string' ||
+        typeof value.inventory_sha256 !== 'string' ||
+        !digestPattern.test(value.inventory_sha256) ||
+        !Array.isArray(value.groups) ||
+        !value.groups.length ||
+        !value.groups.every(
+            (g) =>
+                isRecord(g) &&
+                typeof g.title === 'string' &&
+                Array.isArray(g.ids) &&
+                g.ids.length &&
+                g.ids.every(validId),
+        )
+    )
+        return invalid('Catálogo de fontes inválido ou de outro notebook.');
+    const catalog = value as unknown as SourceCatalog;
+    const ids = catalog.groups.flatMap((g) => g.ids);
+    if (ids.length > maxSources || new Set(ids).size !== ids.length) return invalid('Catálogo de fontes ambíguo.');
+    return catalog;
+}
+
+export function resolveChoice(catalog: SourceCatalog, choice: unknown, stored = false, prior?: unknown) {
+    if (
+        !isRecord(choice) ||
+        Object.keys(choice).length !== 3 ||
+        choice.catalog_sha256 !== fingerprint(catalog) ||
+        !(
+            choice.method === 'ask_questions' ||
+            choice.method === 'root_chat' ||
+            choice.method === 'single' ||
+            (stored && choice.method === 'reuse')
+        )
+    )
+        return invalid('Informe método, catálogo e grupos selecionados.');
+    const groups = choice.groups;
+    const available = catalog.groups.flatMap((g) => g.ids);
+    if (
+        (choice.method === 'single' && available.length !== 1) ||
+        (groups !== 'all' &&
+            (!Array.isArray(groups) ||
+                !groups.length ||
+                new Set(groups).size !== groups.length ||
+                groups.some((i) => !Number.isSafeInteger(i) || i < 1 || i > catalog.groups.length)))
+    )
+        return invalid('Selecione grupos distintos do catálogo ou todas as fontes.');
+    const indexes: 'all' | number[] = groups === 'all' ? groups : [...groups].sort((a, b) => a - b);
+    const picked = catalog.groups.filter((_, i) => indexes === 'all' || indexes.includes(i + 1));
+    const ids = picked.flatMap((g) => g.ids).sort();
+    if (
+        prior !== undefined &&
+        (!Array.isArray(prior) ||
+            !prior.length ||
+            prior.length > maxSources ||
+            !prior.every(validId) ||
+            new Set(prior).size !== prior.length)
+    )
+        return invalid('Referência de fontes anteriores inválida.');
+    const previous = Array.isArray(prior) ? new Set<string>(prior) : undefined;
+    const retained = ids.filter((id) => previous?.has(id)).length;
+    const receipt = { catalog_sha256: choice.catalog_sha256, method: choice.method, groups: indexes };
+    return {
+        catalog,
+        picked,
+        ids,
+        previous,
+        receipt,
+        summary: {
+            ...receipt,
+            notebook_title: catalog.title,
+            available: available.length,
+            selected: ids.length,
+            selected_sha256: fingerprint(ids),
+            ...(previous
+                ? { changes: { retained, added: ids.length - retained, removed: previous.size - retained } }
+                : {}),
+        },
+    };
+}
+export type SourceSelection = ReturnType<typeof resolveChoice>;
+
+export function bindChoice(directory: string, notebook: string, choice: unknown, previous?: SourceSelection) {
+    if (isRecord(choice) && choice.method === 'reuse') {
+        if (!previous || Object.keys(choice).length !== 1 || previous.catalog.notebook_id !== notebook)
+            return invalid('Reuso exige a seleção da rodada anterior verificada.');
+        return resolveChoice(previous.catalog, { ...previous.receipt, method: 'reuse' }, true);
+    }
+    if (!isRecord(choice)) return invalid('Seleção de fontes obrigatória.');
+    return resolveChoice(readSourceCatalog(loadCatalog(directory, choice.catalog_sha256), notebook), choice);
+}

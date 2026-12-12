@@ -6,6 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { inspectExchange } from '../tools/agent-communication.ts';
+import { fingerprint, saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { consultNotebook, parseRequest } from '../tools/consultation-client.ts';
 import type { ConsultationRequest, ConsultationResult } from '../tools/consultation-client.ts';
 import { readReservedConsultation, runConsultationOnce } from '../tools/consultation-journal.ts';
@@ -43,7 +44,11 @@ const answer: ConsultationResult = {
     truncated: false,
 };
 
-const defaultPolicy = consultationTargetPolicy({ NOTEBOOK_ID: notebookId });
+// Exercise historical v2 behavior independently of the new mandatory selection tests.
+const defaultPolicy: ConsultationTargetPolicy = {
+    ...consultationTargetPolicy({ NOTEBOOK_ID: notebookId }),
+    legacyAllSources: true,
+};
 
 function prepareConsultation(
     directory: string,
@@ -126,6 +131,114 @@ const linkedOptions = {
     sanitizeReportQuestion: (value: string) => value.replaceAll('private-value', '[redigido]'),
     evidenceEnv: { CONSULT_BROWSER_HISTORY: 'fresh' },
 };
+
+test('the agent selection is sealed, verified before reservation, recoverable without catalogs and can expand on a linked round', async (t) => {
+    const dir = workspace(t);
+    const sources = ['a', 'b', 'c'].map((id) => ({ id, title: id + '.md', status: 2 }));
+    const catalog = sourceCatalog(notebookId, 'Catálogo', sources, {}, (s) => s);
+    const catalog_sha256 = saveCatalog(dir, catalog);
+    const policy = consultationTargetPolicy({ NOTEBOOK_ID: notebookId });
+    const choice = { catalog_sha256, method: 'ask_questions', groups: [1, 3] };
+    const publish = (source_selection?: unknown) => {
+        const id = allocatePreparation(dir).request_id;
+        const value = artifact(id);
+        Object.assign(value.receipt.result, { notebook_id: notebookId, source_selection });
+        draft(dir, id, value);
+        return prepareConsultation(dir, id, root, receiptId, policy);
+    };
+    assert.throws(() => publish(), /Selecione/);
+    assert.throws(() => publish({ method: 'reuse' }), /Reuso/);
+    const ready = publish(choice);
+    assert.equal(ready.source_selection?.selected, 2);
+    assert.deepEqual(inspectPreparedConsultation(dir, ready.prepared_ref, root), ready);
+    const calls: string[][] = [];
+    const remote = {
+        list: async () => structuredClone(sources),
+        get: async () => '',
+        add: async () => null,
+        delete: async () => {},
+    };
+    const options = { ...linkedOptions, targetPolicy: () => policy, evidenceRemote: remote };
+    const submit = async (request: ConsultationRequest) => {
+        assert(request.sourcePlan);
+        const { selected } = request.sourcePlan;
+        calls.push(selected);
+        const source_selection = {
+            verified: true,
+            restoration: 'RESTORED',
+            selected_sha256: fingerprint(selected),
+            temporary_count: 0,
+        };
+        return {
+            ...answer,
+            provider: 'browser' as const,
+            evidence: JSON.stringify({
+                browser_capture: {
+                    capture_version: 1,
+                    selected_source_count: selected.length,
+                    preparation_ms: 84,
+                    response_ms: 540,
+                    total_ms: 624,
+                    source_selection,
+                },
+            }),
+        };
+    };
+    const ref = ready.prepared_ref;
+    sources[0]!.id = 'replacement';
+    await assert.rejects(executePreparation(dir, ref, root, submit, options), /alterado/);
+    sources[0]!.id = 'a';
+    await assert.rejects(
+        executePreparation(dir, ref, root, submit, {
+            ...options,
+            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
+        }),
+        /fresh/,
+    );
+    assert.equal(readReservedConsultation(dir, ref.request_id, ref.sha256), null);
+    const first = await executePreparation(dir, ref, root, submit, options);
+    assert(first.review?.source_selection?.verified);
+    const report = fs.readFileSync(path.join(dir, 'reports', ref.request_id + '.md'), 'utf8');
+    for (const label of ['Catálogo', '2 de 3', '624 ms', 'a.md', 'c.md', 'restaurada'])
+        assert(report.includes(label), label);
+    assert(!report.includes('b.md'));
+    fs.unlinkSync(path.join(dir, 'catalogs', catalog_sha256 + '.json'));
+    const recover = await executePreparation(dir, ref, root, submit, {
+        ...options,
+        recoverOnly: true,
+        targetPolicy: () => assert.fail(),
+        evidenceRemote: { ...remote, list: async () => assert.fail() },
+    });
+    assert.deepEqual(recover.review, first.review);
+    const linked = (checkpoint: string, source_selection: unknown) =>
+        followUp(
+            dir,
+            ref.request_id,
+            checkpoint,
+            'Ponto original',
+            { notebook_id: notebookId, source_selection },
+            policy,
+        );
+    assert.throws(() => linked(first.review!.checkpoint, undefined), /Selecione/);
+    const second = linked(first.review.checkpoint, { method: 'reuse' });
+    const again = await executePreparation(dir, second.prepared_ref, root, submit, options);
+    assert.equal(again.review?.source_selection?.method, 'reuse');
+    saveCatalog(dir, catalog);
+    const third = linked(again.review!.checkpoint, { ...choice, groups: 'all', method: 'root_chat' });
+    const expanded = await executePreparation(dir, third.prepared_ref, root, submit, options);
+    assert.equal(expanded.review?.source_selection?.selected, 3);
+    assert.deepEqual(expanded.review?.source_selection?.changes, { retained: 2, added: 1, removed: 0 });
+    assert.match(
+        fs.readFileSync(path.join(dir, 'reports', third.prepared_ref.request_id + '.md'), 'utf8'),
+        /b.md \(1\) — adicionada/,
+    );
+    assert.deepEqual(calls, [
+        ['a', 'c'],
+        ['a', 'c'],
+        ['a', 'b', 'c'],
+    ]);
+    assert.equal(reviewHistory(dir, root, expanded.review!.checkpoint, options.sanitizeReportQuestion).length, 3);
+});
 
 function followUp(
     directory: string,
@@ -828,7 +941,7 @@ test('operator policy rejects arbitrary explicit targets and binds the default o
         NOTEBOOK_ID: notebookId,
         CONSULT_ALLOWED_NOTEBOOK_IDS: ' ' + other.toUpperCase() + ', ' + notebookId,
     });
-    const approved = prepareConsultation(directory, explicitId, root, receiptId, policy);
+    const approved = prepareConsultation(directory, explicitId, root, receiptId, { ...policy, legacyAllSources: true });
     assert.equal(approved.resolved_notebook_id, other);
     const unbound = allocatePreparation(directory).request_id;
     draft(directory, unbound, artifact(unbound));
@@ -859,7 +972,7 @@ test('changed default and revoked explicit authorization fail before reservation
         ...value,
         receipt: { ...value.receipt, result: { ...value.receipt.result, notebook_id: other } },
     });
-    const ready = prepareConsultation(directory, id, root, receiptId, changed);
+    const ready = prepareConsultation(directory, id, root, receiptId, { ...changed, legacyAllSources: true });
     await assert.rejects(
         executePreparation(directory, ready.prepared_ref, root, provider, { targetPolicy: () => defaultPolicy }),
         errorCode('NOTEBOOK_TARGET_DENIED'),

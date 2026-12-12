@@ -85,6 +85,10 @@ routes:
     workflow: NONE
     stages: []
     purpose: Fonte/capability não suportada ou acesso não autorizado; explique limitação.
+  NOTEBOOK_CATALOG:
+    workflow: SUPPORT
+    stages: [prompt-engineer]
+    purpose: Listar, filtrar ou escolher notebooks e fontes no chat, sem preparar ou enviar pergunta.
   SUPPORT_EXTERNAL:
     workflow: SUPPORT
     stages: [source-discovery]
@@ -117,7 +121,7 @@ routes:
 # Autorização de escrita é separada.
 deliveries:
   CHAT:
-    allowed_routes: [DIRECT, CLARIFY, MAINTENANCE_HANDOFF, OUTSIDE_SCOPE, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
+    allowed_routes: [DIRECT, CLARIFY, MAINTENANCE_HANDOFF, OUTSIDE_SCOPE, NOTEBOOK_CATALOG, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
     stages: []
     purpose: Resposta ou parecer no chat, sem persistência.
   JIRA_DRAFT:

@@ -1,3 +1,4 @@
+import { checkInventory, type SourceCatalog } from './consultation-selection.ts';
 import { activeRoot } from './agent-communication.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,7 +18,7 @@ import type { PreparedReference } from './consultation-preparation.ts';
 import type { EvidencePack } from './evidence-pack.ts';
 import { saveOnce } from './evidence-jira.ts';
 
-export function evidenceClient() {
+export function consultationNlm() {
     const nlm = resolvePipelineExecutable('nlm', 'nlm', projectRoot);
     check(nlm, 'Cliente nlm indisponível.');
     const run = createCommandRunner({
@@ -29,7 +30,11 @@ export function evidenceClient() {
         sanitizeLog: () => '',
         verbose: false,
     });
-    return notebookClient((args, budget) => run('nlm', args, { quiet: true, timeout: budget ?? 120000 }));
+    return (args: string[], budget = 120000) => run('nlm', args, { quiet: true, timeout: budget });
+}
+
+export function evidenceClient() {
+    return notebookClient(consultationNlm());
 }
 
 export function isolated(notebook: string, env: NodeJS.ProcessEnv) {
@@ -53,6 +58,7 @@ interface Journal {
     phase: 'publishing' | 'ready' | 'cleaning' | 'closed';
 }
 export interface SourceBinding {
+    catalog?: SourceCatalog;
     base: string;
     ref: PreparedReference;
     notebook: string;
@@ -119,6 +125,11 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
     async function verify(j: Journal, pack: EvidencePack) {
         check(owns() && pack.digest === digest && !j.pending && j.created.length === pack.manifest.assets.length);
         const all = await list();
+        if (binding.catalog)
+            checkInventory(
+                binding.catalog,
+                all.filter((s) => j.baseline.includes(s.id)),
+            );
         check(
             all.length === j.baseline.length + j.created.length &&
                 j.baseline.every((id) => all.some((s) => s.id === id && s.status === 2)) &&
@@ -207,6 +218,11 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                         'Sessão encerrada ou em limpeza.',
                     );
                     await reconcile(j);
+                    if (binding.catalog)
+                        checkInventory(
+                            binding.catalog,
+                            (await list()).filter((s) => !j.created.some((c) => c.id === s.id)),
+                        );
                 } else {
                     const sources = await list();
                     check(
@@ -216,6 +232,7 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                             ),
                         'Use um notebook dedicado com fontes de código prontas e sem investigações anteriores.',
                     );
+                    if (binding.catalog) checkInventory(binding.catalog, sources);
                     saveOnce(owner, Buffer.from(identity));
                     j = {
                         notebook,
@@ -267,7 +284,7 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                 await clean(load());
                 return { status: 'CLOSED' };
             }),
-        consult: (pack: EvidencePack, run: () => Promise<ConsultationResult>) =>
+        consult: (pack: EvidencePack, run: (temporary: string[]) => Promise<ConsultationResult>) =>
             locked(async () => {
                 const j = load();
                 check(
@@ -277,7 +294,7 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                     'Sessão exige fontes prontas e conversa fresh.',
                 );
                 await verify(j, pack);
-                const result = await run();
+                const result = await run(j.created.map((c) => c.id));
                 // Release sources only after the answer is durable. Unknown effects require operator recovery.
                 if ('answer' in result) {
                     try {

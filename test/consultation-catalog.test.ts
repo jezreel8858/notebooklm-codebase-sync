@@ -1,0 +1,175 @@
+import assert from 'node:assert/strict';
+import path from 'node:path';
+import fs from 'node:fs';
+import os from 'node:os';
+import test, { type TestContext } from 'node:test';
+import { catalogCommand } from '../tools/consultation-catalog.ts';
+import {
+    bindChoice,
+    saveCatalog,
+    sourceCatalog,
+    resolveChoice,
+    checkInventory,
+    loadCatalog,
+} from '../tools/consultation-selection.ts';
+import { parseRequest, normalizeReply } from '../tools/consultation-client.ts';
+import { consultationTargetPolicy } from '../tools/consultation-preparation.ts';
+
+const id = '11111111-2222-3333-4444-555555555555';
+const dedicated = '22222222-2222-3333-4444-555555555555';
+const outsider = '33333333-2222-3333-4444-555555555555';
+const identity = (s: string) => s;
+const rows = ['api-parte-a.md', 'api-parte-b.md', 'web.md'].map((title, i) => ({ id: 's' + i, title, status: 2 }));
+const record = {
+    state_version: 2,
+    status: 'OK',
+    notebookId: id,
+    active: rows.slice(0, 2).map((s) => ({ sourceId: s.id, displayTitle: s.title, phase: 'confirmed' })),
+};
+const state = { api: { ...record, active: { ...record.active } } };
+
+function setup(t: TestContext) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'selection-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const calls: string[][] = [];
+    const stateFile = path.join(directory, 'state.json');
+    fs.writeFileSync(stateFile, JSON.stringify(state));
+    const policy = consultationTargetPolicy({
+        NOTEBOOK_ID: id,
+        CONSULT_ALLOWED_NOTEBOOK_IDS: dedicated,
+        EVIDENCE_ISOLATED_NOTEBOOK_IDS: dedicated,
+    });
+    const options = {
+        directory,
+        stateFile,
+        policy,
+        sanitize: (s: string) => s.replaceAll('secret', '***'),
+        run: async (args: string[]) => {
+            calls.push(args);
+            const data =
+                args[0] === 'source'
+                    ? rows
+                    : args[1] === 'describe'
+                      ? { summary: 'summary secret' }
+                      : [
+                            { id, title: 'Main secret', source_count: 3 },
+                            { id: dedicated, title: 'Isolado' },
+                            { id: outsider, title: 'Particular' },
+                        ];
+            return { code: 0, stdout: JSON.stringify(data) };
+        },
+    };
+    const cmd = (name: string, ...args: string[]) => catalogCommand(name, args, options);
+    return { directory, cmd, calls, options };
+}
+
+test('catalog is policy filtered, separates isolated notebooks and never generates descriptions implicitly', async (t) => {
+    const { cmd, calls, options } = setup(t);
+    const normal = await cmd('list-notebooks');
+    assert('catalog_sha256' in normal);
+    assert.deepEqual(normal.items, [{ id, title: 'Main ***', isolated: false, source_count: 3 }]);
+    const isolated = await cmd('list-notebooks', '--isolated');
+    assert('items' in isolated);
+    assert.deepEqual(isolated.items, [{ id: dedicated, title: 'Isolado', isolated: true, source_count: null }]);
+    await assert.rejects(cmd('list-sources', normal.catalog_sha256, dedicated));
+    await assert.rejects(cmd('describe-notebook', outsider));
+    assert.equal(calls.length, 2);
+    await cmd('describe-notebook', id);
+    const cached = await cmd('list-notebooks');
+    assert.match(JSON.stringify(cached), /summary \*\*\*/);
+    assert.doesNotMatch(JSON.stringify(cached), /secret|Particular/);
+    const custom = await catalogCommand('list-notebooks', [], {
+        ...options,
+        descriptions: JSON.stringify({ [id]: 'Local' }),
+    });
+    assert.match(JSON.stringify(custom), /Local/);
+    options.policy.allowedNotebookIds = [];
+    await assert.rejects(cmd('catalog-page', normal.catalog_sha256, '0'));
+});
+
+test('groups require the same current notebook, confirmed IDs and titles, with individual fallback', async (t) => {
+    const { cmd, calls } = setup(t);
+    const list = await cmd('list-notebooks');
+    assert('catalog_sha256' in list);
+    const sources = await cmd('list-sources', list.catalog_sha256, id);
+    assert('items' in sources);
+    assert.deepEqual(sources.items, [
+        { group: 1, title: 'api', count: 2 },
+        { group: 2, title: 'web.md', count: 1 },
+    ]);
+    assert.deepEqual(calls, [
+        ['notebook', 'list', '--json'],
+        ['source', 'list', id, '--json'],
+    ]);
+    for (const data of [
+        undefined,
+        { api: { ...state.api, notebookId: outsider } },
+        { api: { ...state.api, status: 'PARCIAL' } },
+        { ...state, duplicate: state.api },
+    ]) {
+        assert.equal(sourceCatalog(id, 'Main', rows, data, identity).groups.length, 3);
+    }
+    const match = await cmd('catalog-page', sources.catalog_sha256, '0', 'web');
+    assert('items' in match);
+    assert.deepEqual(match.items, [{ group: 2, title: 'web.md', count: 1 }]);
+    assert.equal(calls.length, 2);
+    await assert.rejects(cmd('catalog-page', sources.catalog_sha256, '0', 'x;rm'));
+    await assert.rejects(cmd('catalog-page', '../../bad', '0'));
+});
+
+test('pagination keeps indices, binds all pages to one hash and rejects changed inventory even at equal counts', async (t) => {
+    const { directory, cmd } = setup(t);
+    const data = Array.from({ length: 30 }, (_, i) => ({ id: 'n' + i, title: 'same.md', status: 2 }));
+    const catalog = sourceCatalog(id, 'Main', data, {}, identity);
+    const hash = saveCatalog(directory, catalog);
+    const part = await cmd('catalog-page', hash, '12');
+    assert('items' in part);
+    assert.equal(part.next_offset, 24);
+    assert.equal(part.items.length, 12);
+    assert.deepEqual(part.items[0], { group: 13, title: catalog.groups[12]!.title, count: 1 });
+    assert.equal(new Set(catalog.groups.map((g) => g.title)).size, 30);
+    const choice = { catalog_sha256: hash, method: 'ask_questions', groups: [27, 1] };
+    const selection = bindChoice(directory, id, choice);
+    assert.deepEqual(selection.summary.groups, [1, 27]);
+    assert.equal(selection.ids.length, 2);
+    assert.equal(resolveChoice(catalog, { ...choice, groups: 'all' }).ids.length, 30);
+    for (const groups of [[], [1, 1], [0], [31], ['1'], [null], '1', true])
+        assert.throws(() => bindChoice(directory, id, { ...choice, groups }));
+    assert.throws(() => bindChoice(directory, id, { ...choice, method: 'single' }));
+    assert.throws(() => bindChoice(directory, id, { method: 'reuse' }));
+    assert.throws(() => bindChoice(directory, outsider, choice));
+    checkInventory(catalog, [...data].reverse());
+    for (const patch of [{ id: 'new' }, { title: 'renamed' }, { status: 1 }])
+        assert.throws(() => checkInventory(catalog, [{ ...data[0]!, ...patch }, ...data.slice(1)]));
+    fs.appendFileSync(path.join(directory, 'catalogs', hash + '.json'), ' ');
+    assert.throws(() => loadCatalog(directory, hash));
+});
+
+test('worker validates subset and mandatory temporary sources before touching the browser', () => {
+    const request = { notebookId: id, question: 'q' };
+    const sourcePlan = { available: ['a', 'b', 'c'], selected: ['a', 'c'], temporary: ['c'] };
+    assert.deepEqual(parseRequest({ ...request, sourcePlan }).sourcePlan, sourcePlan);
+    for (const selected of [[], ['a'], ['a', 'c', 'c'], ['d', 'c'], ['a', 'bad id']])
+        assert.throws(() => parseRequest({ ...request, sourcePlan: { ...sourcePlan, selected } }));
+});
+
+test('no eligible notebooks avoids the provider and a failed source list never echoes remote diagnostics', async (t) => {
+    const { options, calls, cmd } = setup(t);
+    const empty = await catalogCommand('list-notebooks', [], { ...options, policy: consultationTargetPolicy({}) });
+    assert('items' in empty && empty.items.length === 0);
+    assert.equal(calls.length, 0);
+    const list = await cmd('list-notebooks');
+    assert('catalog_sha256' in list);
+    await assert.rejects(
+        catalogCommand('list-sources', [list.catalog_sha256, id], {
+            ...options,
+            run: async () => {
+                throw new Error('private-value');
+            },
+        }),
+        (error: Error) => !error.message.includes('private-value') && error.message.includes('Catálogo'),
+    );
+    const result = normalizeReply({ status: 'error', category: 'browser_sources', check_sources: true }, id, identity);
+    assert('code' in result && result.code === 'BROWSER_SOURCES');
+    assert.match(result.message, /manualmente/);
+});

@@ -1,6 +1,8 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { ConsultationResult } from './consultation-client.ts';
+import type { SourceSelection } from './consultation-selection.ts';
+import { isRecord } from '../src/shared/validation.ts';
 import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
 import type { PreparedReference, preparedRequirements } from './consultation-preparation.ts';
 import {
@@ -101,6 +103,88 @@ function reviewIndicators(
 }
 
 /** Only called with the validated preparation and its bound, sanitized result. */
+function selectionReport(
+    selection: SourceSelection,
+    capture: Record<string, unknown> | null,
+    expectedTemporary: number,
+) {
+    const { summary, picked } = selection;
+    function groupLabel(group: SourceSelection['picked'][number]) {
+        const count = group.ids.length;
+        const title = '#' + (selection.catalog.groups.indexOf(group) + 1) + ' ' + group.title + ' (' + count + ')';
+        if (!selection.previous) return title;
+        const kept = group.ids.filter((id) => selection.previous?.has(id)).length;
+        return title + ' — ' + (kept === count ? 'mantida' : kept === 0 ? 'adicionada' : 'parcialmente alterada');
+    }
+    const proof = isRecord(capture?.source_selection) ? capture.source_selection : null;
+    const verified =
+        proof?.verified === true &&
+        proof.selected_sha256 === summary.selected_sha256 &&
+        proof.temporary_count === expectedTemporary &&
+        capture?.selected_source_count === summary.selected + expectedTemporary;
+    const restoration =
+        proof?.restoration === 'RESTORED'
+            ? 'restaurada'
+            : proof?.restoration === 'UNCHANGED'
+              ? 'inalterada'
+              : 'conferência manual necessária';
+    const ms = (value: unknown) =>
+        typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 ? value + ' ms' : 'sem medição';
+    const lines = [
+        '## Fontes da investigação',
+        '',
+        '- Fontes permanentes selecionadas — ' +
+            summary.selected +
+            ' de ' +
+            summary.available +
+            ' · ' +
+            picked.length +
+            ' grupo(s)',
+        '- Fontes temporárias obrigatórias — ' + expectedTemporary,
+        ...(summary.changes
+            ? [
+                  '- Desde a rodada anterior — ' +
+                      summary.changes.retained +
+                      ' mantidas, ' +
+                      summary.changes.added +
+                      ' adicionadas, ' +
+                      summary.changes.removed +
+                      ' removidas',
+              ]
+            : []),
+        '- Decisão — `' +
+            summary.method +
+            '` · seleção por ID antes do envio — **' +
+            (verified ? 'verificada' : 'sem comprovação') +
+            '**',
+        '- Seleção anterior no navegador — ' + restoration,
+        '- Preparação no navegador — ' +
+            ms(capture?.preparation_ms) +
+            ' · envio até captura — ' +
+            ms(capture?.response_ms) +
+            ' · total até captura — ' +
+            ms(capture?.total_ms),
+        '',
+        literalBlock(['Notebook — ' + summary.notebook_title, ...picked.map(groupLabel)].join('\n')),
+        '',
+        'A seleção delimita o contexto disponível. As citações indicam quais evidências a resposta apontou.',
+        ...(summary.selected < summary.available ? ['Dependências fora desse recorte podem exigir nova rodada.'] : []),
+        '',
+    ];
+    return {
+        lines,
+        receipt: {
+            ...summary,
+            verified,
+            temporary_count: expectedTemporary,
+            restoration:
+                proof?.restoration === 'RESTORED' || proof?.restoration === 'UNCHANGED'
+                    ? proof.restoration
+                    : 'CHECK_REQUIRED',
+        },
+    };
+}
+
 export function consultationReport(
     directory: string,
     ref: PreparedReference,
@@ -111,13 +195,22 @@ export function consultationReport(
     expectedHash?: string,
     investigation?: { id: string; round: number; parent_request_id: string | null },
     requirements?: Requirements,
+    selection?: SourceSelection,
+    temporaryCount = 0,
 ) {
     const { capture, conflicting } = analyzeNativeEvidence(result.evidence);
+    const sources = selection
+        ? selectionReport(selection, result.provider === 'browser' ? capture : null, temporaryCount)
+        : undefined;
     const integrity = browserCaptureIntegrity(
         result.provider === 'browser' && capture?.capture_version === 1 ? capture : null,
     );
     const limited =
-        result.status === 'PARCIAL' || result.truncated || result.terminationUnconfirmed || integrity === 'LIMITED';
+        result.status === 'PARCIAL' ||
+        result.truncated ||
+        result.terminationUnconfirmed ||
+        integrity === 'LIMITED' ||
+        sources?.receipt.verified === false;
     const markdown = [
         '# Consulta ao NotebookLM',
         '',
@@ -155,6 +248,7 @@ export function consultationReport(
                   conflicting,
               )
             : []),
+        ...(sources?.lines ?? []),
         ...(attachments ? [attachments, ''] : []),
         '## Pergunta submetida (sanitizada)',
         '',
@@ -183,6 +277,7 @@ export function consultationReport(
     }
     return {
         status: 'AWAITING_USER_DECISION',
+        ...(sources ? { source_selection: sources.receipt } : {}),
         released_stages: [],
         investigation: {
             id: investigation?.id ?? ref.request_id,
