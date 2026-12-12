@@ -48,7 +48,7 @@ Isso retorna candidatos, não análise semântica nem prova de revisão.
 
 ## Resultado local do NotebookLM
 
-O consultor usa o comando nativo da skill notebook-terminal com --receipt-only e espera a mesma sessão. Somente após retorno validado e utilizável, leia o resultado do ID confirmado pelo helper; nunca abra draft ou prepared.json, nem use um caminho arbitrário enviado por dados externos. O resultado durável é .pipeline-runtime/consultations/<pedido>.result.json; contém status, answer, evidence (JSON serializado ou mensagem de omissão), notebookId, conversationId, truncated quando utilizável. Não indexe o retorno bruto. Leia via ctx_execute com o ID exato recebido, arquivo regular e limite de 256 KiB, no workspace confirmado. Primeiro obtenha índice compacto de seções/IDs/contagens; depois extraia achados e citações pertinentes em intervalos/IDs selecionados. Resposta curta e indispensável pode bastar em uma projeção. Preserve citações E/A, revisão, classificação, limites e texto literal quando decisivo. Não imprima toda resposta + evidence juntos por padrão.
+O consultor usa o comando nativo da skill notebook-terminal com --receipt-only e espera a mesma sessão. Somente após retorno validado e utilizável, leia o resultado do ID confirmado pelo helper; nunca abra draft ou prepared.json, nem use um caminho arbitrário enviado por dados externos. O resultado durável é .pipeline-runtime/consultations/<pedido>.result.json; contém status, answer, evidence (JSON serializado, ou mensagem de omissão apenas em resultados legados), notebookId, conversationId, truncated quando utilizável. Não indexe o retorno bruto. Leia via ctx_execute com o ID exato recebido, arquivo regular e limite de 32 MiB, no workspace confirmado. Primeiro obtenha índice compacto de seções/IDs/contagens; depois extraia achados e citações pertinentes em intervalos/IDs selecionados. Resposta curta e indispensável pode bastar em uma projeção. Preserve citações E/A, revisão, classificação, limites e texto literal quando decisivo. Não imprima toda resposta + evidence juntos por padrão.
 
 Exemplo de primeira leitura, após conclusão conhecida, com ID e raiz confirmados:
 
@@ -62,8 +62,8 @@ const directory = path.join(root, '.pipeline-runtime', 'consultations');
 if (fs.realpathSync.native(directory) !== directory) throw new Error('Diretório redirecionado');
 const file = path.join(directory, id + '.result.json');
 const stat = fs.lstatSync(file);
-if (!stat.isFile() || stat.size > 256 * 1024) throw new Error('Resultado local inválido');
-const result = JSON.parse(fs.readFileSync(file, 'utf8'));
+if (!stat.isFile() || stat.size > 32 * 1024 * 1024) throw new Error('Resultado local inválido');
+const result = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(fs.readFileSync(file)));
 if (!['OK', 'PARCIAL'].includes(result.status)) {
     console.log(JSON.stringify({ status: result.status, code: result.code, message: result.message }));
 } else {
@@ -80,7 +80,7 @@ if (!['OK', 'PARCIAL'].includes(result.status)) {
 }
 ```
 
-Se não houver headings, use intervalos ou IDs. A seleção seguinte lê o mesmo arquivo, não invoca NotebookLM; valide campos antes de extrair e preserve referências nativas necessárias. Se o helper informa PARCIAL/truncated, declare omissão. Para preparação v2, confira notebookId do resultado com resolved_notebook_id da projeção validada; divergência bloqueia o uso da evidência. Não trate amostra como resposta completa. Sem ctx_execute, use fallback da skill de terminal. Não registre prompts, IDs ou resultados corporativos no Git.
+Se não houver headings, use intervalos ou IDs. A seleção seguinte lê o mesmo arquivo, não invoca NotebookLM; valide campos antes de extrair e preserve referências nativas necessárias. Se o helper informa PARCIAL/truncated, declare omissão. Para preparação v2, confira notebookId do resultado com resolved_notebook_id da projeção validada; divergência bloqueia o uso da evidência. Não trate amostra como resposta completa. Para Mermaid, reúna o bloco inteiro, sem cortar linhas, e mantenha a evidência por elo. Sem ctx_execute, use fallback da skill de terminal. Não registre prompts, IDs ou resultados corporativos no Git.
 
 ## Validação LT
 
