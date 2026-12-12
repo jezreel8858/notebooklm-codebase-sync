@@ -306,6 +306,22 @@ test('every agent declares essential and phase-specific instructions with existi
     assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
 });
 
+test('only Context Mode consumers load its policy before choosing the relevant operation', () => {
+    const policy = '.github/skills/context-mode-usage/SKILL.md';
+    for (const [id, entry] of Object.entries(catalog.agents)) {
+        const tools = readProfile(entry.profile).tools;
+        const { essential, conditional } = prefetchPaths(entry.profile);
+        const enabled = tools.some((tool) => tool.startsWith('context-mode/'));
+        assert.equal(enabled, [...essential, ...conditional].includes(policy), id);
+        if (id === 'lt-code-validator') {
+            assert(essential.includes(policy), id);
+        } else if (id === 'notebooklm-consultant') {
+            assert(conditional.includes(policy), id);
+            assert(!essential.includes(policy), id);
+        }
+    }
+});
+
 test('prompt authoring and consultation load only their respective instructions', () => {
     const synthesizer = catalog.agents['prompt-engineer'];
     const consultant = catalog.agents['notebooklm-consultant'];

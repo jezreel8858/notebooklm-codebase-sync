@@ -20,6 +20,7 @@ import {
     isPreparedId,
     prepareConsultation,
     PreparationError,
+    readPreparedResult,
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
@@ -139,15 +140,7 @@ async function main(): Promise<void> {
             return;
         }
         if (parsed.command === 'read-prepared') {
-            const { result } = await runPreparedConsultation(
-                directory,
-                ref,
-                rootAgent,
-                async () => {
-                    throw new Error('Leitura nunca submete.');
-                },
-                { targetPolicy, recoverOnly: true },
-            );
+            const { result } = readPreparedResult(projectRoot, ref, rootAgent);
             if (!('answer' in result)) {
                 output(result, true);
                 return;

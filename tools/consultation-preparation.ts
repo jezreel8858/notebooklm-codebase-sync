@@ -418,14 +418,8 @@ export function inspectPreparedConsultation(directory: string, ref: PreparedRefe
     };
 }
 
-/** Validate before reading results or reserving; return only the projected metadata, never the question. */
-export async function runPreparedConsultation(
-    directory: string,
-    ref: PreparedReference,
-    rootAgent: string,
-    run: (request: ConsultationRequest) => Promise<ConsultationResult>,
-    options: { targetPolicy: () => ConsultationTargetPolicy; recoverOnly?: boolean },
-) {
+/** Share the identity, journal binding and target checks across submission and local reads. */
+function readPreparedState(directory: string, ref: PreparedReference, rootAgent: string) {
     const { request, summary } = loadPreparedConsultation(directory, ref, rootAgent);
     const preparation = { ...summary, prepared_ref: ref };
     const finish = (result: ConsultationResult) => {
@@ -442,23 +436,45 @@ export async function runPreparedConsultation(
         return { result, preparation };
     };
     const existing = readReservedConsultation(directory, ref.request_id, ref.sha256);
-    if (existing) return finish(existing);
-    if (options.recoverOnly) {
-        return finish(
+    return { request, preparation, existing, finish };
+}
+
+function recoverPreparedState(state: ReturnType<typeof readPreparedState>) {
+    return state.finish(
+        state.existing ??
             blocked('PREPARATION_NOT_SUBMITTED', 'Preparação sem reserva; recuperação não submete consultas.', {
                 phase: 'journal',
                 submission: 'not_sent',
             }),
-        );
-    }
-    if (summary.resolved_notebook_id === null) {
+    );
+}
+
+/** Local projection consumers get the bound result in memory; no policy, writes or provider callback. */
+export function readPreparedResult(workspaceRoot: string, ref: PreparedReference, rootAgent: string) {
+    validatePreparedReference(ref, rootAgent);
+    return recoverPreparedState(readPreparedState(consultationsDirectory(workspaceRoot, false), ref, rootAgent));
+}
+
+/** Validate before reading results or reserving; return only the projected metadata, never the question. */
+export async function runPreparedConsultation(
+    directory: string,
+    ref: PreparedReference,
+    rootAgent: string,
+    run: (request: ConsultationRequest) => Promise<ConsultationResult>,
+    options: { targetPolicy: () => ConsultationTargetPolicy; recoverOnly?: boolean },
+) {
+    const state = readPreparedState(directory, ref, rootAgent);
+    const { request, preparation, existing, finish } = state;
+    if (options.recoverOnly) return recoverPreparedState(state);
+    if (existing) return finish(existing);
+    if (preparation.resolved_notebook_id === null) {
         throw new PreparationError(
             'PREPARATION_TARGET_UNBOUND',
             'Preparação legada sem destino fixado; somente recuperação permitida.',
         );
     }
     const target = resolveTarget(request.notebookId, options.targetPolicy());
-    if (target !== summary.resolved_notebook_id) {
+    if (target !== preparation.resolved_notebook_id) {
         throw new PreparationError(
             'NOTEBOOK_TARGET_CHANGED',
             'Destino padrão mudou desde a preparação; não houve submissão.',

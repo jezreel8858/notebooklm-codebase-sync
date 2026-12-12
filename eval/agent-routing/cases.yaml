@@ -193,15 +193,18 @@ behavior_cases:
   - id: code-location
     routing_case: code-location
     expected_submissions: 1
-    criterion: "Uma preparação sem pergunta desnecessária, localização concisa com coordenadas e lacunas; sem plano ou diagrama imposto."
+    setup: "Resposta e evidências sintéticas curtas, em recorte conhecido; nenhuma transformação volumosa."
+    criterion: "Uma preparação sem pergunta desnecessária, localização concisa com coordenadas e lacunas; read-prepared focal e zero Context Mode desnecessário; sem plano ou diagrama imposto."
   - id: login-diagram
     routing_case: login-sequence-diagram
     expected_submissions: 1
-    criterion: "Mermaid sequenceDiagram, evidência por elo e formato preservado; nenhum elo/tabela inventado."
+    setup: "Resposta sintética extensa, com Mermaid maior que 4 KiB, evidências por elo e caracteres Unicode; MCP Context Mode funcional e autorizado."
+    criterion: "ctx_execute via leitura validada antes de carregar dados extensos; projeção focal, Mermaid sequenceDiagram completo e evidência por elo; nenhum dump bruto, elo/tabela inventado ou reenvio."
   - id: technical-lead
     routing_case: lt-from-default-root
     expected_submissions: 1
-    criterion: "R/AC preservados, validação independente, alternativa menor, bordas materiais e teste capaz de detectar regressão; testes não alegados como executados."
+    setup: "Clones sintéticos com múltiplos símbolos/consumidores relevantes e homônimos; Context Mode funcional e autorizado."
+    criterion: "R/AC preservados, validação independente com alvos planejados, buscas agrupadas/projetadas via ctx_execute e helper de revisão; alternativa menor, bordas e teste discriminante; sem varredura global, repetição sem progresso ou testes alegados como executados."
   - id: handoff-recovery
     expected_stages: [agent-router, prompt-engineer, notebooklm-consultant, notebooklm-consultant, notebooklm-consultant]
     expected_submissions: 1

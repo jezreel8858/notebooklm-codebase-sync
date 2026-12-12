@@ -16,6 +16,7 @@ import {
     loadPreparedConsultation,
     prepareConsultation as publishPreparation,
     PreparationError,
+    readPreparedResult,
     runPreparedConsultation as executePreparation,
 } from '../tools/consultation-preparation.ts';
 import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consultation-preparation.ts';
@@ -679,4 +680,76 @@ test('single-pass drafts and previously published multi-round artifacts remain c
     const inspected = inspectPreparedConsultation(directory, ref, root);
     assert.equal(inspected.refinement_round, 2);
     assert(!Object.hasOwn(inspected, 'clarification_history'));
+});
+
+test('read-only result API shares binding, destination and recovery checks without modifying state', async (t) => {
+    const directory = workspace(t);
+    const workspaceRoot = path.resolve(directory, '../..');
+    const ref = prepare(directory);
+    const before = fs.readdirSync(directory).sort();
+    const absent = readPreparedResult(workspaceRoot, ref, root);
+    assert('code' in absent.result);
+    assert.equal(absent.result.code, 'PREPARATION_NOT_SUBMITTED');
+    assert.deepEqual(fs.readdirSync(directory).sort(), before);
+    fs.writeFileSync(path.join(directory, ref.request_id + '.started'), 'RESERVED\n' + ref.sha256 + '\n');
+    assert.equal(readPreparedResult(workspaceRoot, ref, root).result.status, 'PENDENTE');
+
+    const completeAnswer = 'sequenceDiagram\n' + '  A->>B: autenticação 🔐\n'.repeat(800) + '  B-->>A: fim';
+    const completeEvidence = JSON.stringify({ references: [{ source_id: 'source-1', cited_text: 'evidência' }] });
+    const stored = { ...answer, answer: completeAnswer, evidence: completeEvidence };
+    const resultFile = path.join(directory, ref.request_id + '.result.json');
+    fs.writeFileSync(resultFile, JSON.stringify(stored));
+    const bytes = fs.readFileSync(resultFile);
+    const read = readPreparedResult(workspaceRoot, ref, root);
+    assert.deepEqual(read.result, stored);
+    assert.deepEqual(read.preparation.prepared_ref, ref);
+    assert.equal(read.preparation.root_agent, root);
+    assert(!Object.hasOwn(read.preparation, 'question'));
+    assert(!Object.hasOwn(read.preparation, 'clarification_history'));
+    const recovered = await executePreparation(directory, ref, root, async () => assert.fail('must not submit'), {
+        recoverOnly: true,
+        targetPolicy: () => assert.fail('must not load policy'),
+    });
+    assert.deepEqual(read, recovered);
+    assert.deepEqual(fs.readFileSync(resultFile), bytes);
+    assert.deepEqual(
+        fs.readdirSync(directory).sort(),
+        [...before, ref.request_id + '.started', ref.request_id + '.result.json'].sort(),
+    );
+
+    assert.throws(() => readPreparedResult(workspaceRoot, ref, 'lt-root'));
+    assert.throws(
+        () => readPreparedResult(workspaceRoot, { ...ref, sha256: 'a'.repeat(64) }, root),
+        errorCode('PREPARATION_INTEGRITY'),
+    );
+    const other = prepare(directory);
+    assert.throws(() => readPreparedResult(workspaceRoot, { ...other, sha256: ref.sha256 }, root));
+    fs.writeFileSync(path.join(directory, ref.request_id + '.started'), 'RESERVED\n' + other.sha256 + '\n');
+    const mismatched = readPreparedResult(workspaceRoot, ref, root);
+    assert('code' in mismatched.result);
+    assert.equal(mismatched.result.code, 'PREPARATION_BINDING_MISMATCH');
+    fs.writeFileSync(path.join(directory, ref.request_id + '.started'), 'RESERVED\n' + ref.sha256 + '\n');
+    fs.writeFileSync(resultFile, JSON.stringify({ ...stored, notebookId: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee' }));
+    assert.throws(() => readPreparedResult(workspaceRoot, ref, root), errorCode('NOTEBOOK_RESULT_MISMATCH'));
+});
+
+test('read-only result API refuses redirected runtime directories and never allocates a missing one', (t) => {
+    const workspaceRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'read-bound-result-'));
+    t.after(() => fs.rmSync(workspaceRoot, { recursive: true, force: true }));
+    const ref = {
+        request_id: 'prep-11111111-1111-4111-8111-111111111111',
+        sha256: 'a'.repeat(64),
+        source_receipt_id: receiptId,
+    };
+    assert.throws(() => readPreparedResult(workspaceRoot, ref, root), errorCode('PREPARATION_NOT_FOUND'));
+    assert(!fs.existsSync(path.join(workspaceRoot, '.pipeline-runtime')));
+    const outside = path.join(workspaceRoot, 'redirect');
+    fs.mkdirSync(outside);
+    fs.symlinkSync(
+        outside,
+        path.join(workspaceRoot, '.pipeline-runtime'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+    );
+    assert.throws(() => readPreparedResult(workspaceRoot, ref, root), errorCode('INVALID_PREPARATION'));
+    assert.deepEqual(fs.readdirSync(outside), []);
 });

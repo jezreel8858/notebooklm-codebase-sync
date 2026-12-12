@@ -5,7 +5,16 @@ import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
 
-const metrics = ['tool_calls', 'instruction_bytes', 'duplicate_reads', 'latency_ms', 'tokens', 'credits'] as const;
+const optionalMetrics = ['context_mode_calls', 'tool_input_bytes', 'tool_output_bytes'] as const;
+const metrics = [
+    'tool_calls',
+    'instruction_bytes',
+    'duplicate_reads',
+    'latency_ms',
+    'tokens',
+    'credits',
+    ...optionalMetrics,
+] as const;
 type Metric = (typeof metrics)[number];
 type Verdict = 'pass' | 'fail' | 'unverified';
 
@@ -31,7 +40,7 @@ function count(value: unknown): value is number {
 }
 
 function metric(value: unknown, key: Metric): number | null {
-    if (value === null) return null;
+    if (value === null || (value === undefined && optionalMetrics.some((name) => name === key))) return null;
     if (key === 'credits' && typeof value === 'number' && Number.isFinite(value) && value >= 0) return value;
     if (count(value)) return value;
     throw new Error('Métrica inválida: ' + key);
