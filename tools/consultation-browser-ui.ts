@@ -11,6 +11,7 @@ import {
     type BrowserCheckboxState,
     type BrowserHistoryPolicy,
     type BrowserSnapshot,
+    type ComposerState,
 } from './consultation-browser-core.ts';
 import { hasErrorCode } from '../src/shared/validation.ts';
 import type { ConsultationRequest } from './consultation-client.ts';
@@ -20,6 +21,7 @@ import type { ConsultationRequest } from './consultation-client.ts';
 interface Locator {
     count(): Promise<number>;
     nth(index: number): Locator;
+    locator(selector: string): Locator;
     click(options: { timeout: number }): Promise<void>;
     fill(value: string, options: { timeout: number }): Promise<void>;
     inputValue(options: { timeout: number }): Promise<string>;
@@ -36,10 +38,7 @@ interface Page {
     goto(url: string, options: { waitUntil: 'domcontentloaded'; timeout: number }): Promise<unknown>;
     url(): string;
     locator(selector: string): Locator;
-    getByRole(
-        role: 'button' | 'checkbox' | 'menuitem',
-        options: { name: RegExp; includeHidden?: boolean },
-    ): Locator;
+    getByRole(role: 'button' | 'checkbox' | 'menuitem', options: { name: RegExp; includeHidden?: boolean }): Locator;
 }
 
 interface BrowserContext {
@@ -69,7 +68,6 @@ interface Playwright {
 // Never use a generic textarea, send button, or last answer from another chat as a fallback.
 const ui = {
     question: 'textarea.query-box-input',
-    send: 'button.submit-button',
     answers: '.to-user-container',
     userTurns: '.from-user-container',
     sources: '.single-source-container',
@@ -265,31 +263,170 @@ async function selectedSourceCount(page: Page): Promise<number> {
     return selection.selected_sources;
 }
 
-async function composerIdle(question: Locator, send: Locator): Promise<boolean> {
-    if ((await send.count()) !== 1 || !(await send.isVisible())) return false;
-    const input = await question.evaluate((element) => {
+interface ComposerObservation {
+    state: ComposerState;
+    depth: number | null;
+    index: number | null;
+    candidate_count: number;
+    controls: Array<{
+        submit_class: boolean;
+        submit_type: boolean;
+        send_label: boolean;
+        send_icon: boolean;
+        stop_label: boolean;
+        stop_icon: boolean;
+        disabled: boolean;
+    }>;
+}
+
+/** Find the nearest composer scope. Never search or click controls in the chat transcript. */
+async function observeComposer(question: Locator): Promise<ComposerObservation> {
+    return question.evaluate((element) => {
         const field = element as HTMLTextAreaElement;
-        const composer = field.closest('form, query-box, chat-query-box');
-        const stopVisible = Array.from(composer?.querySelectorAll('button') ?? []).some((button) => {
-            if (!button.getClientRects().length) return false;
-            const label = button.getAttribute('aria-label') ?? button.getAttribute('title') ?? '';
-            const icon = button.querySelector('mat-icon')?.textContent?.trim() ?? '';
-            return (
-                /^(stop|parar|interromper|cancelar)(?:\s|$)/i.test(label) || /^(stop|stop_circle|square)$/.test(icon)
-            );
-        });
-        return {
-            inputReady: !field.disabled && !field.readOnly && field.getAttribute('aria-busy') !== 'true',
-            placeholder: field.placeholder,
-            stopVisible,
+        const inputReady = !field.disabled && !field.readOnly && field.getAttribute('aria-busy') !== 'true';
+        const empty = field.value === '';
+        const visible = (button: HTMLElement) => {
+            const style = getComputedStyle(button);
+            return button.getClientRects().length > 0 && style.visibility !== 'hidden' && style.display !== 'none';
         };
+        const describe = (button: HTMLButtonElement, index: number) => {
+            const label =
+                button.getAttribute('aria-label') ??
+                button.getAttribute('title') ??
+                button.getAttribute('mattooltip') ??
+                '';
+            const material = button.querySelector('mat-icon');
+            const svg = button.querySelector('svg');
+            const icon = (
+                material?.getAttribute('data-mat-icon-name') ??
+                material?.getAttribute('svgicon') ??
+                material?.textContent?.trim() ??
+                svg?.getAttribute('data-icon') ??
+                svg?.getAttribute('aria-label') ??
+                ''
+            ).trim();
+            return {
+                index,
+                label,
+                icon,
+                visible: visible(button),
+                submit_class: button.classList.contains('submit-button'),
+                submit_type: button.getAttribute('type') === 'submit',
+                send_label: /^(send|enviar)(?:\s|$)/i.test(label),
+                send_icon: /^(arrow_upward|arrow_upward_alt|send|arrow_up|lucide-arrow-up)$/i.test(icon),
+                stop_label: /^(stop|parar|interromper|cancelar)(?:\s|$)/i.test(label),
+                stop_icon: /^(stop|stop_circle|square|cancel)$/i.test(icon),
+                disabled: button.disabled || button.getAttribute('aria-disabled') === 'true',
+            };
+        };
+        const observation: ComposerObservation = {
+            state: {
+                inputReady,
+                placeholder: field.placeholder,
+                inputEmpty: empty,
+                buttonVisible: false,
+                buttonLabel: '',
+                icon: '',
+                stopVisible: false,
+            },
+            depth: null,
+            index: null,
+            candidate_count: 0,
+            controls: [],
+        };
+        let parent = field.parentElement;
+        for (let depth = 1; parent && depth <= 10; depth++, parent = parent.parentElement) {
+            if (parent.querySelector('.to-user-container, .from-user-container')) break;
+            if (parent.querySelectorAll('textarea').length !== 1) break;
+            const buttons = Array.from(parent.querySelectorAll<HTMLButtonElement>('button'), describe).filter(
+                (item) => item.visible,
+            );
+            observation.controls = buttons.map((item) => ({
+                submit_class: item.submit_class,
+                submit_type: item.submit_type,
+                send_label: item.send_label,
+                send_icon: item.send_icon,
+                stop_label: item.stop_label,
+                stop_icon: item.stop_icon,
+                disabled: item.disabled,
+            }));
+            const candidates = buttons.filter(
+                (item) =>
+                    item.submit_class ||
+                    item.submit_type ||
+                    item.send_label ||
+                    item.send_icon ||
+                    item.stop_label ||
+                    item.stop_icon,
+            );
+            observation.candidate_count = candidates.length;
+            observation.state.stopVisible = buttons.some((item) => item.stop_label || item.stop_icon);
+            if (!candidates.length) continue;
+            if (candidates.length !== 1) return observation;
+            const candidate = candidates[0];
+            if (!candidate) return observation;
+            observation.depth = depth;
+            observation.index = candidate.index;
+            observation.state = {
+                ...observation.state,
+                buttonVisible: true,
+                buttonLabel: candidate.label,
+                icon: candidate.icon,
+                buttonDisabled: candidate.disabled,
+                submitControl: candidate.submit_class || candidate.submit_type,
+            };
+            return observation;
+        }
+        return observation;
     });
-    const button = await send.evaluate((element) => ({
-        buttonVisible: element.getClientRects().length > 0,
-        buttonLabel: element.getAttribute('aria-label') ?? element.getAttribute('title') ?? '',
-        icon: element.querySelector('mat-icon')?.textContent?.trim() ?? '',
-    }));
-    return isComposerIdle({ ...input, ...button });
+}
+
+function composerDiagnostics(observation: ComposerObservation) {
+    const { state } = observation;
+    return {
+        idle: state.inputEmpty === true && isComposerIdle(state),
+        input_ready: state.inputReady,
+        idle_placeholder: /^(faça uma pergunta|pergunte|ask a question|ask anything|ask or create)/i.test(
+            state.placeholder,
+        ),
+        input_empty: state.inputEmpty,
+        button_visible: state.buttonVisible,
+        button_disabled: state.buttonDisabled ?? null,
+        stop_visible: state.stopVisible,
+        candidate_count: observation.candidate_count,
+        scope_depth: observation.depth,
+        controls: observation.controls,
+    };
+}
+
+async function composerIdle(question: Locator): Promise<boolean> {
+    const { state } = await observeComposer(question);
+    return state.inputEmpty === true && isComposerIdle(state);
+}
+
+async function clickSend(question: Locator, page: Page, notebookId: string): Promise<void> {
+    const observation = await observeComposer(question);
+    const { state, depth, index } = observation;
+    if (!isComposerIdle(state) || state.inputEmpty || state.buttonDisabled || depth === null || index === null) {
+        throw new BrowserFailure('browser_ui');
+    }
+    let scope = question;
+    for (let i = 0; i < depth; i++) scope = scope.locator('xpath=..');
+    const send = scope.locator('button').nth(index);
+    // Recheck the live candidate before using its scoped locator.
+    const confirmed = await observeComposer(question);
+    if (
+        confirmed.depth !== depth ||
+        confirmed.index !== index ||
+        confirmed.state.inputEmpty ||
+        confirmed.state.buttonDisabled ||
+        !isComposerIdle(confirmed.state) ||
+        !(await send.isEnabled({ timeout: actionTimeout }))
+    ) {
+        throw new BrowserFailure('browser_ui');
+    }
+    checkTarget(page, notebookId);
+    await send.click({ timeout: actionTimeout });
 }
 
 /** Operator-only read-only check. No fresh-chat click, prompt, or query is issued. */
@@ -306,12 +443,14 @@ export async function checkBrowserNotebook(page: Page, notebookId: string, histo
     const history = page.getByRole('button', { name: ui.history });
     const priorUserTurns = await page.locator(ui.userTurns).count();
     const priorAnswers = await page.locator(ui.answers).count();
+    const composer = composerDiagnostics(await observeComposer(question));
     return {
         notebook_target_verified: true,
         history_policy: historyPolicy,
         prior_user_turns: priorUserTurns,
         prior_answers: priorAnswers,
-        composer_idle: await composerIdle(question, page.locator(ui.send)),
+        composer_idle: composer.idle,
+        composer,
         selected_sources: sourceDiagnostics.selected_sources,
         source_selection: sourceDiagnostics,
         fresh_chat_control: (await newChat.count()) === 1,
@@ -326,7 +465,6 @@ export function browserChat(
     historyPolicy: BrowserHistoryPolicy,
 ): BrowserChat {
     const question = page.locator(ui.question);
-    const send = page.locator(ui.send);
     let preparedSourceCount = 0;
     let previousUserTurns = 0;
     let previousAnswers = 0;
@@ -349,10 +487,9 @@ export function browserChat(
                 throw new BrowserFailure('browser_fresh_chat');
             }
             preparedSourceCount = await selectedSourceCount(page);
-            if (!(await composerIdle(question, send))) throw new BrowserFailure('browser_ui');
+            if (!(await composerIdle(question))) throw new BrowserFailure('browser_ui');
             checkTarget(page, request.notebookId);
             await question.fill(request.question, { timeout: actionTimeout });
-            await uniqueVisible(send);
             if ((await question.inputValue({ timeout: actionTimeout })) !== request.question) {
                 throw new BrowserFailure('browser_ui');
             }
@@ -368,13 +505,12 @@ export function browserChat(
                 throw new BrowserFailure('browser_fresh_chat');
             }
             if ((await selectedSourceCount(page)) !== preparedSourceCount) throw new BrowserFailure('browser_sources');
-            if (!(await composerIdle(question, send))) throw new BrowserFailure('browser_ui');
             checkTarget(page, request.notebookId);
-            await send.click({ timeout: actionTimeout });
+            await clickSend(question, page, request.notebookId);
         },
         async snapshot(): Promise<BrowserSnapshot | null> {
             checkTarget(page, request.notebookId);
-            if (!(await composerIdle(question, send))) return null;
+            if (!(await composerIdle(question))) return null;
             const turns = page.locator(ui.userTurns);
             const answers = page.locator(ui.answers);
             const userCount = await turns.count();

@@ -91,6 +91,9 @@ export function verifyBrowserSources(observation: BrowserSourceObservation) {
         if (notebook_count === composer_count) return accepted(composer_count, 'selected_matches_total');
         if (master_matches === 1 && master_state === 'checked') return accepted(composer_count, 'master_and_composer');
     }
+    if (master_matches === 1 && master_state === 'checked' && notebook_count !== null && notebook_count > 0) {
+        return accepted(notebook_count, 'master_and_total');
+    }
     if (rows_checked > 0 && rows_checked === rows) {
         if (notebook_count === rows) return accepted(rows, 'rows_match_total');
         if (notebook_count === null && master_matches === 1 && master_state === 'checked') {
@@ -136,17 +139,27 @@ export function parseBrowserHeadless(value: string | undefined): boolean {
     throw new Error('CONSULT_BROWSER_HEADLESS deve ser true ou false.');
 }
 
-interface ComposerState {
+export interface ComposerState {
     inputReady: boolean;
     placeholder: string;
     buttonVisible: boolean;
     buttonLabel: string;
     icon: string;
     stopVisible: boolean;
+    buttonDisabled?: boolean;
+    inputEmpty?: boolean;
+    submitControl?: boolean;
 }
 
-/** A visible stop control or busy input vetoes completion, even if copy controls are present. */
+/** A disabled, identified send control is normal when the composer is empty. */
 export function isComposerIdle(state: ComposerState): boolean {
+    const idlePlaceholder = /^(faça uma pergunta|pergunte|ask a question|ask anything|ask or create)/i.test(
+        state.placeholder,
+    );
+    const sendRecognized =
+        /^(arrow_upward|arrow_upward_alt|send|arrow_up|lucide-arrow-up)$/i.test(state.icon) ||
+        /^(send|enviar)(?:\s|$)/i.test(state.buttonLabel);
+    const knownControl = state.submitControl === true && idlePlaceholder;
     return (
         state.inputReady &&
         state.buttonVisible &&
@@ -154,8 +167,7 @@ export function isComposerIdle(state: ComposerState): boolean {
         !/^(respondendo|responding|gerando|generating|thinking|pensando)(?:\s|[.…]|$)/i.test(state.placeholder) &&
         !/stop|parar|interromper|cancel/i.test(state.buttonLabel) &&
         !/^(stop|stop_circle|square|cancel)$/i.test(state.icon) &&
-        (/^(arrow_upward|arrow_upward_alt|send)$/i.test(state.icon) ||
-            /^(send|enviar)(?:\s|$)/i.test(state.buttonLabel))
+        (sendRecognized || knownControl)
     );
 }
 

@@ -60,3 +60,18 @@ Rodar os casos pareados do benchmark na mesma conta e snapshot, incluindo pergun
 ### BROWSER_SOURCES durante a homologação
 
 O adaptador verifica fontes antes de preencher a pergunta e novamente antes do clique. Aguarda até 12 s por duas observações estáveis em cada verificação, sem alterar checkboxes. Usa os controles e contagens efetivamente observados: seletor global, linhas de fonte, contagem selecionada no compositor e total independente do notebook quando disponível. Um número sozinho não prova seleção total; estado desmarcado/misto ou divergência bloqueia. Painel recolhido ou virtualizado não é rejeitado apenas por falta de linhas se houver outra evidência suficiente. Execute `node tools/consultation-browser-worker.ts check` como operador e confira `source_selection.reason` e `selected_sources`; se necessário, abra o painel de fontes do perfil dedicado e confira a seleção manualmente. O diagnóstico nunca envia pergunta. BROWSER_SOURCES é bloqueio pré-clique no browser, ainda que a observação do transporte stdio seja reply_received. A reserva anterior permanece imutável e recuperar não executa nova consulta; após corrigir o ambiente/código, faça uma nova demanda autorizada com novo ID. Os seletores alternativos ainda precisam de homologação no DOM real.
+
+### Diagnóstico do compositor e teste sem Copilot
+
+O estado `master_and_total` aceita o seletor global marcado e o total independente positivo do notebook, na ausência de evidência contraditória. Isso cobre o painel recolhido observado na homologação com 43 fontes. O campo `composer` do check mostra somente estados, candidatos e flags dos controles, sem texto da conversa, credenciais, títulos de fonte ou conteúdo do notebook. `composer_idle: true` e `selected_sources` positivo são pré-condições de teste, não prova de funcionamento de envio/captura. O envio exige um controle único e identificado no compositor, habilitado após preencher a pergunta, e preserva o veto de interrupção. Não envia se houver ambiguidade.
+
+Para validar o transporte sem gastar créditos do Copilot, use o fluxo manual do helper com um novo ID e pergunta curta. No Bash:
+
+```bash
+id="web-smoke-$(date +%s)"
+mkdir -p .pipeline-runtime/consultations
+printf '%s\n' '{"question":"Identifique em poucas linhas os principais projetos representados nas fontes e cite suas evidências.","timeoutSeconds":300}' > ".pipeline-runtime/consultations/$id.json"
+npm run --silent consult -- "$id" --receipt-only
+```
+
+O notebook padrão e o provedor vêm da configuração local. O recibo deve identificar provider browser e answerChars/evidenceChars positivos para um resultado utilizável (OK ou PARCIAL); o resultado integral fica no arquivo local do ID. Não repita o mesmo ID para forçar outra submissão. Só volte ao Copilot após validar esse caminho.

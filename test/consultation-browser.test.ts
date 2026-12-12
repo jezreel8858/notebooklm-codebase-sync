@@ -140,6 +140,18 @@ test('composer requires a visible send state and vetoes stop, busy placeholder, 
         stopVisible: false,
     };
     assert.equal(isComposerIdle(idle), true);
+    const emptySubmit = {
+        ...idle,
+        buttonLabel: '',
+        icon: '',
+        inputEmpty: true,
+        buttonDisabled: true,
+        submitControl: true,
+    };
+    assert.equal(isComposerIdle(emptySubmit), true);
+    assert.equal(isComposerIdle({ ...emptySubmit, stopVisible: true }), false);
+    assert.equal(isComposerIdle({ ...emptySubmit, placeholder: 'Respondendo...' }), false);
+    assert.equal(isComposerIdle({ ...emptySubmit, submitControl: false }), false);
     for (const busy of [
         { stopVisible: true },
         { placeholder: 'Respondendo...' },
@@ -185,6 +197,17 @@ test('source guard accepts independently corroborated counts in collapsed and vi
         rows_checked: 0,
     };
     assert.equal(verifyBrowserSources(collapsed).selected_sources, 43);
+    const observedByOperator: BrowserSourceObservation = {
+        ...allSources,
+        rows_checked: 0,
+        composer_count: null,
+    };
+    assert.equal(verifyBrowserSources(observedByOperator).selected_sources, 43);
+    assert.equal(verifyBrowserSources(observedByOperator).reason, 'master_and_total');
+    assert.equal(verifyBrowserSources({ ...observedByOperator, composer_count: 42 }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...observedByOperator, rows_unchecked: 1 }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...observedByOperator, master_state: 'unchecked' }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...observedByOperator, notebook_count: null }).selected_sources, null);
     const virtualized = { ...allSources, rows_checked: 5, notebook_count: null };
     assert.equal(verifyBrowserSources(virtualized).selected_sources, 43);
     assert.equal(verifyBrowserSources({ ...collapsed, notebook_count: null }).selected_sources, null);
