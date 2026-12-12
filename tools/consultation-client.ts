@@ -285,6 +285,7 @@ export function normalizeReply(
     const answer = sanitize(payload.answer);
     // Only the consultation answer and its native evidence are retained, not the raw provider envelope.
     // Do not shorten a valid response or discard citation metadata to fit model context.
+    const browserCapture = record(payload.browser_capture);
     let evidence: string;
     try {
         evidence = JSON.stringify(
@@ -293,7 +294,16 @@ export function normalizeReply(
                     sources_used: payload.sources_used ?? [],
                     citations: payload.citations ?? {},
                     references: payload.references ?? [],
-                    ...(record(payload.browser_capture) ? { browser_capture: payload.browser_capture } : {}),
+                    ...(browserCapture
+                        ? {
+                              browser_capture: {
+                                  ...browserCapture,
+                                  ...(browserCapture.capture_version === 1
+                                      ? { answer_sanitized: answer !== payload.answer }
+                                      : {}),
+                              },
+                          }
+                        : {}),
                 },
                 sanitize,
             ),

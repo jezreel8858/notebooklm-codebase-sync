@@ -1,5 +1,6 @@
 import { setTimeout as delay } from 'node:timers/promises';
 import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
+import { diagramType } from './consultation-validation.ts';
 
 export type BrowserFailureCode =
     | 'browser_start'
@@ -338,9 +339,7 @@ function fencedBlock(code: string): string {
     let longest = 2;
     for (const match of code.matchAll(/`+/g)) longest = Math.max(longest, match[0].length);
     const fence = '`'.repeat(longest + 1);
-    const mermaid =
-        /^\s*(?:sequenceDiagram|flowchart|graph|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline)\b/;
-    const language = mermaid.test(code) ? 'mermaid' : '';
+    const language = diagramType(code) !== null ? 'mermaid' : '';
     return fence + language + '\n' + code + (code.endsWith('\n') ? '' : '\n') + fence;
 }
 
@@ -350,10 +349,13 @@ export function renderBrowserAnswer(snapshot: BrowserSnapshot) {
     let answer = '';
     const unplaced: string[] = [];
     for (const [index, code] of snapshot.codeBlocks.entries()) {
-        if (!code.trim()) continue;
+        if (!code.trim()) {
+            if (snapshot.codeDisplayTexts?.[index]?.trim()) unplaced.push(fencedBlock(code));
+            continue;
+        }
         const displayed = snapshot.codeDisplayTexts?.[index] ?? code;
         const offset = displayed ? snapshot.answer.indexOf(displayed, cursor) : -1;
-        if (offset < 0) {
+        if (offset < 0 || snapshot.answer.indexOf(displayed, offset + displayed.length) >= 0) {
             unplaced.push(fencedBlock(code));
             continue;
         }
@@ -394,12 +396,17 @@ export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clo
                 const rendered = renderBrowserAnswer(snapshot);
                 return {
                     status: 'success',
-                    // The rendered UI is not a verified byte-for-byte native Markdown/citation export.
-                    partial: true,
+                    // Operational success is distinct from native format and semantic verification.
+                    partial: rendered.unplacedBlocks > 0,
                     answer: rendered.answer,
                     references: snapshot.references,
                     browser_capture: {
                         format: 'rendered_markdown',
+                        capture_version: 1,
+                        response_complete: true,
+                        capture_integrity: rendered.unplacedBlocks > 0 ? 'LIMITED' : 'NO_DETECTED_LOSS',
+                        unplaced_code_blocks: rendered.unplacedBlocks,
+                        native_markdown: 'NOT_CHECKED',
                         selected_source_count: selectedSources,
                         citation_mapping: 'NOT_CHECKED',
                         code_blocks: snapshot.codeBlocks,

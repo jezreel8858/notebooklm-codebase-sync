@@ -45,3 +45,5 @@ Não use o roteiro como autorização para executar testes de projetos corporati
 ## Revisão crítica proporcional
 
 Na mesma execução do validador, ensaie três perspectivas com uma fixture de história: requisito material omitido ou alternativa menor; caminho alternativo/falha atingível (por exemplo, estado nulo ou contrato incompatível); teste proposto que apenas confirma a implementação, sem detectar a regressão. Verifique localização e evidência, impacto, correção/alternativa e teste discriminante no ledger/parecer existente, sem nova delegação ou escrita. Um caso sem defeitos deve poder concluir com zero achados e limitações explícitas. A fixture/código decide o gabarito; o agente não executa os testes sugeridos. Para comparação com a revisão-base, use o cenário technical-lead em [avaliação comparativa](../agent-routing/README.md#avaliação-comparativa-de-comportamento).
+
+Na verificação de coordenadas, preserve coordinate_checks do helper por lote: matched/total inclui MISMATCH e UNAVAILABLE no denominador. Não chame esse indicador de confiabilidade global nem agregue checks duplicados; sustentação e cobertura do fluxo permanecem avaliação independente.

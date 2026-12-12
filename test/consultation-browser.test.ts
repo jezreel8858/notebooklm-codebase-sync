@@ -75,12 +75,14 @@ test('browser waits for positive completion and stable full answer; never return
         '11111111-2222-3333-4444-555555555555',
         (value) => value,
     );
-    assert.equal(normalized.status, 'PARCIAL');
+    assert.equal(normalized.status, 'OK');
     if (!('answer' in normalized)) assert.fail('missing answer');
     assert.equal(normalized.truncated, false);
     assert.equal(normalized.answer, result.answer);
     assert.match(normalized.evidence, /sequenceDiagram/);
     assert.match(normalized.evidence, /NOT_CHECKED/);
+    assert.equal(JSON.parse(normalized.evidence).browser_capture.capture_integrity, 'NO_DETECTED_LOSS');
+    assert.equal(JSON.parse(normalized.evidence).browser_capture.answer_sanitized, false);
 });
 
 test('browser times out on intermediate text and never replays a submitted request', async () => {
@@ -390,4 +392,27 @@ test('unknown chat layout never certifies empty or stable history', async () => 
     assert.equal(sameTurnCounts(state, state), false);
     const result = await waitForBrowserHistory(async () => state, 5000, clock);
     assert.equal(result, null);
+});
+
+test('unplaced code remains intact but makes browser capture operationally partial', async () => {
+    const snapshot = sample('Introdução e conclusão.', true);
+    snapshot.codeBlocks = ['sequenceDiagram\n    A->>B: pedido'];
+    const fixtureResult = fixture([snapshot]);
+    const reply = await queryBrowserChat(fixtureResult.chat, 5000, fixtureResult.clock);
+    assert.equal(reply.partial, true);
+    assert.equal(reply.browser_capture.unplaced_code_blocks, 1);
+    assert.equal(reply.browser_capture.capture_integrity, 'LIMITED');
+    assert.ok(reply.answer.includes(snapshot.codeBlocks[0]!));
+    const result = normalizeReply({ structuredContent: reply }, '11111111-2222-3333-4444-555555555555', (s) => s);
+    assert.equal(result.status, 'PARCIAL');
+});
+
+test('duplicate rendered code positions are not silently replaced or treated as fully placed', () => {
+    const code = 'sequenceDiagram\n    A->>B: request';
+    const snapshot = sample(code + '\n\n' + code, true);
+    snapshot.codeBlocks = [code];
+    const rendered = renderBrowserAnswer(snapshot);
+    assert.equal(rendered.unplacedBlocks, 1);
+    assert.ok(rendered.answer.startsWith(snapshot.answer));
+    assert.ok(rendered.answer.includes('```mermaid\n' + code + '\n```'));
 });

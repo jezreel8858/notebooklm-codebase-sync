@@ -27,6 +27,7 @@ import {
 import { asciiJson, consultationPage } from './consultation-output.ts';
 import { parseBrowserHeadless, parseBrowserHistory } from './consultation-browser-core.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
+import { projectPreparedResult } from './consultation-projection.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -151,6 +152,7 @@ async function main(): Promise<void> {
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
                 'Recuperação: substitua prepared por recover-prepared (somente leitura) ou inspect-prepared (projeção).',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
+                'Projeção: project-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--unit <index|answer|evidence|mermaid-N|section-N>] [--offset <n>]',
                 'root-agent = agent-root ou lt-root (handoff.from), nunca o diretório do workspace.',
                 'Sintaxe posicional anterior continua aceita para operadores.',
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
@@ -165,6 +167,17 @@ async function main(): Promise<void> {
     if (isPreparedCommand(name)) {
         // Reject malformed input before resolving the local directory, policy or provider.
         const parsed = parsePreparedArguments(name, args);
+        if (parsed.command === 'project-prepared') {
+            const projection = await projectPreparedResult(
+                projectRoot,
+                parsed.ref,
+                parsed.rootAgent,
+                parsed.unit,
+                parsed.offset,
+            );
+            emit(projection, projection.status === 'OK' || projection.status === 'PARCIAL' ? 0 : 1);
+            return;
+        }
         const directory = consultationsDirectory(projectRoot, false);
         if (parsed.command === 'prepare') {
             emit(

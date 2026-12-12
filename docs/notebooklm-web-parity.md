@@ -11,7 +11,7 @@ O helper existente já envia uma consulta nova, todas as fontes por padrão, tim
 - T03: Playwright opcional, Chrome instalado, perfil exclusivo local, login manual visível; consultas headless por padrão. Lock local impede uso simultâneo do perfil. Sem exportar/importar cookies.
 - T04: adaptador interno stdio reutiliza timeout, cancelamento e limite do helper. Confirma notebook, política de histórico, todas as fontes selecionadas, pergunta e uma tentativa de submissão. O modo continue exige autorização local explícita.
 - T05: exige novo par de mensagens, marcador de conclusão fora de blocos de código, input ocioso, botão de envio (não stop), ausência de estado Respondendo e três observações estáveis; timeout bloqueia. Não considere isso homologação do DOM atual.
-- T06: preserva texto renderizado, restaura fences Mermaid a partir de pre/code sem clipboard do sistema, conserva blocos e marcadores de citação; não declara Markdown original ou mapa número → source_id. Resultado web PARCIAL por construção até validação da extração; nunca fabrica evidência.
+- T06: preserva texto renderizado, restaura fences Mermaid a partir de pre/code sem clipboard do sistema, conserva blocos e marcadores de citação; não declara Markdown original ou mapa número → source_id. Resultado web OK quando a captura termina e a reconstrução não detecta perda; PARCIAL quando há limitação material. A equivalência nativa continua não verificada; nunca fabrica evidência.
 - T07: erros categorizados e sem retry automático. Cancelamento do processo usa o mecanismo já existente. Estado incerto mantém a reserva. O provedor é registrado no journal e na projeção.
 - T08: benchmark pareado offline (ver eval/notebook-web-parity). Comparar qualidade, integridade e latência contra código da mesma revisão.
 - T09: documentação de setup, operação, rollback e limitações.
@@ -66,7 +66,7 @@ O JSON mostra estado do compositor, contagem de fontes selecionadas, turnos ante
 
 BROWSER_START: Playwright/Chrome/perfil indisponível; BROWSER_BUSY: perfil ocupado ou lock não recuperável; BROWSER_AUTH_REQUIRED: sessão redirecionada para login; BROWSER_TARGET: destino diferente; BROWSER_FRESH_CHAT: política fresh sem conversa vazia/nova comprovada antes do envio; BROWSER_HISTORY_UNSTABLE, BROWSER_DRAFT_PRESENT, BROWSER_HISTORY_CHANGED e BROWSER_PROMPT_CHANGED: bloqueios anteriores ao clique; BROWSER_TURN_CORRELATION: falha de correlação após tentativa de envio; BROWSER_SOURCES: seleção não comprovada; BROWSER_UI: interface incompatível/efeito incerto; BROWSER_TIMEOUT: não houve conclusão comprovada. A observação query/reply_received é do adaptador local, não prova de envio/efeito no Google. TIMEOUT, CANCELLED e erros do transporte existente mantêm seus significados. Nunca faça fallback ou retry após reserva, nem trate texto estável como conclusão técnica.
 
-O browser retorna PARCIAL sem truncamento local; o texto renderizado, os blocos de código e os fences reconstruídos ficam integralmente no resultado sanitizado dentro dos limites. Blocos cujo local não puder ser comprovado são anexados e a limitação é registrada. Não usa clipboard do sistema nem alega exportação Markdown nativa; a captura do botão Copiar e o mapa de citações precisam de homologação adicional. O formato nativo Markdown, os IDs de citação e a quantidade total de fontes em UI virtualizada não estão comprovados. Se o botão de copiar aparecer antes da conclusão ou os seletores mudarem, o ensaio autenticado deverá rejeitar o adaptador até correção. O estado da interface web não prova nível de raciocínio, modelo ou identidade da conta. Operador verifica conta, plano, notebook, fontes e configuração.
+O browser retorna OK em captura operacional concluída sem perda detectada, ou PARCIAL por limitação material (por exemplo, blocos sem posição verificável), truncamento ou término não confirmado; resultados antigos mantêm seu status; o texto renderizado, os blocos de código e os fences reconstruídos ficam integralmente no resultado sanitizado dentro dos limites. Blocos cujo local não puder ser comprovado são anexados e a limitação é registrada. Não usa clipboard do sistema nem alega exportação Markdown nativa; a captura do botão Copiar e o mapa de citações precisam de homologação adicional. O formato nativo Markdown, os IDs de citação e a quantidade total de fontes em UI virtualizada não estão comprovados. Se o botão de copiar aparecer antes da conclusão ou os seletores mudarem, o ensaio autenticado deverá rejeitar o adaptador até correção. O estado da interface web não prova nível de raciocínio, modelo ou identidade da conta. Operador verifica conta, plano, notebook, fontes e configuração.
 
 ## Aceite para promoção
 
@@ -121,6 +121,32 @@ Em 12 de dezembro de 2026, com o Chrome autenticado no perfil dedicado e a polí
 | Rastreamento arquitetural                   |          81,7 s |                 10.679 |                44 |                    63 |
 | Recuperação de resultado, pergunta com CRLF |          50,5 s |                  5.190 |                23 |                    30 |
 
-Os três resultados foram `PARCIAL`, com `truncated: false`. Após recarga, cada pergunta correspondeu integralmente a um único cartão. O corpo final renderizado e sanitizado, os blocos de código e os marcadores coincidiram com o journal. A pergunta arquitetural com cabeçalhos correspondeu nas variantes de Markdown reconstruído. O campo de composição do Chrome representa CRLF e CR como LF. A verificação imediatamente anterior ao clique aceita essa representação e preserva os demais caracteres, inclusive indentação e linhas em branco.
+Os três resultados foram `PARCIAL` na versão homologada então (que classificava toda captura web como parcial), com `truncated: false`. O status histórico não é reescrito. Após recarga, cada pergunta correspondeu integralmente a um único cartão. O corpo final renderizado e sanitizado, os blocos de código e os marcadores coincidiram com o journal. A pergunta arquitetural com cabeçalhos correspondeu nas variantes de Markdown reconstruído. O campo de composição do Chrome representa CRLF e CR como LF. A verificação imediatamente anterior ao clique aceita essa representação e preserva os demais caracteres, inclusive indentação e linhas em branco.
 
 Os tempos abrangem o processo inteiro, com preparação da interface, espera e captura. O diagnóstico encontrou um componente de pensamento por resposta e nenhum botão identificado como exportação Markdown nos cartões inspecionados. A homologação cobre o transporte e a integridade da captura renderizada. A equivalência com Markdown nativo, o vínculo dos marcadores a IDs de fontes e a qualidade semântica das respostas continuam sem medição.
+
+## Validação determinística e projeção
+
+O status do helper é operacional. OK não afirma acurácia semântica nem equivalência byte a byte ao Markdown nativo. A captura registra versão, conclusão observada, perda detectada na reconstrução, quantidade de blocos sem posição, sanitização da resposta e política de histórico. Citações nativas sem mapa continuam NOT_CHECKED. Não reclassifique resultados históricos.
+
+Após retorno utilizável, o consultor usa project-prepared para obter um índice de seções e diagramas, indicadores de consistência de rótulos E, mapa nativo quando comparável e validação de sintaxe Mermaid quando disponível. O helper trabalha sobre a referência validada (hash, raiz, reserva, destino); não carrega política de destino, consulta o Google ou modifica o journal. A precisão semântica permanece NOT_MEASURED; o percentual de referências estruturais não comprova coordenadas. Em LT, lt:evidence verify acrescenta coordinate_checks: matched / total, incluindo checks conflitantes e indisponíveis. Não amplia a autorização do consultor para acessar clones.
+
+### Instalação opcional do parser Mermaid (operador)
+
+Com Playwright e Chrome já instalados para o provedor browser, instale o bundle oficial fixado, conforme política local:
+
+```sh
+npm install --prefix .pipeline-tools/notebooklm-validation --no-save --no-package-lock --ignore-scripts mermaid@12.4.1
+```
+
+O parser roda em Chrome headless efêmero, sem perfil Google, sem renderizar o diagrama, com página offline e requisições bloqueadas. Não é iniciado quando não há diagramas. Limites: até 12 diagramas de 64 KiB por índice, prazo limitado; diretivas/configurações de diagrama não são executadas. Sem parser ou runtime compatível, ou se o limite for excedido, o resultado é NOT_CHECKED; o texto permanece disponível integralmente. Não instale automaticamente em uma demanda. O CI inclui um smoke com sintaxe válida/inválida, sem Google.
+
+### Leitura e validação de consulta já armazenada
+
+Na raiz do checkout, usando a referência exata original:
+
+```sh
+npm run --silent consult -- project-prepared <request_id> <sha256> --root-agent agent-root --source-receipt-id <source_receipt_id> --unit index
+```
+
+Troque apenas a unidade por mermaid-N/section-N observado, answer ou evidence e siga --offset com next_offset até null. O teto de 8 KiB inclui o JSON ASCII-safe, sem truncamento silencioso; inline_mermaid só contém um diagrama inteiro. A lista units pode omitir entradas (omitted_units explícito). O parser é chamado apenas na projeção index; leia o índice uma vez e reutilize. O retorno de transporte é preservado mesmo quando a avaliação estrutural identifica problemas. O consultor avalia a sustentação conforme o pedido e não pode declarar confiabilidade percentual genérica. As métricas estruturais reconhecem convenções Markdown/rótulos E e são limitadas a elas; não identificam relações sem evidência.
