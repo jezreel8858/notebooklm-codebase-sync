@@ -12,7 +12,13 @@ export type PreparedArguments =
     | { command: 'prepare'; requestId: string; rootAgent: string; sourceReceiptId: string }
     | { command: 'inspect-prepared'; ref: PreparedReference; rootAgent: string }
     | { command: 'prepared' | 'recover-prepared'; ref: PreparedReference; rootAgent: string; receiptOnly: boolean }
-    | { command: 'read-prepared'; ref: PreparedReference; rootAgent: string; field: 'answer' | 'evidence'; offset: number };
+    | {
+          command: 'read-prepared';
+          ref: PreparedReference;
+          rootAgent: string;
+          field: 'answer' | 'evidence';
+          offset: number;
+      };
 
 export function isPreparedCommand(value: string | undefined): value is PreparedCommand {
     return (
