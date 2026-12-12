@@ -56,6 +56,8 @@ Handoff PREPARE com proposta docs-engineer e alvo/modalidade; APPLY com prévia 
 
 ## Contrato de saída
 
+Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+
 result conforme publication-contract.md: PREVIEW_READY, VERIFIED, NO_CHANGE, PARTIAL, UNVERIFIED_EFFECT ou BLOCKED. Preserve prévia integral, autorização vinculada, efeitos observados e lacunas; outcome pending em prévia/efeito incerto, sem promoção de status.
 
 ## Condições de parada

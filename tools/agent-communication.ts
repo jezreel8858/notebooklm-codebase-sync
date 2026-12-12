@@ -20,22 +20,62 @@ function text(v: unknown): v is string {
     return typeof v === 'string' && !!v.trim();
 }
 
+function validAddress(id: unknown, root: unknown, agent: unknown, task: unknown, stored = false) {
+    return (
+        text(id) &&
+        receiptIdPattern.test(id) &&
+        (root === activeRoot || (stored && root === historicalRoot && task === 'REFINE_PROMPT')) &&
+        text(agent) &&
+        Object.hasOwn(tasks, agent) &&
+        text(task) &&
+        tasks[agent as keyof typeof tasks].includes(task)
+    );
+}
+
 /** Correlation only. A valid envelope cannot authenticate the host or authorize a dispatch. */
 export function matchesReceipt(h: unknown, r: unknown, source: 'handoff' | 'stored' = 'handoff') {
     return (
         isRecord(h) &&
-        text(h.id) &&
-        receiptIdPattern.test(h.id) &&
-        (h.from === activeRoot || (source === 'stored' && h.from === historicalRoot && h.task === 'REFINE_PROMPT')) &&
-        text(h.to) &&
-        Object.hasOwn(tasks, h.to) &&
-        text(h.task) &&
-        tasks[h.to as keyof typeof tasks].includes(h.task) &&
+        validAddress(h.id, h.from, h.to, h.task, source === 'stored') &&
         isRecord(r) &&
         r.id === h.id &&
         r.agent === h.to &&
         r.return_to === h.from &&
         r.task === h.task
+    );
+}
+
+/** Structural checks for one live envelope. Only a pair can establish correlation. */
+export function validHandoff(
+    h: unknown,
+): h is Record<string, unknown> & { id: string; payload: Record<string, unknown> } {
+    return (
+        isRecord(h) &&
+        Object.keys(h).length === 5 &&
+        validAddress(h.id, h.from, h.to, h.task) &&
+        isRecord(h.payload) &&
+        Object.keys(h.payload).length > 0
+    );
+}
+
+export function validReceipt(r: unknown): r is Record<string, unknown> {
+    if (!isRecord(r) || !validAddress(r.id, r.return_to, r.agent, r.task)) return false;
+    const { outcome, result, diagnostic } = r;
+    if (outcome === 'blocked' || outcome === 'failed') {
+        return (
+            Object.keys(r).length === 7 &&
+            (result === null || isRecord(result)) &&
+            isRecord(diagnostic) &&
+            text(diagnostic.code) &&
+            text(diagnostic.observed) &&
+            text(diagnostic.next_step)
+        );
+    }
+    return (
+        Object.keys(r).length === 6 &&
+        (outcome === 'completed' || outcome === 'pending' || outcome === 'partial') &&
+        isRecord(result) &&
+        Object.keys(result).length > 0
     );
 }
 
@@ -82,24 +122,11 @@ function bindsReview(ref: Record<string, unknown>, r: Record<string, unknown>, r
 
 /** Offline contract check over an observed pair. Domain evidence and actual effects still require review. */
 export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown>) {
-    if (!isRecord(h) || !isRecord(h.payload) || !isRecord(r) || !matchesReceipt(h, r) || !text(h.id))
-        return 'INVALID_RECEIPT';
-    if (
-        Object.keys(h).some((k) => !['id', 'from', 'to', 'task', 'payload'].includes(k)) ||
-        Object.keys(r).some(
-            (k) => !['id', 'agent', 'return_to', 'task', 'outcome', 'result', 'diagnostic'].includes(k),
-        ) ||
-        !Object.hasOwn(r, 'result')
-    )
-        return 'INVALID_RECEIPT';
+    if (!validHandoff(h) || !validReceipt(r) || !matchesReceipt(h, r)) return 'INVALID_RECEIPT';
     if (accepted?.has(h.id)) return isDeepStrictEqual(accepted.get(h.id), r) ? 'DUPLICATE' : 'INVALID_RECEIPT';
-    const { outcome, result, diagnostic } = r;
-    if (outcome === 'blocked' || outcome === 'failed') {
-        return isRecord(diagnostic) && text(diagnostic.code) && text(diagnostic.observed) && text(diagnostic.next_step)
-            ? 'STOP'
-            : 'INVALID_RECEIPT';
-    }
-    if (!isRecord(result) || Object.keys(h.payload).length === 0) return 'INVALID_RECEIPT';
+    const { outcome, result } = r;
+    if (outcome === 'blocked' || outcome === 'failed') return 'STOP';
+    if (!isRecord(result)) return 'INVALID_RECEIPT';
     const status = result.status;
     switch (h.to) {
         case 'notebooklm-consultant':

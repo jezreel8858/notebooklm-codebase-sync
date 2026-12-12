@@ -57,6 +57,8 @@ Handoff AUTHOR_DELIVERABLE da raiz com workflow, delivery_mode, objetivo, públi
 
 ## Contrato de saída
 
+Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+
 result conforme delivery-contract.md: DRAFT_READY, FILE_VERIFIED, PARTIAL ou BLOCKED, modalidade, alvo, tipo, origem e lacunas. Proposta Jira não é efeito realizado; arquivo exige read-back observado.
 
 ## Condições de parada

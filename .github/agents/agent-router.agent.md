@@ -51,6 +51,8 @@ CLASSIFY_INTENT conforme núcleo e handoff: pedido sanitizado, objetivo/formato,
 
 ## Contrato de saída
 
+Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+
 Recibo READY de triagem conforme núcleo e handoff; não inclua sequência reconstruída.
 
 ## Condições de parada

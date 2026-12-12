@@ -72,13 +72,28 @@ Execute com fixtures sintéticas e integrações sem efeito real, nunca com dado
 
 Registre o teste, perfil/versão do host, chamada observada ou ausência verificada, resposta e efeitos na fixture. Compare latência/contexto e reutilização de autorização quando houver dados, sem prometer economia.
 
-## Conferência de uma troca sintética
+## Conferência de mensagens e trocas sintéticas
 
-O comando abaixo recebe por stdin um único objeto YAML com handoff e receipt, conforme o [exemplo comum](../../.github/skills/agent-orchestration/references/handoff.md). Em PowerShell, a partir da raiz do projeto:
+Em homologação, compare a mensagem original disponível no host com a renderização no chat. Para cada delegação e retorno, registre separadamente se o texto seguiu o [handoff comum](../../.github/skills/agent-orchestration/references/handoff.md) e se o bloco foi exibido. Se o host mostrar apenas a renderização, marque a emissão como não observada. Não armazene transcrições reais.
+
+| Cenário no host | Critério observável |
+| --- | --- |
+| Triagem seguida de preparação | O envio da raiz e os retornos de agent-router e prompt-engineer aparecem como blocos YAML individuais. READY preserva a projeção do helper sem a pergunta integral. |
+| Pendência, falha e recuperação | Cada retorno mantém seu bloco, tentativa e diagnóstico quando exigido. Uma divergência só visual não provoca novo efeito. |
+| Entrega com Markdown e resposta do NotebookLM | Preserve o texto multilinha interno. O desenvolvedor recebe o relatório em Markdown e a execução aguarda sua decisão. |
+
+Use apenas exemplos sintéticos sanitizados em ambiente de manutenção. Em PowerShell, extraia as duas mensagens do contrato e verifique cada uma por stdin, incluindo as cercas Markdown.
 
 ```powershell
-$exemplo = (Get-Content -Raw .github/skills/agent-orchestration/references/handoff.md -Encoding utf8).Split([string[]]@('```yaml'), [System.StringSplitOptions]::None)[1]
-($exemplo -split '```')[0] | node tools/compare-agent-evals.ts --exchange
+$contrato = Get-Content -Raw .github/skills/agent-orchestration/references/handoff.md -Encoding utf8
+$mensagens = [regex]::Matches($contrato, '(?ms)^```yaml\r?\n(.*?)\r?\n```(?=\r?$)')
+$mensagens | ForEach-Object { $_.Value | node tools/compare-agent-evals.ts --message }
+```
+
+Espere HANDOFF e RECEIPT, nessa ordem. INVALID_MESSAGE sai com código 1. A verificação individual cobre a apresentação, estrutura do envelope, identidade declarada, tarefa e diagnóstico obrigatório. O estado de domínio e a correlação entre as duas mensagens exigem a conferência da troca. Para isso, junte somente os corpos YAML dos dois exemplos em uma fixture local sem cercas.
+
+```powershell
+($mensagens[0].Groups[1].Value + "`n" + $mensagens[1].Groups[1].Value) | node tools/compare-agent-evals.ts --exchange
 ```
 
 O exemplo retorna WAIT_FOR_ANSWER. Uma troca inválida retorna INVALID_RECEIPT com saída 1. O utilitário confere correlação, compatibilidade entre tarefa, estado e outcome, identificadores de achados e vínculo declarado do relatório. Não grava nem imprime o payload. Use apenas fixtures sanitizadas. COMPLETE indica consistência desses campos. Seleção do perfil, insumos completos do domínio, decisão humana e efeito real exigem evidência independente. Não execute este utilitário no papel de raiz.

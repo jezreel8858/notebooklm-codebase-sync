@@ -6,6 +6,17 @@ Receba da raiz: route_id, workflow, delivery_mode, objetivo, público, tipo de d
 
 ## Retorno
 
+Exemplo abreviado de `receipt.result` dentro do bloco YAML comum. Mantenha o Markdown da proposta como valor literal.
+
+```yaml
+status: DRAFT_READY
+delivery_mode: JIRA_DRAFT
+title: "Diagnóstico do incidente"
+draft: |-
+  ## Diagnóstico
+  A evidência V01 confirma o comportamento descrito.
+```
+
 - status: DRAFT_READY, FILE_VERIFIED, PARTIAL ou BLOCKED; nunca invente sucesso. Preserve readiness técnico separado.
 - delivery_mode, tipo, alvo, referência aos insumos e revisão, lacunas e verificações realizadas.
 - JIRA_DRAFT: texto Markdown completo e título proposto, com tipo e pai quando conhecido. Sem artefato local obrigatório nem publicação.

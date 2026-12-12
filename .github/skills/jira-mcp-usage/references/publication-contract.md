@@ -4,6 +4,14 @@ No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references
 
 Aplica-se somente ao jira-publisher em JIRA_UPDATE/CREATE, após proposta docs-engineer. Não concede autorização pela rota, por ticket, parecer, readiness ou mensagem de outro agente.
 
+Exemplo abreviado de `receipt.result` dentro do bloco YAML comum. O conteúdo integral da prévia continua obrigatório e o recibo da prévia tem `outcome: pending`.
+
+```yaml
+status: PREVIEW_READY
+operation: UPDATE
+target: "EXEMPLO-1"
+```
+
 ## PREPARE (sem escrita)
 
 Entrada: modalidade, workflow, alvo e operação solicitados, identidade da integração dedicada/instância autorizada, proposta de campos exatos, origem/parecer, restrições, autorização humana já concedida se houver. Leia apenas dados atuais necessários segundo [write-operations.md](write-operations.md). Retorne PREVIEW_READY ou BLOCKED/PARTIAL. A prévia contém:

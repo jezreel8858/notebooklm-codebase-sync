@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { activeRoot, inspectExchange, tasks } from '../tools/agent-communication.ts';
+import { checkMessageFixture } from '../tools/compare-agent-evals.ts';
 import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 
@@ -99,6 +100,15 @@ const catalog = parse(read('.github/agents/catalog.yaml')) as Catalog;
 const agentsDir = path.join(projectRoot, '.github', 'agents');
 const scenarios = parse(read('eval/agent-routing/cases.yaml')) as { cases: RoutingCase[] };
 
+function messageExamples(source: string) {
+    const examples = [...source.matchAll(/^```yaml\r?\n([\s\S]*?)\r?\n```\r?$/gm)];
+    assert.deepEqual(
+        examples.map(([message]) => checkMessageFixture(message.trimEnd())),
+        ['HANDOFF', 'RECEIPT'],
+    );
+    return examples.map(([, body]) => parse(body ?? '') as Record<string, unknown>);
+}
+
 test('the common handoff and the executable task list cover exactly the same agents', () => {
     const contract = read('.github/skills/agent-orchestration/references/handoff.md');
     const table = [...contract.matchAll(/^\| ([a-z-]+) \| ([A-Z_, ]+) \|\r?$/gm)];
@@ -109,11 +119,23 @@ test('the common handoff and the executable task list cover exactly the same age
             .filter((id) => catalog.agents[id]?.role !== 'orchestrator')
             .sort(),
     );
-    const example = parse(contract.split('```yaml')[1]?.split('```')[0] ?? '') as {
-        handoff: unknown;
-        receipt: unknown;
+    const [sent, returned] = messageExamples(contract);
+    assert.equal(inspectExchange(sent?.handoff, returned?.receipt), 'WAIT_FOR_ANSWER');
+});
+
+test('the READY example from prompt-engineer is one displayable receipt with the original reference', () => {
+    const contract = read('.github/skills/prompt-engineering-patterns/references/prompt-contract.md');
+    const examples = [...contract.matchAll(/^```yaml\r?\n(receipt:[\s\S]*?)\r?\n```\r?$/gm)];
+    assert.equal(examples.length, 1);
+    const [message, body] = examples[0] ?? [];
+    assert.equal(checkMessageFixture(message?.trimEnd() ?? ''), 'RECEIPT');
+    const { receipt } = parse(body ?? '') as {
+        receipt: { id: string; agent: string; result: { status: string; prepared_ref: { source_receipt_id: string } } };
     };
-    assert.equal(inspectExchange(example.handoff, example.receipt), 'WAIT_FOR_ANSWER');
+    assert.equal(receipt.agent, 'prompt-engineer');
+    assert.equal(receipt.result.status, 'READY');
+    assert.equal(receipt.result.prepared_ref.source_receipt_id, receipt.id);
+    assert(!Object.hasOwn(receipt.result, 'question'));
 });
 
 test('receipt correlation rejects mismatches and separates pending, partial and terminal results', () => {
@@ -551,6 +573,9 @@ test('all profiles expose ordered operational sections and a numbered protocol',
     ];
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const profile = read(entry.profile).replace(/\r\n/g, '\n');
+        const output = profile.split('\n## Contrato de saída\n')[1]?.split('\n## ')[0] ?? '';
+        const key = entry.role === 'orchestrator' ? 'handoff' : 'receipt';
+        assert(output.includes('`' + key + '` em bloco YAML') && output.includes('handoff comum'), id);
         assert(profile.includes(`# Perfil operacional — ${id}`), id);
         const guardrails = profile.split('\n## Escopo e Guardrails\n')[1]?.split('\n## ')[0] ?? '';
         assert.deepEqual(
@@ -582,8 +607,7 @@ test('all profiles expose ordered operational sections and a numbered protocol',
 
 test('canonical login handoff and routing receipt preserve correlation, target and requested diagram', () => {
     const source = read('.github/skills/agent-orchestration/SKILL.md');
-    const blocks = [...source.matchAll(/```yaml\r?\n([\s\S]*?)\r?\n```/g)].map((match) => parse(match[1] ?? ''));
-    assert.equal(blocks.length, 2);
+    const blocks = messageExamples(source);
     interface RoutingHandoff {
         id: string;
         from: string;

@@ -61,6 +61,8 @@ Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com 
 
 ## Contrato de saída
 
+Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+
 result com review do helper quando houver resposta, conforme response-contract.md e extensão LT, com status OK/PARCIAL/BLOQUEADO/PENDENTE, transport_status, request_id real, modo, escopo, achados, evidências e lacunas. Preserve output_requirements/diagrama e a validação determinística observada conforme contrato, sem inventar elos nem confiança percentual.
 
 ## Condições de parada

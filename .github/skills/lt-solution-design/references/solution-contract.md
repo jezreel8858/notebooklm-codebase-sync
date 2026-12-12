@@ -6,7 +6,16 @@ No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references
 
 Para validação focal solicitada após a consulta, entregue os vereditos e as evidências do recorte, as exclusões e as lacunas. Desenho, plano e texto para Jira aplicam-se apenas quando solicitados. Um recorte validado não confere prontidão à solução inteira.
 
-Em receipt.result retorne um objeto YAML com os campos pertinentes abaixo. Use blocos literais para trechos Markdown. Não repita o resultado inteiro do Gemini; preserve informação decisiva e referencie IDs locais Vxx. O alvo é aproximadamente 10.000 caracteres em demanda complexa, menor em história simples; se precisar omitir conteúdo material, declare cobertura parcial em vez de ocultar. Este é contrato instrucional, não schema executável.
+Exemplo abreviado de `receipt.result` dentro do bloco YAML comum.
+
+```yaml
+validation_status: PARTIAL
+readiness: CONDITIONAL
+limitations:
+  - "Revisão do serviço externo indisponível."
+```
+
+Inclua os campos pertinentes abaixo. Não repita o resultado inteiro do Gemini; preserve informação decisiva e referencie IDs locais Vxx. O alvo é aproximadamente 10.000 caracteres em demanda complexa, menor em história simples; se precisar omitir conteúdo material, declare cobertura parcial em vez de ocultar. Este é contrato instrucional, não schema executável.
 
 - `work_item`, `consultation_status`, `request_id`, `validation_status`, `readiness`, `baseline`: projetos, identidades e revisões efetivamente verificados, ambiente e lacunas.
 - `claims` e `local_evidence`: ledger conforme lt-code-validation; veredito de cada premissa decisiva, contraevidência e efeito na solução. Indique diferenças entre recomendação original do Gemini e correção.

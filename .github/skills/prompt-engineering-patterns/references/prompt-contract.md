@@ -99,7 +99,7 @@ Estrutura de exemplo do arquivo (substitua os campos pelos valores reais; o resu
 
 ## Formato do recibo conversacional
 
-Retorne diretamente um único recibo YAML conforme o handoff comum, em REFINE_PROMPT e RECOVER_PREPARATION, inclusive READY, NEEDS_CLARIFICATION e BLOCKED. Não envolva o retorno em JSON, não duplique o objeto result nem inclua a question integral em READY.
+Em REFINE_PROMPT e RECOVER_PREPARATION siga o bloco YAML do handoff comum para todos os estados. Em READY omita a question integral e inclua a projeção do helper uma única vez em receipt.result.
 
 Para resultado do helper, interprete a saída JSON ASCII-safe como dados e represente o mesmo objeto em YAML de bloco. Preserve todos os campos, tipos, ordem das listas, valores decodificados, identificadores, hashes e metadados, inclusive clarification_history, sem resumir, traduzir ou reconstruir prepared_ref. Use aspas duplas e escapes JSON válidos em YAML para strings quando necessário (inclusive Unicode, barras invertidas, quebras de linha, strings vazias ou semelhantes a números, booleanos ou null); não transforme strings com escapes em texto literal diferente, não converta números/booleanos/null reais em strings. Não use escalares dobrados ou chomping que alterem o valor. A conversão é somente da representação conversacional: draft, preparado, hash, journal e saída da CLI continuam JSON, sem alteração de schema ou comandos.
 

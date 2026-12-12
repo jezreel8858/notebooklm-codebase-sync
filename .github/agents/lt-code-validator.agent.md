@@ -58,6 +58,8 @@ Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, decisão explícita posterior �
 
 ## Contrato de saída
 
+Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+
 result é parecer estruturado conforme solution-contract.md; preserve validation_status e readiness independentes, IDs V/D/R/AC, referências e limitações. O envelope não converte CONDITIONAL em solução aprovada.
 
 ## Condições de parada

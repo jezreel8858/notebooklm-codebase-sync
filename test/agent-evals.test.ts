@@ -2,9 +2,15 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { parse } from 'yaml';
+import { parse, stringify } from 'yaml';
+import { activeRoot, tasks } from '../tools/agent-communication.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
-import { checkExchangeFixture, compareAgentEvals, type BehaviorCorpus } from '../tools/compare-agent-evals.ts';
+import {
+    checkExchangeFixture,
+    checkMessageFixture,
+    compareAgentEvals,
+    type BehaviorCorpus,
+} from '../tools/compare-agent-evals.ts';
 
 const corpus = parse(
     fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8'),
@@ -36,6 +42,80 @@ function run(revision: string, observations: unknown[] = [observation]) {
         observations,
     };
 }
+
+function fenced(body: string) {
+    return '```yaml\n' + body.trimEnd() + '\n```';
+}
+
+test('individual messages cover every active task and outcome independently of domain checks', () => {
+    const id = 'T01-02-01';
+    for (const [agent, list] of Object.entries(tasks)) {
+        for (const task of list) {
+            const handoff = { id, from: activeRoot, to: agent, task, payload: { objective: 'Exemplo' } };
+            assert.equal(checkMessageFixture(fenced(stringify({ handoff }))), 'HANDOFF', task);
+            for (const outcome of ['completed', 'partial', 'pending', 'blocked', 'failed']) {
+                const stopped = outcome === 'blocked' || outcome === 'failed';
+                const receipt = {
+                    id,
+                    agent,
+                    return_to: activeRoot,
+                    task,
+                    outcome,
+                    result: stopped ? null : { example: true },
+                    diagnostic: stopped
+                        ? { code: 'EXAMPLE', observed: 'Sem acesso', next_step: 'Verificar acesso' }
+                        : undefined,
+                };
+                const message = fenced(stringify({ receipt }));
+                assert.equal(checkMessageFixture(message), 'RECEIPT', task + ' ' + outcome);
+                if (stopped)
+                    assert.equal(checkMessageFixture(message.replace('next_step:', 'missing:')), 'INVALID_MESSAGE');
+            }
+        }
+    }
+});
+
+test('the conversational format requires one fenced block, preserves literals and rejects ambiguous envelopes', () => {
+    const receipt = {
+        id: 'T01-02-01',
+        agent: 'prompt-engineer',
+        return_to: activeRoot,
+        task: 'RECOVER_PREPARATION',
+        outcome: 'completed',
+        result: {
+            status: 'READY',
+            history: [{ text: 'ação', answer: '001' }],
+            note: '## Título\n```yaml\n   exemplo: 1\n```\n',
+        },
+    };
+    const body = stringify({ receipt });
+    const valid = fenced(body);
+    assert.equal(checkMessageFixture(valid + '\n'), 'RECEIPT');
+    assert.equal(checkMessageFixture(valid.replaceAll('\n', '\r\n')), 'RECEIPT');
+    for (const bad of [
+        body,
+        valid.replace('```yaml', '```'),
+        valid.replace('```yaml', '```json'),
+        'Pronto\n' + valid,
+        valid + '\nPronto',
+        valid + '\n' + valid,
+        fenced(JSON.stringify({ receipt })),
+        fenced('receipt:\n  ' + JSON.stringify(receipt)),
+        fenced(body + 'handoff: {}'),
+        fenced(body + '---\n' + body),
+        fenced(body + '  id: T01-02-01'),
+        fenced(stringify(receipt.result)),
+        fenced(body + '  next_agent: agent-router'),
+        fenced(body.replaceAll('\n  ', '\n    ')),
+        valid.replace('READY', '[incompleto'),
+        valid.replace('RECOVER_PREPARATION', 'DISCOVER'),
+        valid.replace(activeRoot, 'lt-root'),
+        valid.replace('completed', 'ok'),
+        valid.replace('completed', 'failed'),
+        valid.replace('READY', '&anchor READY\n    duplicate: *anchor'),
+    ])
+        assert.equal(checkMessageFixture(bad), 'INVALID_MESSAGE');
+});
 
 test('offline exchange check rejects malformed YAML, ambiguous fields and incomplete diagnostics', () => {
     const pair = {

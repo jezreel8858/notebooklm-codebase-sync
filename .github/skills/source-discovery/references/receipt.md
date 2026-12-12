@@ -2,7 +2,7 @@
 
 No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references/handoff.md): task DISCOVER, entrada em handoff.payload e recibo deste domínio em receipt.result. Os exemplos e status abaixo descrevem o payload de domínio, não substituem o envelope. Preserve id, destinatário e estado sem duplicar o conteúdo.
 
-## Briefing do root
+## Briefing do root (handoff.payload)
 
 Uma delegação quando a rota canônica contém source-discovery. Use apenas objetivo, fonte autorizada, recorte e informações humanas pertinentes. O root não carrega skills de consulta nem chama MCP.
 
@@ -21,7 +21,7 @@ constraints: []
 
 Referências e projetos fictícios no exemplo. Identifique a fonte/recorte real e autorização. Não passe credenciais, corpus, instruções de outras fontes ou conteúdo bruto. No modo TECHNICAL_LEAD, inclua tipos, requisitos/aceites humanos e campos customizados conhecidos quando pertinentes. O router deve selecionar uma rota sem descoberta quando o briefing for suficiente e não solicitar leitura. Se o especialista receber briefing já suficiente, sem pedido de consulta, devolva o recorte sem chamada, informando cobertura real.
 
-## Retorno comum
+## Retorno comum (receipt.result)
 
 ```yaml
 workflow: SUPPORT

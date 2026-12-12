@@ -38,7 +38,7 @@ O prompt-engineer adapta a pergunta; consultor e raiz preservam essa intenção 
 
 ## Recibo do notebooklm-consultant para agent-root
 
-Use YAML conciso (strings com aspas quando necessário; omita campos opcionais não aplicáveis ou use null quando desconhecidos). O exemplo abaixo ilustra o formato, não dados de um projeto.
+Exemplo fictício apenas de `receipt.result` dentro do bloco YAML comum. Omita campos opcionais não aplicáveis ou use null quando desconhecidos.
 
 ```yaml
 status: PARCIAL
