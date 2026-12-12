@@ -17,6 +17,11 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - name: Prettier diagnostic (temporary)
+        if: failure()
+        run: |
+          npx --no-install prettier --write test/consultation-preparation.test.ts tools/consultation-preparation.ts
+          git diff --no-color -- test/consultation-preparation.test.ts tools/consultation-preparation.ts
   test:
     runs-on: ${{ matrix.os }}
     strategy:
