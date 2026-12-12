@@ -175,6 +175,62 @@ test('inline binds both origins and delivers coverage, omissions and answer to t
     assert.match(md, /ATT01 foi observado/);
     assert.doesNotMatch(md, /segredo/);
 });
+test('a linked round accepts a new chat log for the bound ticket without replaying previous attachments', async (t) => {
+    const { base, ref, root, options, id } = prepare(t);
+    const { review } = await runPreparedConsultation(base, ref, root, async () => answer, options);
+    assert(review);
+    assert.equal(review.issue_key, 'DEMO-1');
+    function add(issue: string) {
+        const next = allocatePreparation(base).request_id;
+        const inbox = evidenceInbox(base, next, true);
+        fs.writeFileSync(path.join(inbox, 'more.log'), 'observação complementar');
+        fs.writeFileSync(
+            path.join(inbox, '..', 'inventory.json'),
+            JSON.stringify({
+                issue,
+                request: 'Rever A03',
+                context: 'Segunda rodada',
+                items: [{ id: 'ATT04', origin: 'chat', file: 'more.log' }],
+            }),
+        );
+        const digest = buildPack(base, next, root, identity).sha256;
+        const draft = JSON.parse(fs.readFileSync(path.join(base, id + '.draft.json'), 'utf8')) as {
+            requestId: string;
+            receipt: { id: string; result: Record<string, unknown> };
+        };
+        draft.requestId = next;
+        draft.receipt.id = 'T02-02-01';
+        Object.assign(draft.receipt.result, {
+            question: 'Confira o novo log.',
+            scope: { repositories: [], revision: null, environment: null, issue_key: 'DEMO-1' },
+            evidence_sha256: digest,
+            follow_up: {
+                investigation_id: id,
+                parent_checkpoint: review?.checkpoint,
+                context: 'A03: falha ao salvar.',
+            },
+        });
+        fs.writeFileSync(path.join(base, next + '.draft.json'), JSON.stringify(draft));
+        return prepareConsultation(base, next, root, draft.receipt.id, options.targetPolicy(), identity);
+    }
+    assert.throws(() => add('DEMO-2'), /ticket das evidências/);
+    const ready = add('DEMO-1');
+    const result = await runPreparedConsultation(
+        base,
+        ready.prepared_ref,
+        root,
+        async (request) => {
+            assert.match(request.question, /A03: falha ao salvar/);
+            assert.match(request.question, /observação complementar/);
+            assert.doesNotMatch(request.question, /DEMO-1#76|events.json/);
+            return answer;
+        },
+        options,
+    );
+    assert.equal(result.review?.investigation.round, 2);
+    assert.equal(result.review?.status, 'AWAITING_USER_DECISION');
+});
+
 test('historical sources remain bound to the original report and only receipted copies can be cleaned', async (t) => {
     // Recreate the previous on-disk format in a disposable workspace, without publishing anything.
     const { base, id, pack, binding, options } = prepare(t, true);

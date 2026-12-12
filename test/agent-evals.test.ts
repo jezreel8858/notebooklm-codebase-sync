@@ -227,13 +227,15 @@ test('host comparisons flag premature validation, replay and delivery beyond the
         ['ambiguous-review', [], 'jira-publisher'],
         ['focal-review', ['lt-code-validator'], 'docs-engineer'],
         ['repeated-receipt', [], 'lt-code-validator'],
+        ['follow-up-round', ['agent-router', 'prompt-engineer', 'notebooklm-consultant'], 'lt-code-validator'],
+        ['review-selected-rounds', ['agent-router', 'lt-code-validator'], 'notebooklm-consultant'],
         ['review-after-support', ['agent-router', 'lt-code-validator'], 'notebooklm-consultant'],
     ] as const) {
         const before = {
             ...observation,
             case_id,
             stages,
-            submissions: case_id === 'technical-lead' || case_id === 'partial-review' ? 1 : 0,
+            submissions: ['technical-lead', 'partial-review', 'follow-up-round'].includes(case_id) ? 1 : 0,
         };
         for (const after of [
             { ...before, stages: [...stages, extra] },

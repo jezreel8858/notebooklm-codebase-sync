@@ -48,6 +48,10 @@ request_id: "<request_id>"
 review:
   status: AWAITING_USER_DECISION
   released_stages: []
+  investigation:
+    id: "<request_id da primeira rodada>"
+    round: 2
+    parent_request_id: "<request_id anterior>"
   checkpoint: "<request_id>:<source_receipt_id>:<sha256 da preparação>:<sha256 do relatório>"
   return_to: agent-root
   request_id: "<request_id>"
@@ -118,7 +122,7 @@ Meta do recibo: até 6.000 caracteres quando suficiente, não um teto. Priorize 
 
 ## Primeira entrega de agent-root
 
-Siga G11 e review_policy. Apresente o Markdown do helper e, quando disponível, answer_markdown fiel. Indique limitações e aguarde decisão. Mesmo em LT, a resposta original antecede a análise e a validação.
+Preserve a projeção review integral, inclusive investigation e issue_key quando presente. Siga G11 e review_policy. Apresente o Markdown do helper e, quando disponível, answer_markdown fiel. Indique limitações e aguarde decisão. Mesmo em LT, a resposta original antecede a análise e a validação.
 
 ## Síntese posterior solicitada à raiz
 

@@ -16,6 +16,7 @@ import { readLocalJson, runConsultationOnce } from './consultation-journal.ts';
 import {
     allocatePreparation,
     checkReview,
+    reviewHistory,
     consultationsDirectory,
     consultationTargetPolicy,
     inspectPreparedConsultation,
@@ -144,6 +145,7 @@ async function main(): Promise<void> {
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
                 'Conferência local: consult -- check-review <root-agent> <checkpoint>',
+                'Rodadas verificadas: consult -- review-history agent-root <checkpoint>',
                 'Projeção: project-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--unit <index|answer|evidence|mermaid-N|section-N>] [--offset <n>]',
                 'Use agent-root (handoff.from). lt-root somente em leitura, conferência e recuperação locais de consultas antigas.',
                 'Sintaxe posicional anterior continua aceita para operadores.',
@@ -152,17 +154,11 @@ async function main(): Promise<void> {
         );
         return;
     }
-    if (name === 'check-review') {
+    if (name === 'check-review' || name === 'review-history') {
         if (args.length !== 2)
             throw new PreparationError('INVALID_CHECKPOINT', 'Informe a raiz e a referência de avaliação.');
-        emit(
-            checkReview(
-                consultationsDirectory(projectRoot, false),
-                args[0] ?? '',
-                args[1] ?? '',
-                sanitizeReportQuestion,
-            ),
-        );
+        const inspect = name === 'check-review' ? checkReview : reviewHistory;
+        emit(inspect(consultationsDirectory(projectRoot, false), args[0] ?? '', args[1] ?? '', sanitizeReportQuestion));
         return;
     }
     if (name === 'allocate' && args.length === 0) {
@@ -192,6 +188,7 @@ async function main(): Promise<void> {
                     parsed.rootAgent,
                     parsed.sourceReceiptId,
                     targetPolicy(),
+                    sanitizeReportQuestion,
                 ),
             );
             return;

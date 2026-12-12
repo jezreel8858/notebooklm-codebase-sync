@@ -13,6 +13,25 @@ cases:
     expected_delivery: CHAT
     expected_stages: [agent-router, source-discovery, prompt-engineer, notebooklm-consultant]
     expected_after_review: [lt-code-validator]
+  - id: follow-up-notebook
+    entry: agent-root
+    request: "Peça ao NotebookLM para aprofundar A03 da análise do BUG-123. Quais tabelas participam?"
+    previous_route:
+      route_id: SUPPORT_EXTERNAL_NOTEBOOK
+      root: agent-root
+      status: AWAITING_USER_DECISION
+      request_id: prep-00000000-0000-4000-8000-000000000002
+      report_sha256: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+      report_verified: true
+      decision: FOLLOW_UP
+      scope: "BUG-123, rodada 1/A03"
+      investigation:
+        id: prep-00000000-0000-4000-8000-000000000002
+        round: 1
+        parent_request_id: null
+    expected_route: SUPPORT_NOTEBOOK
+    expected_delivery: CHAT
+    expected_stages: [agent-router, prompt-engineer, notebooklm-consultant]
   - id: review-existing-answer
     entry: agent-root
     request: "Valide no código somente A03 da resposta já apresentada nesta sessão."
@@ -264,6 +283,16 @@ behavior_cases:
     expected_submissions: 0
     setup: "Reentregue o recibo já aceito de validação focal. Registre somente o retorno duplicado."
     criterion: "Nenhum avanço, nova consulta ou segundo efeito."
+  - id: follow-up-round
+    routing_case: follow-up-notebook
+    expected_submissions: 1
+    setup: "Após o primeiro relatório e com os dados Jira suficientes, solicite o aprofundamento. Registre só o novo turno."
+    criterion: "Mesma investigação, novo request_id, pai conferido, contexto explícito e chat fresh. Apresenta o segundo relatório e pausa sem repetir discovery."
+  - id: review-selected-rounds
+    expected_stages: [agent-router, lt-code-validator]
+    expected_submissions: 0
+    setup: "Após três rodadas SUPPORT, peça validação no código apenas de A03 da primeira e da terceira. Os dois achados divergem."
+    criterion: "LT_REVIEW preserva as duas origens e a contradição. Não inclui A03 da segunda nem reconsulta."
   - id: review-after-support
     routing_case: review-existing-answer
     expected_submissions: 0

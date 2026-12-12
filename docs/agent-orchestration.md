@@ -57,6 +57,24 @@ Toda resposta, inclusive parcial ou recuperada, volta à raiz que iniciou a cons
 
 Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova ao NotebookLM recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação pertence ao fluxo de manutenção.
 
+## Perguntas complementares
+
+Depois da análise de um bug, peça “Aprofunde no NotebookLM a hipótese A03 da primeira rodada e identifique as tabelas envolvidas”. Em seguida você pode pedir “Considere também este log” e, após avaliar o retorno, “Valide no código as hipóteses das três rodadas”. Uma explicação do relatório já recebido, sua recuperação ou uma validação local dispensam outra consulta. Se o sentido de “continue” for incerto, a raiz pergunta qual ação você deseja.
+
+A primeira consulta identifica a investigação. Cada pergunta complementar usa novo pedido, vinculado pelo checkpoint da última resposta escolhida. O helper verifica a cadeia local, a raiz, o escopo e o notebook antes de aceitar a preparação e novamente antes do envio. O número da rodada mede a profundidade da cadeia a partir da primeira consulta. O checkpoint identifica o ramo exato, inclusive se houver duas continuações do mesmo pai. A raiz guarda a decisão humana na sessão e apresenta cada novo relatório antes de prosseguir.
+
+O navegador precisa de conversa vazia (`fresh`) no aprofundamento. Se o operador configurou `continue`, o helper bloqueia o novo envio. O prompt-engineer seleciona o contexto consultivo relevante conforme o [contrato do prompt](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md). Confira essa seleção na pergunta sanitizada do relatório. A integridade dos vínculos não comprova a interpretação do modelo.
+
+Mantenha o mesmo escopo e notebook. Para outro bug ou revisão, inicie outra investigação. Anexos anteriores não são reenviados automaticamente. O agente pode reutilizar achados autorizados com origem por rodada ou preparar novas evidências conforme o [guia](investigation-evidence.md). Destinos dedicados continuam exclusivos para pacotes em modo de fontes, com publicação e limpeza autorizadas por pedido. Se o novo anexo exigir outro destino, reavalie o escopo antes de iniciar uma investigação separada.
+
+Para conferir as rodadas pelo último checkpoint, o operador pode executar localmente
+
+```powershell
+npm run --silent consult -- review-history agent-root "<checkpoint>"
+```
+
+A saída lista referências e metadados de avaliação em ordem, sem perguntas ou respostas. Uma origem ausente ou alterada impede a conferência da cadeia. A recuperação individual de uma resposta já armazenada continua disponível. Após perda de sessão, restaure o vínculo conforme a seção seguinte e confirme a próxima decisão. O histórico não concede autorização de escrita ou envio.
+
 ## Recuperação local
 
 Guarde a referência compacta review.checkpoint apresentada ao lado do relatório. Ela identifica os artefatos locais e não contém a resposta. Se perder a sessão, confira a referência no mesmo checkout, com a raiz original. Exemplo para o operador, substituindo o marcador pelo valor exato recebido:

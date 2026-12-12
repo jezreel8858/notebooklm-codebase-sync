@@ -55,7 +55,7 @@ A IDE pode impor prazo próprio ou devolver o terminal em execução. Nesse caso
 
 O consultor usa `--receipt-only --report` em `prepared` e `recover-prepared`. O relatório em `.pipeline-runtime/consultations/reports/<request_id>.md` contém a pergunta sanitizada, a resposta recebida, as evidências nativas e os indicadores de captura. O recibo identifica raiz, consulta, tamanho e hash SHA-256 do arquivo. A recuperação pode criar o relatório ausente ou conferir o existente. Divergência bloqueia a entrega e preserva ambas as fontes. Um retorno parcial contém apenas o que foi possível capturar.
 
-A raiz apresenta o relatório e aguarda a decisão. Consulte o [fluxo de avaliação](agent-orchestration.md#avaliação-da-resposta-pelo-desenvolvedor) para validar, aprofundar ou encerrar.
+A raiz apresenta o relatório e aguarda a decisão. Você pode [fazer perguntas complementares](agent-orchestration.md#perguntas-complementares) sobre a mesma investigação e depois escolher quais rodadas validar. Consulte o [fluxo de avaliação](agent-orchestration.md#avaliação-da-resposta-pelo-desenvolvedor) para validar, aprofundar ou encerrar.
 
 ## Modos de investigação e contrato de resposta
 

@@ -94,6 +94,26 @@ function hasReference(payload: Record<string, unknown>) {
     );
 }
 
+function validInvestigation(value: unknown, request: unknown) {
+    if (
+        !isRecord(value) ||
+        !text(value.id) ||
+        !isPreparedId(value.id) ||
+        typeof value.round !== 'number' ||
+        !Number.isSafeInteger(value.round) ||
+        value.round < 1
+    )
+        return false;
+    if (value.round === 1) return value.id === request && value.parent_request_id === null;
+    return (
+        value.id !== request &&
+        text(value.parent_request_id) &&
+        isPreparedId(value.parent_request_id) &&
+        value.parent_request_id !== request &&
+        (value.round === 2) === (value.parent_request_id === value.id)
+    );
+}
+
 function bindsReview(ref: Record<string, unknown>, r: Record<string, unknown>, result: Record<string, unknown>) {
     const review = result.review;
     if (
@@ -102,6 +122,7 @@ function bindsReview(ref: Record<string, unknown>, r: Record<string, unknown>, r
         review.return_to !== r.return_to ||
         !Array.isArray(review.released_stages) ||
         review.released_stages.length ||
+        !validInvestigation(review.investigation, ref.request_id) ||
         review.request_id !== ref.request_id
     )
         return false;
