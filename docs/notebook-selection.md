@@ -20,7 +20,7 @@ Use `agent-root`. Para começar, peça “Liste os notebooks e deixe-me escolher
 5. A pipeline pode dividir um projeto em várias partes. O agrupamento compara IDs, títulos e publicação confirmada no arquivo `.pipeline-state.json` da raiz. Se necessário, indique o caminho do arquivo de estado em `CONSULT_STATE_FILE`. Sem vínculo verificável, cada fonte vira uma opção avulsa. Listagens incompletas ou fontes ainda em processamento exigem conferência.
 6. Antes de homologar um ambiente, execute `node tools/consultation-browser-worker.ts check <uuid>` em um notebook autorizado de teste. Confira `source_identity.matched` e os demais indicadores do navegador. O diagnóstico não marca fontes nem envia perguntas.
 
-Não publique configurações, títulos reais, catálogos ou respostas em issues e PRs. Proteja `.pipeline-runtime/consultations/`. Os catálogos locais contêm metadados sanitizados. As preparações publicadas incluem sua própria cópia dos grupos para conferência offline.
+Não publique configurações, títulos reais, catálogos ou respostas em issues e PRs. Proteja `.pipeline-runtime/consultations/`. Os catálogos locais contêm metadados sanitizados. As preparações publicadas incluem sua própria cópia dos grupos para conferência offline. Para cada ID com publicação confirmada, o catálogo sela a associação à tarefa, geração e snapshot. Só a [implementação vinculada](implementation.md) exige esse vínculo adicional, sem autorizar escrita pela seleção.
 
 ## Inspeção do catálogo
 

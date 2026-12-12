@@ -2,12 +2,13 @@
 
 Aplique [AGENTS.md](../AGENTS.md) como fonte normativa global; leia-o apenas se não estiver integralmente disponível no contexto atual. Não copie suas regras aqui.
 
-## Entrada consultiva
+## Entrada e orquestração
 
-- agent-root é a única entrada para suporte e liderança técnica. **Router First obrigatório:** toda nova solicitação à raiz passa pelo agent-router. Após Pre-fetch, invoque efetivamente a ferramenta nativa de subagentes para o destino `agent-router`, antes de responder, classificar, investigar ou despachar outro especialista. Execute a rota do [catálogo](agents/catalog.yaml), conforme [agent-orchestration](skills/agent-orchestration/SKILL.md). Somente continuidade vinculada e comprovada segue sua etapa pendente, sem novo router.
+- agent-root é a única entrada para suporte, liderança técnica e implementação vinculada. **Router First obrigatório:** toda nova solicitação à raiz passa pelo agent-router. Após Pre-fetch, invoque efetivamente a ferramenta nativa de subagentes para o destino `agent-router`, antes de responder, classificar, investigar ou despachar outro especialista. Execute a rota do [catálogo](agents/catalog.yaml), conforme [agent-orchestration](skills/agent-orchestration/SKILL.md). Somente continuidade vinculada e comprovada segue sua etapa pendente, sem novo router.
 - Somente a raiz despacha pelo ID canônico, conforme [execução e diagnóstico do host](skills/agent-orchestration/references/execution.md). Ausência de uma lista prévia de agentes não comprova indisponibilidade; tente o despacho nomeado quando a ferramenta real permitir. Não invente parâmetros ou confirme modelo/perfil apenas por relato do filho. NOTEBOOK_CATALOG/CHAT lista ou seleciona o contexto sem consulta. Em rota de consulta, o catálogo exige prompt-engineer imediatamente antes do consultor; este recebe apenas prepared_ref do READY publicado, sem reconstrução da question. O prompt-engineer elicita decisões materiais por ask_questions na própria invocação, quando disponível; a raiz medeia fallback ou mudança material conforme o contrato, sem inventar resposta ou autorização. Router e especialistas retornam recibos à raiz. Continuidade e alternativa manual autorizada seguem a referência de continuidade, sem bypass da triagem ou dos efeitos.
 - Aplique G11 e review_policy também na recuperação. Mostre o relatório na raiz de origem e termine o turno em AWAITING_USER_DECISION antes de qualquer etapa posterior.
 - Para anexos do chat e Jira use [preparação de evidências](skills/evidence-preparation/SKILL.md). Os agentes não publicam fontes por iniciativa própria.
+- Para implementar uma correção após a apresentação da resposta, aplique G12 e o [guia de implementação](../docs/implementation.md).
 - As modalidades de entrega pertencem ao mesmo catálogo. Para escrita Jira, habilite integração dedicada conforme [entregáveis técnicos](../docs/technical-deliverables.md), sem ampliar tools dos investigadores. Em sessão de manutenção autorizada da pipeline, siga README, código e testes; não encaminhe implementação para consulta ao notebook.
 
 ## Carregamento e capacidades

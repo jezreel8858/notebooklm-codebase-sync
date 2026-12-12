@@ -1,4 +1,4 @@
-# Papéis, catálogo e roteamento consultivo
+# Papéis, catálogo e roteamento
 
 ## Anexos em investigações
 
@@ -14,12 +14,14 @@ Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamo
 
 | Perfil | Papel | Modelo solicitado |
 | --- | --- | --- |
-| agent-root | Entrada única para suporte e liderança técnica. Executa a rota e consolida os recibos. | GPT-6.1 Terra |
+| agent-root | Entrada única para suporte, liderança técnica e implementação vinculada. Executa a rota e consolida os recibos. | GPT-6.1 Terra |
 | agent-router | Classificação e escolha de route_id e delivery_mode, sem investigação. | Claude Haiku 5.5 |
 | source-discovery | Coleta externa focal e intake/evidências. | Claude Haiku 5.5 |
 | prompt-engineer | Delimita Problem Space, elicita decisões humanas materiais e consolida pergunta para a consulta. | GPT-6.1 Terra |
 | notebooklm-consultant | Consulta única com question exata e recibo. | Claude Haiku 5.5 |
 | lt-code-validator | Contraprovas no código, solução/plano verificáveis. | GPT-6.2 Sol |
+| code-implementer | Correção, testes e publicação autorizada da revisão conferida. | GPT-6.2 Sol |
+| code-reviewer | Revisão independente dos commits em leitura. | GPT-6.2 Sol |
 | docs-engineer | Autoria e materialização Markdown; prévia textual Jira. | Claude Haiku 5.5 |
 | jira-publisher | Prepara e aplica publicação textual autorizada. | Claude Haiku 5.5 |
 
@@ -59,7 +61,7 @@ O Markdown das novas preparações mostra a integridade da captura, a estrutura 
 
 Cada rodada tem seus próprios denominadores. Um esclarecimento em texto livre sem registros V1 fica com a estrutura não verificada. Sem IDs E citados, o relatório omite o percentual. O índice `project-prepared` mantém os detalhes e a verificação de sintaxe Mermaid separada. O helper fixa `reportVersion: 2` na preparação publicada. Preparações anteriores mantêm o Markdown e os hashes originais, inclusive quando usadas como origem de novas rodadas.
 
-Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova ao NotebookLM recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação pertence ao fluxo de manutenção.
+Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova ao NotebookLM recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação explícita de uma solução apresentada segue [IMPLEMENTATION](implementation.md). A manutenção da própria pipeline permanece separada.
 
 ## Perguntas complementares
 
@@ -106,7 +108,7 @@ Entregue o relatório ao desenvolvedor para avaliação. O recibo mantém `retur
 
 ## Protocolo operacional e handoff
 
-Todos os oito perfis seguem a mesma organização: Perfil operacional, Escopo e Guardrails, Pre-fetch, Contrato de entrada, Protocolo operacional numerado, Contrato de saída, Condições de parada e Checklist de conclusão. A raiz segue o protocolo de execution.md. O handoff compartilhado define apresentação, correlação, tarefas, estados e diagnóstico do especialista. A raiz trata o diagnóstico de seleção e transporte. O detalhamento de domínio é carregado na fase pertinente. Escopo e Guardrails tem quatro blocos canônicos: Responsabilidades permitidas; Território e capacidades; Fora de escopo; Guardrails críticos. Regras globais de autoridade e segurança ficam em AGENTS.md, protocolos e orçamentos nas skills; os perfis explicitam fronteiras específicas sem repetir todo o procedimento. A adaptação se baseia também no [protocolo da raiz do Deep Agents](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-root.agent.md) e no [contrato de despacho](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/references/dispatch-runtime.md), sem importar controlador, manifests ou gates daquele projeto.
+Todos os dez perfis seguem a mesma organização: Perfil operacional, Escopo e Guardrails, Pre-fetch, Contrato de entrada, Protocolo operacional numerado, Contrato de saída, Condições de parada e Checklist de conclusão. A raiz segue o protocolo de execution.md. O handoff compartilhado define apresentação, correlação, tarefas, estados e diagnóstico do especialista. A raiz trata o diagnóstico de seleção e transporte. O detalhamento de domínio é carregado na fase pertinente. Escopo e Guardrails tem quatro blocos canônicos: Responsabilidades permitidas; Território e capacidades; Fora de escopo; Guardrails críticos. Regras globais de autoridade e segurança ficam em AGENTS.md, protocolos e orçamentos nas skills; os perfis explicitam fronteiras específicas sem repetir todo o procedimento. A adaptação se baseia também no [protocolo da raiz do Deep Agents](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-root.agent.md) e no [contrato de despacho](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/references/dispatch-runtime.md), sem importar controlador, manifests ou gates daquele projeto.
 
 A raiz envia cada `handoff` e recebe cada `receipt` em um único bloco Markdown identificado como `yaml`, inclusive em erro e recuperação. A entrega humana e o JSON dos helpers conservam seus formatos. A [homologação](../eval/agent-routing/README.md) distingue o texto emitido da renderização do host e separa a verificação individual (`--message`) da correlação (`--exchange`). Os verificadores são locais e não interceptam o chat.
 
@@ -136,6 +138,8 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 | prompt-engineer | Engenharia de prompts, contrato de prompt e grounding | Antes da síntese READY: contrato de resposta, política de evidências, modo e extensão LT quando pertinente. |
 | notebooklm-consultant | Procedimento de terminal (contrato do consumidor) | Antes de normalizar: contrato/política de evidências e extensão LT; Context Mode: seleção antes da leitura de resultado utilizável/validado, com readPreparedResult para projeção volumosa. Não carrega contrato de autoria. |
 | lt-code-validator | Validação local e seleção de Context Mode antes da investigação | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
+| code-implementer | Execução vinculada, isolamento e entrega | Orientações do projeto após a resolução. |
+| code-reviewer | Execução vinculada e revisão independente | Orientações do projeto após a resolução. |
 | docs-engineer | Redação e contrato de entrega | Templates de documento/card e materialização somente quando aplicável. |
 | jira-publisher | Jira e contratos de publicação/escrita | Formato instalado quando houver descrição. |
 

@@ -32,10 +32,22 @@ agents:
   lt-code-validator:
     role: specialist
     profile: .github/agents/lt-code-validator.agent.md
-    workflows: [TECHNICAL_LEAD]
+    workflows: [TECHNICAL_LEAD, IMPLEMENTATION]
     contract: .github/skills/lt-solution-design/references/solution-contract.md
     purpose: Contesta premissas no código local e produz solução/plano fundamentado.
 
+  code-implementer:
+    role: specialist
+    profile: .github/agents/code-implementer.agent.md
+    workflows: [IMPLEMENTATION]
+    contract: .github/skills/code-implementation/SKILL.md
+    purpose: Implementa, testa e corrige em clones independentes. Publica PR somente por tarefa autorizada.
+  code-reviewer:
+    role: specialist
+    profile: .github/agents/code-reviewer.agent.md
+    workflows: [IMPLEMENTATION]
+    contract: .github/skills/code-review/SKILL.md
+    purpose: Revisa a revisão implementada contra o recorte validado em modo de leitura.
   docs-engineer:
     role: specialist
     profile: .github/agents/docs-engineer.agent.md
@@ -80,7 +92,7 @@ routes:
   MAINTENANCE_HANDOFF:
     workflow: NONE
     stages: []
-    purpose: Pedido de implementação, correção ou manutenção real; requer fluxo separado, não consultivo.
+    purpose: Manutenção da pipeline ou de outro alvo fora de uma implementação vinculada.
   OUTSIDE_SCOPE:
     workflow: NONE
     stages: []
@@ -101,6 +113,22 @@ routes:
     workflow: SUPPORT
     stages: [source-discovery, prompt-engineer, notebooklm-consultant]
     purpose: Investigação técnica que precisa tanto de evidência externa quanto do ecossistema.
+  IMPLEMENTATION:
+    workflow: IMPLEMENTATION
+    stages: [lt-code-validator, code-implementer, code-reviewer]
+    purpose: Validar e implementar correção explicitamente autorizada após G11, testar e revisar.
+  IMPLEMENTATION_REVIEW:
+    workflow: IMPLEMENTATION
+    stages: [code-reviewer]
+    purpose: Revisar os commits locais vinculados, sem edição ou publicação.
+  IMPLEMENTATION_FIX:
+    workflow: IMPLEMENTATION
+    stages: [code-implementer, code-reviewer]
+    purpose: Corrigir achados ou falhas de testes na mesma implementação e revisar a nova revisão.
+  PULL_REQUEST:
+    workflow: IMPLEMENTATION
+    stages: [code-implementer]
+    purpose: Publicar PR draft da revisão aprovada ou reconciliar efeito incerto em leitura.
   LT_REVIEW:
     workflow: TECHNICAL_LEAD
     stages: [lt-code-validator]
@@ -121,7 +149,7 @@ routes:
 # Autorização de escrita é separada.
 deliveries:
   CHAT:
-    allowed_routes: [DIRECT, CLARIFY, MAINTENANCE_HANDOFF, OUTSIDE_SCOPE, NOTEBOOK_CATALOG, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
+    allowed_routes: [DIRECT, CLARIFY, MAINTENANCE_HANDOFF, IMPLEMENTATION, IMPLEMENTATION_REVIEW, IMPLEMENTATION_FIX, PULL_REQUEST, OUTSIDE_SCOPE, NOTEBOOK_CATALOG, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
     stages: []
     purpose: Resposta ou parecer no chat, sem persistência.
   JIRA_DRAFT:

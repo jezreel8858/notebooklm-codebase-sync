@@ -15,6 +15,8 @@ export interface SourceCatalog {
     title: string;
     inventory_sha256: string;
     groups: { title: string; ids: string[] }[];
+    /** Immutable link to a confirmed publication, never a local path or write permission. */
+    publications?: Record<string, string>;
 }
 
 export function fingerprint(value: unknown) {
@@ -77,6 +79,54 @@ export function sameIds(ids: string[], expected: string[]) {
     );
 }
 
+/** Count all claims, including duplicate IDs in the same generation. */
+export function publicationIndex(state: unknown, notebook: string) {
+    const index = new Map<
+        string,
+        { key: string; generation: string; snapshot: string; title: string; pin: string } | null | undefined
+    >();
+    for (const [key, entry] of Object.entries(isRecord(state) ? state : {})) {
+        if (!isRecord(entry) || entry.notebookId !== notebook || !isRecord(entry.active)) continue;
+        for (const item of Object.values(entry.active)) {
+            if (!isRecord(item) || !validId(item.sourceId)) continue;
+            const id = item.sourceId;
+            if (index.has(id)) {
+                index.set(id, null);
+                continue;
+            }
+            const { generationId: generation, snapshotId: snapshot } = entry;
+            const { displayTitle: title, digest } = item;
+            if (
+                entry.state_version !== STATE_VERSION ||
+                entry.status !== 'OK' ||
+                entry.pending ||
+                item.phase !== 'confirmed' ||
+                typeof generation !== 'string' ||
+                !digestPattern.test(generation) ||
+                typeof snapshot !== 'string' ||
+                !digestPattern.test(snapshot) ||
+                typeof title !== 'string' ||
+                !title ||
+                typeof digest !== 'string' ||
+                !digestPattern.test(digest) ||
+                item.generationId !== generation ||
+                item.snapshotId !== snapshot
+            ) {
+                index.set(id, undefined);
+                continue;
+            }
+            index.set(id, {
+                key,
+                generation,
+                snapshot,
+                title,
+                pin: fingerprint([notebook, id, key, generation, snapshot, title, digest]),
+            });
+        }
+    }
+    return index;
+}
+
 /** Only a complete, unambiguous confirmed publication can group parts. Never infer ownership from a filename. */
 export function sourceCatalog(
     notebook: string,
@@ -129,7 +179,19 @@ export function sourceCatalog(
     const counts = new Map<string, number>();
     for (const group of groups) counts.set(group.title, (counts.get(group.title) ?? 0) + 1);
     for (const group of groups) if (counts.get(group.title)! > 1) group.title += ' · ' + group.ids[0]!.slice(-8);
-    return { kind: 'sources', notebook_id: notebook, title, inventory_sha256, groups };
+    const publications = Object.fromEntries(
+        [...publicationIndex(state, notebook)].flatMap(([id, p]) =>
+            p && remote.get(id) === p.title ? [[id, p.pin]] : [],
+        ),
+    );
+    return {
+        kind: 'sources',
+        notebook_id: notebook,
+        title,
+        inventory_sha256,
+        groups,
+        ...(Object.keys(publications).length ? { publications } : {}),
+    };
 }
 
 export function readSourceCatalog(value: unknown, notebook: string): SourceCatalog {
@@ -155,6 +217,14 @@ export function readSourceCatalog(value: unknown, notebook: string): SourceCatal
     const catalog = value as unknown as SourceCatalog;
     const ids = catalog.groups.flatMap((g) => g.ids);
     if (ids.length > maxSources || new Set(ids).size !== ids.length) return invalid('Catálogo de fontes ambíguo.');
+    if (
+        value.publications !== undefined &&
+        (!isRecord(value.publications) ||
+            Object.entries(value.publications).some(
+                ([id, pin]) => !ids.includes(id) || typeof pin !== 'string' || !digestPattern.test(pin),
+            ))
+    )
+        return invalid('Vínculo de publicação inválido.');
     return catalog;
 }
 

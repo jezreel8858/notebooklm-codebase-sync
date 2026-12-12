@@ -686,6 +686,19 @@ function verifiedChain(directory: string, root: string, checkpoint: string, sani
     return chain;
 }
 
+/** Only the selected permanent IDs of the verified round. A report alone cannot authorize execution. */
+export function reviewSources(directory: string, checkpoint: string, sanitize: (text: string) => string) {
+    const item = verifiedChain(directory, activeRoot, checkpoint, sanitize).at(-1);
+    if (
+        !item?.selection ||
+        !item.review.source_selection?.verified ||
+        item.preparation.resolved_notebook_id !== item.selection.catalog.notebook_id
+    )
+        return invalid('Seleção verificável ausente.');
+    const { catalog, ids } = item.selection;
+    return { notebook: catalog.notebook_id, ids, publications: catalog.publications ?? {} };
+}
+
 export function reviewHistory(directory: string, root: string, checkpoint: string, sanitize: (text: string) => string) {
     return verifiedChain(directory, root, checkpoint, sanitize).map(({ preparation, review }) => ({
         route_id: preparation.route_id,

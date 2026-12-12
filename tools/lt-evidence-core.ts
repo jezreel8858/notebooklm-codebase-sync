@@ -66,7 +66,7 @@ function samePath(a: string, b: string): boolean {
 }
 
 /** Resolve regular entries only, with no symlink/junction traversal below the trusted base. */
-function contained(root: string, relative: string, file = false): string | null {
+export function contained(root: string, relative: string, file = false): string | null {
     try {
         let current = root;
         const segments = relativePath(relative).split('/');
@@ -83,7 +83,7 @@ function contained(root: string, relative: string, file = false): string | null 
     }
 }
 
-function safeSourcePath(value: unknown): string {
+export function safeSourcePath(value: unknown): string {
     const result = relativePath(value);
     if (
         result
@@ -213,7 +213,7 @@ function recordedGenerations(state: unknown, repo: LocalRepository): string[] {
     ];
 }
 
-function loadManifest(repo: LocalRepository, generationId: string): Record<string, unknown> | null {
+export function loadManifest(repo: LocalRepository, generationId: string): Record<string, unknown> | null {
     if (!repo.reposRoot || !digest.test(generationId)) return null;
     const territory = hashIdentity(repo.task.stateKey).slice(0, 16);
     const filename = contained(repo.reposRoot, '.artifacts/' + territory + '/' + generationId + '/manifest.json', true);
