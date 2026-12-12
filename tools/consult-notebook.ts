@@ -87,16 +87,16 @@ async function main(): Promise<void> {
     if (name === 'prepare') {
         const [id, root, receiptId] = args;
         if (args.length !== 3 || !id || !root || !receiptId) throw new Error('Argumentos de preparação inválidos.');
-        emit(prepareConsultation(consultationsDirectory(projectRoot), id, root, receiptId));
+        emit(prepareConsultation(consultationsDirectory(projectRoot, false), id, root, receiptId));
         return;
     }
     if (name === 'prepared' || name === 'recover-prepared') {
         const [id, sha256, root, receiptId, flag] = args;
-        if (!id || !sha256 || !root || !receiptId || args.length > 5 || (flag && flag !== '--receipt-only')) {
+        if (!id || !sha256 || !root || !receiptId || args.length > 5 || (flag !== undefined && flag !== '--receipt-only')) {
             throw new PreparationError('INVALID_PREPARATION', 'Referência ou argumentos de consulta inválidos.');
         }
         const result = await runPreparedConsultation(
-            consultationsDirectory(projectRoot),
+            consultationsDirectory(projectRoot, false),
             { request_id: id, sha256, source_receipt_id: receiptId },
             root,
             (request) => execute(() => request),

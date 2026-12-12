@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { blocked, type ConsultationResult } from './consultation-client.ts';
 
-/** Read only a bounded regular file; never follow a symbolic link. */
+/** Read a bounded regular file and reject symbolic links or a changed file identity. */
 export function readLocalBytes(file: string, limit: number): Buffer {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > limit) throw new Error('Arquivo local inválido ou acima do limite.');
@@ -12,7 +12,9 @@ export function readLocalBytes(file: string, limit: number): Buffer {
     const fd = fs.openSync(file, flags);
     try {
         const opened = fs.fstatSync(fd);
-        if (!opened.isFile() || opened.size > limit) throw new Error('Arquivo local inválido ou acima do limite.');
+        if (!opened.isFile() || opened.size > limit || opened.dev !== stat.dev || opened.ino !== stat.ino) {
+            throw new Error('Arquivo local inválido, alterado ou acima do limite.');
+        }
         const buffer = Buffer.alloc(limit + 1);
         let offset = 0;
         while (offset < buffer.length) {
@@ -115,8 +117,8 @@ export function readReservedConsultation(directory: string, name: string, bindin
     const marker = reservationMarker(binding);
     const resultFile = path.join(directory, name + '.result.json');
     const startedFile = path.join(directory, name + '.started');
-    const started = fs.existsSync(startedFile);
     const resultExists = fs.existsSync(resultFile);
+    const started = fs.existsSync(startedFile);
     if (
         (started && readLocalBytes(startedFile, 128).toString('utf8') !== marker) ||
         (!started && resultExists && binding !== undefined)

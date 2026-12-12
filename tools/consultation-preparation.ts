@@ -71,15 +71,19 @@ function digest(bytes: Buffer): string {
     return createHash('sha256').update(bytes).digest('hex');
 }
 
-/** Create only the workspace runtime directories; reject junctions and redirected parents before creating children. */
-export function consultationsDirectory(root: string): string {
+/** Resolve workspace runtime directories, rejecting redirected parents before creating children. */
+export function consultationsDirectory(root: string, create = true): string {
     let current = fs.realpathSync(root);
     for (const component of ['.pipeline-runtime', 'consultations']) {
         current = path.join(current, component);
-        try {
-            fs.mkdirSync(current, { mode: 0o700 });
-        } catch (error) {
-            if (!isRecord(error) || error.code !== 'EEXIST') throw error;
+        if (create) {
+            try {
+                fs.mkdirSync(current, { mode: 0o700 });
+            } catch (error) {
+                if (!isRecord(error) || error.code !== 'EEXIST') throw error;
+            }
+        } else if (!fs.existsSync(current)) {
+            throw new PreparationError('PREPARATION_NOT_FOUND', 'Diretório da preparação não encontrado.');
         }
         if (!fs.lstatSync(current).isDirectory() || fs.realpathSync(current) !== current) {
             invalid('Diretório de consultas redirecionado; operação recusada.');
@@ -218,6 +222,8 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
         objective: result.objective,
         scope,
         output_requirements: requirements,
+        assumptions: result.assumptions,
+        limitations: result.limitations,
         ...(lt ? { normalization } : {}),
     };
     return { request, summary };

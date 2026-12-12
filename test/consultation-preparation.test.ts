@@ -324,3 +324,10 @@ test('redirected runtime directory is rejected before creating a child outside t
     assert.throws(() => consultationsDirectory(checkout), errorCode('INVALID_PREPARATION'));
     assert(!fs.existsSync(path.join(outside, 'consultations')));
 });
+
+test('prepared lookup without an existing runtime directory does not create one', (t) => {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'prep-read-only-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    assert.throws(() => consultationsDirectory(directory, false), errorCode('PREPARATION_NOT_FOUND'));
+    assert(!fs.existsSync(path.join(directory, '.pipeline-runtime')));
+});
