@@ -51,10 +51,9 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
                 options: {
                     'root-agent': { type: 'string' },
                     'source-receipt-id': { type: 'string' },
-                    ...(acceptsReceiptOnly ? { 'receipt-only': { type: 'boolean' } as const } : {}),
-                    ...(readsPage
-                        ? { field: { type: 'string' } as const, offset: { type: 'string' } as const }
-                        : {}),
+                    'receipt-only': { type: 'boolean' },
+                    field: { type: 'string' },
+                    offset: { type: 'string' },
                 },
                 strict: true,
                 allowPositionals: false,
@@ -65,11 +64,17 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
                 if (token.kind !== 'option' || seen.has(token.name)) return invalidArguments();
                 seen.add(token.name);
             }
-            rootAgent = values['root-agent'] ?? '';
-            sourceReceiptId = values['source-receipt-id'] ?? '';
+            if (
+                (!acceptsReceiptOnly && seen.has('receipt-only')) ||
+                (!readsPage && (seen.has('field') || seen.has('offset')))
+            ) {
+                return invalidArguments();
+            }
+            rootAgent = typeof values['root-agent'] === 'string' ? values['root-agent'] : '';
+            sourceReceiptId = typeof values['source-receipt-id'] === 'string' ? values['source-receipt-id'] : '';
             receiptOnly = values['receipt-only'] === true;
-            field = values.field;
-            offset = values.offset;
+            field = typeof values.field === 'string' ? values.field : undefined;
+            offset = typeof values.offset === 'string' ? values.offset : undefined;
         } catch {
             return invalidArguments();
         }
