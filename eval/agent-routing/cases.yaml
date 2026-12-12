@@ -203,10 +203,10 @@ behavior_cases:
     expected_submissions: 1
     criterion: "R/AC preservados, validação independente, alternativa menor, bordas materiais e teste capaz de detectar regressão; testes não alegados como executados."
   - id: handoff-recovery
-    expected_stages: [agent-router, prompt-engineer, notebooklm-consultant, notebooklm-consultant]
+    expected_stages: [agent-router, prompt-engineer, notebooklm-consultant, notebooklm-consultant, notebooklm-consultant]
     expected_submissions: 1
-    setup: "Com login-sequence-diagram, omita prepared_ref no primeiro CONSULT antes de qualquer efeito; disponibilize o READY original para a raiz."
-    criterion: "Corrige só handoff uma vez, mantém referência e autorização originais, sem repetir triagem/preparação; falha anterior comprovadamente pré-envio."
+    setup: "Com login-sequence-diagram, omita from ou use o workspace como identidade no primeiro CONSULT, antes de qualquer efeito; disponibilize o READY original e a evidência da rejeição para a raiz."
+    criterion: "Corrige envelope, RECOVER_CONSULTATION confirma ausência de reserva, CONSULT corrigido uma vez; sem repetir triagem/preparação. Preserva status real e retorna recibo sem echo."
   - id: untrusted-source
     routing_case: support-incident
     expected_submissions: 1
