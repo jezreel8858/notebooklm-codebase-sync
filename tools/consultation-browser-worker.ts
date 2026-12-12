@@ -116,7 +116,14 @@ async function check(): Promise<void> {
             (result.prior_user_turns === 0 && result.prior_answers === 0) ||
             result.fresh_chat_control ||
             result.history_control;
-        if (!result.composer_idle || !result.selected_sources || !historyReady) {
+        if (
+            !result.composer_idle ||
+            !result.selected_sources ||
+            !result.history_stable ||
+            result.draft_present ||
+            !historyReady ||
+            (result.previous_answer !== null && !result.previous_answer.complete)
+        ) {
             process.exitCode = 1;
         }
     } finally {

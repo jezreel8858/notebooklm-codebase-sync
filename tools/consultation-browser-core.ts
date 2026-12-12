@@ -7,6 +7,11 @@ export type BrowserFailureCode =
     | 'browser_auth'
     | 'browser_target'
     | 'browser_fresh_chat'
+    | 'browser_history_unstable'
+    | 'browser_draft_present'
+    | 'browser_history_changed'
+    | 'browser_prompt_changed'
+    | 'browser_turn_correlation'
     | 'browser_sources'
     | 'browser_ui'
     | 'browser_timeout'
@@ -126,6 +131,44 @@ export async function waitForBrowserSources(
 }
 
 export type BrowserHistoryPolicy = 'fresh' | 'continue';
+
+export interface BrowserHistoryObservation {
+    userTurns: number;
+    answers: number;
+    draftPresent: boolean;
+}
+
+export function sameTurnCounts(left: BrowserHistoryObservation, right: BrowserHistoryObservation): boolean {
+    return left.userTurns === right.userTurns && left.answers === right.answers;
+}
+
+/** Counts must settle before we anchor a new query; no history content is returned. */
+export async function waitForBrowserHistory(
+    read: () => Promise<BrowserHistoryObservation>,
+    timeoutMs: number,
+    clock: BrowserClock = realClock,
+): Promise<BrowserHistoryObservation | null> {
+    const deadline = clock.now() + timeoutMs;
+    let previous: BrowserHistoryObservation | null = null;
+    let stable = 0;
+    while (clock.now() < deadline) {
+        const state = await read();
+        if (clock.now() >= deadline) break;
+        if (previous && sameTurnCounts(previous, state) && previous.draftPresent === state.draftPresent) stable++;
+        else stable = 1;
+        if (stable >= 3) return state;
+        previous = state;
+        await clock.pause();
+    }
+    return null;
+}
+
+export function classifyNewTurn(baseline: BrowserHistoryObservation, current: BrowserHistoryObservation) {
+    const users = current.userTurns - baseline.userTurns;
+    const answers = current.answers - baseline.answers;
+    if (users < 0 || users > 1 || answers < 0 || answers > 1) return 'divergent';
+    return users === 1 && answers === 1 ? 'appended' : 'pending';
+}
 
 export function parseBrowserHistory(value: string | undefined): BrowserHistoryPolicy {
     if (value === undefined || value === 'fresh') return 'fresh';

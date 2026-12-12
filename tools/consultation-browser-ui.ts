@@ -7,9 +7,13 @@ import {
     BrowserFailure,
     isComposerIdle,
     waitForBrowserSources,
+    waitForBrowserHistory,
+    sameTurnCounts,
+    classifyNewTurn,
     type BrowserChat,
     type BrowserCheckboxState,
     type BrowserHistoryPolicy,
+    type BrowserHistoryObservation,
     type BrowserSnapshot,
     type ComposerState,
 } from './consultation-browser-core.ts';
@@ -175,24 +179,41 @@ async function selectFreshChat(page: Page): Promise<void> {
         start = page.getByRole('menuitem', { name: ui.newChat });
         if ((await start.count()) === 0) start = page.getByRole('button', { name: ui.newChat });
     }
-    if ((await start.count()) !== 1) {
-        // The current UI may only expose destructive history deletion. Never click that control.
-        if ((await page.locator(ui.userTurns).count()) === 0 && (await page.locator(ui.answers).count()) === 0) {
-            return;
-        }
-        throw new BrowserFailure('browser_fresh_chat');
-    }
+    if ((await start.count()) !== 1) throw new BrowserFailure('browser_fresh_chat');
+    // Never clear/delete history to approximate a fresh conversation.
     await start.click({ timeout: actionTimeout });
-    // A verified empty chat or explicit fresh-chat control is required; never delete history.
-    const question = page.locator(ui.question);
-    await uniqueVisible(question);
-    if (
-        (await page.locator(ui.answers).count()) !== 0 ||
-        (await page.locator(ui.userTurns).count()) !== 0 ||
-        (await question.inputValue({ timeout: actionTimeout })) !== ''
-    ) {
-        throw new BrowserFailure('browser_fresh_chat');
+}
+
+async function observeHistory(page: Page, question: Locator): Promise<BrowserHistoryObservation> {
+    const [userTurns, answers, input] = await Promise.all([
+        page.locator(ui.userTurns).count(),
+        page.locator(ui.answers).count(),
+        question.inputValue({ timeout: actionTimeout }),
+    ]);
+    return { userTurns, answers, draftPresent: input !== '' };
+}
+
+function stableHistory(page: Page, question: Locator) {
+    return waitForBrowserHistory(() => observeHistory(page, question), 12000);
+}
+
+async function historyBaseline(
+    page: Page,
+    question: Locator,
+    historyPolicy: BrowserHistoryPolicy,
+): Promise<BrowserHistoryObservation> {
+    let baseline = await stableHistory(page, question);
+    if (!baseline) throw new BrowserFailure('browser_history_unstable');
+    if (baseline.draftPresent) throw new BrowserFailure('browser_draft_present');
+    if (historyPolicy === 'fresh' && (baseline.userTurns !== 0 || baseline.answers !== 0)) {
+        await selectFreshChat(page);
+        await uniqueVisible(question);
+        baseline = await stableHistory(page, question);
+        if (!baseline) throw new BrowserFailure('browser_history_unstable');
+        if (baseline.draftPresent) throw new BrowserFailure('browser_draft_present');
+        if (baseline.userTurns !== 0 || baseline.answers !== 0) throw new BrowserFailure('browser_fresh_chat');
     }
+    return baseline;
 }
 
 /** Serialized by Playwright: keep this callback independent of Node and other functions. */
@@ -404,7 +425,12 @@ async function composerIdle(question: Locator): Promise<boolean> {
     return state.inputEmpty === true && isComposerIdle(state);
 }
 
-async function clickSend(question: Locator, page: Page, notebookId: string): Promise<void> {
+async function clickSend(
+    question: Locator,
+    page: Page,
+    notebookId: string,
+    verifyBeforeClick: () => Promise<void>,
+): Promise<void> {
     const observation = await observeComposer(question);
     const { state, depth, index } = observation;
     if (!isComposerIdle(state) || state.inputEmpty || state.buttonDisabled || depth === null || index === null) {
@@ -425,8 +451,49 @@ async function clickSend(question: Locator, page: Page, notebookId: string): Pro
     ) {
         throw new BrowserFailure('browser_ui');
     }
+    await verifyBeforeClick();
     checkTarget(page, notebookId);
     await send.click({ timeout: actionTimeout });
+}
+
+/** The same DOM observation serves read-only diagnostics and final-answer capture. */
+function inspectAnswer(container: HTMLElement, capture: boolean) {
+    const body = container.querySelector<HTMLElement>('.message-text-content');
+    const copy = Array.from(container.querySelectorAll('button')).some((button) => {
+        const label = button.getAttribute('aria-label') ?? button.getAttribute('title') ?? '';
+        const icon = button.querySelector('mat-icon')?.textContent?.trim();
+        return (
+            !button.disabled &&
+            !button.closest('pre, code') &&
+            button.getClientRects().length > 0 &&
+            (/^(copy|copy response|copy answer|copiar|copiar resposta|copiar texto)$/i.test(label) ||
+                icon === 'content_copy')
+        );
+    });
+    const complete =
+        body !== null &&
+        copy &&
+        !container.matches('[aria-busy="true"]') &&
+        !container.querySelector('[aria-busy="true"]');
+    const code = Array.from(body?.querySelectorAll<HTMLElement>('pre') ?? []);
+    const citations = Array.from(
+        body?.querySelectorAll<HTMLElement>('button.citation-marker, button[data-citation]') ?? [],
+    );
+    return {
+        body_present: body !== null,
+        copy_control: copy,
+        code_block_count: code.length,
+        citation_marker_count: citations.length,
+        answer: capture ? (body?.innerText ?? '') : '',
+        codeBlocks: capture
+            ? code.map((block) => block.querySelector('code')?.textContent ?? block.textContent ?? '')
+            : [],
+        codeDisplayTexts: capture ? code.map((block) => block.innerText) : [],
+        references: capture
+            ? citations.map((marker) => ({ text: marker.innerText, label: marker.getAttribute('aria-label') }))
+            : [],
+        complete,
+    };
 }
 
 /** Operator-only read-only check. No fresh-chat click, prompt, or query is issued. */
@@ -441,14 +508,29 @@ export async function checkBrowserNotebook(page: Page, notebookId: string, histo
     const sourceDiagnostics = await sourceSelection(page);
     const newChat = page.getByRole('button', { name: ui.newChat });
     const history = page.getByRole('button', { name: ui.history });
-    const priorUserTurns = await page.locator(ui.userTurns).count();
-    const priorAnswers = await page.locator(ui.answers).count();
+    const settled = await stableHistory(page, question);
+    const observed = settled ?? (await observeHistory(page, question));
+    const priorUserTurns = observed.userTurns;
+    const priorAnswers = observed.answers;
+    const previous =
+        priorAnswers > 0 ? await page.locator(ui.answers).nth(priorAnswers - 1).evaluate(inspectAnswer, false) : null;
     const composer = composerDiagnostics(await observeComposer(question));
     return {
         notebook_target_verified: true,
         history_policy: historyPolicy,
         prior_user_turns: priorUserTurns,
         prior_answers: priorAnswers,
+        history_stable: settled !== null,
+        draft_present: observed.draftPresent,
+        previous_answer: previous
+            ? {
+                  body_present: previous.body_present,
+                  copy_control: previous.copy_control,
+                  complete: previous.complete,
+                  code_blocks: previous.code_block_count,
+                  citation_markers: previous.citation_marker_count,
+              }
+            : null,
         composer_idle: composer.idle,
         composer,
         selected_sources: sourceDiagnostics.selected_sources,
@@ -466,8 +548,17 @@ export function browserChat(
 ): BrowserChat {
     const question = page.locator(ui.question);
     let preparedSourceCount = 0;
-    let previousUserTurns = 0;
-    let previousAnswers = 0;
+    let baseline: BrowserHistoryObservation = { userTurns: 0, answers: 0, draftPresent: false };
+    let divergentSignature = '';
+    let divergentObservations = 0;
+    const verifyPreparedHistory = async (): Promise<void> => {
+        if (!sameTurnCounts(baseline, await observeHistory(page, question))) {
+            throw new BrowserFailure('browser_history_changed');
+        }
+        if ((await question.inputValue({ timeout: actionTimeout })) !== request.question) {
+            throw new BrowserFailure('browser_prompt_changed');
+        }
+    };
     return {
         async prepare() {
             await page.goto('https://notebook.google.com/notebook/' + request.notebookId, {
@@ -476,98 +567,68 @@ export function browserChat(
             });
             checkTarget(page, request.notebookId);
             await uniqueVisible(question);
-            if (historyPolicy === 'fresh') await selectFreshChat(page);
-            checkTarget(page, request.notebookId);
-            previousUserTurns = await page.locator(ui.userTurns).count();
-            previousAnswers = await page.locator(ui.answers).count();
-            if (
-                (historyPolicy === 'fresh' && (previousUserTurns !== 0 || previousAnswers !== 0)) ||
-                (await question.inputValue({ timeout: actionTimeout })) !== ''
-            ) {
-                throw new BrowserFailure('browser_fresh_chat');
-            }
             preparedSourceCount = await selectedSourceCount(page);
-            if (!(await composerIdle(question))) throw new BrowserFailure('browser_ui');
+            baseline = await historyBaseline(page, question, historyPolicy);
             checkTarget(page, request.notebookId);
+            if (!(await composerIdle(question))) throw new BrowserFailure('browser_ui');
+            // Recheck immediately before filling; hydration must not silently change the anchor.
+            const beforeFill = await observeHistory(page, question);
+            if (beforeFill.draftPresent) throw new BrowserFailure('browser_draft_present');
+            if (!sameTurnCounts(baseline, beforeFill)) throw new BrowserFailure('browser_history_changed');
             await question.fill(request.question, { timeout: actionTimeout });
-            if ((await question.inputValue({ timeout: actionTimeout })) !== request.question) {
-                throw new BrowserFailure('browser_ui');
-            }
+            await verifyPreparedHistory();
             return preparedSourceCount;
         },
         async submit() {
             checkTarget(page, request.notebookId);
-            if (
-                (await page.locator(ui.answers).count()) !== previousAnswers ||
-                (await page.locator(ui.userTurns).count()) !== previousUserTurns ||
-                (await question.inputValue({ timeout: actionTimeout })) !== request.question
-            ) {
-                throw new BrowserFailure('browser_fresh_chat');
-            }
             if ((await selectedSourceCount(page)) !== preparedSourceCount) throw new BrowserFailure('browser_sources');
+            await verifyPreparedHistory();
             checkTarget(page, request.notebookId);
-            await clickSend(question, page, request.notebookId);
+            await clickSend(question, page, request.notebookId, verifyPreparedHistory);
         },
         async snapshot(): Promise<BrowserSnapshot | null> {
             checkTarget(page, request.notebookId);
-            if (!(await composerIdle(question))) return null;
+            if (!(await composerIdle(question))) {
+                divergentSignature = '';
+                divergentObservations = 0;
+                return null;
+            }
+            const current = await observeHistory(page, question);
+            const turnState = classifyNewTurn(baseline, current);
+            if (turnState === 'divergent') {
+                const signature = JSON.stringify(current);
+                divergentObservations = signature === divergentSignature ? divergentObservations + 1 : 1;
+                divergentSignature = signature;
+                // A transient redraw is not a history conflict. Never accept an uncorrelated answer.
+                if (divergentObservations >= 3) throw new BrowserFailure('browser_turn_correlation');
+                return null;
+            }
+            divergentSignature = '';
+            divergentObservations = 0;
+            if (turnState !== 'appended') return null;
             const turns = page.locator(ui.userTurns);
             const answers = page.locator(ui.answers);
-            const userCount = await turns.count();
-            const answerCount = await answers.count();
-            if (
-                userCount > previousUserTurns + 1 ||
-                answerCount > previousAnswers + 1 ||
-                userCount < previousUserTurns ||
-                answerCount < previousAnswers
-            ) {
-                throw new BrowserFailure('browser_fresh_chat');
-            }
-            if (userCount !== previousUserTurns + 1 || answerCount !== previousAnswers + 1) return null;
-            const observedQuestion = await turns.nth(previousUserTurns).evaluate((turn) => {
-                return turn.querySelector<HTMLElement>('.message-text-content')?.innerText;
+            const observedQuestion = await turns.nth(baseline.userTurns).evaluate((turn) => {
+                return turn.querySelector<HTMLElement>('.message-text-content')?.innerText ?? turn.innerText;
             });
             const normalizedQuestion = (value: string): string => value.replace(/\s+/g, ' ').trim();
-            if (
-                observedQuestion === undefined ||
-                normalizedQuestion(observedQuestion) !== normalizedQuestion(request.question)
-            ) {
-                throw new BrowserFailure('browser_ui');
+            if (normalizedQuestion(observedQuestion) !== normalizedQuestion(request.question)) {
+                throw new BrowserFailure('browser_turn_correlation');
             }
-            const snapshot = await answers.nth(previousAnswers).evaluate((container) => {
-                const body = container.querySelector<HTMLElement>('.message-text-content');
-                const copy = Array.from(container.querySelectorAll('button')).some((button) => {
-                    const label = button.getAttribute('aria-label') ?? button.getAttribute('title') ?? '';
-                    const icon = button.querySelector('mat-icon')?.textContent?.trim();
-                    return (
-                        !button.disabled &&
-                        !button.closest('pre, code') &&
-                        button.getClientRects().length > 0 &&
-                        (/^(copy|copy response|copy answer|copiar|copiar resposta|copiar texto)$/i.test(label) ||
-                            icon === 'content_copy')
-                    );
-                });
-                return {
-                    answer: body?.innerText ?? '',
-                    codeBlocks: Array.from(
-                        body?.querySelectorAll<HTMLElement>('pre') ?? [],
-                        (block) => block.querySelector('code')?.textContent ?? block.textContent ?? '',
-                    ),
-                    codeDisplayTexts: Array.from(
-                        body?.querySelectorAll<HTMLElement>('pre') ?? [],
-                        (block) => block.innerText,
-                    ),
-                    references: Array.from(
-                        body?.querySelectorAll<HTMLElement>('button.citation-marker, button[data-citation]') ?? [],
-                        (marker) => ({ text: marker.innerText, label: marker.getAttribute('aria-label') }),
-                    ),
-                    complete:
-                        copy &&
-                        !container.matches('[aria-busy="true"]') &&
-                        !container.querySelector('[aria-busy="true"]'),
-                };
-            });
-            return { ...snapshot, history: { policy: historyPolicy, previousUserTurns, previousAnswers } };
+            const snapshot = await answers.nth(baseline.answers).evaluate(inspectAnswer, true);
+            if (!sameTurnCounts(current, await observeHistory(page, question))) return null;
+            return {
+                answer: snapshot.answer,
+                codeBlocks: snapshot.codeBlocks,
+                codeDisplayTexts: snapshot.codeDisplayTexts,
+                references: snapshot.references,
+                complete: snapshot.complete,
+                history: {
+                    policy: historyPolicy,
+                    previousUserTurns: baseline.userTurns,
+                    previousAnswers: baseline.answers,
+                },
+            };
         },
     };
 }

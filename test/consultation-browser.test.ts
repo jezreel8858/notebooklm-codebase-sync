@@ -9,6 +9,9 @@ import {
     renderBrowserAnswer,
     verifyBrowserSources,
     waitForBrowserSources,
+    waitForBrowserHistory,
+    classifyNewTurn,
+    sameTurnCounts,
     type BrowserSnapshot,
     type BrowserSourceObservation,
 } from '../tools/consultation-browser-core.ts';
@@ -243,4 +246,61 @@ test('source guard waits for hydration and refuses unstable or contradictory sel
         clock,
     );
     assert.equal(changed.selected_sources, null);
+});
+
+test('history settles after delayed hydration, then anchors exactly one appended turn', async () => {
+    let time = 0;
+    let reads = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    const before = { userTurns: 1, answers: 1, draftPresent: false };
+    const hydrated = { userTurns: 2, answers: 2, draftPresent: false };
+    const stable = await waitForBrowserHistory(async () => (reads++ < 2 ? before : hydrated), 8000, clock);
+    assert.deepEqual(stable, hydrated);
+    assert.equal(reads, 5);
+    assert.equal(sameTurnCounts(hydrated, { ...hydrated, draftPresent: true }), true);
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, userTurns: 3 }), 'pending');
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, userTurns: 3, answers: 3 }), 'appended');
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, answers: 1 }), 'divergent');
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, userTurns: 4, answers: 3 }), 'divergent');
+});
+
+test('history readiness rejects repeated hydration changes rather than anchoring an unstable count', async () => {
+    let time = 0;
+    let count = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    const result = await waitForBrowserHistory(
+        async () => ({ userTurns: ++count, answers: count, draftPresent: false }),
+        5000,
+        clock,
+    );
+    assert.equal(result, null);
+});
+
+test('browser history diagnostics distinguish pre-click rejection from post-click correlation failure', () => {
+    for (const [category, code] of [
+        ['browser_draft_present', 'BROWSER_DRAFT_PRESENT'],
+        ['browser_history_changed', 'BROWSER_HISTORY_CHANGED'],
+        ['browser_prompt_changed', 'BROWSER_PROMPT_CHANGED'],
+        ['browser_turn_correlation', 'BROWSER_TURN_CORRELATION'],
+    ]) {
+        const result = normalizeReply(
+            { structuredContent: { status: 'error', error_details: { category } } },
+            '11111111-2222-3333-4444-555555555555',
+            (value) => value,
+        );
+        assert.equal(result.status, 'BLOQUEADO');
+        if (result.status !== 'BLOQUEADO') assert.fail('expected blocked');
+        assert.equal(result.code, code);
+        assert.equal(result.diagnostic?.submission, 'reply_received');
+    }
 });

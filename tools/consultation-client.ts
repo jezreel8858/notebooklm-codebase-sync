@@ -113,7 +113,27 @@ const providerCategories: Readonly<Record<string, readonly [string, string]>> = 
     browser_busy: ['BROWSER_BUSY', 'Perfil web em uso por outra operação. Preserve o pedido; não reenvie.'],
     browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
     browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
-    browser_fresh_chat: ['BROWSER_FRESH_CHAT', 'Não foi possível comprovar uma conversa nova; preserve a reserva.'],
+    browser_fresh_chat: [
+        'BROWSER_FRESH_CHAT',
+        'Política fresh: não foi possível comprovar chat vazio/novo antes do envio.',
+    ],
+    browser_history_unstable: [
+        'BROWSER_HISTORY_UNSTABLE',
+        'Histórico não estabilizou antes do envio web. Preserve a reserva.',
+    ],
+    browser_draft_present: [
+        'BROWSER_DRAFT_PRESENT',
+        'Campo contém rascunho anterior; nenhuma pergunta foi enviada pelo adaptador.',
+    ],
+    browser_history_changed: [
+        'BROWSER_HISTORY_CHANGED',
+        'Histórico mudou antes do clique; preserve o pedido sem reenviar.',
+    ],
+    browser_prompt_changed: ['BROWSER_PROMPT_CHANGED', 'A pergunta exibida diverge da preparação antes do clique.'],
+    browser_turn_correlation: [
+        'BROWSER_TURN_CORRELATION',
+        'Após tentativa de envio, o novo par de mensagens não pôde ser correlacionado.',
+    ],
     browser_sources: [
         'BROWSER_SOURCES',
         'Seleção de todas as fontes não comprovada antes do envio web. Operador: execute o diagnóstico check.',
