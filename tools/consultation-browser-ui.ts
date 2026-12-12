@@ -6,7 +6,9 @@ import { projectRoot } from '../src/shared/project-root.ts';
 import {
     BrowserFailure,
     isComposerIdle,
+    waitForBrowserSources,
     type BrowserChat,
+    type BrowserCheckboxState,
     type BrowserHistoryPolicy,
     type BrowserSnapshot,
 } from './consultation-browser-core.ts';
@@ -34,7 +36,10 @@ interface Page {
     goto(url: string, options: { waitUntil: 'domcontentloaded'; timeout: number }): Promise<unknown>;
     url(): string;
     locator(selector: string): Locator;
-    getByRole(role: 'button' | 'checkbox' | 'menuitem', options: { name: RegExp }): Locator;
+    getByRole(
+        role: 'button' | 'checkbox' | 'menuitem',
+        options: { name: RegExp; includeHidden?: boolean },
+    ): Locator;
 }
 
 interface BrowserContext {
@@ -68,6 +73,7 @@ const ui = {
     answers: '.to-user-container',
     userTurns: '.from-user-container',
     sources: '.single-source-container',
+    sourceTotal: '.cover-subtitle-source-count',
     newChat: /^(new chat|new conversation|nova conversa|novo chat|iniciar nova conversa)$/i,
     history: /^(chat history|conversation history|histórico de chat|histórico de conversas|histórico da conversa)$/i,
     allSources: /^(select all|selecionar tudo|selecionar todas as fontes)$/i,
@@ -191,20 +197,72 @@ async function selectFreshChat(page: Page): Promise<void> {
     }
 }
 
+/** Serialized by Playwright: keep this callback independent of Node and other functions. */
+function observeCheckboxes(elements: HTMLElement[]): BrowserCheckboxState[] {
+    return elements.map((element) => {
+        const native = element.matches('input[type="checkbox"]')
+            ? (element as HTMLInputElement)
+            : element.querySelector<HTMLInputElement>('input[type="checkbox"]');
+        if (native) return native.indeterminate ? 'mixed' : native.checked ? 'checked' : 'unchecked';
+        const role = element.matches('[role="checkbox"]') ? element : element.querySelector('[role="checkbox"]');
+        const state = role?.getAttribute('aria-checked');
+        if (state === 'mixed') return 'mixed';
+        if (state === 'true') return 'checked';
+        if (state === 'false') return 'unchecked';
+        return 'unknown';
+    });
+}
+
+async function observeSources(page: Page) {
+    // includeHidden handles a collapsed panel whose actual checkbox remains mounted.
+    const master = page.getByRole('checkbox', { name: ui.allSources, includeHidden: true });
+    const masters = await master.evaluateAll(observeCheckboxes);
+    const rows = await page.locator(ui.sources).evaluateAll(observeCheckboxes);
+    const notebookCount = await page.locator(ui.sourceTotal).evaluateAll((elements) => {
+        const values = new Set<number>();
+        for (const element of elements) {
+            const match = /^\s*(\d+)\s+(?:fontes?|sources?)\s*$/i.exec(element.textContent ?? '');
+            if (match) values.add(Number(match[1]));
+        }
+        return values.size === 1 ? ([...values][0] ?? null) : null;
+    });
+    // The actual UI shows e.g. "43 fontes" beside the send control. Search only
+    // the composer, never answer prose, source names or arbitrary page content.
+    const composerCount = await page.locator(ui.question).evaluate((input) => {
+        let parent = input.parentElement;
+        for (let depth = 0; parent && depth < 8; depth++, parent = parent.parentElement) {
+            if (parent.querySelector('.to-user-container, .from-user-container')) break;
+            if (parent.querySelectorAll('button.submit-button').length !== 1) continue;
+            const values = new Set<number>();
+            for (const element of parent.querySelectorAll<HTMLElement>('span, div, button, mat-label')) {
+                if (!element.getClientRects().length) continue;
+                const match = /^\s*(\d+)\s+(?:fontes?|sources?)\s*$/i.exec(element.innerText);
+                if (match) values.add(Number(match[1]));
+            }
+            if (values.size) return values.size === 1 ? ([...values][0] ?? null) : null;
+        }
+        return null;
+    });
+    return {
+        master_matches: masters.length,
+        master_state: masters.length === 1 ? (masters[0] ?? 'unknown') : ('unknown' as const),
+        rows_checked: rows.filter((state) => state === 'checked').length,
+        rows_unchecked: rows.filter((state) => state === 'unchecked').length,
+        rows_mixed: rows.filter((state) => state === 'mixed').length,
+        rows_unknown: rows.filter((state) => state === 'unknown').length,
+        composer_count: composerCount,
+        notebook_count: notebookCount,
+    };
+}
+
+function sourceSelection(page: Page) {
+    return waitForBrowserSources(() => observeSources(page), 12000);
+}
+
 async function selectedSourceCount(page: Page): Promise<number> {
-    const all = page.getByRole('checkbox', { name: ui.allSources });
-    if ((await all.count()) !== 1 || !(await all.isChecked({ timeout: actionTimeout }))) {
-        throw new BrowserFailure('browser_sources');
-    }
-    const states = await page.locator(ui.sources).evaluateAll((rows) =>
-        rows.map((row) => {
-            const native = row.querySelector<HTMLInputElement>('input[type="checkbox"]');
-            if (native) return native.checked && !native.indeterminate;
-            return row.querySelector('[role="checkbox"]')?.getAttribute('aria-checked') === 'true';
-        }),
-    );
-    if (!states.length || states.some((selected) => !selected)) throw new BrowserFailure('browser_sources');
-    return states.length;
+    const selection = await sourceSelection(page);
+    if (selection.selected_sources === null) throw new BrowserFailure('browser_sources');
+    return selection.selected_sources;
 }
 
 async function composerIdle(question: Locator, send: Locator): Promise<boolean> {
@@ -243,12 +301,7 @@ export async function checkBrowserNotebook(page: Page, notebookId: string, histo
     checkTarget(page, notebookId);
     const question = page.locator(ui.question);
     await uniqueVisible(question);
-    let sources: number | null = null;
-    try {
-        sources = await selectedSourceCount(page);
-    } catch {
-        // No source content or account details in the diagnostic.
-    }
+    const sourceDiagnostics = await sourceSelection(page);
     const newChat = page.getByRole('button', { name: ui.newChat });
     const history = page.getByRole('button', { name: ui.history });
     const priorUserTurns = await page.locator(ui.userTurns).count();
@@ -259,7 +312,8 @@ export async function checkBrowserNotebook(page: Page, notebookId: string, histo
         prior_user_turns: priorUserTurns,
         prior_answers: priorAnswers,
         composer_idle: await composerIdle(question, page.locator(ui.send)),
-        selected_sources: sources,
+        selected_sources: sourceDiagnostics.selected_sources,
+        source_selection: sourceDiagnostics,
         fresh_chat_control: (await newChat.count()) === 1,
         history_control: (await history.count()) === 1,
         query_submitted: false,

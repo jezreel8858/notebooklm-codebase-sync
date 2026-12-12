@@ -46,6 +46,82 @@ const realClock: BrowserClock = {
     pause: () => delay(1000),
 };
 
+export type BrowserCheckboxState = 'checked' | 'unchecked' | 'mixed' | 'unknown';
+
+export interface BrowserSourceObservation {
+    master_matches: number;
+    master_state: BrowserCheckboxState;
+    rows_checked: number;
+    rows_unchecked: number;
+    rows_mixed: number;
+    rows_unknown: number;
+    composer_count: number | null;
+    notebook_count: number | null;
+}
+
+export function verifyBrowserSources(observation: BrowserSourceObservation) {
+    const {
+        master_matches,
+        master_state,
+        rows_checked,
+        rows_unchecked,
+        rows_mixed,
+        rows_unknown,
+        composer_count,
+        notebook_count,
+    } = observation;
+    const rows = rows_checked + rows_unchecked + rows_mixed + rows_unknown;
+    const rejected = (reason: string) => ({ ...observation, selected_sources: null, reason });
+    const accepted = (count: number, reason: string) => ({ ...observation, selected_sources: count, reason });
+    if (master_matches > 1) return rejected('ambiguous_master');
+    if (master_state === 'mixed' || master_state === 'unchecked' || rows_unchecked || rows_mixed) {
+        return rejected('not_all_selected');
+    }
+    if (composer_count === 0 || notebook_count === 0) return rejected('empty_selection');
+    if (
+        (composer_count !== null && notebook_count !== null && composer_count !== notebook_count) ||
+        (composer_count !== null && rows > composer_count) ||
+        (notebook_count !== null && rows > notebook_count)
+    ) {
+        return rejected('count_mismatch');
+    }
+    // The composer reports selected sources. The independent notebook total or checked
+    // master can establish all-selected even when source rows are collapsed or virtualized.
+    if (composer_count !== null && composer_count > 0) {
+        if (notebook_count === composer_count) return accepted(composer_count, 'selected_matches_total');
+        if (master_matches === 1 && master_state === 'checked') return accepted(composer_count, 'master_and_composer');
+    }
+    if (rows_checked > 0 && rows_checked === rows) {
+        if (notebook_count === rows) return accepted(rows, 'rows_match_total');
+        if (notebook_count === null && master_matches === 1 && master_state === 'checked') {
+            return accepted(rows, 'master_and_rows');
+        }
+    }
+    return rejected('insufficient_evidence');
+}
+
+/** Bound readiness observation; never click a source control or retry the actual query. */
+export async function waitForBrowserSources(
+    read: () => Promise<BrowserSourceObservation>,
+    timeoutMs: number,
+    clock: BrowserClock = realClock,
+) {
+    const deadline = clock.now() + timeoutMs;
+    let latest = verifyBrowserSources(await read());
+    let previous = latest.selected_sources === null ? '' : JSON.stringify(latest);
+    while (clock.now() < deadline) {
+        await clock.pause();
+        if (clock.now() >= deadline) break;
+        latest = verifyBrowserSources(await read());
+        const signature = latest.selected_sources === null ? '' : JSON.stringify(latest);
+        if (signature && signature === previous && clock.now() < deadline) return latest;
+        previous = signature;
+    }
+    return latest.selected_sources === null
+        ? latest
+        : { ...latest, selected_sources: null, reason: 'unstable_selection' };
+}
+
 export type BrowserHistoryPolicy = 'fresh' | 'continue';
 
 export function parseBrowserHistory(value: string | undefined): BrowserHistoryPolicy {

@@ -114,7 +114,10 @@ const providerCategories: Readonly<Record<string, readonly [string, string]>> = 
     browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
     browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
     browser_fresh_chat: ['BROWSER_FRESH_CHAT', 'Não foi possível comprovar uma conversa nova; preserve a reserva.'],
-    browser_sources: ['BROWSER_SOURCES', 'Não foi possível comprovar a seleção de todas as fontes.'],
+    browser_sources: [
+        'BROWSER_SOURCES',
+        'Seleção de todas as fontes não comprovada antes do envio web. Operador: execute o diagnóstico check.',
+    ],
     browser_ui: ['BROWSER_UI', 'Interface web incompatível ou efeito incerto; preserve a reserva.'],
     browser_timeout: ['BROWSER_TIMEOUT', 'Prazo da consulta web excedido sem conclusão comprovada.'],
     browser_limit: ['OUTPUT_LIMIT', 'Resposta web acima de 8 MiB; resultado recusado.'],

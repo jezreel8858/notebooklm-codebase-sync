@@ -7,7 +7,10 @@ import {
     parseBrowserHistory,
     queryBrowserChat,
     renderBrowserAnswer,
+    verifyBrowserSources,
+    waitForBrowserSources,
     type BrowserSnapshot,
+    type BrowserSourceObservation,
 } from '../tools/consultation-browser-core.ts';
 import { isNotebookTarget } from '../tools/consultation-browser-ui.ts';
 import { normalizeReply } from '../tools/consultation-client.ts';
@@ -161,4 +164,60 @@ test('rendered answer retains prose and exact Mermaid indentation without an OS 
     const unmatched = renderBrowserAnswer({ ...snapshot, answer: 'Introdução', codeDisplayTexts: ['different'] });
     assert.equal(unmatched.unplacedBlocks, 1);
     assert.ok(unmatched.answer.includes(code));
+});
+
+const allSources: BrowserSourceObservation = {
+    master_matches: 1,
+    master_state: 'checked',
+    rows_checked: 43,
+    rows_unchecked: 0,
+    rows_mixed: 0,
+    rows_unknown: 0,
+    composer_count: 43,
+    notebook_count: 43,
+};
+
+test('source guard accepts independently corroborated counts in collapsed and virtualized layouts', () => {
+    const collapsed: BrowserSourceObservation = {
+        ...allSources,
+        master_matches: 0,
+        master_state: 'unknown',
+        rows_checked: 0,
+    };
+    assert.equal(verifyBrowserSources(collapsed).selected_sources, 43);
+    const virtualized = { ...allSources, rows_checked: 5, notebook_count: null };
+    assert.equal(verifyBrowserSources(virtualized).selected_sources, 43);
+    assert.equal(verifyBrowserSources({ ...collapsed, notebook_count: null }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...allSources, composer_count: 42 }).reason, 'count_mismatch');
+    assert.equal(verifyBrowserSources({ ...allSources, master_state: 'mixed' }).reason, 'not_all_selected');
+    assert.equal(verifyBrowserSources({ ...allSources, rows_checked: 42, rows_unchecked: 1 }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...allSources, master_matches: 2 }).reason, 'ambiguous_master');
+});
+
+test('source guard waits for hydration and refuses unstable or contradictory selections without submitting', async () => {
+    let time = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    let reads = 0;
+    const loading = {
+        ...allSources,
+        master_matches: 0,
+        master_state: 'unknown' as const,
+        rows_checked: 0,
+        composer_count: null,
+        notebook_count: null,
+    };
+    const recovered = await waitForBrowserSources(async () => (reads++ < 2 ? loading : allSources), 5000, clock);
+    assert.equal(recovered.selected_sources, 43);
+    assert.equal(reads, 4);
+    const changed = await waitForBrowserSources(
+        async () => (reads++ % 2 ? { ...allSources, composer_count: 42 } : allSources),
+        4000,
+        clock,
+    );
+    assert.equal(changed.selected_sources, null);
 });
