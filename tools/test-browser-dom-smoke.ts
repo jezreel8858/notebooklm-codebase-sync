@@ -9,8 +9,11 @@ import {
     inspectBrowserTranscript,
     inspectChatLayout,
 } from './consultation-browser-dom.ts';
+import { matchesBrowserInput } from './consultation-browser-core.ts';
 
 interface SmokeLocator {
+    fill(value: string): Promise<void>;
+    inputValue(): Promise<string>;
     count(): Promise<number>;
     evaluate<T, A>(fn: (element: HTMLElement, arg: A) => T, arg: A): Promise<T>;
     evaluateAll<T, A>(fn: (elements: HTMLElement[], arg: A) => T, arg: A): Promise<T>;
@@ -60,6 +63,15 @@ test('Chromium DOM smoke: cards, unique turns, final answer and exact Mermaid', 
     const browser = await playwright.chromium.launch({ channel: 'chrome', headless: true });
     try {
         const page = await browser.newPage();
+        await page.setContent('<textarea></textarea>');
+        const field = page.locator('textarea');
+        const windowsQuestion = '## Tarefa\r\n    A -> B\r\n\r\nFim';
+        await field.fill(windowsQuestion);
+        const value = await field.inputValue();
+        assert.equal(value, '## Tarefa\n    A -> B\n\nFim');
+        assert(matchesBrowserInput(value, windowsQuestion));
+        assert(!matchesBrowserInput(value.slice(0, -1), windowsQuestion));
+        assert(!matchesBrowserInput(value.replace('    ', ' '), windowsQuestion));
         const selectors = browserChatDom;
         const layout = () => page.locator('body').evaluate(inspectChatLayout, selectors);
         const capture = (enabled: boolean) =>

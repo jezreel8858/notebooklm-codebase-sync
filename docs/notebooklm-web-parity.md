@@ -28,7 +28,22 @@ node tools/consultation-browser-worker.ts login
 
 Entre manualmente na conta correta na janela aberta; pressione Enter para fechar. O perfil persiste em `.pipeline-runtime/notebooklm-browser/profile`, ignorado pelo Git. Proteja esse diretório como credencial, não sincronize, copie ou envie seu conteúdo. O lock local por perfil rejeita operação simultânea (BROWSER_BUSY), sem fila/reenvio; o Chrome mantém seu próprio controle do perfil. Não apague locks, cookies ou reservas para contornar erro. Não há dependência adicional obrigatória, instalação automática, navegador remoto, serviço HTTP ou alteração na publicação de fontes.
 
-No notebook de teste, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige chat observado vazio ou controle de nova conversa reconhecido; com histórico existente e sem esse controle, bloqueia. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. O adaptador não apaga conversas, não altera a configuração do chat e não marca fontes automaticamente. Seletores candidatos estão centralizados em consultation-browser-ui.ts; não foram verificados nesta sessão contra a interface autenticada atual.
+### Login manual no Windows
+
+No Windows, a homologação usou o Chrome instalado, aberto diretamente pela pessoa para o login no perfil dedicado. O Google pode recusar o login em navegadores controlados por software. [Orientação do Google](https://support.google.com/accounts/answer/7675428?hl=pt-BR)
+
+Na raiz do checkout, com os helpers fechados, use o PowerShell:
+
+```powershell
+$perfilNotebook = Join-Path (Get-Location) '.pipeline-runtime\notebooklm-browser\profile'
+if (Test-Path (Join-Path (Split-Path $perfilNotebook) 'profile.lock')) { throw 'Perfil ocupado pelo helper' }
+$chromeNotebook = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.exe'
+& $chromeNotebook "--user-data-dir=$perfilNotebook" --new-window 'https://notebook.google.com/'
+```
+
+Entre na conta autorizada, abra o notebook de destino e use o menu **Sair** do Chrome dedicado. O fechamento da última janela pode deixar o processo ativo em segundo plano. Depois da saída, execute o `check` em headless para confirmar o acesso e o destino antes da consulta.
+
+No notebook de teste, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige chat observado vazio ou controle de nova conversa reconhecido; com histórico existente e sem esse controle, bloqueia. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. O adaptador não apaga conversas, não altera a configuração do chat e não marca fontes automaticamente. Os seletores do compositor e das fontes ficam em `consultation-browser-ui.ts`; as raízes de mensagem ficam em `consultation-browser-dom.ts`.
 
 Edite **apenas como operador** o .env local:
 
@@ -92,6 +107,20 @@ O comparador verifica a pergunta integral em variantes de apresentação: texto 
 
 ### Compatibilidade com cartões de mensagem (DevTools)
 
-A camada DOM utiliza uma raiz por turno (wrapper legado ou cartão/inner-content Material) e prioriza o corpo `data-testid="chat-message-text"` observado na interface. Os cartões de usuário simétricos são candidatos a homologar. `chat_layout` informa contagens por seletor, corpos sem classificação (com hints limitados de tags/classes ancestrais, sem conteúdo) e turnos ambíguos; `chat_layout_known` impede tratar esses casos como chat vazio. Em `inspect-turn`, a ausência de mensagens é observada por até 12 s antes de retornar; não prova que a pergunta não chegou ao servidor nem que o histórico foi apagado. O corpo final exclui `thinking-chain-view`, inclusive seus controles, código e citações. O texto de `pre > code` preserva as quebras e a indentação do Mermaid. O controle de copiar deve pertencer à resposta, não ao bloco de código ou pensamentos. A correlação integral, a autorização, o envio único, a reserva e a política de histórico não mudam. `previous_answer` e `inspected_turn` incluem contagem de Mermaid; nenhum resultado anterior é adotado automaticamente.
+A camada DOM utiliza uma raiz por turno (wrapper legado ou cartão/inner-content Material) e prioriza o corpo `data-testid="chat-message-text"` observado na interface. Na homologação local foram observados os cartões `.from-user-message-card-content` e `.to-user-message-card-content`, com um corpo por turno. `chat_layout` informa contagens por seletor, corpos sem classificação (com hints limitados de tags/classes ancestrais, sem conteúdo) e turnos ambíguos; `chat_layout_known` impede tratar esses casos como chat vazio. Em `inspect-turn`, a ausência de mensagens é observada por até 12 s antes de retornar; não prova que a pergunta não chegou ao servidor nem que o histórico foi apagado. O corpo final exclui `thinking-chain-view`, inclusive seus controles, código e citações. O texto de `pre > code` preserva as quebras e a indentação do Mermaid. O controle de copiar deve pertencer à resposta, não ao bloco de código ou pensamentos. A correlação integral, a autorização, o envio único, a reserva e a política de histórico não mudam. `previous_answer` e `inspected_turn` incluem contagem de Mermaid; nenhum resultado anterior é adotado automaticamente.
 
 O smoke `node --test tools/test-browser-dom-smoke.ts` usa Chrome local e Playwright opcional já instalado; carrega apenas HTML sintético, sem login, fontes corporativas ou rede do Google. O CI o executa uma vez em Ubuntu/Node 24. O teste prova os seletores para os layouts representados e a preservação de código final, não confirma o DOM autenticado nem a paridade de raciocínio.
+
+## Homologação local do transporte no Windows
+
+Em 12 de dezembro de 2026, com o Chrome autenticado no perfil dedicado e a política de histórico `continue`, o helper de terminal concluiu três pedidos com IDs distintos. O seletor global marcado e o total de 100 fontes confirmaram a seleção com o painel parcialmente renderizado. O diagnóstico inicial observou zero turnos. Os históricos anteriores aos pedidos seguintes continham um e dois pares, respectivamente. A inspeção visível e a headless reconheceram o mesmo primeiro par após recarga.
+
+| Pedido                                      | Tempo do helper | Caracteres da resposta | Linhas do Mermaid | Marcadores de citação |
+| ------------------------------------------- | --------------: | ---------------------: | ----------------: | --------------------: |
+| Pergunta curta                              |          40,8 s |                  4.591 |                 8 |                    47 |
+| Rastreamento arquitetural                   |          81,7 s |                 10.679 |                44 |                    63 |
+| Recuperação de resultado, pergunta com CRLF |          50,5 s |                  5.190 |                23 |                    30 |
+
+Os três resultados foram `PARCIAL`, com `truncated: false`. Após recarga, cada pergunta correspondeu integralmente a um único cartão. O corpo final renderizado e sanitizado, os blocos de código e os marcadores coincidiram com o journal. A pergunta arquitetural com cabeçalhos correspondeu nas variantes de Markdown reconstruído. O campo de composição do Chrome representa CRLF e CR como LF. A verificação imediatamente anterior ao clique aceita essa representação e preserva os demais caracteres, inclusive indentação e linhas em branco.
+
+Os tempos abrangem o processo inteiro, com preparação da interface, espera e captura. O diagnóstico encontrou um componente de pensamento por resposta e nenhum botão identificado como exportação Markdown nos cartões inspecionados. A homologação cobre o transporte e a integridade da captura renderizada. A equivalência com Markdown nativo, o vínculo dos marcadores a IDs de fontes e a qualidade semântica das respostas continuam sem medição.

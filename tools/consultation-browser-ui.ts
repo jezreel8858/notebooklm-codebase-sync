@@ -11,6 +11,7 @@ import {
     sameTurnCounts,
     correlateBrowserTranscript,
     compareBrowserQuestion,
+    matchesBrowserInput,
     isComposerGenerating,
     summarizeBrowserTranscript,
     type BrowserChat,
@@ -606,7 +607,7 @@ export function browserChat(
         if (!sameTurnCounts(baseline, await observeHistory(page, question))) {
             throw new BrowserFailure('browser_history_changed');
         }
-        if ((await question.inputValue({ timeout: actionTimeout })) !== request.question) {
+        if (!matchesBrowserInput(await question.inputValue({ timeout: actionTimeout }), request.question)) {
             throw new BrowserFailure('browser_prompt_changed');
         }
     };

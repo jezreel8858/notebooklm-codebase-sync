@@ -13,6 +13,7 @@ import {
     classifyNewTurn,
     correlateBrowserTranscript,
     compareBrowserQuestion,
+    matchesBrowserInput,
     isComposerGenerating,
     summarizeBrowserTranscript,
     type BrowserTranscriptTurn,
@@ -348,6 +349,14 @@ test('generation is observed only from positive busy indicators, not arbitrary d
     assert.equal(isComposerGenerating({ ...idle, inputReady: false }), false);
     assert.equal(isComposerGenerating({ ...idle, placeholder: 'Respondendo...' }), true);
     assert.equal(isComposerGenerating({ ...idle, stopVisible: true }), true);
+});
+
+test('pre-click input accepts only textarea line-ending conversion', () => {
+    const original = 'A\r\n\r    B\nC';
+    assert(matchesBrowserInput('A\n\n    B\nC', original));
+    assert(!matchesBrowserInput('A\n    B\nC', original));
+    assert(!matchesBrowserInput('A\n\n    B\nD', original));
+    assert(!matchesBrowserInput('A\n\n    B\nC ', original));
 });
 
 test('question comparison accepts complete presentation variants, never prefixes or unrelated messages', () => {

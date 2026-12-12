@@ -180,6 +180,11 @@ export function classifyNewTurn(baseline: BrowserHistoryObservation, current: Br
     return users === 1 && answers === 1 ? 'appended' : 'pending';
 }
 
+// A textarea exposes LF for both CRLF and CR. Every other character must match before the click.
+export function matchesBrowserInput(value: string, question: string): boolean {
+    return value === question.replace(/\r\n?/g, '\n');
+}
+
 export interface BrowserQuestionCandidate {
     kind: string;
     text: string;
