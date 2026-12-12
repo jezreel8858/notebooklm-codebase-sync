@@ -101,7 +101,7 @@ test('every profile has exactly its authorized tools; new capabilities require a
         'agent-root': ['read_file', 'run_subagent'],
         'lt-root': ['read_file', 'run_subagent'],
         'agent-router': ['read_file'],
-        'prompt-engineer': ['create_file', 'read_file', 'run_in_terminal'],
+        'prompt-engineer': ['ask_questions', 'create_file', 'read_file', 'run_in_terminal'],
         'notebooklm-consultant': ['context-mode/ctx_execute', 'read_file', 'run_in_terminal'],
         'source-discovery': [
             'mcp-atlassian/jira_download_attachments',
