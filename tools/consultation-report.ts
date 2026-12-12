@@ -2,8 +2,14 @@ import path from 'node:path';
 import { createHash } from 'node:crypto';
 import type { ConsultationResult } from './consultation-client.ts';
 import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
-import type { PreparedReference } from './consultation-preparation.ts';
-import { analyzeNativeEvidence, browserCaptureIntegrity } from './consultation-validation.ts';
+import type { PreparedReference, preparedRequirements } from './consultation-preparation.ts';
+import {
+    analyzeNativeEvidence,
+    analyzeResponse,
+    browserCaptureIntegrity,
+    diagramRequirement,
+    matchesDiagramType,
+} from './consultation-validation.ts';
 
 type Answer = Extract<ConsultationResult, { answer: string }>;
 
@@ -25,6 +31,75 @@ function evidenceBlock(evidence: string) {
     return literalBlock(evidence);
 }
 
+type Requirements = ReturnType<typeof preparedRequirements>;
+
+/** Only mechanical observations. No external parser, model or repository access during replay. */
+function reviewIndicators(
+    answer: string,
+    requirements: Requirements,
+    followUp: boolean,
+    integrity: ReturnType<typeof browserCaptureIntegrity>,
+    limited: boolean,
+    conflicts: number,
+) {
+    const {
+        evidenceLabels: labels,
+        modeValidation: mode,
+        diagrams,
+        unclosedFences,
+    } = analyzeResponse(answer, requirements.mode, requirements.intake);
+    const capture = limited ? 'Limitada' : integrity === 'NO_DETECTED_LOSS' ? 'Sem perda detectada' : 'Não verificada';
+    const structure = mode?.records
+        ? `${mode.known_fields}/${mode.required_fields} campos obrigatórios preenchidos · ${mode.complete_records}/${mode.records} registros completos`
+        : followUp
+          ? 'Complemento em texto livre · estrutura não verificada'
+          : 'Não verificada · sem registros V1 reconhecidos';
+    // Never round a partial ratio up to 100%.
+    const trace =
+        labels.reference_coverage_percent === null
+            ? 'Sem referências E reconhecidas para medir'
+            : `${String(Math.floor((labels.resolved * 1000) / labels.referenced) / 10).replace('.', ',')}% · ${labels.resolved}/${labels.referenced} referências E resolvidas`;
+    const gaps: string[] = [];
+    if (labels.dangling)
+        gaps.push(`Referências sem declaração (${labels.dangling}) — ${labels.dangling_examples.join(', ')}.`);
+    if (labels.empty_declarations)
+        gaps.push(
+            `Declarações sem descrição reconhecida (${labels.empty_declarations}) — ${labels.empty_examples.join(', ')}.`,
+        );
+    if (labels.duplicate_declarations)
+        gaps.push(`Identificadores E com declaração duplicada — ${labels.duplicate_declarations}.`);
+    if (conflicts) gaps.push(`Conflitos no mapeamento de citações nativas — ${conflicts}.`);
+    if (mode?.records && mode.intake_coverage?.missing)
+        gaps.push(`Requisitos ou aceites sem menção nos registros — ${mode.intake_coverage.missing}.`);
+    if (mode?.issues.length) {
+        const first = mode.issues[0]!;
+        gaps.push(
+            `Inconsistências nos registros — ${mode.issues.length + mode.omitted_issues}. Primeira ocorrência em ${first.record_id}${first.field ? ' · ' + first.field : ''} (\`${first.code}\`).`,
+        );
+    }
+    if (unclosedFences) gaps.push('Há um bloco de código sem fechamento.');
+    const { required, expectedType } = diagramRequirement(requirements);
+    if (required && !diagrams.some((d) => d.complete && matchesDiagramType(d.diagramType, expectedType)))
+        gaps.push('Diagrama Mermaid obrigatório ausente, incompleto ou de outro tipo.');
+    return [
+        '## Avaliação automática da resposta',
+        '',
+        '| Indicador | Resultado |',
+        '| --- | --- |',
+        `| Integridade da captura | ${capture} |`,
+        `| Estrutura | ${structure} |`,
+        `| Rastreabilidade | ${trace} |`,
+        '| Validação no código | Pendente |',
+        '',
+        ...gaps.map((gap) => '- ' + gap),
+        ...(gaps.length ? [''] : []),
+        '> Os indicadores medem o formato e as referências desta rodada. A exatidão das conclusões permanece sem avaliação.',
+        '',
+        'Você pode pedir esclarecimentos ao NotebookLM, solicitar validação no código ou encerrar a investigação.',
+        '',
+    ];
+}
+
 /** Only called with the validated preparation and its bound, sanitized result. */
 export function consultationReport(
     directory: string,
@@ -35,8 +110,9 @@ export function consultationReport(
     attachments?: string,
     expectedHash?: string,
     investigation?: { id: string; round: number; parent_request_id: string | null },
+    requirements?: Requirements,
 ) {
-    const { capture } = analyzeNativeEvidence(result.evidence);
+    const { capture, conflicting } = analyzeNativeEvidence(result.evidence);
     const integrity = browserCaptureIntegrity(
         result.provider === 'browser' && capture?.capture_version === 1 ? capture : null,
     );
@@ -48,7 +124,7 @@ export function consultationReport(
         limited
             ? '**Retorno com limitações.** Consulte os indicadores abaixo.'
             : '**Resposta recebida para avaliação.**',
-        'A validação no código está pendente.',
+        ...(requirements ? [] : ['A validação no código está pendente.']),
         '',
         '- Consulta `' + ref.request_id + '`',
         // Preserve the bytes of reports produced before linked rounds existed.
@@ -69,6 +145,16 @@ export function consultationReport(
         '- Truncamento informado pelo provedor — ' + (result.truncated ? 'sim' : 'não'),
         ...(result.terminationUnconfirmed ? ['- Término do processo sem confirmação'] : []),
         '',
+        ...(requirements
+            ? reviewIndicators(
+                  result.answer,
+                  requirements,
+                  Boolean(investigation?.parent_request_id),
+                  integrity,
+                  limited,
+                  conflicting,
+              )
+            : []),
         ...(attachments ? [attachments, ''] : []),
         '## Pergunta submetida (sanitizada)',
         '',

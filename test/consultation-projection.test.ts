@@ -73,6 +73,44 @@ test('projection separates capture, structural references, syntax and semantic a
     assert(Buffer.byteLength(asciiJson(report) + '\n') <= PROJECTION_MAX_BYTES);
 });
 
+test('empty, placeholder and duplicate E labels never resolve a reference, even in Markdown', async () => {
+    for (const label of ['E01:', 'E01 —   ', '- **E01:**', 'E01: `desconhecido`', 'E01: ...', 'E01: n/a']) {
+        const text = 'V01\nresposta: teste\nevidencias: E01\n' + label + '\n';
+        const index = await projectConsultationResult(
+            result(text),
+            { format: 'markdown', mode: 'GENERAL_SUPPORT' },
+            ref,
+        );
+        assert('validation' in index);
+        assert.equal(index.status, 'OK');
+        assert.equal(index.validation.evidence_labels.reference_coverage_percent, 0, label);
+        assert.deepEqual(index.validation.evidence_labels.empty_examples, ['E01']);
+        assert.equal(index.validation.evidence_labels.dangling, 0);
+        assert.equal(index.validation.mode_validation?.resolved_evidence_slots, 0);
+        assert(index.validation.issues.includes('EVIDENCE_LABELS_INCONSISTENT'));
+        assert.equal(index.validation.structural_status, 'PARTIAL');
+    }
+    const labels = analyzeResponse('Ver E01, E02 e E03.\nE01:\nE01: fonte\nE02: fonte\n').evidenceLabels;
+    assert.equal(labels.resolved, 1);
+    assert.equal(labels.duplicate_declarations, 1);
+    assert.equal(labels.ambiguous_references, 1);
+    assert.equal(labels.dangling, 1);
+});
+
+test('contradictory content can have complete structure without any semantic score', async () => {
+    const text =
+        'V01\nsintoma: erro\nesperado: sucesso\nhipotese: cache ativo\nteste: consultar log\nevidencias: E01\nE01: cache inativo';
+    const index = await projectConsultationResult(
+        result(text),
+        { format: 'markdown', mode: 'INCIDENT_DIAGNOSIS' },
+        ref,
+    );
+    assert('validation' in index);
+    assert.equal(index.validation.mode_validation?.record_structure_percent, 100);
+    assert.equal(index.validation.evidence_labels.reference_coverage_percent, 100);
+    assert.deepEqual(index.validation.semantic_quality, { assessment: 'NOT_MEASURED', accuracy_percent: null });
+});
+
 test('ambiguous labels, unclosed fences, wrong type and rejected syntax do not imply success', async () => {
     const text =
         'Achados E01 E02 E03.\n## Evidências\nE01: one\nE01: duplicate\nE02: two\n~~~mermaid\nflowchart TD\nA-->B\n~~~\n~~~js\n';

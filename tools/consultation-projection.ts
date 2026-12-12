@@ -3,17 +3,22 @@ import path from 'node:path';
 import { projectRoot } from '../src/shared/project-root.ts';
 import type { ConsultationResult } from './consultation-client.ts';
 import { asciiJson } from './consultation-output.ts';
-import { PreparationError, readPreparedResult, type PreparedReference } from './consultation-preparation.ts';
+import {
+    PreparationError,
+    preparedRequirements,
+    readPreparedResult,
+    type PreparedReference,
+} from './consultation-preparation.ts';
 import {
     analyzeNativeEvidence,
     analyzeResponse,
     browserCaptureIntegrity,
     matchesDiagramType,
+    diagramRequirement,
 } from './consultation-validation.ts';
 import type { MermaidSyntax, MermaidValidator, TextUnit } from './consultation-validation.ts';
 import { MERMAID_VERSION, validateMermaid } from './consultation-mermaid.ts';
 import type { ExpectedIntake, InvestigationMode } from './consultation-mode-validation.ts';
-import { isRecord } from '../src/shared/validation.ts';
 
 export const PROJECTION_MAX_BYTES = 8192;
 type AnswerResult = Extract<ConsultationResult, { answer: string }>;
@@ -128,8 +133,7 @@ export async function projectConsultationResult(
     const history = capture?.history;
     const historyPolicy = history && typeof history === 'object' && 'policy' in history ? history.policy : null;
     const captureIntegrity = browserCaptureIntegrity(capture);
-    const required = requirements.format.toLowerCase() === 'mermaid' || Boolean(requirements.diagram_type);
-    const expectedType = required ? (requirements.diagram_type ?? null) : null;
+    const { required, expectedType } = diagramRequirement(requirements);
     const complete = analysis.diagrams.filter((diagram) => diagram.complete);
     const codes = complete.map((diagram) => result.answer.slice(diagram.codeStart, diagram.codeEnd));
     const checked = codes.length ? await parser(codes).catch(() => []) : [];
@@ -151,7 +155,11 @@ export async function projectConsultationResult(
     if (analysis.unclosedFences) issues.push('UNCLOSED_FENCE');
     if (required && !requested.length) issues.push('REQUIRED_MERMAID_MISSING');
     if (rejected) issues.push('MERMAID_REJECTED');
-    if (analysis.evidenceLabels.dangling || analysis.evidenceLabels.duplicate_declarations) {
+    if (
+        analysis.evidenceLabels.dangling ||
+        analysis.evidenceLabels.duplicate_declarations ||
+        analysis.evidenceLabels.empty_declarations
+    ) {
         issues.push('EVIDENCE_LABELS_INCONSISTENT');
     }
     if (native.conflicting) issues.push('NATIVE_CITATION_CONFLICT');
@@ -260,29 +268,5 @@ export async function projectPreparedResult(
     assertProjectionWorkspace(workspaceRoot);
     const { result, preparation } = readPreparedResult(workspaceRoot, ref, rootAgent);
     if (!('answer' in result)) return result;
-    const { format, diagram_type: diagramType } = preparation.output_requirements;
-    if (typeof format !== 'string') throw new PreparationError('INVALID_PREPARATION', 'Formato não validado.');
-    const normalization = 'normalization' in preparation ? preparation.normalization : null;
-    const intake =
-        preparation.mode === 'SOLUTION_ADVISORY' &&
-        isRecord(normalization) &&
-        Array.isArray(normalization.requirement_ids) &&
-        Array.isArray(normalization.acceptance_ids)
-            ? {
-                  requirementIds: normalization.requirement_ids.filter((id): id is string => typeof id === 'string'),
-                  acceptanceIds: normalization.acceptance_ids.filter((id): id is string => typeof id === 'string'),
-              }
-            : undefined;
-    return projectConsultationResult(
-        result,
-        {
-            format,
-            mode: preparation.mode,
-            ...(intake ? { intake } : {}),
-            ...(typeof diagramType === 'string' || diagramType === null ? { diagram_type: diagramType } : {}),
-        },
-        ref,
-        unit,
-        offset,
-    );
+    return projectConsultationResult(result, preparedRequirements(preparation), ref, unit, offset);
 }

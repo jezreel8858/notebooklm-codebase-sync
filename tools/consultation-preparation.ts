@@ -254,7 +254,10 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
         Object.keys(value).some(
             (key) =>
                 !['schemaVersion', 'requestId', 'receipt', 'timeoutSeconds'].includes(key) &&
-                !(value.schemaVersion === 2 && key === 'resolvedNotebookId'),
+                !(
+                    value.schemaVersion === 2 &&
+                    (key === 'resolvedNotebookId' || (key === 'reportVersion' && value.reportVersion === 2))
+                ),
         )
     ) {
         return invalid('Schema ou identidade do artefato incompatível.');
@@ -478,7 +481,14 @@ export function prepareConsultation(
     } else if (fs.existsSync(path.join(directory, 'evidence', id))) {
         return invalid('Investigação com anexos exige evidence_sha256.');
     }
-    const bytes = Buffer.from(JSON.stringify({ ...artifact, schemaVersion: 2, resolvedNotebookId }), 'utf8');
+    // Pin the Markdown renderer in the hashed artifact. Re-publishing the same old draft
+    // must retain its original preparation hash and all dependent review checkpoints.
+    const bound = { ...artifact, schemaVersion: 2, resolvedNotebookId };
+    const legacy = Buffer.from(JSON.stringify(bound));
+    const bytes =
+        fs.existsSync(target) && readArtifact(target).equals(legacy)
+            ? legacy
+            : Buffer.from(JSON.stringify({ ...bound, reportVersion: 2 }));
     if (bytes.length > maxPreparationBytes) return invalid('Preparação publicada acima de 32 KiB.');
     const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
     if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
@@ -517,7 +527,7 @@ export function inspectPreparedConsultation(directory: string, ref: PreparedRefe
 
 /** Share the identity, journal binding and target checks across submission and local reads. */
 function readPreparedState(directory: string, ref: PreparedReference, rootAgent: string) {
-    const { request, summary } = loadPreparedConsultation(directory, ref, rootAgent);
+    const { request, summary, artifact } = loadPreparedConsultation(directory, ref, rootAgent);
     const preparation = { ...summary, prepared_ref: ref };
     const finish = (result: ConsultationResult) => {
         if (
@@ -533,7 +543,7 @@ function readPreparedState(directory: string, ref: PreparedReference, rootAgent:
         return { result, preparation };
     };
     const existing = readReservedConsultation(directory, ref.request_id, ref.sha256);
-    return { request, preparation, existing, finish };
+    return { request, preparation, existing, finish, reportVersion: artifact.reportVersion };
 }
 
 function recoverPreparedState(state: ReturnType<typeof readPreparedState>) {
@@ -648,6 +658,28 @@ export function verifyFollowUp(
     }
 }
 
+export function preparedRequirements(preparation: ReturnType<typeof readPreparedResult>['preparation']) {
+    const { format, diagram_type: diagramType } = preparation.output_requirements;
+    if (typeof format !== 'string') throw new PreparationError('INVALID_PREPARATION', 'Formato não validado.');
+    const normalization = 'normalization' in preparation ? preparation.normalization : null;
+    const intake =
+        preparation.mode === 'SOLUTION_ADVISORY' &&
+        isRecord(normalization) &&
+        Array.isArray(normalization.requirement_ids) &&
+        Array.isArray(normalization.acceptance_ids)
+            ? {
+                  requirementIds: normalization.requirement_ids.filter((id): id is string => typeof id === 'string'),
+                  acceptanceIds: normalization.acceptance_ids.filter((id): id is string => typeof id === 'string'),
+              }
+            : undefined;
+    return {
+        format,
+        mode: preparation.mode,
+        ...(intake ? { intake } : {}),
+        ...(typeof diagramType === 'string' || diagramType === null ? { diagram_type: diagramType } : {}),
+    };
+}
+
 function buildReview(
     directory: string,
     state: ReturnType<typeof readPreparedState>,
@@ -671,6 +703,7 @@ function buildReview(
             attachments,
             expectedHash,
             state.preparation.investigation,
+            state.reportVersion === 2 ? preparedRequirements(state.preparation) : undefined,
         ),
         ...(channel === 'sources' ? { source_cleanup: cleanup ?? ('CHECK_JOURNAL' as const) } : {}),
     };

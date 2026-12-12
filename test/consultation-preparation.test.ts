@@ -17,6 +17,7 @@ import {
     consultationTargetPolicy,
     inspectPreparedConsultation,
     loadPreparedConsultation,
+    preparedRequirements,
     prepareConsultation as publishPreparation,
     PreparationError,
     readPreparedResult,
@@ -258,6 +259,126 @@ test('follow-up rejects foreign investigations, scope drift, unsafe context and 
     assert.equal(calls, 0);
 });
 
+test('first review shows scoped metrics, unresolved labels and a pending human decision even at 95%', async (t) => {
+    const dir = workspace(t);
+    const { request_id: id } = allocatePreparation(dir);
+    const value = artifact(id);
+    Object.assign(value.receipt.result, {
+        mode: 'INCIDENT_DIAGNOSIS',
+        output_requirements: { format: 'markdown', requirements: [] },
+    });
+    draft(dir, id, value);
+    const ref = prepareConsultation(dir, id, root, receiptId).prepared_ref;
+    const ids = Array.from({ length: 20 }, (_, i) => 'E' + String(i + 1).padStart(2, '0'));
+    const text = [
+        'V01',
+        'sintoma: erro',
+        'esperado: sucesso',
+        'hipotese: cache ativo',
+        'teste: consultar log',
+        'evidencias: ' + ids.join(', '),
+        ...ids.slice(0, 19).map((id) => id + ': cache inativo'),
+        'E20:',
+    ].join('\n');
+    const { review } = await executePreparation(
+        dir,
+        ref,
+        root,
+        async () => ({ ...answer, answer: text }),
+        linkedOptions,
+    );
+    assert(review);
+    const md = fs.readFileSync(path.join(dir, 'reports', id + '.md'), 'utf8');
+    assert(md.indexOf('## Avaliação automática') < md.indexOf('## Resposta do NotebookLM'));
+    assert(md.includes('5/5 campos obrigatórios preenchidos · 0/1 registros completos'));
+    assert(md.includes('95% · 19/20 referências E resolvidas'));
+    assert(md.includes('Declarações sem descrição reconhecida (1) — E20'));
+    assert(md.includes('| Validação no código | Pendente |'));
+    assert(md.includes(text));
+    assert.doesNotMatch(md, /confiança|probabilidade/iu);
+    const { result, preparation } = readPreparedResult(path.resolve(dir, '../..'), ref, root);
+    assert('answer' in result);
+    const projected = await projectConsultationResult(result, preparedRequirements(preparation), ref);
+    assert('validation' in projected);
+    assert.equal(projected.validation.evidence_labels.reference_coverage_percent, 95);
+    assert.equal(projected.validation.mode_validation?.status, 'PARTIAL');
+    assert.equal(projected.validation.semantic_quality.accuracy_percent, null);
+    assert.equal(review.status, 'AWAITING_USER_DECISION');
+    assert.deepEqual(checkReview(dir, root, review.checkpoint, linkedOptions.sanitizeReportQuestion).review, review);
+});
+
+test('a legacy preparation retains its exact report and checkpoint across a free-form follow-up', async (t) => {
+    const dir = workspace(t);
+    const { request_id: id } = allocatePreparation(dir);
+    const value = artifact(id);
+    draft(dir, id, value);
+    const bytes = Buffer.from(JSON.stringify({ ...value, schemaVersion: 2, resolvedNotebookId: notebookId }));
+    fs.writeFileSync(path.join(dir, id + '.prepared.json'), bytes, { flag: 'wx' });
+    const ref = prepareConsultation(dir, id, root, receiptId).prepared_ref;
+    assert.equal(ref.sha256, createHash('sha256').update(bytes).digest('hex'));
+    const legacy = [
+        '# Consulta ao NotebookLM',
+        '',
+        '**Resposta recebida para avaliação.**',
+        'A validação no código está pendente.',
+        '',
+        '- Consulta `' + id + '`',
+        '- Origem `agent-root` · recibo `' + receiptId + '`',
+        '- Notebook `' + notebookId + '`',
+        '- Transporte `OK` · captura `NOT_CHECKED`',
+        '- Truncamento informado pelo provedor — não',
+        '',
+        '## Pergunta submetida (sanitizada)',
+        '',
+        '```text',
+        question,
+        '```',
+        '',
+        '## Resposta do NotebookLM',
+        '',
+        'resposta',
+        '',
+        '## Evidências nativas (sanitizadas)',
+        '',
+        '```json',
+        '{}',
+        '```',
+        '',
+    ].join('\n');
+    await runConsultationOnce(dir, id, async () => answer, ref.sha256);
+    const reports = path.join(dir, 'reports');
+    fs.mkdirSync(reports, { recursive: true });
+    fs.writeFileSync(path.join(reports, id + '.md'), legacy, { flag: 'wx' });
+    const checkpoint = [id, receiptId, ref.sha256, createHash('sha256').update(legacy).digest('hex')].join(':');
+    const { review: prior } = await executePreparation(dir, ref, root, async () => assert.fail('replay'), {
+        ...linkedOptions,
+        recoverOnly: true,
+    });
+    assert.equal(prior?.checkpoint, checkpoint);
+    const next = followUp(dir, id, checkpoint, 'Esclareça o sintoma.', {
+        output_requirements: { format: 'markdown', requirements: [] },
+    }).prepared_ref;
+    const { review } = await executePreparation(
+        dir,
+        next,
+        root,
+        async () => ({ ...answer, answer: 'Consulte o log da aplicação.' }),
+        linkedOptions,
+    );
+    assert(review);
+    const md = fs.readFileSync(path.join(reports, next.request_id + '.md'), 'utf8');
+    assert(md.includes('Complemento em texto livre · estrutura não verificada'));
+    assert(md.includes('Sem referências E reconhecidas para medir'));
+    assert.doesNotMatch(md, /\d%|0\/0|Mermaid obrigatório/);
+    assert.deepEqual(
+        reviewHistory(dir, root, review.checkpoint, linkedOptions.sanitizeReportQuestion).map(
+            (item) => item.review.checkpoint,
+        ),
+        [checkpoint, review.checkpoint],
+    );
+    assert.equal(fs.readFileSync(path.join(reports, id + '.md'), 'utf8'), legacy);
+});
+
 test('review delivers the full sanitized Markdown and native evidence to the active root exactly once', async (t) => {
     const directory = workspace(t);
     const { request_id: id } = allocatePreparation(directory);
@@ -354,6 +475,9 @@ test('review delivers the full sanitized Markdown and native evidence to the act
     const file = path.join(directory, 'reports', id + '.md');
     const markdown = fs.readFileSync(file, 'utf8');
     assert(markdown.includes(text));
+    assert(markdown.includes('| Integridade da captura | Sem perda detectada |'));
+    assert(markdown.includes('Não verificada · sem registros V1 reconhecidos'));
+    assert(!markdown.includes('Mermaid obrigatório'));
     assert(markdown.includes(JSON.stringify(JSON.parse(evidence), null, 2)));
     assert(markdown.includes(question));
     assert(!markdown.includes('private-test-value'));
@@ -412,6 +536,8 @@ test('recovery materializes a legacy partial answer without resubmission, never 
     const markdown = fs.readFileSync(path.join(reports, ref.request_id + '.md'), 'utf8');
     assert.match(markdown, /PARCIAL/);
     assert.match(markdown, /sem confirmação/);
+    assert(markdown.includes('| Integridade da captura | Limitada |'));
+    assert(markdown.includes('Mermaid obrigatório ausente'));
     const other = workspace(t);
     const otherRef = prepare(other);
     fs.symlinkSync(reports, path.join(other, 'reports'), process.platform === 'win32' ? 'junction' : 'dir');

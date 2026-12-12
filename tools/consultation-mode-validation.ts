@@ -118,7 +118,7 @@ function normalized(value: string): string {
     return value.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
 }
 
-function unknown(value: string): boolean {
+export function unknownField(value: string): boolean {
     return missingValue.test(normalized(value));
 }
 
@@ -164,7 +164,7 @@ function parseRecords(lines: readonly (string | null)[], contract: ModeContract)
 
 function single(record: ModeRecord, field: string): string | null {
     const values = record.fields.get(field);
-    return values?.length === 1 && values[0]?.trim() && !unknown(values[0]) ? values[0] : null;
+    return values?.length === 1 && values[0]?.trim() && !unknownField(values[0]) ? values[0] : null;
 }
 
 function evidenceIds(value: string): string[] | null {
@@ -275,7 +275,7 @@ export function validateInvestigationMode(
                 continue;
             }
             const value = values[0]!;
-            if (!value || unknown(value)) {
+            if (!value || unknownField(value)) {
                 counts.unknown_fields++;
                 issue(record, 'UNKNOWN_FIELD', field);
                 continue;
@@ -305,7 +305,7 @@ export function validateInvestigationMode(
             const values = record.fields.get(field);
             if (!values) continue;
             if (values.length > 1) issue(record, 'DUPLICATE_OPTIONAL_FIELD', field);
-            else if (values[0] && !unknown(values[0]) && invalidField(field, values[0])) {
+            else if (values[0] && !unknownField(values[0]) && invalidField(field, values[0])) {
                 issue(record, 'INVALID_OPTIONAL_FIELD', field);
             }
         }
