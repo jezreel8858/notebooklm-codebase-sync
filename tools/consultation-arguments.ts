@@ -6,12 +6,19 @@ import {
     type PreparedReference,
 } from './consultation-preparation.ts';
 
-export type PreparedCommand = 'prepare' | 'inspect-prepared' | 'prepared' | 'recover-prepared' | 'read-prepared';
+export type PreparedCommand =
+    | 'prepare'
+    | 'inspect-prepared'
+    | 'prepared'
+    | 'recover-prepared'
+    | 'read-prepared'
+    | 'project-prepared';
 
 export type PreparedArguments =
     | { command: 'prepare'; requestId: string; rootAgent: string; sourceReceiptId: string }
     | { command: 'inspect-prepared'; ref: PreparedReference; rootAgent: string }
     | { command: 'prepared' | 'recover-prepared'; ref: PreparedReference; rootAgent: string; receiptOnly: boolean }
+    | { command: 'project-prepared'; ref: PreparedReference; rootAgent: string; unit: string; offset: number }
     | {
           command: 'read-prepared';
           ref: PreparedReference;
@@ -26,7 +33,8 @@ export function isPreparedCommand(value: string | undefined): value is PreparedC
         value === 'inspect-prepared' ||
         value === 'prepared' ||
         value === 'recover-prepared' ||
-        value === 'read-prepared'
+        value === 'read-prepared' ||
+        value === 'project-prepared'
     );
 }
 
@@ -43,12 +51,14 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
     const sha256 = command === 'prepare' ? '' : (args[1] ?? '');
     const tail = args.slice(command === 'prepare' ? 1 : 2);
     const readsPage = command === 'read-prepared';
+    const projects = command === 'project-prepared';
     const acceptsReceiptOnly = command === 'prepared' || command === 'recover-prepared';
     let rootAgent: string;
     let sourceReceiptId: string;
     let receiptOnly = false;
     let field: string | undefined;
     let offset: string | undefined;
+    let unit: string | undefined;
 
     if (tail.length === 0 || tail[0]?.startsWith('--')) {
         try {
@@ -60,6 +70,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
                     'receipt-only': { type: 'boolean' },
                     field: { type: 'string' },
                     offset: { type: 'string' },
+                    unit: { type: 'string' },
                 },
                 strict: true,
                 allowPositionals: false,
@@ -72,7 +83,9 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             }
             if (
                 (!acceptsReceiptOnly && seen.has('receipt-only')) ||
-                (!readsPage && (seen.has('field') || seen.has('offset')))
+                (!readsPage && seen.has('field')) ||
+                (!readsPage && !projects && seen.has('offset')) ||
+                (!projects && seen.has('unit'))
             ) {
                 return invalidArguments();
             }
@@ -81,10 +94,12 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             receiptOnly = values['receipt-only'] === true;
             field = typeof values.field === 'string' ? values.field : undefined;
             offset = typeof values.offset === 'string' ? values.offset : undefined;
+            unit = typeof values.unit === 'string' ? values.unit : undefined;
         } catch {
             return invalidArguments();
         }
     } else {
+        if (projects) return invalidArguments();
         rootAgent = tail[0] ?? '';
         sourceReceiptId = tail[1] ?? '';
         const extra = tail.slice(2);
@@ -117,6 +132,19 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             throw new PreparationError('INVALID_RESULT_RANGE', 'Campo ou offset de resultado inválido.');
         }
         return { command, ref, rootAgent, field, offset: Number(offset) };
+    }
+    if (command === 'project-prepared') {
+        const selected = unit ?? 'index';
+        const start = offset ?? '0';
+        if (
+            !/^(?:index|answer|evidence|(?:mermaid|section)-[1-9]\d{0,7})$/.test(selected) ||
+            !/^(0|[1-9]\d*)$/.test(start) ||
+            !Number.isSafeInteger(Number(start)) ||
+            (selected === 'index' && Number(start) !== 0)
+        ) {
+            throw new PreparationError('INVALID_RESULT_RANGE', 'Unidade ou offset de projeção inválido.');
+        }
+        return { command, ref, rootAgent, unit: selected, offset: Number(start) };
     }
     if (command === 'inspect-prepared') return { command, ref, rootAgent };
     return { command, ref, rootAgent, receiptOnly };

@@ -49,3 +49,7 @@ O relatório conta repositório, revisão, arquivo, linhas válidas, transcriç�
 ## Avaliação dos agentes
 
 Além da conferência mecânica das citações, use a [avaliação comparativa de comportamento](agent-routing/README.md#avaliação-comparativa-de-comportamento) para observar acionamento, sequência, chamadas, qualidade e custo em duas revisões. O comparador é offline e não substitui o avaliador de coordenadas nem faz chamadas a modelos.
+
+## Paridade de provedores
+
+Use o [benchmark de paridade web, MCP, CLI e navegador](notebook-web-parity/README.md) para comparar a mesma consulta sob condições equivalentes, sem substituir a conferência mecânica de coordenadas.

@@ -15,6 +15,7 @@ import {
     loadLocalState,
     parseEvidenceCheck,
     verifyEvidence,
+    summarizeEvidenceChecks,
 } from './lt-evidence-core.ts';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -88,7 +89,11 @@ async function main(): Promise<void> {
         .map((task) => inspectRepository(config.baseDir, task, git));
     const results = checks.map((check) => verifyEvidence(repositories, check, git, sanitize));
     const complete = results.every((result) => result.status === 'MATCHED');
-    output({ status: complete ? 'OK' : 'PARCIAL', results }, complete, sanitize);
+    output(
+        { status: complete ? 'OK' : 'PARCIAL', coordinate_checks: summarizeEvidenceChecks(results), results },
+        complete,
+        sanitize,
+    );
 }
 
 main().catch(() => {

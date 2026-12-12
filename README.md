@@ -13,6 +13,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Instalação e Configuração Inicial](#instalação-e-configuração-inicial)
 - [Integração com o NotebookLM](#integração-com-o-notebooklm)
 - [Suporte ao ecossistema com Copilot](docs/copilot-notebook-support.md)
+- [Consulta web experimental e avaliação de paridade](docs/notebooklm-web-parity.md)
 - [Liderança técnica — soluções Jira verificadas no código](docs/technical-lead-workflow.md)
 - [Entregáveis técnicos — Markdown e publicação Jira](docs/technical-deliverables.md)
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)

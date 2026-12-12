@@ -17,7 +17,7 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 **Território e capacidades**
 
-- `read_file` somente instruções aplicáveis; `run_in_terminal` exclusivamente `npm run --silent consult -- prepared` ou `consult -- recover-prepared` com referência e raiz observadas, e `consult -- read-prepared` somente para leitura local do resultado vinculado; Context Mode somente processamento focal do resultado exato via readPreparedResult após validação pelo helper. Metadados vêm da projeção validada do helper.
+- `read_file` somente instruções aplicáveis; `run_in_terminal` exclusivamente `npm run --silent consult -- prepared` ou `consult -- recover-prepared` com referência e raiz observadas, e `consult -- project-prepared` ou `consult -- read-prepared` somente para leitura local do resultado vinculado; Context Mode somente projeção focal pelo helper `project-prepared` após validação do resultado. Metadados vêm da projeção validada do helper.
 
 **Fora de escopo**
 
@@ -53,13 +53,13 @@ Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com 
 2. Confira forma/correlação da referência por notebook-terminal; não abra o artefato. O helper valida bytes, hash, status, identidade e destino antes da reserva e retorna `preparation` projetada para normalização, sem question.
 3. Em RECOVER_CONSULTATION, aguarde a mesma sessão ou use exclusivamente `recover-prepared` com a mesma referência. Não submete mesmo sem reserva.
 4. Em CONSULT, execute uma vez `prepared` com os parâmetros do contrato em primeiro plano; não use a CLI manual nem chame notebook_query/start/status diretamente.
-5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Após retorno utilizável/validado, carregue context-mode-usage e selecione antes de ler: ctx_execute prioritário para resultado volumoso/incerto ou correlação, via readPreparedResult; read-prepared para unidade curta ou fallback técnico autorizado. Nunca leia journal diretamente. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
+5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Após retorno utilizável/validado, carregue context-mode-usage e selecione antes de ler: obtenha o índice/validação uma vez via project-prepared (ctx_execute para volume/incerteza; terminal para resultado curto ou indisponibilidade técnica comprovada). Leia unidades materiais inteiras pelos IDs e offsets; preserve métricas reais e limitações, sem inventar percentual semântico. Não gere scripts de parsing próprios. Nunca leia journal diretamente. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
 6. Carregue os contratos condicionais de retorno; normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado integralmente quando disponível. Leia todas as partes materiais antes de consolidar, nunca apresente fragmento como diagrama completo. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
 7. Retorne recibo diretamente à raiz como resposta do subagente, sem echo/printf ou outro comando de terminal, nunca diretamente ao validador. Falha de transporte não é conclusão sobre o ecossistema.
 
 ## Contrato de saída
 
-result conforme response-contract.md e extensão LT, com status OK/PARCIAL/BLOQUEADO/PENDENTE, transport_status, request_id real, modo, escopo, achados, evidências e lacunas. Preserve output_requirements/diagrama conforme contrato, sem inventar elos.
+result conforme response-contract.md e extensão LT, com status OK/PARCIAL/BLOQUEADO/PENDENTE, transport_status, request_id real, modo, escopo, achados, evidências e lacunas. Preserve output_requirements/diagrama e a validação determinística observada conforme contrato, sem inventar elos nem confiança percentual.
 
 ## Condições de parada
 

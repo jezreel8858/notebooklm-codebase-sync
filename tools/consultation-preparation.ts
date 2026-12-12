@@ -313,6 +313,15 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     ) {
         return invalid('Recibo READY incompleto, escopo divergente ou question não normalizada.');
     }
+    // Only reject the unmistakable double-serialized canonical heading pattern in new drafts.
+    // Do not replace literal backslashes in code examples, or change existing prepared bytes.
+    if (
+        draft &&
+        /^(?:## )?Tarefa\\n/.test(result.question) &&
+        /\\n(?:\\n)?## (?:Contexto|Restrições e Não escopo|Formato de saída esperado)\\n/.test(result.question)
+    ) {
+        return invalid('Question contém cabeçalhos com quebras de linha duplamente escapadas; corrija o draft.');
+    }
     const clarificationHistory = parseClarificationHistory(result.clarification_history, round, receiptId, draft);
     // Version 1 is the draft format and legacy published format. Only version 2 binds a resolved target.
     let resolvedNotebookId: string | null = null;

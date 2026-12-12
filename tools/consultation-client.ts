@@ -3,6 +3,12 @@ import { watchNlmCancellation } from '../src/infrastructure/runtime/nlm-process-
 import { commandInvocation } from '../src/infrastructure/runtime/runtime.ts';
 import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 
+export type ConsultationProvider = 'mcp' | 'browser';
+
+export function isConsultationProvider(value: unknown): value is ConsultationProvider {
+    return value === 'mcp' || value === 'browser';
+}
+
 export interface ConsultationRequest {
     notebookId: string;
     question: string;
@@ -18,6 +24,7 @@ export interface ConsultationDiagnostic {
 export type ConsultationResult =
     | {
           status: 'OK' | 'PARCIAL';
+          provider?: ConsultationProvider;
           notebookId: string;
           answer: string;
           conversationId: string | null;
@@ -27,6 +34,7 @@ export type ConsultationResult =
       }
     | {
           status: 'BLOQUEADO' | 'PENDENTE';
+          provider?: ConsultationProvider;
           code: string;
           message: string;
           diagnostic?: ConsultationDiagnostic;
@@ -37,6 +45,7 @@ export function consultationOutput(result: ConsultationResult, receiptOnly: bool
     if (!receiptOnly || !('answer' in result)) return result;
     return {
         status: result.status,
+        ...(result.provider ? { provider: result.provider } : {}),
         truncated: result.truncated,
         ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
         answerChars: result.answer.length,
@@ -100,6 +109,45 @@ const authError =
 
 // Categories and provider codes emitted by the NLM 0.18.x query service. Only fixed local messages leave this boundary.
 const providerCategories: Readonly<Record<string, readonly [string, string]>> = {
+    browser_start: ['BROWSER_START', 'Chrome ou Playwright local indisponível. Confira o guia do navegador.'],
+    browser_busy: ['BROWSER_BUSY', 'Perfil web em uso por outra operação. Preserve o pedido; não reenvie.'],
+    browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
+    browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
+    browser_fresh_chat: [
+        'BROWSER_FRESH_CHAT',
+        'Política fresh: não foi possível comprovar chat vazio/novo antes do envio.',
+    ],
+    browser_history_unstable: [
+        'BROWSER_HISTORY_UNSTABLE',
+        'Histórico não estabilizou antes do envio web. Preserve a reserva.',
+    ],
+    browser_draft_present: [
+        'BROWSER_DRAFT_PRESENT',
+        'Campo contém rascunho anterior; nenhuma pergunta foi enviada pelo adaptador.',
+    ],
+    browser_history_changed: [
+        'BROWSER_HISTORY_CHANGED',
+        'Histórico mudou antes do clique; preserve o pedido sem reenviar.',
+    ],
+    browser_prompt_changed: ['BROWSER_PROMPT_CHANGED', 'A pergunta exibida diverge da preparação antes do clique.'],
+    browser_turn_correlation: [
+        'BROWSER_TURN_CORRELATION',
+        'Após tentativa de envio, o novo par de mensagens não pôde ser correlacionado.',
+    ],
+    browser_turn_question: ['BROWSER_TURN_QUESTION', 'Pergunta exibida não corresponde à preparação após envio web.'],
+    browser_turn_order: ['BROWSER_TURN_ORDER', 'Não foi identificado um único par ordenado de pergunta e resposta.'],
+    browser_turn_newness: [
+        'BROWSER_TURN_NEWNESS',
+        'Resposta encontrada sem evidência suficiente de que pertence ao novo envio.',
+    ],
+    browser_chat_layout: ['BROWSER_CHAT_LAYOUT', 'DOM do chat não reconhecido ou ambíguo. Operador: execute check.'],
+    browser_sources: [
+        'BROWSER_SOURCES',
+        'Seleção de todas as fontes não comprovada antes do envio web. Operador: execute o diagnóstico check.',
+    ],
+    browser_ui: ['BROWSER_UI', 'Interface web incompatível ou efeito incerto; preserve a reserva.'],
+    browser_timeout: ['BROWSER_TIMEOUT', 'Prazo da consulta web excedido sem conclusão comprovada.'],
+    browser_limit: ['OUTPUT_LIMIT', 'Resposta web acima de 8 MiB; resultado recusado.'],
     cancelled: ['CANCELLED', 'O provedor informou cancelamento. Preserve o pedido; não reenvie automaticamente.'],
     invalid_argument: ['QUERY_INVALID_ARGUMENT', 'Argumento da consulta recusado. Confira notebook e parâmetros.'],
     deadline_exceeded: ['TIMEOUT', 'O provedor excedeu o prazo. Não reenvie automaticamente.'],
@@ -237,6 +285,7 @@ export function normalizeReply(
     const answer = sanitize(payload.answer);
     // Only the consultation answer and its native evidence are retained, not the raw provider envelope.
     // Do not shorten a valid response or discard citation metadata to fit model context.
+    const browserCapture = record(payload.browser_capture);
     let evidence: string;
     try {
         evidence = JSON.stringify(
@@ -245,6 +294,16 @@ export function normalizeReply(
                     sources_used: payload.sources_used ?? [],
                     citations: payload.citations ?? {},
                     references: payload.references ?? [],
+                    ...(browserCapture
+                        ? {
+                              browser_capture: {
+                                  ...browserCapture,
+                                  ...(browserCapture.capture_version === 1
+                                      ? { answer_sanitized: answer !== payload.answer }
+                                      : {}),
+                              },
+                          }
+                        : {}),
                 },
                 sanitize,
             ),
@@ -258,7 +317,7 @@ export function normalizeReply(
         (payload.references !== undefined && !Array.isArray(payload.references)) ||
         (payload.citations !== undefined && !record(payload.citations));
     return {
-        status: truncated || invalidEvidence ? 'PARCIAL' : 'OK',
+        status: truncated || invalidEvidence || payload.partial === true ? 'PARCIAL' : 'OK',
         notebookId,
         answer,
         conversationId: typeof payload.conversation_id === 'string' ? sanitize(payload.conversation_id) : null,

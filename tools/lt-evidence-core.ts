@@ -355,6 +355,18 @@ interface CheckResult extends Record<string, unknown> {
     reason?: string;
 }
 
+/** Coordinate verification denominator includes unavailable checks; never call this semantic accuracy. */
+export function summarizeEvidenceChecks(results: readonly { status: CheckStatus }[]) {
+    const matched = results.filter((result) => result.status === 'MATCHED').length;
+    return {
+        total: results.length,
+        matched,
+        conflicting: results.filter((result) => result.status === 'MISMATCH').length,
+        unavailable: results.filter((result) => result.status === 'UNAVAILABLE').length,
+        verification_percent: results.length ? (matched * 100) / results.length : null,
+    };
+}
+
 function failure(check: EvidenceCheck, status: CheckStatus, reason: string): CheckResult {
     return { id: check.id, status, reason };
 }

@@ -18,7 +18,7 @@
 | UNDETERMINED | Falta informação ou existe ambiguidade suficiente para impedir conclusão. |
 | CONTRADICTORY | Evidências incompatíveis; preserve ambas e o motivo da divergência. |
 
-Não invente percentuais de confiança. Rebaixe a sustentação quando faltarem elementos essenciais ou quando a relação entre evidência e conclusão não for demonstrada. A conclusão, os achados e relações relevantes devem apontar às evidências que os sustentam. Ausência de uma evidência nunca vira SUPPORTED.
+Não invente percentuais de confiança. Indicadores mecânicos do helper medem somente seus denominadores observados (IDs E reconhecidos, mapa nativo explícito ou checks de coordenadas efetivamente executados); não equivalem a precisão semântica, cobertura do ecossistema ou probabilidade de acerto. Rebaixe a sustentação quando faltarem elementos essenciais ou quando a relação entre evidência e conclusão não for demonstrada. A conclusão, os achados e relações relevantes devem apontar às evidências que os sustentam. Ausência de uma evidência nunca vira SUPPORTED.
 
 ## Relações e cobertura
 

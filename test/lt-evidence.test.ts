@@ -14,6 +14,7 @@ import {
     parseEvidenceCheck,
     physicalLines,
     verifyEvidence,
+    summarizeEvidenceChecks,
 } from '../tools/lt-evidence-core.ts';
 
 const repository = 'https://git.example.invalid/team/orders.git';
@@ -188,4 +189,12 @@ test('Git citations are checked against immutable blobs and historical revisions
     const wrongOrigin = inspectRepository(base, configured, git);
     assert.equal(wrongOrigin.checkout, 'ORIGIN_MISMATCH');
     assert.equal(verifyEvidence([wrongOrigin], head, git, identity).reason, 'CHECKOUT_NOT_VERIFIED');
+});
+
+test('coordinate verification percent includes mismatches and unavailable checks, not semantic accuracy', () => {
+    assert.deepEqual(
+        summarizeEvidenceChecks([{ status: 'MATCHED' }, { status: 'MISMATCH' }, { status: 'UNAVAILABLE' }]),
+        { total: 3, matched: 1, conflicting: 1, unavailable: 1, verification_percent: 100 / 3 },
+    );
+    assert.equal(summarizeEvidenceChecks([]).verification_percent, null);
 });

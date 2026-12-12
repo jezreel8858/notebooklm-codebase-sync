@@ -1,0 +1,418 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {
+    BrowserFailure,
+    isComposerIdle,
+    parseBrowserHeadless,
+    parseBrowserHistory,
+    queryBrowserChat,
+    renderBrowserAnswer,
+    verifyBrowserSources,
+    waitForBrowserSources,
+    waitForBrowserHistory,
+    classifyNewTurn,
+    correlateBrowserTranscript,
+    compareBrowserQuestion,
+    matchesBrowserInput,
+    isComposerGenerating,
+    summarizeBrowserTranscript,
+    type BrowserTranscriptTurn,
+    sameTurnCounts,
+    type BrowserSnapshot,
+    type BrowserSourceObservation,
+} from '../tools/consultation-browser-core.ts';
+import { isNotebookTarget } from '../tools/consultation-browser-ui.ts';
+import { normalizeReply } from '../tools/consultation-client.ts';
+
+function sample(answer: string, complete: boolean): BrowserSnapshot {
+    return { answer, complete, codeBlocks: [], references: [{ text: '1', label: 'Fonte 1' }] };
+}
+
+function fixture(snapshots: Array<BrowserSnapshot | null>, sources = 100) {
+    let index = 0;
+    let submitted = 0;
+    let time = 0;
+    return {
+        chat: {
+            prepare: async () => sources,
+            submit: async () => {
+                submitted++;
+            },
+            snapshot: async () => snapshots[Math.min(index++, snapshots.length - 1)] ?? null,
+        },
+        clock: {
+            now: () => time,
+            pause: async () => {
+                time += 1000;
+            },
+        },
+        submitted: () => submitted,
+        observations: () => index,
+    };
+}
+
+test('browser waits for positive completion and stable full answer; never returns thinking text', async () => {
+    const code = 'sequenceDiagram\n    A->>B: request\n    B-->>A: response';
+    const final = sample('Resposta completa 🚀\n' + 'x'.repeat(12000) + '\n' + code + '\nConclusão', true);
+    final.codeBlocks = [code];
+    const f = fixture([
+        sample('Pensando', false),
+        sample('Pensando', false),
+        sample('Pensando', false),
+        sample('Parcial', true),
+        final,
+        final,
+        final,
+    ]);
+    const result = await queryBrowserChat(f.chat, 15000, f.clock);
+    assert.equal(f.submitted(), 1);
+    assert.equal(f.observations(), 7);
+    assert.equal(result.answer, renderBrowserAnswer(final).answer);
+    assert.ok(result.answer.includes('```mermaid\n' + code + '\n```'));
+    assert.ok(result.answer.endsWith('Conclusão'));
+    const normalized = normalizeReply(
+        { structuredContent: result },
+        '11111111-2222-3333-4444-555555555555',
+        (value) => value,
+    );
+    assert.equal(normalized.status, 'OK');
+    if (!('answer' in normalized)) assert.fail('missing answer');
+    assert.equal(normalized.truncated, false);
+    assert.equal(normalized.answer, result.answer);
+    assert.match(normalized.evidence, /sequenceDiagram/);
+    assert.match(normalized.evidence, /NOT_CHECKED/);
+    assert.equal(JSON.parse(normalized.evidence).browser_capture.capture_integrity, 'NO_DETECTED_LOSS');
+    assert.equal(JSON.parse(normalized.evidence).browser_capture.answer_sanitized, false);
+});
+
+test('browser times out on intermediate text and never replays a submitted request', async () => {
+    const f = fixture([sample('texto intermediário', false)]);
+    await assert.rejects(queryBrowserChat(f.chat, 3000, f.clock), (error: unknown) => {
+        return error instanceof BrowserFailure && error.category === 'browser_timeout';
+    });
+    assert.equal(f.submitted(), 1);
+});
+
+test('browser does not submit with zero sources or repeat after an ambiguous submit failure', async () => {
+    const empty = fixture([], 0);
+    await assert.rejects(queryBrowserChat(empty.chat, 5000, empty.clock), BrowserFailure);
+    assert.equal(empty.submitted(), 0);
+    let attempts = 0;
+    const failing = fixture([]);
+    await assert.rejects(
+        queryBrowserChat(
+            {
+                ...failing.chat,
+                submit: async () => {
+                    attempts++;
+                    throw new Error('unknown click effect');
+                },
+            },
+            5000,
+            failing.clock,
+        ),
+    );
+    assert.equal(attempts, 1);
+    assert.equal(failing.observations(), 0);
+});
+
+test('browser target validation rejects unrelated hosts, lookalikes, and notebook paths', () => {
+    const id = '11111111-2222-3333-4444-555555555555';
+    assert.equal(isNotebookTarget('https://notebook.google.com/notebook/' + id, id), true);
+    assert.equal(isNotebookTarget('https://notebooklm.google.com/notebook/' + id, id), true);
+    for (const url of [
+        'http://notebook.google.com/notebook/' + id,
+        'https://notebook.google.com.evil.example/notebook/' + id,
+        'https://notebook.google.com/notebook/' + id + '/other',
+        'https://notebook.google.com/notebook/other',
+        'https://notebook.google.com:1234/notebook/' + id,
+    ]) {
+        assert.equal(isNotebookTarget(url, id), false);
+    }
+});
+
+test('headless is default, explicit diagnostic mode is opt-in, and invalid settings fail closed', () => {
+    assert.equal(parseBrowserHeadless(undefined), true);
+    assert.equal(parseBrowserHeadless('true'), true);
+    assert.equal(parseBrowserHeadless('false'), false);
+    assert.throws(() => parseBrowserHeadless('1'));
+    assert.equal(parseBrowserHistory(undefined), 'fresh');
+    assert.equal(parseBrowserHistory('continue'), 'continue');
+    assert.throws(() => parseBrowserHistory('delete'));
+});
+
+test('composer requires a visible send state and vetoes stop, busy placeholder, and disabled input', () => {
+    const idle = {
+        inputReady: true,
+        placeholder: 'Faça uma pergunta ou crie algo',
+        buttonVisible: true,
+        buttonLabel: 'Enviar',
+        icon: 'arrow_upward',
+        stopVisible: false,
+    };
+    assert.equal(isComposerIdle(idle), true);
+    const emptySubmit = {
+        ...idle,
+        buttonLabel: '',
+        icon: '',
+        inputEmpty: true,
+        buttonDisabled: true,
+        submitControl: true,
+    };
+    assert.equal(isComposerIdle(emptySubmit), true);
+    assert.equal(isComposerIdle({ ...emptySubmit, stopVisible: true }), false);
+    assert.equal(isComposerIdle({ ...emptySubmit, placeholder: 'Respondendo...' }), false);
+    assert.equal(isComposerIdle({ ...emptySubmit, submitControl: false }), false);
+    for (const busy of [
+        { stopVisible: true },
+        { placeholder: 'Respondendo...' },
+        { icon: 'stop', buttonLabel: 'Parar' },
+        { inputReady: false },
+        { buttonVisible: false },
+        { icon: 'unknown', buttonLabel: '' },
+    ]) {
+        assert.equal(isComposerIdle({ ...idle, ...busy }), false);
+    }
+});
+
+test('rendered answer retains prose and exact Mermaid indentation without an OS clipboard', () => {
+    const code = 'sequenceDiagram\n    A->>B: pedido\n    alt Falha\n        B-->>A: erro\n    end';
+    const snapshot = sample('Introdução\n' + code + '\nEvidência 1', true);
+    snapshot.codeBlocks = [code];
+    const rendered = renderBrowserAnswer(snapshot);
+    assert.equal(rendered.unplacedBlocks, 0);
+    assert.ok(rendered.answer.includes('```mermaid\n' + code + '\n```'));
+    assert.ok(rendered.answer.startsWith('Introdução'));
+    assert.ok(rendered.answer.endsWith('Evidência 1'));
+    const unmatched = renderBrowserAnswer({ ...snapshot, answer: 'Introdução', codeDisplayTexts: ['different'] });
+    assert.equal(unmatched.unplacedBlocks, 1);
+    assert.ok(unmatched.answer.includes(code));
+});
+
+const allSources: BrowserSourceObservation = {
+    master_matches: 1,
+    master_state: 'checked',
+    rows_checked: 43,
+    rows_unchecked: 0,
+    rows_mixed: 0,
+    rows_unknown: 0,
+    composer_count: 43,
+    notebook_count: 43,
+};
+
+test('source guard accepts independently corroborated counts in collapsed and virtualized layouts', () => {
+    const collapsed: BrowserSourceObservation = {
+        ...allSources,
+        master_matches: 0,
+        master_state: 'unknown',
+        rows_checked: 0,
+    };
+    assert.equal(verifyBrowserSources(collapsed).selected_sources, 43);
+    const observedByOperator: BrowserSourceObservation = {
+        ...allSources,
+        rows_checked: 0,
+        composer_count: null,
+    };
+    assert.equal(verifyBrowserSources(observedByOperator).selected_sources, 43);
+    assert.equal(verifyBrowserSources(observedByOperator).reason, 'master_and_total');
+    assert.equal(verifyBrowserSources({ ...observedByOperator, composer_count: 42 }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...observedByOperator, rows_unchecked: 1 }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...observedByOperator, master_state: 'unchecked' }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...observedByOperator, notebook_count: null }).selected_sources, null);
+    const virtualized = { ...allSources, rows_checked: 5, notebook_count: null };
+    assert.equal(verifyBrowserSources(virtualized).selected_sources, 43);
+    assert.equal(verifyBrowserSources({ ...collapsed, notebook_count: null }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...allSources, composer_count: 42 }).reason, 'count_mismatch');
+    assert.equal(verifyBrowserSources({ ...allSources, master_state: 'mixed' }).reason, 'not_all_selected');
+    assert.equal(verifyBrowserSources({ ...allSources, rows_checked: 42, rows_unchecked: 1 }).selected_sources, null);
+    assert.equal(verifyBrowserSources({ ...allSources, master_matches: 2 }).reason, 'ambiguous_master');
+});
+
+test('source guard waits for hydration and refuses unstable or contradictory selections without submitting', async () => {
+    let time = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    let reads = 0;
+    const loading = {
+        ...allSources,
+        master_matches: 0,
+        master_state: 'unknown' as const,
+        rows_checked: 0,
+        composer_count: null,
+        notebook_count: null,
+    };
+    const recovered = await waitForBrowserSources(async () => (reads++ < 2 ? loading : allSources), 5000, clock);
+    assert.equal(recovered.selected_sources, 43);
+    assert.equal(reads, 4);
+    const changed = await waitForBrowserSources(
+        async () => (reads++ % 2 ? { ...allSources, composer_count: 42 } : allSources),
+        4000,
+        clock,
+    );
+    assert.equal(changed.selected_sources, null);
+});
+
+test('history settles after delayed hydration, then anchors exactly one appended turn', async () => {
+    let time = 0;
+    let reads = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    const before = { userTurns: 1, answers: 1, draftPresent: false };
+    const hydrated = { userTurns: 2, answers: 2, draftPresent: false };
+    const stable = await waitForBrowserHistory(async () => (reads++ < 2 ? before : hydrated), 8000, clock);
+    assert.deepEqual(stable, hydrated);
+    assert.equal(reads, 5);
+    assert.equal(sameTurnCounts(hydrated, { ...hydrated, draftPresent: true }), true);
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, userTurns: 3 }), 'pending');
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, userTurns: 3, answers: 3 }), 'appended');
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, answers: 1 }), 'divergent');
+    assert.equal(classifyNewTurn(hydrated, { ...hydrated, userTurns: 4, answers: 3 }), 'divergent');
+});
+
+test('history readiness rejects repeated hydration changes rather than anchoring an unstable count', async () => {
+    let time = 0;
+    let count = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    const result = await waitForBrowserHistory(
+        async () => ({ userTurns: ++count, answers: count, draftPresent: false }),
+        5000,
+        clock,
+    );
+    assert.equal(result, null);
+});
+
+test('browser history diagnostics distinguish pre-click rejection from post-click correlation failure', () => {
+    for (const [category, code] of [
+        ['browser_draft_present', 'BROWSER_DRAFT_PRESENT'],
+        ['browser_history_changed', 'BROWSER_HISTORY_CHANGED'],
+        ['browser_prompt_changed', 'BROWSER_PROMPT_CHANGED'],
+        ['browser_turn_correlation', 'BROWSER_TURN_CORRELATION'],
+    ]) {
+        const result = normalizeReply(
+            { structuredContent: { status: 'error', error_details: { category } } },
+            '11111111-2222-3333-4444-555555555555',
+            (value) => value,
+        );
+        assert.equal(result.status, 'BLOQUEADO');
+        if (result.status !== 'BLOQUEADO') assert.fail('expected blocked');
+        assert.equal(result.code, code);
+        assert.equal(result.diagnostic?.submission, 'reply_received');
+    }
+});
+
+test('ordered transcript pairs the exact new question and rejects old or ambiguous answers', () => {
+    const older: BrowserTranscriptTurn[] = [
+        { role: 'user', matchesQuestion: false },
+        { role: 'answer', matchesQuestion: false },
+    ];
+    const query: BrowserTranscriptTurn = { role: 'user', matchesQuestion: true };
+    const reply: BrowserTranscriptTurn = { role: 'answer', matchesQuestion: false };
+    const current = [...older, query, reply];
+    assert.deepEqual(correlateBrowserTranscript(older, current, false), { answerIndex: 1, reason: 'matched' });
+    assert.equal(correlateBrowserTranscript(current, current, true).reason, 'newness');
+    assert.equal(correlateBrowserTranscript(older, [...older, query, reply, reply], true).reason, 'order');
+    assert.equal(correlateBrowserTranscript(older, [...older, ...older], false).reason, 'question');
+    assert.equal(summarizeBrowserTranscript(current).matchingUsers, 1);
+});
+
+test('late history hydration needs positive generation evidence for the matching question', () => {
+    const user: BrowserTranscriptTurn = { role: 'user', matchesQuestion: false };
+    const match: BrowserTranscriptTurn = { role: 'user', matchesQuestion: true };
+    const reply: BrowserTranscriptTurn = { role: 'answer', matchesQuestion: false };
+    const hydrated = [user, reply, user, reply, match, reply];
+    assert.equal(correlateBrowserTranscript([], hydrated, false).reason, 'newness');
+    assert.deepEqual(correlateBrowserTranscript([], hydrated, true), { answerIndex: 2, reason: 'matched' });
+    assert.equal(correlateBrowserTranscript([], [match, reply, match, reply], true).reason, 'newness');
+    assert.equal(correlateBrowserTranscript([match, reply], [user, reply, match, reply], true).reason, 'newness');
+});
+
+test('generation is observed only from positive busy indicators, not arbitrary disabled controls', () => {
+    const idle = {
+        inputReady: true,
+        placeholder: 'Faça uma pergunta ou crie algo',
+        buttonVisible: true,
+        buttonLabel: 'Enviar',
+        icon: 'arrow_upward',
+        stopVisible: false,
+    };
+    assert.equal(isComposerGenerating({ ...idle, inputReady: false }), false);
+    assert.equal(isComposerGenerating({ ...idle, placeholder: 'Respondendo...' }), true);
+    assert.equal(isComposerGenerating({ ...idle, stopVisible: true }), true);
+});
+
+test('pre-click input accepts only textarea line-ending conversion', () => {
+    const original = 'A\r\n\r    B\nC';
+    assert(matchesBrowserInput('A\n\n    B\nC', original));
+    assert(!matchesBrowserInput('A\n    B\nC', original));
+    assert(!matchesBrowserInput('A\n\n    B\nD', original));
+    assert(!matchesBrowserInput('A\n\n    B\nC ', original));
+});
+
+test('question comparison accepts complete presentation variants, never prefixes or unrelated messages', () => {
+    const expected = '## Tarefa\nMapeie o fluxo.\n\n## Contexto\nUse as fontes.';
+    const comparison = compareBrowserQuestion(expected, [
+        { kind: 'visible', text: '## Tarefa Mapeie o fluxo. ## Contexto Use as fontes. copy' },
+        { kind: 'structured_markdown', text: expected.replace(/\n/g, '\r\n') },
+        { kind: 'prefix', text: '## Tarefa\nMapeie o fluxo.' },
+    ]);
+    assert.equal(comparison.matchesQuestion, true);
+    assert.deepEqual(comparison.matching_variants, ['structured_markdown']);
+    assert.equal(comparison.candidates[2]?.prefix_only, true);
+    assert.equal(compareBrowserQuestion(expected, [{ kind: 'prefix', text: '## Tarefa' }]).matchesQuestion, false);
+    assert.equal(
+        compareBrowserQuestion(expected, [{ kind: 'different', text: expected.replace('fluxo', 'outro fluxo') }])
+            .matchesQuestion,
+        false,
+    );
+    assert.equal(JSON.stringify(comparison).includes('Mapeie o fluxo'), false);
+});
+
+test('unknown chat layout never certifies empty or stable history', async () => {
+    let time = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    const state = { userTurns: 0, answers: 0, draftPresent: false, layoutKnown: false };
+    assert.equal(sameTurnCounts(state, state), false);
+    const result = await waitForBrowserHistory(async () => state, 5000, clock);
+    assert.equal(result, null);
+});
+
+test('unplaced code remains intact but makes browser capture operationally partial', async () => {
+    const snapshot = sample('Introdução e conclusão.', true);
+    snapshot.codeBlocks = ['sequenceDiagram\n    A->>B: pedido'];
+    const fixtureResult = fixture([snapshot]);
+    const reply = await queryBrowserChat(fixtureResult.chat, 5000, fixtureResult.clock);
+    assert.equal(reply.partial, true);
+    assert.equal(reply.browser_capture.unplaced_code_blocks, 1);
+    assert.equal(reply.browser_capture.capture_integrity, 'LIMITED');
+    assert.ok(reply.answer.includes(snapshot.codeBlocks[0]!));
+    const result = normalizeReply({ structuredContent: reply }, '11111111-2222-3333-4444-555555555555', (s) => s);
+    assert.equal(result.status, 'PARCIAL');
+});
+
+test('duplicate rendered code positions are not silently replaced or treated as fully placed', () => {
+    const code = 'sequenceDiagram\n    A->>B: request';
+    const snapshot = sample(code + '\n\n' + code, true);
+    snapshot.codeBlocks = [code];
+    const rendered = renderBrowserAnswer(snapshot);
+    assert.equal(rendered.unplacedBlocks, 1);
+    assert.ok(rendered.answer.startsWith(snapshot.answer));
+    assert.ok(rendered.answer.includes('```mermaid\n' + code + '\n```'));
+});

@@ -2,7 +2,12 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
-import { blocked, isConsultationDiagnostic, type ConsultationResult } from './consultation-client.ts';
+import {
+    blocked,
+    isConsultationDiagnostic,
+    isConsultationProvider,
+    type ConsultationResult,
+} from './consultation-client.ts';
 import { CONSULTATION_MAX_RESULT_BYTES } from './consultation-output.ts';
 
 /** Read a bounded regular file and reject symbolic links or a changed file identity. */
@@ -78,6 +83,11 @@ function readResult(file: string): ConsultationResult {
     if (typeof value !== 'object' || value === null || !('status' in value)) {
         throw new Error('Resultado local inválido; preserve a reserva.');
     }
+    if ('provider' in value && !isConsultationProvider(value.provider)) {
+        throw new Error('Provedor local inválido; preserve a reserva.');
+    }
+    const provenance =
+        'provider' in value && isConsultationProvider(value.provider) ? { provider: value.provider } : {};
     if (
         (value.status === 'OK' || value.status === 'PARCIAL') &&
         'answer' in value &&
@@ -94,6 +104,7 @@ function readResult(file: string): ConsultationResult {
     ) {
         return {
             status: value.status,
+            ...provenance,
             notebookId: value.notebookId,
             answer: value.answer,
             conversationId: value.conversationId,
@@ -114,6 +125,7 @@ function readResult(file: string): ConsultationResult {
         }
         return {
             status: value.status,
+            ...provenance,
             code: value.code,
             message: value.message,
             ...('diagnostic' in value && isConsultationDiagnostic(value.diagnostic)

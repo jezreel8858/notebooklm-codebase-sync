@@ -35,6 +35,17 @@ test('all prepared commands accept explicit agent identities and preserve legacy
             const legacy = [id, sha256, rootAgent, sourceReceiptId, '--receipt-only'];
             assert.deepEqual(parsePreparedArguments(command, legacy), expected);
         }
+        assert.deepEqual(parsePreparedArguments('project-prepared', [id, sha256, ...named(rootAgent)]), {
+            command: 'project-prepared',
+            ref,
+            rootAgent,
+            unit: 'index',
+            offset: 0,
+        });
+        assert.deepEqual(
+            parsePreparedArguments('project-prepared', [id, sha256, ...named(rootAgent), '--unit', 'mermaid-1']),
+            { command: 'project-prepared', ref, rootAgent, unit: 'mermaid-1', offset: 0 },
+        );
         const page = { command: 'read-prepared', ref, rootAgent, field: 'answer', offset: 0 };
         const range = ['--field', 'answer', '--offset', '0'];
         assert.deepEqual(parsePreparedArguments('read-prepared', [id, sha256, ...named(rootAgent), ...range]), page);
@@ -104,6 +115,21 @@ test('prepared argument validation rejects ambiguous flags, paths and invalid re
             expected: 'INVALID_PREPARATION_ARGUMENTS',
         },
         {
+            command: 'project-prepared',
+            args: [id, sha256, ...valid, '--unit', '../other'],
+            expected: 'INVALID_RESULT_RANGE',
+        },
+        {
+            command: 'project-prepared',
+            args: [id, sha256, ...valid, '--offset', '1'],
+            expected: 'INVALID_RESULT_RANGE',
+        },
+        {
+            command: 'prepared',
+            args: [id, sha256, ...valid, '--unit', 'answer'],
+            expected: 'INVALID_PREPARATION_ARGUMENTS',
+        },
+        {
             command: 'read-prepared',
             args: [id, sha256, ...valid, '--field', 'answer', '--offset', '-1'],
             expected: 'INVALID_PREPARATION_ARGUMENTS',
@@ -127,4 +153,16 @@ test('actual CLI rejects workspace as root-agent before looking up the prepared 
     assert.equal(receipt.code, 'INVALID_ROOT_AGENT');
     assert.deepEqual(receipt.diagnostic, { phase: 'preparation', submission: 'not_sent' });
     assert.doesNotMatch(result.stdout, /private-workspace/);
+});
+
+test('projection CLI rejects an unconfirmed working directory before reading a journal', () => {
+    const script = path.join(projectRoot, 'tools', 'consult-notebook.ts');
+    const result = spawnSync(process.execPath, [script, 'project-prepared', id, sha256, ...named('agent-root')], {
+        cwd: path.dirname(projectRoot),
+        encoding: 'utf8',
+        timeout: 10_000,
+    });
+    assert.equal(result.status, 1);
+    const receipt = JSON.parse(result.stdout);
+    assert.equal(receipt.code, 'WORKSPACE_MISMATCH');
 });

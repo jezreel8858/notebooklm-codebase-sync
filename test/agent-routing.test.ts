@@ -335,6 +335,8 @@ test('prompt authoring and consultation load only their respective instructions'
     assert(author.essential.includes(contract));
     assert(author.essential.includes(grounding));
     assert(author.essential.includes(engineering));
+    assert(author.essential.indexOf(contract) < author.essential.indexOf(engineering));
+    assert(author.essential.indexOf(contract) < author.essential.indexOf(grounding));
     assert(![...author.essential, ...author.conditional].includes(terminal));
     assert(consumer.essential.includes(terminal));
     assert(![...consumer.essential, ...consumer.conditional].includes(contract));

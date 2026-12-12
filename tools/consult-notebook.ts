@@ -8,6 +8,7 @@ import {
     blocked,
     consultNotebook,
     consultationOutput,
+    isConsultationProvider,
     parseRequest,
     type ConsultationResult,
 } from './consultation-client.ts';
@@ -24,7 +25,9 @@ import {
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
+import { parseBrowserHeadless, parseBrowserHistory } from './consultation-browser-core.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
+import { projectPreparedResult } from './consultation-projection.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -63,6 +66,47 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
                 submission: 'not_sent',
             });
         }
+        const provider = process.env.CONSULT_PROVIDER ?? 'mcp';
+        if (!isConsultationProvider(provider)) {
+            return blocked('INVALID_CONSULT_PROVIDER', 'CONSULT_PROVIDER deve ser mcp ou browser.', {
+                phase: 'preparation',
+                submission: 'not_sent',
+            });
+        }
+        if (provider === 'browser') {
+            let headless: boolean;
+            try {
+                headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
+            } catch {
+                return blocked('INVALID_BROWSER_MODE', 'CONSULT_BROWSER_HEADLESS deve ser true ou false.', {
+                    phase: 'preparation',
+                    submission: 'not_sent',
+                });
+            }
+            let history;
+            try {
+                history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
+            } catch {
+                return blocked('INVALID_BROWSER_HISTORY', 'CONSULT_BROWSER_HISTORY deve ser fresh ou continue.', {
+                    phase: 'preparation',
+                    submission: 'not_sent',
+                });
+            }
+            const env = commandEnvironment('browser', {
+                CONSULT_BROWSER_HEADLESS: String(headless),
+                CONSULT_BROWSER_HISTORY: history,
+            });
+            transportInvoked = true;
+            const result = await consultNotebook(request, {
+                executable: process.execPath,
+                args: [path.join(projectRoot, 'tools', 'consultation-browser-worker.ts'), 'serve'],
+                cwd: projectRoot,
+                env,
+                signal: controller.signal,
+                sanitize: createDiagnosticSanitizer(envResult.secrets, env),
+            });
+            return { ...result, provider };
+        }
         const storage = resolveNlmStorage({ projectRoot });
         prepareNlmStorage(storage);
         const executable = resolvePipelineExecutable('notebooklm-mcp', 'notebooklm-mcp', projectRoot);
@@ -78,7 +122,7 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
         }
         const env = commandEnvironment('nlm');
         transportInvoked = true;
-        return await consultNotebook(request, {
+        const result = await consultNotebook(request, {
             executable,
             args: ['--transport', 'stdio'],
             cwd: projectRoot,
@@ -86,6 +130,7 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
             signal: controller.signal,
             sanitize: createDiagnosticSanitizer(envResult.secrets, env),
         });
+        return { ...result, provider };
     } catch {
         return blocked('LOCAL_FAILURE', 'Falha local na consulta. Confira ambiente e preserve a reserva.', {
             phase: 'local',
@@ -107,6 +152,7 @@ async function main(): Promise<void> {
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
                 'Recuperação: substitua prepared por recover-prepared (somente leitura) ou inspect-prepared (projeção).',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
+                'Projeção: project-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--unit <index|answer|evidence|mermaid-N|section-N>] [--offset <n>]',
                 'root-agent = agent-root ou lt-root (handoff.from), nunca o diretório do workspace.',
                 'Sintaxe posicional anterior continua aceita para operadores.',
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
@@ -121,6 +167,17 @@ async function main(): Promise<void> {
     if (isPreparedCommand(name)) {
         // Reject malformed input before resolving the local directory, policy or provider.
         const parsed = parsePreparedArguments(name, args);
+        if (parsed.command === 'project-prepared') {
+            const projection = await projectPreparedResult(
+                projectRoot,
+                parsed.ref,
+                parsed.rootAgent,
+                parsed.unit,
+                parsed.offset,
+            );
+            emit(projection, projection.status === 'OK' || projection.status === 'PARCIAL' ? 0 : 1);
+            return;
+        }
         const directory = consultationsDirectory(projectRoot, false);
         if (parsed.command === 'prepare') {
             emit(
@@ -156,6 +213,7 @@ async function main(): Promise<void> {
             }
             emit({
                 status: result.status,
+                ...(result.provider ? { provider: result.provider } : {}),
                 truncated: result.truncated,
                 ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
                 request_id: ref.request_id,
