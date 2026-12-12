@@ -21,6 +21,7 @@ import {
 } from '../tools/consultation-preparation.ts';
 import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consultation-preparation.ts';
 
+import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { asciiJson } from '../tools/consultation-output.ts';
 import { parsePreparedArguments } from '../tools/consultation-arguments.ts';
 import { projectConsultationResult } from '../tools/consultation-projection.ts';
@@ -115,6 +116,110 @@ function prepare(directory: string): PreparedReference {
 function errorCode(code: string) {
     return (error: unknown): boolean => error instanceof PreparationError && error.code === code;
 }
+
+test('review delivers the full sanitized Markdown and native evidence to either originating root exactly once', async (t) => {
+    for (const owner of [root, 'lt-root']) {
+        const directory = workspace(t);
+        const { request_id: id } = allocatePreparation(directory);
+        const draftValue = artifact(id);
+        draftValue.receipt.return_to = owner;
+        draftValue.receipt.result.question += '\n```text\nprivate-test-value\n```';
+        draft(directory, id, draftValue);
+        const ref = prepareConsultation(directory, id, owner, receiptId).prepared_ref;
+        const text =
+            '## Ação 🔎\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n' +
+            'evidência [1]\n'.repeat(1500) +
+            '\n```mermaid\nsequenceDiagram\nA->>B: Olá\n```\nFim.';
+        const evidence = JSON.stringify({
+            references: [{ citation_number: 1, source_id: 's1' }],
+            browser_capture: { capture_version: 1, capture_integrity: 'NO_DETECTED_LOSS' },
+        });
+        const options = {
+            targetPolicy: () => defaultPolicy,
+            sanitizeReportQuestion: createDiagnosticSanitizer(['private-test-value'], {}),
+        };
+        const response = await executePreparation(
+            directory,
+            ref,
+            owner,
+            async () => ({
+                ...answer,
+                provider: 'browser',
+                answer: text,
+                evidence,
+            }),
+            options,
+        );
+        const review = response.review;
+        assert(review);
+        assert.equal(review.status, 'AWAITING_USER_DECISION');
+        assert.equal(review.request_id, id);
+        assert.equal(review.return_to, owner);
+        assert.equal(review.report.path, '.pipeline-runtime/consultations/reports/' + id + '.md');
+        assert.equal(review.report.capture_integrity, 'NO_DETECTED_LOSS');
+        const file = path.join(directory, 'reports', id + '.md');
+        const markdown = fs.readFileSync(file, 'utf8');
+        assert(markdown.includes(text));
+        assert(markdown.includes(JSON.stringify(JSON.parse(evidence), null, 2)));
+        assert(markdown.includes(question));
+        assert(!markdown.includes('private-test-value'));
+        assert.equal(review.report.bytes, Buffer.byteLength(markdown));
+        assert.equal(review.report.sha256, createHash('sha256').update(markdown).digest('hex'));
+        assert(!JSON.stringify(review).includes('evidência'));
+        const recover = () =>
+            executePreparation(directory, ref, owner, async () => assert.fail('replay'), {
+                ...options,
+                recoverOnly: true,
+                targetPolicy: () => assert.fail('target policy'),
+            });
+        assert.deepEqual((await recover()).review, review);
+        fs.writeFileSync(file, 'divergente');
+        await assert.rejects(recover(), errorCode('REPORT_UNAVAILABLE'));
+        assert.equal(fs.readFileSync(file, 'utf8'), 'divergente');
+    }
+});
+
+test('recovery materializes a legacy partial answer without resubmission, never a missing or redirected result', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    const recover = () =>
+        executePreparation(directory, ref, root, async () => assert.fail('replay'), {
+            recoverOnly: true,
+            targetPolicy: () => assert.fail('target policy'),
+            sanitizeReportQuestion: createDiagnosticSanitizer([], {}),
+        });
+    assert.equal((await recover()).review, undefined);
+    const reports = path.join(directory, 'reports');
+    assert(!fs.existsSync(reports));
+    await runPreparedConsultation(directory, ref, root, async () => ({
+        ...answer,
+        status: 'PARCIAL',
+        truncated: true,
+        terminationUnconfirmed: true,
+    }));
+    const { review } = await recover();
+    assert(review);
+    assert.equal(review.report.truncated, true);
+    assert.equal(review.report.capture_integrity, 'NOT_CHECKED');
+    const markdown = fs.readFileSync(path.join(reports, ref.request_id + '.md'), 'utf8');
+    assert.match(markdown, /PARCIAL/);
+    assert.match(markdown, /sem confirmação/);
+    const other = workspace(t);
+    const otherRef = prepare(other);
+    fs.symlinkSync(reports, path.join(other, 'reports'), process.platform === 'win32' ? 'junction' : 'dir');
+    await assert.rejects(
+        executePreparation(other, otherRef, root, async () => answer, {
+            targetPolicy: () => defaultPolicy,
+            sanitizeReportQuestion: createDiagnosticSanitizer([], {}),
+        }),
+        errorCode('REPORT_UNAVAILABLE'),
+    );
+    assert.deepEqual(fs.readdirSync(reports), [ref.request_id + '.md']);
+    assert.deepEqual(
+        await runPreparedConsultation(other, otherRef, root, async () => assert.fail('replay'), true),
+        answer,
+    );
+});
 
 test('producer publishes once; root receives metadata/reference without copying question and IDs are session-independent', (t) => {
     const directory = workspace(t);

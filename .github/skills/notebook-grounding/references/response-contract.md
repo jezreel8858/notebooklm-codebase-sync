@@ -2,7 +2,7 @@
 
 No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references/handoff.md): task CONSULT ou RECOVER_CONSULTATION, entrada em handoff.payload e recibo deste domínio em receipt.result. Os exemplos e status abaixo descrevem o payload de domínio, não substituem o envelope. Preserve id, destinatário e estado sem duplicar o conteúdo.
 
-Três níveis: Markdown do Gemini → recibo compacto do especialista → resposta técnica do host. O contrato é orientação de agentes; não é schema de saída garantido pelo provedor nem validação semântica automática. O helper oferece projeção determinística separada pelo project-prepared.
+A resposta sanitizada recebida gera um Markdown autocontido pelo helper. O recibo compacto referencia esse relatório, que chega ao desenvolvedor antes de qualquer parecer da raiz ou do validador. O contrato é orientação de agentes; não é schema de saída garantido pelo provedor nem validação semântica automática. O helper oferece projeção determinística separada pelo project-prepared.
 
 ## Resposta solicitada ao Gemini
 
@@ -36,7 +36,7 @@ Em outro modo, substitua os campos pelos definidos na respectiva seção. Use ex
 
 O prompt-engineer adapta a pergunta; consultor e raiz preservam essa intenção no recibo/entrega. Não use tamanho como meta de preenchimento ou teto semântico: preserve evidência, limitações e cobertura decisivas. O helper persiste answer e metadados nativos de evidência completos, sanitizados, dentro do teto de segurança de transporte/armazenamento. A projeção para contexto é separada. Truncamento legado ou indicado pelo provedor, falha de transporte e cobertura incompleta são limitações, não ausência de evidência.
 
-## Recibo do notebooklm-consultant para agent-root
+## Recibo do notebooklm-consultant para agent-root ou lt-root
 
 Use YAML conciso (strings com aspas quando necessário; omita campos opcionais não aplicáveis ou use null quando desconhecidos). O exemplo abaixo ilustra o formato, não dados de um projeto.
 
@@ -44,7 +44,19 @@ Use YAML conciso (strings com aspas quando necessário; omita campos opcionais n
 status: PARCIAL
 transport_status: OK
 mode: INCIDENT_DIAGNOSIS
-request_id: investigacao-01
+request_id: "<request_id>"
+review:
+  status: AWAITING_USER_DECISION
+  return_to: agent-root
+  request_id: "<request_id>"
+  report:
+    format: markdown
+    path: ".pipeline-runtime/consultations/reports/<request_id>.md"
+    sha256: "<sha256 do arquivo>"
+    bytes: 12345
+    self_contained: true
+    capture_integrity: NO_DETECTED_LOSS
+    truncated: false
 notebook_id: null
 scope:
   environment: null
@@ -98,9 +110,15 @@ A projeção `validation.mode_validation` usa exclusivamente o modo publicado na
 
 Métricas: evidence_labels.reference_coverage_percent = IDs distintos reconhecidos, referenciados e declarados uma única vez / IDs distintos reconhecidos e referenciados × 100 (null sem denominador); não é cobertura de integrações nem verificação de código. native_citations distingue mapeamento explícito de marcador e conflito; semantic_quality.accuracy_percent permanece null sem avaliação independente. No LT, preserve coordinate_checks dos lotes realmente verificados; não combine lotes repetidos como evidência nova. Capture NO_DETECTED_LOSS é limitada à reconstrução observada, com redaction e history_policy explícitos. Não atribua percentual de confiança ao LLM. Use grounding da política de evidências em cada afirmação material. Todos os evidence_refs devem apontar a IDs declarados, sem inventar entradas. Em citation_mapping, use MATCHED somente quando o mapa nativo disponível confirma a associação número → source_id, CONFLICTING quando divergir e NOT_CHECKED quando indisponível. MATCHED não é validação semântica.
 
+Sempre devolva `review` original com o relatório disponível, inclusive se houver lacunas na normalização. Para exibição integral no chat quando couber, devolva também `answer_markdown` literal em campo separado, preservando tabelas, código, Mermaid, citações e ressalvas. Se o campo não couber, entregue a referência completa e indique a limitação. Nunca resuma o texto nesse campo. A meta a seguir vale somente para a projeção analítica.
+
 Meta do recibo: até 6.000 caracteres quando suficiente, não um teto. Priorize conclusão e evidências decisivas e não repita a resposta bruta. Exceda a meta quando necessário para preservar a unidade completa solicitada, especialmente Mermaid, passos e evidências por elo. Se o host impedir a entrega integral, declare a lacuna e preserve a referência ao resultado local; não corte sintaxe nem alegue completude. Se precisar omitir informação material, indique PARCIAL e o que ficou de fora. Preserve nomes e coordenadas exatos. Formato imperfeito não autoriza reenvio; extraia os dados úteis e registre a limitação.
 
-## Entrega do agent-root
+## Primeira entrega de agent-root ou lt-root
+
+Siga G11 e review_policy. Apresente o Markdown do helper e, quando disponível, answer_markdown fiel. Indique limitações e aguarde decisão. Mesmo em LT, a resposta original antecede a análise e a validação.
+
+## Síntese posterior solicitada à raiz
 
 Não refaça a investigação do especialista. Use o recibo como evidência consultiva, conferindo escopo, estado, classificação e consistência dos IDs. Não atribua à leitura direta do código um achado vindo do Gemini. Não promova hipóteses a fatos nem corrija coordenadas por suposição.
 

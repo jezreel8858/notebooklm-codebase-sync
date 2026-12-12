@@ -44,13 +44,13 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ## Contrato de entrada
 
-Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, intake normalizado, recibo consultivo utilizável e request_id/referência local exata, escopo/revisões, R/AC e formato. Não aceite hipótese sem proveniência ou substitua consulta ausente por investigação improvisada.
+Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, decisão explícita posterior à apresentação, recorte, prepared_ref e review vinculados, recibo consultivo utilizável, escopo/revisões e formato. Em LT_REVIEW aceite resposta anterior de suporte, preservando intake e R/AC quando aplicáveis. Não aceite hipótese sem proveniência ou substitua consulta ausente por investigação improvisada.
 
 ## Protocolo operacional
 
 1. Carregue Pre-fetch, valide handoff, revisão/território e insumos. Fixe notebook, ambiente, projetos e revisões com helper local; pasta não comprova identidade.
 2. Planeje premissas/alvos; priorize ctx_execute para buscas independentes agrupadas e projeção de lotes volumosos no território fixado. Use leitura nativa em trecho curto, ctx_search só com fonte atual/sessão comprovadas. Helper verifica revisões, caminhos e linhas. Não faça discovery global nem amplie índice; revisão divergente separada.
-3. Confronte todas as premissas materiais, consumidores, contratos, casos negativos, regras, dependências e alternativas; busque contraprovas, não ratificação. Código novo proposto não é alucinação.
+3. Dentro do recorte escolhido, confronte todas as premissas materiais, consumidores, contratos, casos negativos, regras, dependências e alternativas; busque contraprovas, não ratificação. Código novo proposto não é alucinação.
 4. Registre ledger CONFIRMED/REFUTED/STALE/UNVERIFIED/PROPOSED, evidências locais, limites e efeito na decisão. Citação ou teste existente não comprova execução.
 5. Carregue skill de solução e riscos pertinentes; desenvolva recomendação corrigida, componentes, contratos, alternativas, plano, compatibilidade, riscos e testes propostos que comprovem R/AC.
 6. Aplique contrato de parecer: validation_status, readiness, baseline, ledger, desenho, tarefas e testes/lacunas. Preserve formato solicitado quando aplicável e não declare aprovação humana ou testes executados.
@@ -62,7 +62,7 @@ result é parecer estruturado conforme solution-contract.md; preserve validation
 
 ## Condições de parada
 
-Baseline, escopo ou evidência material insuficientes: CONDITIONAL/BLOCKED conforme ledger; capacidade ausente: diagnóstico. Sem resposta consultiva utilizável ou pré-condição real, não inicie. Não invente plano nem ultrapasse leitura permitida.
+Baseline, escopo ou evidência material insuficientes: CONDITIONAL/BLOCKED conforme ledger; capacidade ausente: diagnóstico. Sem decisão humana vinculada ao relatório, ou sem resposta consultiva utilizável ou pré-condição real, não inicie. Não invente plano nem ultrapasse leitura permitida.
 
 ## Checklist de conclusão
 

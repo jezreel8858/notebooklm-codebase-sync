@@ -49,7 +49,7 @@ handoff:
     previous_route: null
 ```
 
-previous_route, quando pertinente, resume rota/modalidade, escopo, estado, pedido/recibo e efeito pendentes, sem histórico integral. Não envie payload bruto de fonte, anexos, segredos ou contratos inteiros. A ausência de classe, endpoint, tabela ou nome exato de repo a descobrir dentro do notebook autorizado não é motivo automático para CLARIFY.
+Para uma nova intenção sobre uma resposta apresentada, inclua em previous_route a raiz, request_id, SHA-256 do relatório, vínculo observado, recorte e decisão humana. Preserve o conteúdo local. previous_route, quando pertinente, resume rota/modalidade, escopo, estado, pedido/recibo e efeito pendentes, sem histórico integral. Não envie payload bruto de fonte, anexos, segredos ou contratos inteiros. A ausência de classe, endpoint, tabela ou nome exato de repo a descobrir dentro do notebook autorizado não é motivo automático para CLARIFY.
 
 ## Recibo de rota
 
@@ -88,4 +88,4 @@ receipt:
 
 READY significa decisão de roteamento válida, não investigação, execução ou autorização. CLARIFY/CHAT também é decisão válida e contém uma pergunta focal; OUTSIDE_SCOPE indica a incompatibilidade. delivery_target identifica tipo/caminho ou instância/projeto/chave/pai/campos solicitados, nunca payload de escrita. scope preserva identidades informadas e pistas separadas: discover_integrations permite investigar relações somente no notebook/território autorizado, não amplia acesso. output_requirements preserva formato solicitado e condições, inclusive Mermaid/sequenceDiagram; nenhum formato cria efeito de escrita por si só.
 
-Não retorne etapas inventadas: a raiz resolve entry_stage e concatena routes[route_id].stages + deliveries[delivery_mode].stages. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF e OUTSIDE_SCOPE aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.
+A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Não retorne etapas inventadas: a raiz resolve entry_stage e concatena routes[route_id].stages + deliveries[delivery_mode].stages. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF e OUTSIDE_SCOPE aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.

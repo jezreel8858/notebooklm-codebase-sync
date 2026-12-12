@@ -32,7 +32,8 @@ Usuário → agent-root (ou lt-root)
          │    source-discovery (quando previsto)
          │    prompt-engineer (antes de toda nova consulta)
          │    notebooklm-consultant (prepared_ref READY; uma submissão)
-         │    lt-code-validator (somente LT)
+         │    → raiz de origem apresenta Markdown → aguarda decisão humana
+         │    lt-code-validator (quando escolhido em LT ou LT_REVIEW)
          │    docs-engineer (se entrega documental/Jira)
          │    jira-publisher (se publicação; prévia/autorizar/aplicar)
          │← recibo de cada etapa, antes de avançar
@@ -44,6 +45,12 @@ O [catálogo](../.github/agents/catalog.yaml) é a referência canônica de slug
 Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já delimitado → SUPPORT_NOTEBOOK; investigação técnica com evidências de chamado → SUPPORT_EXTERNAL_NOTEBOOK; solução técnica com ou sem coleta externa → LT_EXTERNAL_NOTEBOOK ou LT_NOTEBOOK. DIRECT não exige investigação e pode despachar entrega; lacuna, manutenção e fonte não suportada são terminais, somente CHAT. As sequências e os gatilhos normativos estão no catálogo e na skill, não neste resumo.
 
 Router First vale para toda nova solicitação, inclusive saudações, reapresentação e novos efeitos; DIRECT/CHAT resolve pedidos sem investigação. Só resposta/retomada comprovadamente vinculada à mesma etapa pendente dispensa nova triagem, conforme continuidade, sem repetir efeitos. Novo artefato ou efeito exige nova seleção, ainda que DIRECT reutilize evidências. Não há retorno obrigatório ao router depois de cada especialista. Em falha, a raiz preserva estado, informa lacuna e não assume o papel. O custo extra de uma triagem é compensado quando evita coleta, reenvio ou validação indevidos; medir, não prometer economia.
+
+## Avaliação da resposta pelo desenvolvedor
+
+Toda resposta, inclusive parcial ou recuperada, volta à raiz que iniciou a consulta. A raiz mostra o link para o Markdown autocontido e reproduz a resposta no chat quando couber. O estado AWAITING_USER_DECISION interrompe a sequência antes da validação e de qualquer entrega adicional. A resposta continua consultiva. A validação independente permanece obrigatória para emitir uma solução LT validada.
+
+Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova ao NotebookLM recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação pertence ao fluxo de manutenção.
 
 ## Protocolo operacional e handoff
 

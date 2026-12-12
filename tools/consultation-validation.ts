@@ -171,6 +171,11 @@ export function analyzeResponse(answer: string, mode?: InvestigationMode, intake
     };
 }
 
+export function browserCaptureIntegrity(capture: Record<string, unknown> | null) {
+    const integrity = capture?.capture_integrity;
+    return integrity === 'NO_DETECTED_LOSS' || integrity === 'LIMITED' ? integrity : 'NOT_CHECKED';
+}
+
 /** A supported native map can be checked only for explicitly numbered source references. */
 export function analyzeNativeEvidence(evidence: string) {
     let raw: unknown;

@@ -10,10 +10,10 @@ Usuário → agent-root
           │ se houver consulta: prompt-engineer → preparação READY / esclarecimento
           │                    ← recibo à raiz
           │ raiz → notebooklm-consultant (prepared_ref original)
-          │                     → npm run consult -- prepared <id> <sha> --root-agent agent-root --source-receipt-id <recibo>
+          │                     → npm run consult -- prepared <id> <sha> --root-agent agent-root --source-receipt-id <recibo> --receipt-only --report
           │                     → Chrome com Playwright (1 submissão)
           │                     ← recibo compacto
-          └→ conclusão ao usuário
+          └→ com resposta, Markdown autocontido e pausa para decisão do usuário
 ```
 
 A raiz executa a rota emitida pelo agent-router, sem coletar dados externos, classificar por conta própria ou carregar o corpus. O roteador usa apenas o pedido, o catálogo e o contrato. Cada especialista carrega somente suas skills pertinentes. Uma dúvida técnica sem fonte externa usa SUPPORT_NOTEBOOK; uma leitura de evidência externa sem investigação do ecossistema usa SUPPORT_EXTERNAL. O catálogo define investigação e modalidade de entrega; as delegações são planas e não há agente de polling. Para solicitar arquivo Markdown, prévia de card ou escrita Jira autorizada, veja [entregáveis técnicos](technical-deliverables.md). Consulte [papéis e roteamento](agent-orchestration.md).
@@ -31,7 +31,7 @@ O agent-root também é a entrada padrão para soluções de demandas Jira com v
 5. Prepare o Chrome e o Playwright e autentique a conta autorizada no perfil dedicado conforme o [guia do navegador](notebooklm-web-parity.md). A sessão web é necessária para consultar.
 6. Solicite: "Investigue o fluxo de autenticação entre frontend e backend e cite as evidências das duas pontas." O prompt-engineer aloca o caminho local, grava o draft READY e publica pelo helper com destino fixado; a raiz repassa o envelope completo, com from = identidade canônica e somente a referência no payload; o consultor executa a preparação validada e usa metadados projetados, sem ler o artefato diretamente. Configure NOTEBOOK_ID e, somente para notebooks adicionais autorizados, CONSULT_ALLOWED_NOTEBOOK_IDS conforme [política de destino](prompt-refinement.md#guardrail-de-destino).
 
-Para manter o contexto do Copilot pequeno, configure o MCP opcional [Context Mode](context-mode.md). A consulta passa pelo helper de terminal. O consultor usa --receipt-only e seleciona leitura antes de carregar o resultado: ctx_execute prioritário para volume/incerteza/correlação, via project-prepared, ou o mesmo helper por referência no terminal para unidade curta/fallback técnico autorizado. Não abre journal diretamente.
+Para manter o contexto do Copilot pequeno, configure o MCP opcional [Context Mode](context-mode.md). A consulta passa pelo helper de terminal. O consultor usa --receipt-only --report e seleciona leitura antes de carregar o resultado: ctx_execute prioritário para volume/incerteza/correlação, via project-prepared, ou o mesmo helper por referência no terminal para unidade curta/fallback técnico autorizado. Não abre journal diretamente.
 
 ## Descoberta externa e evidências Jira (opcional)
 
@@ -50,6 +50,12 @@ O helper inicia um worker local para uma única submissão pelo navegador, com p
 Não há corte de resposta por quantidade de caracteres ou citações. O teto de transporte é 8 MiB e o de armazenamento é 32 MiB; exceder não produz sucesso parcial. Resultados legados truncados continuam legíveis, sem recuperar dados que já foram descartados. O provedor ou o host ainda podem impor limites próprios. O JSON da CLI é ASCII-safe e restaura Unicode por JSON.parse; a leitura paginada local preserva a continuidade.
 
 A IDE pode impor prazo próprio ou devolver o terminal em execução. Nesse caso use a espera da mesma sessão, se disponível; se não, retome pelo resultado local depois de concluir. Nenhum arquivo de instruções consegue garantir que o host nunca fará tool calls adicionais. Os controles efetivos são a reserva, a chamada única e a restrição de operação do helper.
+
+## Ler e decidir
+
+O consultor usa `--receipt-only --report` em `prepared` e `recover-prepared`. O relatório em `.pipeline-runtime/consultations/reports/<request_id>.md` contém a pergunta sanitizada, a resposta recebida, as evidências nativas e os indicadores de captura. O recibo identifica raiz, consulta, tamanho e hash SHA-256 do arquivo. A recuperação pode criar o relatório ausente ou conferir o existente. Divergência bloqueia a entrega e preserva ambas as fontes. Um retorno parcial contém apenas o que foi possível capturar.
+
+A raiz apresenta o relatório e aguarda a decisão. Consulte o [fluxo de avaliação](agent-orchestration.md#avaliação-da-resposta-pelo-desenvolvedor) para validar, aprofundar ou encerrar.
 
 ## Modos de investigação e contrato de resposta
 

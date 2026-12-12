@@ -44,6 +44,8 @@ Retorne diretamente um único recibo na resposta do subagente, sem comandos echo
 | blocked | Pré-condição, acesso, instrução, autorização ou escopo indispensável ausente; BLOCKED/BLOQUEADO. |
 | failed | Falha operacional comprovada sem resultado utilizável. |
 
+A conclusão de CONSULT/RECOVER_CONSULTATION com resposta suspende a orquestração em AWAITING_USER_DECISION (G11), inclusive com outcome partial. Esse estado pertence ao workflow, preservando outcome e transport_status.
+
 Prevalece a condição mais restritiva do domínio. outcome não eleva status/readiness nem concede escrita. PREVIEW_READY exige aplicação separada da mesma etapa, nos termos do contrato.
 
 ## Diagnóstico do especialista

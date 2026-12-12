@@ -1,5 +1,12 @@
-# Casos sintéticos; expected_stages inclui o entry_stage obrigatório.
+# expected_stages mostra a sequência total autorizável. Após cada consultor, aguarde decisão humana.
 cases:
+  - id: review-existing-answer
+    entry: agent-root
+    request: "Valide no código somente A03 da resposta já apresentada nesta sessão."
+    previous_route: {route_id: SUPPORT_NOTEBOOK, status: AWAITING_USER_DECISION, report_verified: true}
+    expected_route: LT_REVIEW
+    expected_delivery: CHAT
+    expected_stages: [agent-router, lt-code-validator]
   - id: support-notebook
     entry: agent-root
     request: "Explique o fluxo de gravação do orçamento no ecossistema indexado."

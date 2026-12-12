@@ -28,6 +28,15 @@ interface Delivery {
 interface Catalog {
     version: number;
     entry_stage: string;
+    review_policy: {
+        after_stage: string;
+        status: string;
+        automatic_advance: boolean;
+        requires_explicit_user_decision: boolean;
+        reuse_existing_result: boolean;
+        tasks: string[];
+        delivery: Record<string, unknown>;
+    };
     agents: Record<string, AgentEntry>;
     routes: Record<string, Route>;
     deliveries: Record<string, Delivery>;
@@ -159,11 +168,43 @@ test('routes dispatch only compatible specialists once and keep independent LT v
         if (route.stages.includes('source-discovery')) {
             assert.equal(route.stages[0], 'source-discovery', id);
         }
-        if (route.workflow === 'TECHNICAL_LEAD') {
+        if (id === 'LT_REVIEW') {
+            assert.equal(route.workflow, 'TECHNICAL_LEAD');
+            assert.deepEqual(route.stages, ['lt-code-validator']);
+        } else if (route.workflow === 'TECHNICAL_LEAD') {
             assert.deepEqual(route.stages.slice(-2), ['notebooklm-consultant', 'lt-code-validator'], id);
         } else {
             assert(!route.stages.includes('lt-code-validator'), id);
         }
+    }
+});
+
+test('review policy interrupts both roots after consultation or recovery before any validation or delivery', () => {
+    const policy = catalog.review_policy;
+    assert.deepEqual(policy, {
+        after_stage: 'notebooklm-consultant',
+        tasks: ['CONSULT', 'RECOVER_CONSULTATION'],
+        delivery: { format: 'markdown', self_contained: true, return_to: 'originating_root' },
+        status: 'AWAITING_USER_DECISION',
+        automatic_advance: false,
+        requires_explicit_user_decision: true,
+        reuse_existing_result: true,
+    });
+    for (const agent of Object.values(catalog.agents).filter((agent) => agent.role === 'orchestrator')) {
+        assert(read(agent.profile).includes(policy.status));
+    }
+    for (const contract of ['execution', 'continuity']) {
+        assert(read('.github/skills/agent-orchestration/references/' + contract + '.md').includes(policy.status));
+    }
+    const terminal = read('.github/skills/notebook-terminal/SKILL.md');
+    for (const command of ['prepared', 'recover-prepared']) {
+        assert(
+            terminal
+                .split(/\r?\n/)
+                .some(
+                    (line) => line.includes('consult -- ' + command + ' ') && line.endsWith('--receipt-only --report'),
+                ),
+        );
     }
 });
 
@@ -210,7 +251,10 @@ test('delivery modes append only compatible specialists and terminal routes neve
                 assert.equal(agent.role, 'specialist');
                 assert(agent.workflows?.includes(route.workflow), slug);
             }
-            if (route.workflow === 'TECHNICAL_LEAD') {
+            if (id === 'LT_REVIEW') {
+                assert.equal(route.workflow, 'TECHNICAL_LEAD');
+                assert.deepEqual(route.stages, ['lt-code-validator']);
+            } else if (route.workflow === 'TECHNICAL_LEAD') {
                 assert.deepEqual(route.stages.slice(-2), ['notebooklm-consultant', 'lt-code-validator'], id);
             }
         }

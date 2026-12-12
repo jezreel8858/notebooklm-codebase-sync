@@ -32,6 +32,15 @@ test('all prepared commands accept explicit agent identities and preserve legacy
             const expected = { command, ref, rootAgent, receiptOnly: true };
             const args = [id, sha256, ...named(rootAgent), '--receipt-only'];
             assert.deepEqual(parsePreparedArguments(command, args), expected);
+            assert.deepEqual(parsePreparedArguments(command, [...args, '--report']), { ...expected, report: true });
+            assert.throws(
+                () => parsePreparedArguments(command, [...args, '--report', '--report']),
+                code('INVALID_PREPARATION_ARGUMENTS'),
+            );
+            assert.throws(
+                () => parsePreparedArguments(command, [id, sha256, ...named(rootAgent), '--report']),
+                code('INVALID_PREPARATION_ARGUMENTS'),
+            );
             const legacy = [id, sha256, rootAgent, sourceReceiptId, '--receipt-only'];
             assert.deepEqual(parsePreparedArguments(command, legacy), expected);
         }

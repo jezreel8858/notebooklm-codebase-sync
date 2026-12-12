@@ -4,7 +4,12 @@ import { projectRoot } from '../src/shared/project-root.ts';
 import type { ConsultationResult } from './consultation-client.ts';
 import { asciiJson } from './consultation-output.ts';
 import { PreparationError, readPreparedResult, type PreparedReference } from './consultation-preparation.ts';
-import { analyzeNativeEvidence, analyzeResponse, matchesDiagramType } from './consultation-validation.ts';
+import {
+    analyzeNativeEvidence,
+    analyzeResponse,
+    browserCaptureIntegrity,
+    matchesDiagramType,
+} from './consultation-validation.ts';
 import type { MermaidSyntax, MermaidValidator, TextUnit } from './consultation-validation.ts';
 import { MERMAID_VERSION, validateMermaid } from './consultation-mermaid.ts';
 import type { ExpectedIntake, InvestigationMode } from './consultation-mode-validation.ts';
@@ -122,10 +127,7 @@ export async function projectConsultationResult(
     const capture = result.provider === 'browser' && native.capture?.capture_version === 1 ? native.capture : null;
     const history = capture?.history;
     const historyPolicy = history && typeof history === 'object' && 'policy' in history ? history.policy : null;
-    const captureIntegrity =
-        capture?.capture_integrity === 'NO_DETECTED_LOSS' || capture?.capture_integrity === 'LIMITED'
-            ? capture.capture_integrity
-            : 'NOT_CHECKED';
+    const captureIntegrity = browserCaptureIntegrity(capture);
     const required = requirements.format.toLowerCase() === 'mermaid' || Boolean(requirements.diagram_type);
     const expectedType = required ? (requirements.diagram_type ?? null) : null;
     const complete = analysis.diagrams.filter((diagram) => diagram.complete);
