@@ -55,6 +55,10 @@ Use agent-root na mesma conversa para investigar e pedir uma solução. O router
 
 Toda resposta, inclusive parcial ou recuperada, volta à raiz que iniciou a consulta. A raiz mostra o link para o Markdown autocontido e reproduz a resposta no chat quando couber. O estado AWAITING_USER_DECISION interrompe a sequência antes da validação e de qualquer entrega adicional. A resposta continua consultiva. A validação independente permanece obrigatória para emitir uma solução LT validada.
 
+O Markdown das novas preparações mostra a integridade da captura, a estrutura dos registros do modo, a rastreabilidade dos IDs E e a validação no código ainda pendente. Por exemplo, **95% · 19/20 referências E resolvidas** significa que 19 dos 20 IDs citados têm uma declaração única com descrição na mesma linha. Mesmo 100% pode acompanhar uma hipótese contraditória. A verificação da hipótese depende de análise independente.
+
+Cada rodada tem seus próprios denominadores. Um esclarecimento em texto livre sem registros V1 fica com a estrutura não verificada. Sem IDs E citados, o relatório omite o percentual. O índice `project-prepared` mantém os detalhes e a verificação de sintaxe Mermaid separada. O helper fixa `reportVersion: 2` na preparação publicada. Preparações anteriores mantêm o Markdown e os hashes originais, inclusive quando usadas como origem de novas rodadas.
+
 Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova ao NotebookLM recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação pertence ao fluxo de manutenção.
 
 ## Perguntas complementares

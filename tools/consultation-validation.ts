@@ -1,6 +1,7 @@
 import { isRecord } from '../src/shared/validation.ts';
 import {
     validateInvestigationMode,
+    unknownField,
     type ExpectedIntake,
     type InvestigationMode,
 } from './consultation-mode-validation.ts';
@@ -67,6 +68,7 @@ export function analyzeResponse(answer: string, mode?: InvestigationMode, intake
     const sections: TextUnit[] = [];
     const diagrams: TextUnit[] = [];
     const declarations = new Map<string, number>();
+    const empty = new Set<string>();
     const references = new Set<string>();
     let fence: { marker: string; length: number; language: string; start: number; codeStart: number } | null = null;
     let unclosedFences = 0;
@@ -140,13 +142,19 @@ export function analyzeResponse(answer: string, mode?: InvestigationMode, intake
         if (declared?.[1]) {
             const id = declared[1];
             declarations.set(id, (declarations.get(id) ?? 0) + 1);
-            addReferences(line.slice(declared[0].length), references);
+            const content = line.slice(declared[0].length);
+            // V1 catalog entries carry their description on the label line.
+            const description = content.replace(/[*_`]/g, '').replace(/^[\s:.()–—-]+/u, '');
+            if (!/[\p{L}\p{N}]/u.test(description) || unknownField(description)) empty.add(id);
+            addReferences(content, references);
         } else {
             addReferences(line, references);
         }
     }
     if (fence) closeFence(answer.length, answer.length, false);
     finishSection(answer.length);
+    // Zero distinguishes an empty declaration from a missing ID. Duplicates stay ambiguous.
+    for (const id of empty) if (declarations.get(id) === 1) declarations.set(id, 0);
     const resolved = [...references].filter((id) => declarations.get(id) === 1).length;
     const ambiguous = [...declarations.values()].filter((count) => count > 1).length;
     const dangling = [...references].filter((id) => !declarations.has(id));
@@ -160,6 +168,8 @@ export function analyzeResponse(answer: string, mode?: InvestigationMode, intake
             basis: 'RECOGNIZED_E_LABELS_ONLY' as const,
             declared: declarations.size,
             duplicate_declarations: ambiguous,
+            empty_declarations: empty.size,
+            empty_examples: [...empty].slice(0, 8),
             referenced: references.size,
             resolved,
             dangling: dangling.length,
@@ -221,6 +231,11 @@ export function analyzeNativeEvidence(evidence: string) {
         unavailable,
         capture,
     } as const;
+}
+
+export function diagramRequirement(requirements: { format: string; diagram_type?: string | null }) {
+    const required = requirements.format.toLowerCase() === 'mermaid' || Boolean(requirements.diagram_type);
+    return { required, expectedType: required ? (requirements.diagram_type ?? null) : null };
 }
 
 export function matchesDiagramType(actual: string | null | undefined, requested: string | null): boolean {
