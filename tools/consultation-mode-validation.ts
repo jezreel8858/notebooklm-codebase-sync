@@ -111,14 +111,11 @@ export interface ExpectedIntake {
     acceptanceIds: readonly string[];
 }
 
-const missingValue = /^(?:desconhecido|desconhecida|unknown|n\/a|nao se aplica|nao informado|nao informada|indeterminado|indeterminada|not checked|null|-)$/;
+const missingValue =
+    /^(?:desconhecido|desconhecida|unknown|n\/a|nao se aplica|nao informado|nao informada|indeterminado|indeterminada|not checked|null|-)$/;
 
 function normalized(value: string): string {
-    return value
-        .normalize('NFD')
-        .replace(/\p{M}/gu, '')
-        .trim()
-        .toLowerCase();
+    return value.normalize('NFD').replace(/\p{M}/gu, '').trim().toLowerCase();
 }
 
 function unknown(value: string): boolean {

@@ -10,8 +10,7 @@ import { analyzeResponse } from '../tools/consultation-validation.ts';
 const fixtures: Record<InvestigationMode, string> = {
     INCIDENT_DIAGNOSIS:
         'sintoma: timeout\nesperado: resposta 200\nhipotese: pool esgotado\nteste: medir conexoes\nevidencias: E01',
-    FLOW_TRACING:
-        'trilha: principal\npasso: 1\norigem: UI\nacao: autenticar\ndestino: API\nevidencias: E01',
+    FLOW_TRACING: 'trilha: principal\npasso: 1\norigem: UI\nacao: autenticar\ndestino: API\nevidencias: E01',
     IMPACT_ANALYSIS:
         'alteracao: DTO\nalvo: API\ndependencia: cliente HTTP\ndirecao: direto\nefeito: contrato\nevidencias: E01',
     BUSINESS_RULES:
@@ -159,16 +158,21 @@ test('code coordinate syntax and classifications are checked without claiming fi
         1,
     );
     assert.equal(
-        report('ARCHITECTURE_ANALYSIS', record(fixtures.ARCHITECTURE_ANALYSIS.replace('implementada', 'inventada')) + catalog)
-            .invalid_fields,
+        report(
+            'ARCHITECTURE_ANALYSIS',
+            record(fixtures.ARCHITECTURE_ANALYSIS.replace('implementada', 'inventada')) + catalog,
+        ).invalid_fields,
         1,
     );
 });
 
 test('LT measures exact mentions of the published intake, not satisfaction of requirements', () => {
     const intake = { requirementIds: ['R01', 'R02'], acceptanceIds: ['AC01'] };
-    const checked = analyzeResponse(record(fixtures.SOLUTION_ADVISORY) + catalog, 'SOLUTION_ADVISORY', intake)
-        .modeValidation;
+    const checked = analyzeResponse(
+        record(fixtures.SOLUTION_ADVISORY) + catalog,
+        'SOLUTION_ADVISORY',
+        intake,
+    ).modeValidation;
     assert(checked);
     assert.equal(checked.status, 'PARTIAL');
     assert.deepEqual(checked.intake_coverage, {
@@ -183,8 +187,11 @@ test('LT measures exact mentions of the published intake, not satisfaction of re
         analyzeResponse(record(added) + catalog, 'SOLUTION_ADVISORY', intake).modeValidation?.status,
         'NO_DETECTED_ISSUES',
     );
-    const unexpected = analyzeResponse(record(added.replace('AC01', 'AC01, AC99')) + catalog, 'SOLUTION_ADVISORY', intake)
-        .modeValidation;
+    const unexpected = analyzeResponse(
+        record(added.replace('AC01', 'AC01, AC99')) + catalog,
+        'SOLUTION_ADVISORY',
+        intake,
+    ).modeValidation;
     assert(unexpected?.issues.some((item) => item.code === 'UNEXPECTED_INTAKE_ID'));
 });
 
@@ -207,7 +214,11 @@ test('documented field names match the runtime contracts for every supported mod
         const section = source.split('## ' + name + ' —')[1]?.split('\n## ')[0];
         assert(
             section?.includes(
-                'Registro V1 (campos base: ' + spec.required.join(', ') + '; opcionais: ' + spec.optional.join(', ') + ')',
+                'Registro V1 (campos base: ' +
+                    spec.required.join(', ') +
+                    '; opcionais: ' +
+                    spec.optional.join(', ') +
+                    ')',
             ),
             name,
         );

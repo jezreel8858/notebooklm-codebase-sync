@@ -1,5 +1,9 @@
 import { isRecord } from '../src/shared/validation.ts';
-import { validateInvestigationMode, type ExpectedIntake, type InvestigationMode } from './consultation-mode-validation.ts';
+import {
+    validateInvestigationMode,
+    type ExpectedIntake,
+    type InvestigationMode,
+} from './consultation-mode-validation.ts';
 
 export interface TextUnit {
     id: string;

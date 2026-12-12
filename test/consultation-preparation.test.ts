@@ -761,17 +761,12 @@ test('read-only result API refuses redirected runtime directories and never allo
 test('mode-specific projection uses the published mode rather than labels suggested by the response', async (t) => {
     const directory = workspace(t);
     const ref = prepare(directory);
-    const text =
-        '## GENERAL_SUPPORT\nV01\nresposta: outra coisa\nevidencias: E01\nE01: fonte\n';
+    const text = '## GENERAL_SUPPORT\nV01\nresposta: outra coisa\nevidencias: E01\nE01: fonte\n';
     await runPreparedConsultation(directory, ref, root, async () => ({ ...answer, answer: text }));
     const { result, preparation } = readPreparedResult(path.resolve(directory, '../..'), ref, root);
     assert('answer' in result);
     assert.equal(preparation.mode, 'FLOW_TRACING');
-    const projection = await projectConsultationResult(
-        result,
-        { format: 'markdown', mode: preparation.mode },
-        ref,
-    );
+    const projection = await projectConsultationResult(result, { format: 'markdown', mode: preparation.mode }, ref);
     assert('validation' in projection);
     assert.equal(projection.validation.mode_validation?.mode, 'FLOW_TRACING');
     assert.equal(projection.validation.mode_validation?.status, 'PARTIAL');

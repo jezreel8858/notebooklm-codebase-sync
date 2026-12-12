@@ -102,7 +102,11 @@ export async function projectConsultationResult(
         unit,
     };
     if (unit === 'answer' || unit === 'evidence') return boundedProjectionPage(result[unit], offset, metadata);
-    const analysis = analyzeResponse(result.answer, unit === 'index' ? requirements.mode : undefined, requirements.intake);
+    const analysis = analyzeResponse(
+        result.answer,
+        unit === 'index' ? requirements.mode : undefined,
+        requirements.intake,
+    );
     const allUnits = [...analysis.diagrams, ...analysis.sections];
     if (unit !== 'index') {
         const selected = allUnits.find((item) => item.id === unit);
