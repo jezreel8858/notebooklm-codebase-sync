@@ -3,6 +3,12 @@ import { watchNlmCancellation } from '../src/infrastructure/runtime/nlm-process-
 import { commandInvocation } from '../src/infrastructure/runtime/runtime.ts';
 import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 
+export type ConsultationProvider = 'mcp' | 'browser';
+
+export function isConsultationProvider(value: unknown): value is ConsultationProvider {
+    return value === 'mcp' || value === 'browser';
+}
+
 export interface ConsultationRequest {
     notebookId: string;
     question: string;
@@ -18,6 +24,7 @@ export interface ConsultationDiagnostic {
 export type ConsultationResult =
     | {
           status: 'OK' | 'PARCIAL';
+          provider?: ConsultationProvider;
           notebookId: string;
           answer: string;
           conversationId: string | null;
@@ -27,6 +34,7 @@ export type ConsultationResult =
       }
     | {
           status: 'BLOQUEADO' | 'PENDENTE';
+          provider?: ConsultationProvider;
           code: string;
           message: string;
           diagnostic?: ConsultationDiagnostic;
@@ -37,6 +45,7 @@ export function consultationOutput(result: ConsultationResult, receiptOnly: bool
     if (!receiptOnly || !('answer' in result)) return result;
     return {
         status: result.status,
+        ...(result.provider ? { provider: result.provider } : {}),
         truncated: result.truncated,
         ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
         answerChars: result.answer.length,
@@ -100,6 +109,14 @@ const authError =
 
 // Categories and provider codes emitted by the NLM 0.18.x query service. Only fixed local messages leave this boundary.
 const providerCategories: Readonly<Record<string, readonly [string, string]>> = {
+    browser_start: ['BROWSER_START', 'Chrome ou Playwright local indisponível. Confira o guia do navegador.'],
+    browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
+    browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
+    browser_fresh_chat: ['BROWSER_FRESH_CHAT', 'Não foi possível comprovar uma conversa nova; preserve a reserva.'],
+    browser_sources: ['BROWSER_SOURCES', 'Não foi possível comprovar a seleção de todas as fontes.'],
+    browser_ui: ['BROWSER_UI', 'Interface web incompatível ou efeito incerto; preserve a reserva.'],
+    browser_timeout: ['BROWSER_TIMEOUT', 'Prazo da consulta web excedido sem conclusão comprovada.'],
+    browser_limit: ['OUTPUT_LIMIT', 'Resposta web acima de 8 MiB; resultado recusado.'],
     cancelled: ['CANCELLED', 'O provedor informou cancelamento. Preserve o pedido; não reenvie automaticamente.'],
     invalid_argument: ['QUERY_INVALID_ARGUMENT', 'Argumento da consulta recusado. Confira notebook e parâmetros.'],
     deadline_exceeded: ['TIMEOUT', 'O provedor excedeu o prazo. Não reenvie automaticamente.'],
@@ -245,6 +262,7 @@ export function normalizeReply(
                     sources_used: payload.sources_used ?? [],
                     citations: payload.citations ?? {},
                     references: payload.references ?? [],
+                    ...(record(payload.browser_capture) ? { browser_capture: payload.browser_capture } : {}),
                 },
                 sanitize,
             ),
@@ -258,7 +276,7 @@ export function normalizeReply(
         (payload.references !== undefined && !Array.isArray(payload.references)) ||
         (payload.citations !== undefined && !record(payload.citations));
     return {
-        status: truncated || invalidEvidence ? 'PARCIAL' : 'OK',
+        status: truncated || invalidEvidence || payload.partial === true ? 'PARCIAL' : 'OK',
         notebookId,
         answer,
         conversationId: typeof payload.conversation_id === 'string' ? sanitize(payload.conversation_id) : null,

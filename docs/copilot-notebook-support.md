@@ -43,6 +43,8 @@ Exemplo: "Analise os prints do chamado SQUAD-123, identifique o erro exibido e i
 
 ## Sem tool-calling loop
 
+Por padrão o helper usa o MCP gerenciado. O operador pode homologar e selecionar o [provedor web experimental](notebooklm-web-parity.md), sem mudar a autorização, a reserva ou os agentes. A seleção nunca é feita pelo modelo e não há fallback automático.
+
 O helper faz uma única chamada síncrona a notebook_query com timeout padrão de 300 segundos (30–600 configuráveis por pedido) e prazo adicional de inicialização de 30 segundos. Não faz retries ou polling. Uma reserva exclusiva local evita reenvio do mesmo ID e vincula o hash da preparação. O resultado integral sanitizado (answer e metadados nativos de evidência, sem envelope bruto) é persistido atomicamente em <pedido>.result.json. No fluxo preparado, recover-prepared recupera o resultado existente sem iniciar consulta, mesmo se a reserva não existir; se a reserva existir sem resultado, retorna PENDING_OR_UNKNOWN. Isso inclui uma interrupção antes de confirmar a resposta: não é prova de que o Gemini não recebeu a consulta. Não apague a reserva para repetir automaticamente. Uma nova consulta independente requer um novo identificador e intenção explícita.
 
 Não há corte de resposta por quantidade de caracteres ou citações. O teto de transporte é 8 MiB e o de armazenamento é 32 MiB; exceder não produz sucesso parcial. Resultados legados truncados continuam legíveis, sem recuperar dados que já foram descartados. O provedor ou o host ainda podem impor limites próprios. O JSON da CLI é ASCII-safe e restaura Unicode por JSON.parse; a leitura paginada local preserva a continuidade.

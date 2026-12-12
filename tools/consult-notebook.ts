@@ -8,6 +8,7 @@ import {
     blocked,
     consultNotebook,
     consultationOutput,
+    isConsultationProvider,
     parseRequest,
     type ConsultationResult,
 } from './consultation-client.ts';
@@ -63,6 +64,26 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
                 submission: 'not_sent',
             });
         }
+        const provider = process.env.CONSULT_PROVIDER ?? 'mcp';
+        if (!isConsultationProvider(provider)) {
+            return blocked('INVALID_CONSULT_PROVIDER', 'CONSULT_PROVIDER deve ser mcp ou browser.', {
+                phase: 'preparation',
+                submission: 'not_sent',
+            });
+        }
+        if (provider === 'browser') {
+            const env = commandEnvironment('browser');
+            transportInvoked = true;
+            const result = await consultNotebook(request, {
+                executable: process.execPath,
+                args: [path.join(projectRoot, 'tools', 'consultation-browser-worker.ts'), 'serve'],
+                cwd: projectRoot,
+                env,
+                signal: controller.signal,
+                sanitize: createDiagnosticSanitizer(envResult.secrets, env),
+            });
+            return { ...result, provider };
+        }
         const storage = resolveNlmStorage({ projectRoot });
         prepareNlmStorage(storage);
         const executable = resolvePipelineExecutable('notebooklm-mcp', 'notebooklm-mcp', projectRoot);
@@ -78,7 +99,7 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
         }
         const env = commandEnvironment('nlm');
         transportInvoked = true;
-        return await consultNotebook(request, {
+        const result = await consultNotebook(request, {
             executable,
             args: ['--transport', 'stdio'],
             cwd: projectRoot,
@@ -86,6 +107,7 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
             signal: controller.signal,
             sanitize: createDiagnosticSanitizer(envResult.secrets, env),
         });
+        return { ...result, provider };
     } catch {
         return blocked('LOCAL_FAILURE', 'Falha local na consulta. Confira ambiente e preserve a reserva.', {
             phase: 'local',
@@ -156,6 +178,7 @@ async function main(): Promise<void> {
             }
             emit({
                 status: result.status,
+                ...(result.provider ? { provider: result.provider } : {}),
                 truncated: result.truncated,
                 ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
                 request_id: ref.request_id,
