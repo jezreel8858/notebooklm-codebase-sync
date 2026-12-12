@@ -1,20 +1,29 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
-import { commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
+import { acquireLock, commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
-import { BrowserFailure, type BrowserChat, type BrowserSnapshot } from './consultation-browser-core.ts';
+import {
+    BrowserFailure,
+    isComposerIdle,
+    type BrowserChat,
+    type BrowserHistoryPolicy,
+    type BrowserSnapshot,
+} from './consultation-browser-core.ts';
+import { hasErrorCode } from '../src/shared/validation.ts';
 import type { ConsultationRequest } from './consultation-client.ts';
 
 // Optional, locally installed Playwright: keep the regular pipeline and CI dependency graph unchanged.
 // These are the only operations used from its public API.
 interface Locator {
     count(): Promise<number>;
+    nth(index: number): Locator;
     click(options: { timeout: number }): Promise<void>;
     fill(value: string, options: { timeout: number }): Promise<void>;
     inputValue(options: { timeout: number }): Promise<string>;
     isChecked(options: { timeout: number }): Promise<boolean>;
     isEnabled(options: { timeout: number }): Promise<boolean>;
+    isVisible(): Promise<boolean>;
     waitFor(options: { state: 'visible'; timeout: number }): Promise<void>;
     evaluate<T>(fn: (element: HTMLElement) => T): Promise<T>;
     evaluate<T, A>(fn: (element: HTMLElement, arg: A) => T, arg: A): Promise<T>;
@@ -40,10 +49,11 @@ interface Playwright {
             directory: string,
             options: {
                 channel: 'chrome';
-                headless: false;
+                headless: boolean;
                 chromiumSandbox: true;
                 acceptDownloads: false;
                 timeout: number;
+                viewport: { width: number; height: number };
                 env: NodeJS.ProcessEnv;
             },
         ): Promise<BrowserContext>;
@@ -58,8 +68,8 @@ const ui = {
     answers: '.to-user-container',
     userTurns: '.from-user-container',
     sources: '.single-source-container',
-    newChat: /^(new chat|new conversation|nova conversa|novo chat)$/i,
-    history: /^(chat history|conversation history|histórico de chat|histórico de conversas)$/i,
+    newChat: /^(new chat|new conversation|nova conversa|novo chat|iniciar nova conversa)$/i,
+    history: /^(chat history|conversation history|histórico de chat|histórico de conversas|histórico da conversa)$/i,
     allSources: /^(select all|selecionar tudo|selecionar todas as fontes)$/i,
 };
 
@@ -76,21 +86,48 @@ function profileDirectory(): string {
     return directory;
 }
 
-export async function openBrowser(): Promise<BrowserContext> {
+function processAlive(pid: number): boolean {
+    try {
+        process.kill(pid, 0);
+        return true;
+    } catch (error) {
+        return !hasErrorCode(error, 'ESRCH');
+    }
+}
+
+export async function openBrowser(headless: boolean): Promise<BrowserContext> {
+    let release: (() => void) | undefined;
     try {
         const require = createRequire(import.meta.url);
         const playwright = require(
             path.join(projectRoot, '.pipeline-tools', 'notebooklm-browser', 'node_modules', 'playwright'),
         ) as Playwright;
-        return await playwright.chromium.launchPersistentContext(profileDirectory(), {
+        const directory = profileDirectory();
+        try {
+            release = acquireLock(path.join(path.dirname(directory), 'profile.lock'), processAlive);
+        } catch {
+            throw new BrowserFailure('browser_busy');
+        }
+        const context = await playwright.chromium.launchPersistentContext(directory, {
             channel: 'chrome',
-            headless: false,
+            headless,
             chromiumSandbox: true,
             acceptDownloads: false,
             timeout: 30000,
+            viewport: { width: 1600, height: 900 },
             env: commandEnvironment('browser'),
         });
-    } catch {
+        return {
+            pages: () => context.pages(),
+            newPage: () => context.newPage(),
+            close: async () => {
+                await context.close();
+                release?.();
+            },
+        };
+    } catch (error) {
+        release?.();
+        if (error instanceof BrowserFailure) throw error;
         throw new BrowserFailure('browser_start');
     }
 }
@@ -134,9 +171,15 @@ async function selectFreshChat(page: Page): Promise<void> {
         start = page.getByRole('menuitem', { name: ui.newChat });
         if ((await start.count()) === 0) start = page.getByRole('button', { name: ui.newChat });
     }
-    if ((await start.count()) !== 1) throw new BrowserFailure('browser_fresh_chat');
+    if ((await start.count()) !== 1) {
+        // The current UI may only expose destructive history deletion. Never click that control.
+        if ((await page.locator(ui.userTurns).count()) === 0 && (await page.locator(ui.answers).count()) === 0) {
+            return;
+        }
+        throw new BrowserFailure('browser_fresh_chat');
+    }
     await start.click({ timeout: actionTimeout });
-    // A fresh-chat control is mandatory. Never clear/delete history to approximate it.
+    // A verified empty chat or explicit fresh-chat control is required; never delete history.
     const question = page.locator(ui.question);
     await uniqueVisible(question);
     if (
@@ -164,9 +207,69 @@ async function selectedSourceCount(page: Page): Promise<number> {
     return states.length;
 }
 
-export function browserChat(page: Page, request: ConsultationRequest): BrowserChat {
+async function composerIdle(question: Locator, send: Locator): Promise<boolean> {
+    if ((await send.count()) !== 1 || !(await send.isVisible())) return false;
+    const input = await question.evaluate((element) => {
+        const field = element as HTMLTextAreaElement;
+        const composer = field.closest('form, query-box, chat-query-box');
+        const stopVisible = Array.from(composer?.querySelectorAll('button') ?? []).some((button) => {
+            if (!button.getClientRects().length) return false;
+            const label = button.getAttribute('aria-label') ?? button.getAttribute('title') ?? '';
+            const icon = button.querySelector('mat-icon')?.textContent?.trim() ?? '';
+            return /^(stop|parar|interromper|cancelar)(?:\s|$)/i.test(label) || /^(stop|stop_circle|square)$/.test(icon);
+        });
+        return {
+            inputReady: !field.disabled && !field.readOnly && field.getAttribute('aria-busy') !== 'true',
+            placeholder: field.placeholder,
+            stopVisible,
+        };
+    });
+    const button = await send.evaluate((element) => ({
+        buttonVisible: element.getClientRects().length > 0,
+        buttonLabel: element.getAttribute('aria-label') ?? element.getAttribute('title') ?? '',
+        icon: element.querySelector('mat-icon')?.textContent?.trim() ?? '',
+    }));
+    return isComposerIdle({ ...input, ...button });
+}
+
+/** Operator-only read-only check. No fresh-chat click, prompt, or query is issued. */
+export async function checkBrowserNotebook(page: Page, notebookId: string, historyPolicy: BrowserHistoryPolicy) {
+    await page.goto('https://notebook.google.com/notebook/' + notebookId, {
+        waitUntil: 'domcontentloaded',
+        timeout: 30000,
+    });
+    checkTarget(page, notebookId);
+    const question = page.locator(ui.question);
+    await uniqueVisible(question);
+    let sources: number | null = null;
+    try {
+        sources = await selectedSourceCount(page);
+    } catch {
+        // No source content or account details in the diagnostic.
+    }
+    const newChat = page.getByRole('button', { name: ui.newChat });
+    const history = page.getByRole('button', { name: ui.history });
+    const priorUserTurns = await page.locator(ui.userTurns).count();
+    const priorAnswers = await page.locator(ui.answers).count();
+    return {
+        notebook_target_verified: true,
+        history_policy: historyPolicy,
+        prior_user_turns: priorUserTurns,
+        prior_answers: priorAnswers,
+        composer_idle: await composerIdle(question, page.locator(ui.send)),
+        selected_sources: sources,
+        fresh_chat_control: (await newChat.count()) === 1,
+        history_control: (await history.count()) === 1,
+        query_submitted: false,
+    };
+}
+
+export function browserChat(page: Page, request: ConsultationRequest, historyPolicy: BrowserHistoryPolicy): BrowserChat {
     const question = page.locator(ui.question);
     const send = page.locator(ui.send);
+    let preparedSourceCount = 0;
+    let previousUserTurns = 0;
+    let previousAnswers = 0;
     return {
         async prepare() {
             await page.goto('https://notebook.google.com/notebook/' + request.notebookId, {
@@ -175,53 +278,74 @@ export function browserChat(page: Page, request: ConsultationRequest): BrowserCh
             });
             checkTarget(page, request.notebookId);
             await uniqueVisible(question);
-            await selectFreshChat(page);
+            if (historyPolicy === 'fresh') await selectFreshChat(page);
             checkTarget(page, request.notebookId);
-            const selectedSources = await selectedSourceCount(page);
+            previousUserTurns = await page.locator(ui.userTurns).count();
+            previousAnswers = await page.locator(ui.answers).count();
+            if (
+                (historyPolicy === 'fresh' && (previousUserTurns !== 0 || previousAnswers !== 0)) ||
+                (await question.inputValue({ timeout: actionTimeout })) !== ''
+            ) {
+                throw new BrowserFailure('browser_fresh_chat');
+            }
+            preparedSourceCount = await selectedSourceCount(page);
+            if (!(await composerIdle(question, send))) throw new BrowserFailure('browser_ui');
             checkTarget(page, request.notebookId);
             await question.fill(request.question, { timeout: actionTimeout });
             await uniqueVisible(send);
             if ((await question.inputValue({ timeout: actionTimeout })) !== request.question) {
                 throw new BrowserFailure('browser_ui');
             }
-            return selectedSources;
+            return preparedSourceCount;
         },
         async submit() {
             checkTarget(page, request.notebookId);
             if (
-                (await page.locator(ui.answers).count()) !== 0 ||
-                (await page.locator(ui.userTurns).count()) !== 0 ||
+                (await page.locator(ui.answers).count()) !== previousAnswers ||
+                (await page.locator(ui.userTurns).count()) !== previousUserTurns ||
                 (await question.inputValue({ timeout: actionTimeout })) !== request.question
             ) {
                 throw new BrowserFailure('browser_fresh_chat');
             }
-            await selectedSourceCount(page);
+            if ((await selectedSourceCount(page)) !== preparedSourceCount) throw new BrowserFailure('browser_sources');
+            if (!(await composerIdle(question, send))) throw new BrowserFailure('browser_ui');
             checkTarget(page, request.notebookId);
             await send.click({ timeout: actionTimeout });
         },
         async snapshot(): Promise<BrowserSnapshot | null> {
             checkTarget(page, request.notebookId);
+            if (!(await composerIdle(question, send))) return null;
             const turns = page.locator(ui.userTurns);
             const answers = page.locator(ui.answers);
             const userCount = await turns.count();
             const answerCount = await answers.count();
-            if (userCount > 1 || answerCount > 1) throw new BrowserFailure('browser_fresh_chat');
-            if (userCount !== 1 || answerCount !== 1) return null;
-            const observedQuestion = await turns.evaluate((turn) => {
+            if (
+                userCount > previousUserTurns + 1 ||
+                answerCount > previousAnswers + 1 ||
+                userCount < previousUserTurns ||
+                answerCount < previousAnswers
+            ) {
+                throw new BrowserFailure('browser_fresh_chat');
+            }
+            if (userCount !== previousUserTurns + 1 || answerCount !== previousAnswers + 1) return null;
+            const observedQuestion = await turns.nth(previousUserTurns).evaluate((turn) => {
                 return turn.querySelector<HTMLElement>('.message-text-content')?.innerText;
             });
             const normalizedQuestion = (value: string): string => value.replace(/\s+/g, ' ').trim();
-            if (observedQuestion === undefined || normalizedQuestion(observedQuestion) !== normalizedQuestion(request.question)) {
+            if (
+                observedQuestion === undefined ||
+                normalizedQuestion(observedQuestion) !== normalizedQuestion(request.question)
+            ) {
                 throw new BrowserFailure('browser_ui');
             }
-            const idle = await question.isEnabled({ timeout: actionTimeout });
-            return answers.evaluate((container, inputIdle) => {
+            const snapshot = await answers.nth(previousAnswers).evaluate((container) => {
                 const body = container.querySelector<HTMLElement>('.message-text-content');
                 const copy = Array.from(container.querySelectorAll('button')).some((button) => {
                     const label = button.getAttribute('aria-label') ?? button.getAttribute('title') ?? '';
                     const icon = button.querySelector('mat-icon')?.textContent?.trim();
                     return (
                         !button.disabled &&
+                        !button.closest('pre, code') &&
                         button.getClientRects().length > 0 &&
                         (/^(copy|copy response|copy answer|copiar|copiar resposta|copiar texto)$/i.test(label) ||
                             icon === 'content_copy')
@@ -229,18 +353,23 @@ export function browserChat(page: Page, request: ConsultationRequest): BrowserCh
                 });
                 return {
                     answer: body?.innerText ?? '',
-                    codeBlocks: Array.from(body?.querySelectorAll<HTMLElement>('pre') ?? [], (block) => block.innerText),
+                    codeBlocks: Array.from(
+                        body?.querySelectorAll<HTMLElement>('pre') ?? [],
+                        (block) => block.querySelector('code')?.textContent ?? block.textContent ?? '',
+                    ),
+                    codeDisplayTexts: Array.from(
+                        body?.querySelectorAll<HTMLElement>('pre') ?? [],
+                        (block) => block.innerText,
+                    ),
                     references: Array.from(
                         body?.querySelectorAll<HTMLElement>('button.citation-marker, button[data-citation]') ?? [],
                         (marker) => ({ text: marker.innerText, label: marker.getAttribute('aria-label') }),
                     ),
                     complete:
-                        inputIdle &&
-                        copy &&
-                        !container.matches('[aria-busy="true"]') &&
-                        !container.querySelector('[aria-busy="true"]'),
+                        copy && !container.matches('[aria-busy="true"]') && !container.querySelector('[aria-busy="true"]'),
                 };
-            }, idle);
+            });
+            return { ...snapshot, history: { policy: historyPolicy, previousUserTurns, previousAnswers } };
         },
     };
 }

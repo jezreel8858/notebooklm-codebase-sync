@@ -82,3 +82,33 @@ test('rejects conditions mismatch and duplicate observations; does not discard b
     assert.equal(report.metrics.find((item) => item.provider === 'browser')?.quality_0_to_100, 0);
     assert.equal(report.meets_proposed_quality_gate, false);
 });
+
+test('required Mermaid must be reviewed, syntactically valid and preserved; a failed diagram blocks promotion', () => {
+    const baseline = experiment();
+    const matrix = {
+        ...baseline,
+        cases: baseline.cases.map((item) => ({ ...item, diagram_required: true })),
+        observations: baseline.observations.map((item) => ({
+            ...item,
+            diagram_integrity: 'pass',
+            review: { ...item.review, diagram: 2 },
+        })),
+    };
+    assert.equal(compareNotebookProviders(matrix).meets_proposed_quality_gate, true);
+    const failed = {
+        ...matrix,
+        observations: matrix.observations.map((item) =>
+            item.provider === 'browser' ? { ...item, diagram_integrity: 'fail' } : item,
+        ),
+    };
+    const report = compareNotebookProviders(failed);
+    assert.equal(report.metrics.find((item) => item.provider === 'browser')?.diagram_failures, 1);
+    assert.equal(report.meets_proposed_quality_gate, false);
+    const missing = {
+        ...matrix,
+        observations: matrix.observations.map((item) =>
+            item.provider === 'browser' ? { ...item, diagram_integrity: null } : item,
+        ),
+    };
+    assert.equal(compareNotebookProviders(missing).comparable, false);
+});

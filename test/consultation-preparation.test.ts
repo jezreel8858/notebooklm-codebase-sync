@@ -174,6 +174,9 @@ test('invalid, missing, oversized or non-READY drafts never publish an executabl
             value.receipt.result.question = ' ' + question;
         },
         (value) => {
+            value.receipt.result.question = '## Tarefa\\nMapeie o fluxo.\\n\\n## Contexto\\nBackend.';
+        },
+        (value) => {
             value.timeoutSeconds = 601;
         },
         (value) => {

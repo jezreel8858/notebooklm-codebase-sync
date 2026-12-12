@@ -3,6 +3,7 @@ import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 
 export type BrowserFailureCode =
     | 'browser_start'
+    | 'browser_busy'
     | 'browser_auth'
     | 'browser_target'
     | 'browser_fresh_chat'
@@ -23,6 +24,8 @@ export class BrowserFailure extends Error {
 export interface BrowserSnapshot {
     answer: string;
     codeBlocks: string[];
+    codeDisplayTexts?: string[];
+    history?: { policy: BrowserHistoryPolicy; previousUserTurns: number; previousAnswers: number };
     references: Array<{ text: string; label: string | null }>;
     complete: boolean;
 }
@@ -43,12 +46,74 @@ const realClock: BrowserClock = {
     pause: () => delay(1000),
 };
 
+export type BrowserHistoryPolicy = 'fresh' | 'continue';
+
+export function parseBrowserHistory(value: string | undefined): BrowserHistoryPolicy {
+    if (value === undefined || value === 'fresh') return 'fresh';
+    if (value === 'continue') return 'continue';
+    throw new Error('CONSULT_BROWSER_HISTORY deve ser fresh ou continue.');
+}
+
+export function parseBrowserHeadless(value: string | undefined): boolean {
+    if (value === undefined || value === 'true') return true;
+    if (value === 'false') return false;
+    throw new Error('CONSULT_BROWSER_HEADLESS deve ser true ou false.');
+}
+
+interface ComposerState {
+    inputReady: boolean;
+    placeholder: string;
+    buttonVisible: boolean;
+    buttonLabel: string;
+    icon: string;
+    stopVisible: boolean;
+}
+
+/** A visible stop control or busy input vetoes completion, even if copy controls are present. */
+export function isComposerIdle(state: ComposerState): boolean {
+    return (
+        state.inputReady &&
+        state.buttonVisible &&
+        !state.stopVisible &&
+        !/^(respondendo|responding|gerando|generating|thinking|pensando)(?:\s|[.…]|$)/i.test(state.placeholder) &&
+        !/stop|parar|interromper|cancel/i.test(state.buttonLabel) &&
+        !/^(stop|stop_circle|square|cancel)$/i.test(state.icon) &&
+        (/^(arrow_upward|arrow_upward_alt|send)$/i.test(state.icon) || /^(send|enviar)(?:\s|$)/i.test(state.buttonLabel))
+    );
+}
+
+function fencedBlock(code: string): string {
+    let longest = 2;
+    for (const match of code.matchAll(/`+/g)) longest = Math.max(longest, match[0].length);
+    const fence = '`'.repeat(longest + 1);
+    const mermaid = /^\s*(?:sequenceDiagram|flowchart|graph|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline)\b/;
+    const language = mermaid.test(code) ? 'mermaid' : '';
+    return fence + language + '\n' + code + (code.endsWith('\n') ? '' : '\n') + fence;
+}
+
+/** Preserve all rendered prose; restore code fences from the original pre/code text without using the OS clipboard. */
+export function renderBrowserAnswer(snapshot: BrowserSnapshot) {
+    let cursor = 0;
+    let answer = '';
+    const unplaced: string[] = [];
+    for (const [index, code] of snapshot.codeBlocks.entries()) {
+        if (!code.trim()) continue;
+        const displayed = snapshot.codeDisplayTexts?.[index] ?? code;
+        const offset = displayed ? snapshot.answer.indexOf(displayed, cursor) : -1;
+        if (offset < 0) {
+            unplaced.push(fencedBlock(code));
+            continue;
+        }
+        answer += snapshot.answer.slice(cursor, offset) + '\n\n' + fencedBlock(code) + '\n\n';
+        cursor = offset + displayed.length;
+    }
+    answer += snapshot.answer.slice(cursor);
+    if (unplaced.length) answer += '\n\n' + unplaced.join('\n\n');
+    return { answer, unplacedBlocks: unplaced.length };
+}
+
 /** Stability alone is not completion. Require a positive, answer-scoped UI completion signal. */
-export async function queryBrowserChat(
-    chat: BrowserChat,
-    timeoutMs: number,
-    clock: BrowserClock = realClock,
-) {
+export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clock: BrowserClock = realClock) {
     const deadline = clock.now() + timeoutMs;
     const checkDeadline = (): void => {
         if (clock.now() >= deadline) throw new BrowserFailure('browser_timeout');
@@ -73,18 +138,28 @@ export async function queryBrowserChat(
             stable = signature === previous ? stable + 1 : 1;
             previous = signature;
             if (stable >= 3) {
+                const rendered = renderBrowserAnswer(snapshot);
                 return {
                     status: 'success',
                     // The rendered UI is not a verified byte-for-byte native Markdown/citation export.
                     partial: true,
-                    answer: snapshot.answer,
+                    answer: rendered.answer,
                     references: snapshot.references,
                     browser_capture: {
-                        format: 'rendered_text',
+                        format: 'rendered_markdown',
                         selected_source_count: selectedSources,
                         citation_mapping: 'NOT_CHECKED',
                         code_blocks: snapshot.codeBlocks,
-                        limitations: ['Native Markdown and citation-to-source mapping are not verified.'],
+                        ...(snapshot.history ? { history: snapshot.history } : {}),
+                        limitations: [
+                            'Native Markdown and citation-to-source mapping are not verified.',
+                            ...(rendered.unplacedBlocks
+                                ? ['Some code blocks were appended without a verified position.']
+                                : []),
+                            ...(snapshot.history?.policy === 'continue'
+                                ? ['Existing conversation history may influence this response.']
+                                : []),
+                        ],
                     },
                 };
             }

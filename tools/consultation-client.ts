@@ -110,6 +110,7 @@ const authError =
 // Categories and provider codes emitted by the NLM 0.18.x query service. Only fixed local messages leave this boundary.
 const providerCategories: Readonly<Record<string, readonly [string, string]>> = {
     browser_start: ['BROWSER_START', 'Chrome ou Playwright local indisponível. Confira o guia do navegador.'],
+    browser_busy: ['BROWSER_BUSY', 'Perfil web em uso por outra operação. Preserve o pedido; não reenvie.'],
     browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
     browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
     browser_fresh_chat: ['BROWSER_FRESH_CHAT', 'Não foi possível comprovar uma conversa nova; preserve a reserva.'],

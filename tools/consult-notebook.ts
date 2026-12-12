@@ -25,6 +25,7 @@ import {
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
+import { parseBrowserHeadless, parseBrowserHistory } from './consultation-browser-core.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 
 function emit(value: object, code = 0): void {
@@ -72,7 +73,28 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
             });
         }
         if (provider === 'browser') {
-            const env = commandEnvironment('browser');
+            let headless: boolean;
+            try {
+                headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
+            } catch {
+                return blocked('INVALID_BROWSER_MODE', 'CONSULT_BROWSER_HEADLESS deve ser true ou false.', {
+                    phase: 'preparation',
+                    submission: 'not_sent',
+                });
+            }
+            let history;
+            try {
+                history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
+            } catch {
+                return blocked('INVALID_BROWSER_HISTORY', 'CONSULT_BROWSER_HISTORY deve ser fresh ou continue.', {
+                    phase: 'preparation',
+                    submission: 'not_sent',
+                });
+            }
+            const env = commandEnvironment('browser', {
+                CONSULT_BROWSER_HEADLESS: String(headless),
+                CONSULT_BROWSER_HISTORY: history,
+            });
             transportInvoked = true;
             const result = await consultNotebook(request, {
                 executable: process.execPath,

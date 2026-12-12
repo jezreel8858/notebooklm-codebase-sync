@@ -86,7 +86,8 @@ function readResult(file: string): ConsultationResult {
     if ('provider' in value && !isConsultationProvider(value.provider)) {
         throw new Error('Provedor local inválido; preserve a reserva.');
     }
-    const provenance = 'provider' in value && isConsultationProvider(value.provider) ? { provider: value.provider } : {};
+    const provenance =
+        'provider' in value && isConsultationProvider(value.provider) ? { provider: value.provider } : {};
     if (
         (value.status === 'OK' || value.status === 'PARCIAL') &&
         'answer' in value &&
