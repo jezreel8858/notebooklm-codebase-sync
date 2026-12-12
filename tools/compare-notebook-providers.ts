@@ -150,7 +150,10 @@ export function compareNotebookProviders(input: unknown) {
         ) {
             throw new Error('Caso inválido ou repetido.');
         }
-        cases.set(item.case_id, { conditions: item.conditions_sha256, diagramRequired: item.diagram_required === true });
+        cases.set(item.case_id, {
+            conditions: item.conditions_sha256,
+            diagramRequired: item.diagram_required === true,
+        });
     }
     const observations = new Map<string, Observation>();
     for (const raw of input.observations as unknown[]) {

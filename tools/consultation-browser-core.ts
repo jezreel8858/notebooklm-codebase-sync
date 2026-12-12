@@ -78,7 +78,8 @@ export function isComposerIdle(state: ComposerState): boolean {
         !/^(respondendo|responding|gerando|generating|thinking|pensando)(?:\s|[.…]|$)/i.test(state.placeholder) &&
         !/stop|parar|interromper|cancel/i.test(state.buttonLabel) &&
         !/^(stop|stop_circle|square|cancel)$/i.test(state.icon) &&
-        (/^(arrow_upward|arrow_upward_alt|send)$/i.test(state.icon) || /^(send|enviar)(?:\s|$)/i.test(state.buttonLabel))
+        (/^(arrow_upward|arrow_upward_alt|send)$/i.test(state.icon) ||
+            /^(send|enviar)(?:\s|$)/i.test(state.buttonLabel))
     );
 }
 
@@ -86,7 +87,8 @@ function fencedBlock(code: string): string {
     let longest = 2;
     for (const match of code.matchAll(/`+/g)) longest = Math.max(longest, match[0].length);
     const fence = '`'.repeat(longest + 1);
-    const mermaid = /^\s*(?:sequenceDiagram|flowchart|graph|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline)\b/;
+    const mermaid =
+        /^\s*(?:sequenceDiagram|flowchart|graph|classDiagram|stateDiagram(?:-v2)?|erDiagram|journey|gantt|pie|mindmap|timeline)\b/;
     const language = mermaid.test(code) ? 'mermaid' : '';
     return fence + language + '\n' + code + (code.endsWith('\n') ? '' : '\n') + fence;
 }

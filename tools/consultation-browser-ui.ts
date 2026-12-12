@@ -216,7 +216,9 @@ async function composerIdle(question: Locator, send: Locator): Promise<boolean> 
             if (!button.getClientRects().length) return false;
             const label = button.getAttribute('aria-label') ?? button.getAttribute('title') ?? '';
             const icon = button.querySelector('mat-icon')?.textContent?.trim() ?? '';
-            return /^(stop|parar|interromper|cancelar)(?:\s|$)/i.test(label) || /^(stop|stop_circle|square)$/.test(icon);
+            return (
+                /^(stop|parar|interromper|cancelar)(?:\s|$)/i.test(label) || /^(stop|stop_circle|square)$/.test(icon)
+            );
         });
         return {
             inputReady: !field.disabled && !field.readOnly && field.getAttribute('aria-busy') !== 'true',
@@ -264,7 +266,11 @@ export async function checkBrowserNotebook(page: Page, notebookId: string, histo
     };
 }
 
-export function browserChat(page: Page, request: ConsultationRequest, historyPolicy: BrowserHistoryPolicy): BrowserChat {
+export function browserChat(
+    page: Page,
+    request: ConsultationRequest,
+    historyPolicy: BrowserHistoryPolicy,
+): BrowserChat {
     const question = page.locator(ui.question);
     const send = page.locator(ui.send);
     let preparedSourceCount = 0;
@@ -366,7 +372,9 @@ export function browserChat(page: Page, request: ConsultationRequest, historyPol
                         (marker) => ({ text: marker.innerText, label: marker.getAttribute('aria-label') }),
                     ),
                     complete:
-                        copy && !container.matches('[aria-busy="true"]') && !container.querySelector('[aria-busy="true"]'),
+                        copy &&
+                        !container.matches('[aria-busy="true"]') &&
+                        !container.querySelector('[aria-busy="true"]'),
                 };
             });
             return { ...snapshot, history: { policy: historyPolicy, previousUserTurns, previousAnswers } };

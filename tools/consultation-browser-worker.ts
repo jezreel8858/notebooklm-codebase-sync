@@ -1,5 +1,10 @@
 import { createInterface } from 'node:readline/promises';
-import { BrowserFailure, parseBrowserHeadless, parseBrowserHistory, queryBrowserChat } from './consultation-browser-core.ts';
+import {
+    BrowserFailure,
+    parseBrowserHeadless,
+    parseBrowserHistory,
+    queryBrowserChat,
+} from './consultation-browser-core.ts';
 import { browserChat, browserPage, checkBrowserNotebook, openBrowser } from './consultation-browser-ui.ts';
 import { isConsultationNotebookId, parseRequest } from './consultation-client.ts';
 import path from 'node:path';
