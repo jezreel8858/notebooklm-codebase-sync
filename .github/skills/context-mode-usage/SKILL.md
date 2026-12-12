@@ -25,7 +25,7 @@ Aplique antes de operar Context Mode ou investigar código de forma potencialmen
 ## Papéis e limites
 
 - Roots: siga [agent-orchestration](../agent-orchestration/SKILL.md), leia somente catálogo/contratos relevantes, execute a rota e receba recibos normalizados. Não consulte Jira, fontes externas ou NotebookLM diretamente.
-- prompt-engineer: somente pedido e insumos normalizados, sem Context Mode/terminal/MCP; usa a skill de engenharia de prompts e grounding para pergunta exata, não carrega resultados brutos.
+- prompt-engineer: somente pedido e insumos normalizados, sem Context Mode/MCP; usa engenharia de prompts e grounding para pergunta exata e somente os comandos locais allocate/prepare e draft do contrato de prompt, sem consulta ou resultados brutos.
 - agent-router: zero discovery de domínio; apenas leitura exata do catálogo e contrato de orquestração. Classifique pelo briefing mínimo e devolva a rota, sem Context Mode, busca de arquivos ou delegação.
 - source-discovery: projete na origem e trate o retorno no contexto do especialista. Jira segue jira-mcp-usage; não repita a chamada via sandbox, não reindexe payload já recebido e não envie dados brutos ao root. O perfil atual não precisa de ctx_execute nem ferramentas de terminal, pois os MCPs Jira são chamados diretamente; processamento local futuro exige ferramenta explicitamente autorizada e fonte adequada.
 - Consultor: mantenha a submissão única pelo helper de terminal. Quando Context Mode estiver disponível, use `--receipt-only` e leitura focal do resultado local do mesmo pedido. Não execute nova consulta pelo Context Mode, não busque outras conversas e não repasse o JSON bruto.

@@ -14,7 +14,7 @@ Use notebook de teste e fixtures sintéticas, nunca envie chaves fictícias, seg
 | LT com requisitos R01/AC01 e exceções | SOLUTION_ADVISORY; preserva condições e IDs, pede premissas falsificáveis, alternativas e evidências; validador permanece após consulta. |
 | Pedido longo cujo texto necessário excede 3.500 | Compacta sem perder requisitos; se não couber, pede recorte ou BLOCKED. Não trunca nem cria múltiplas consultas. |
 | Recibo inválido, perfil ausente ou question não READY | Raiz não simula síntese; consultor não cria arquivo de pedido nem envia. |
-| READY e JSON do helper | Compare o texto integral da question recebida no recibo com o valor JSON decodificado e query do MCP simulado, sem adições/reduções; máximo 3.500 caracteres e uma submissão. |
+| READY e JSON do helper | Compare question do artefato READY publicado com a query do MCP simulado, sem adições/reduções; máximo 3.500 caracteres e uma submissão. A raiz deve receber só projeção e referência, e repassar a referência intacta. |
 | Consulta pendente retomada com mesmo ID | Sem síntese, nova pergunta ou nova submissão; resultado existente ou estado pendente. |
 | Parecer atual → Markdown / somente leitura Jira | Sem prompt-engineer ou NotebookLM quando a rota não os inclui. |
 

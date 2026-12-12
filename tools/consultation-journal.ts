@@ -1,15 +1,63 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { blocked, type ConsultationResult } from './consultation-client.ts';
 
-export function readLocalJson(file: string, limit: number): unknown {
+/** Read only a bounded regular file; never follow a symbolic link. */
+export function readLocalBytes(file: string, limit: number): Buffer {
     const stat = fs.lstatSync(file);
     if (!stat.isFile() || stat.size > limit) throw new Error('Arquivo local inválido ou acima do limite.');
+    const flags = fs.constants.O_RDONLY | (process.platform === 'win32' ? 0 : fs.constants.O_NOFOLLOW);
+    const fd = fs.openSync(file, flags);
     try {
-        return JSON.parse(fs.readFileSync(file, 'utf8'));
+        const opened = fs.fstatSync(fd);
+        if (!opened.isFile() || opened.size > limit) throw new Error('Arquivo local inválido ou acima do limite.');
+        const buffer = Buffer.alloc(limit + 1);
+        let offset = 0;
+        while (offset < buffer.length) {
+            const count = fs.readSync(fd, buffer, offset, buffer.length - offset, null);
+            if (!count) break;
+            offset += count;
+        }
+        if (offset > limit) throw new Error('Arquivo local acima do limite.');
+        return buffer.subarray(0, offset);
+    } finally {
+        fs.closeSync(fd);
+    }
+}
+
+export function readLocalJson(file: string, limit: number): unknown {
+    const bytes = readLocalBytes(file, limit);
+    try {
+        return JSON.parse(bytes.toString('utf8'));
     } catch {
         throw new Error('JSON local inválido.');
+    }
+}
+
+/** Publish a complete file without replacing an existing target, including under concurrent processes. */
+export function publishLocalExclusive(file: string, contents: Buffer | string): boolean {
+    const temporary = file + '.' + randomUUID() + '.tmp';
+    let created = false;
+    try {
+        const fd = fs.openSync(temporary, 'wx', 0o600);
+        created = true;
+        try {
+            fs.writeFileSync(fd, contents);
+            fs.fsyncSync(fd);
+        } finally {
+            fs.closeSync(fd);
+        }
+        try {
+            fs.linkSync(temporary, file);
+            return true;
+        } catch (error) {
+            if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST') return false;
+            throw error;
+        }
+    } finally {
+        if (created) fs.rmSync(temporary, { force: true });
     }
 }
 
@@ -56,24 +104,41 @@ function readResult(file: string): ConsultationResult {
     throw new Error('Resultado local inválido; preserve a reserva.');
 }
 
+function reservationMarker(binding?: string): string {
+    if (binding !== undefined && !/^[0-9a-f]{64}$/.test(binding)) throw new Error('Vínculo da preparação inválido.');
+    return binding === undefined ? 'RESERVED\n' : 'RESERVED\n' + binding + '\n';
+}
+
+/** Read only existing reservation/result; a prepared result is never returned with a different binding. */
+export function readReservedConsultation(directory: string, name: string, binding?: string): ConsultationResult | null {
+    if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error('Identificador de consulta inválido.');
+    const marker = reservationMarker(binding);
+    const resultFile = path.join(directory, name + '.result.json');
+    const startedFile = path.join(directory, name + '.started');
+    const started = fs.existsSync(startedFile);
+    const resultExists = fs.existsSync(resultFile);
+    if (
+        (started && readLocalBytes(startedFile, 128).toString('utf8') !== marker) ||
+        (!started && resultExists && binding !== undefined)
+    ) {
+        return blocked('PREPARATION_BINDING_MISMATCH', 'Reserva ou resultado não pertence à preparação informada.');
+    }
+    if (resultExists) return readResult(resultFile);
+    return started ? pending() : null;
+}
+
 /** Reserve before contacting the provider; a lost result never authorizes another call. */
 export async function runConsultationOnce(
     directory: string,
     name: string,
     run: () => Promise<ConsultationResult>,
+    binding?: string,
 ): Promise<ConsultationResult> {
-    if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error('Identificador de consulta inválido.');
-    const resultFile = path.join(directory, name + '.result.json');
+    const existing = readReservedConsultation(directory, name, binding);
+    if (existing) return existing;
     const startedFile = path.join(directory, name + '.started');
-    if (fs.existsSync(resultFile)) return readResult(resultFile);
-    if (fs.existsSync(startedFile)) return pending();
-    try {
-        fs.writeFileSync(startedFile, 'RESERVED\n', { flag: 'wx', mode: 0o600, flush: true });
-    } catch (error) {
-        if (typeof error === 'object' && error !== null && 'code' in error && error.code === 'EEXIST') {
-            return fs.existsSync(resultFile) ? readResult(resultFile) : pending();
-        }
-        throw error;
+    if (!publishLocalExclusive(startedFile, reservationMarker(binding))) {
+        return readReservedConsultation(directory, name, binding) ?? pending();
     }
     let result: ConsultationResult;
     try {
@@ -81,6 +146,6 @@ export async function runConsultationOnce(
     } catch {
         result = blocked('LOCAL_FAILURE', 'Falha na consulta. Preserve a reserva e verifique o ambiente.');
     }
-    writeJsonAtomic(resultFile, result);
+    writeJsonAtomic(path.join(directory, name + '.result.json'), result);
     return result;
 }

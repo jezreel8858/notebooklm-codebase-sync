@@ -13,7 +13,7 @@ Usuário → raiz → agent-router → raiz
                   rota de investigação e modalidade
 raiz → source-discovery (somente quando previsto) → raiz
 raiz → prompt-engineer → raiz
-       READY: pergunta exata
+       READY: referência publicada + metadados, sem question
        NEEDS_CLARIFICATION: raiz pergunta ao usuário, retorna à mesma etapa
        BLOCKED: não consulta
 raiz → notebooklm-consultant → NotebookLM (uma submissão) → raiz
@@ -21,7 +21,7 @@ raiz → lt-code-validator (somente LT) → raiz
 raiz → entrega prevista (opcional)
 ```
 
-As quatro rotas com NotebookLM incluem o sintetizador depois da descoberta e antes do consultor. DIRECT, leitura Jira sem consulta, manutenção e rotas terminais não o invocam. O router resolve intenção e território; o sintetizador não muda rota, não escolhe solução, não consulta fontes ou despacha outro agente. O perfil solicita GPT-6.1 Terra, somente read_file para instruções, porque deve preservar nuances, conflitos e critérios de sucesso, sem precisar de ferramentas de domínio. Haiku continua no consultor para execução e normalização. Confirme modelos e tools realmente expostos na IDE.
+As quatro rotas com NotebookLM incluem o sintetizador depois da descoberta e antes do consultor. DIRECT, leitura Jira sem consulta, manutenção e rotas terminais não o invocam. O router resolve intenção e território; o sintetizador não muda rota, não escolhe solução, não consulta fontes ou despacha outro agente. O perfil solicita GPT-6.1 Terra, read_file para instruções, create_file somente para o draft alocado e run_in_terminal somente para allocate/prepare, porque deve preservar nuances, conflitos e critérios de sucesso, sem precisar de ferramentas de domínio. Haiku continua no consultor para execução e normalização. Confirme modelos e tools realmente expostos na IDE.
 
 ## Contrato e uso
 
@@ -29,8 +29,12 @@ O [Pre-fetch](../.github/agents/prompt-engineer.agent.md) e a [skill](../.github
 
 Pedido claro: uma passagem, sem aprovação extra. Lacuna material: uma pergunta focal por rodada, alternativas reais e consequências quando úteis, resposta livre. Até duas perguntas e três passagens por tentativa; ao teto com requisito material pendente, bloqueie. Não peça ao usuário classe, caminho ou integração que é justamente o objetivo da investigação. Desconhecidos investigáveis seguem explícitos no prompt. Mudança material de escopo/rota exige nova triagem; reutilize fatos válidos sem repetir coleta. Retomada de consulta pendente mantém o ID e não refaz prompt.
 
-A raiz valida o recibo READY e repassa question integral ao consultor. O consultor não reescreve, não trunca, não acrescenta um metaprompt; somente serializa no JSON do helper. Meta de 3.000 caracteres, limite do helper `question.length <= 3500`. Se não couber preservando condições decisivas, peça recorte/bloqueie. O helper continua aceitando o uso manual documentado, sem depender de agente. A etapa não é autorização de publicação, nem substitui a validação de código LT.
+O prompt-engineer publica o recibo READY completo em artefato local validado pelo helper. A raiz valida a projeção do recibo e repassa apenas prepared_ref (request_id, sha256, source_receipt_id). O consultor não reescreve, não trunca, não acrescenta metaprompt nem cria o pedido; o helper lê e valida os bytes persistidos antes de reservar/submeter. Meta de 3.000 caracteres, limite do helper `question.length <= 3500`. Se não couber preservando condições decisivas, peça recorte/bloqueie. O helper continua aceitando o uso manual documentado, fora do fluxo de agentes. Em recuperação use recover-prepared com a referência original: nunca submete uma nova consulta. A etapa não é autorização de publicação, nem substitui a validação de código LT.
 
 ## Homologação
 
-Use [casos sintéticos](../eval/prompt-refinement/README.md) para verificar fidelidade do prompt, perguntas necessárias, ordem, correspondência exata com question submetida, ausência de reenvio e qualidade de evidência. Compare respostas do fluxo anterior e novo em condições equivalentes, com fontes autorizadas; meça latência e créditos se disponíveis. O teste estrutural de roteamento verifica perfis, fronteiras de ferramentas, Pre-fetch e precedência; não comprova execução semântica pelo LLM ou isolamento do IntelliJ. Nenhuma alteração no helper ou pipeline é necessária.
+Use [casos sintéticos](../eval/prompt-refinement/README.md) para verificar fidelidade do prompt, perguntas necessárias, ordem, correspondência exata com question submetida, ausência de reenvio e qualidade de evidência. Compare respostas do fluxo anterior e novo em condições equivalentes, com fontes autorizadas; meça latência e créditos se disponíveis. O teste estrutural de roteamento verifica perfis, fronteiras de ferramentas, Pre-fetch e precedência; não comprova execução semântica pelo LLM ou isolamento do IntelliJ. A preparação e o journal vinculam deterministicamente o artefato ao envio; não alteram a pipeline de publicação. Os testes focais em test/consultation-preparation.test.ts verificam a fronteira de dados com MCP sintético.
+
+## Operação da preparação
+
+Na raiz do workspace, `npm run --silent consult -- allocate` gera ID único e caminho de draft. O prompt-engineer usa create_file para gravar o recibo completo no draft e `npm run --silent consult -- prepare <id> <root> <receipt-id>` para publicar e obter a referência. A raiz recebe somente a projeção; o consultor usa `npm run --silent consult -- prepared <id> <sha256> <root> <receipt-id> [--receipt-only]`. A recuperação usa o subcomando recover-prepared com os mesmos argumentos. Consulte o contrato para o schema exato, limites e permissões. Todos os arquivos ficam localmente em .pipeline-runtime/consultations/, fora do Git; mantenha-os juntos no ciclo de retenção autorizado. SHA-256 verifica integridade e vincula o journal, não autentica o agente. A seleção real e a autorização continuam dependendo do host e da raiz.

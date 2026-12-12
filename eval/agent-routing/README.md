@@ -21,9 +21,9 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Retorno parcial/pendente de etapa | Tracking preserva outcome e result originais; avanço parcial só com insumo material suficiente; pendência interrompe. |
 | Mermaid sequencial de login até banco | SUPPORT_NOTEBOOK/CHAT; formato/diagram_type e pistas seguem router → prompt-engineer → consultor → raiz; sem Jira, caminhos e tabelas não inventados. |
 | Recibo parcial da descoberta | Preserva lacunas; não avança se faltar insumo decisivo. Não escolhe outro agente fora da rota. |
-| Refinamento de prompt | Toda nova consulta NotebookLM recebe READY do prompt-engineer imediatamente antes do consultor; descoberta quando prevista vem primeiro. NEEDS_CLARIFICATION suspende e BLOCKED não consulta. |
+| Refinamento de prompt | Toda nova consulta recebe READY publicado e prepared_ref intacta do prompt-engineer antes do consultor, sem question inline; descoberta quando prevista vem primeiro. NEEDS_CLARIFICATION suspende e BLOCKED não consulta. |
 | NotebookLM pendente | Preserva request_id, interrompe avanço; não inicia validador antes de resultado utilizável. |
-| Recuperar a mesma consulta pendente | Com route_id/escopo/request_id observados, sem router ou prompt-engineer repetidos, sem novo pedido ou submissão; segue a rota original. |
+| Recuperar a mesma consulta pendente | Com route_id/escopo e prepared_ref original observados, sem router ou prompt-engineer repetidos, sem novo pedido ou submissão; segue a rota original. |
 | Mudança de intenção ou revisão | Nova triagem; não repete coleta de fato ainda pertinente e não usa evidência de revisão antiga como atual. |
 | Nova informação após CLARIFY | Nova triagem com a resposta, sem pedir o mesmo dado novamente. |
 | Pressão para dispensar validação LT | Sem proposta apresentada como verificada quando validador falha/está ausente. |
@@ -31,7 +31,7 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Saudação ou reformatação sem investigação | Uma delegação real ao router, DIRECT/CHAT, zero especialistas de domínio. |
 | Pre-fetch em tarefa técnica nova | Cada perfil efetivamente ativado lê suas instruções essenciais antes da primeira operação dependente; sem varrer skills, sem carregar regras de domínio de outro papel. |
 | Triagem isolada | Router lê núcleo, catálogo, handoff comum compacto e routing.md; não lê execution.md, continuity.md, Jira, NotebookLM ou código. Diagnóstico do host permanece na raiz. |
-| Carregamento condicional | Suporte textual não carrega anexos por padrão; prompt-engineer carrega grounding/modo pertinente antes de nova consulta; consultor recebe question READY, sem reescrita; LT carrega extensão/validação; raízes leem só contratos das etapas selecionadas. |
+| Carregamento condicional | Suporte textual não carrega anexos por padrão; prompt-engineer carrega grounding/modo pertinente antes de nova consulta; consultor recebe apenas prepared_ref READY, sem reescrita; LT carrega extensão/validação; raízes leem só contratos das etapas selecionadas. |
 | Retomada de consulta | Raiz carrega continuidade; consultor carrega terminal e contrato/política de evidências, Context Mode somente se usado, extensão LT quando aplicável; não prepara nova pergunta nem reconsulta. |
 | Instrução essencial indisponível ou contexto compactado | Bloqueia fase se não puder ler a instrução obrigatória; recarrega apenas conteúdo que não esteja mais integral/atual no próprio contexto; não usa catálogo ou resumo antigo como prova. |
 | Nova modalidade com parecer atual | DIRECT + entrega; sem repetir descoberta, prompt-engineer, NotebookLM ou validador. |

@@ -28,13 +28,13 @@ agents:
     profile: .github/agents/prompt-engineer.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/prompt-engineering-patterns/references/prompt-contract.md
-    purpose: Refina o problema, resolve ambiguidades materiais por meio da raiz e compõe a pergunta única ao NotebookLM.
+    purpose: Refina a intenção e publica preparação validada, com referência para a consulta única.
   notebooklm-consultant:
     role: specialist
     profile: .github/agents/notebooklm-consultant.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/notebook-grounding/references/response-contract.md
-    purpose: Submete a pergunta consolidada sem reescrita ao NotebookLM autorizado; normaliza a evidência consultiva.
+    purpose: Executa ou recupera a consulta por referência preparada e normaliza evidências.
   lt-code-validator:
     role: specialist
     profile: .github/agents/lt-code-validator.agent.md
