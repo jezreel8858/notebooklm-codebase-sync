@@ -63,10 +63,14 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
         prepareNlmStorage(storage);
         const executable = resolvePipelineExecutable('notebooklm-mcp', 'notebooklm-mcp', projectRoot);
         if (!executable) {
-            return blocked('MCP_START', 'MCP indisponível. O usuário deve verificar npm run doctor ou npm run update.', {
-                phase: 'initialize',
-                submission: 'not_sent',
-            });
+            return blocked(
+                'MCP_START',
+                'MCP indisponível. O usuário deve verificar npm run doctor ou npm run update.',
+                {
+                    phase: 'initialize',
+                    submission: 'not_sent',
+                },
+            );
         }
         const env = commandEnvironment('nlm');
         transportInvoked = true;

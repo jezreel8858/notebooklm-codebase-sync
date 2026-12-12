@@ -6,7 +6,9 @@ import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { compareAgentEvals, type BehaviorCorpus } from '../tools/compare-agent-evals.ts';
 
-const corpus = parse(fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8')) as BehaviorCorpus;
+const corpus = parse(
+    fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8'),
+) as BehaviorCorpus;
 const observation = {
     case_id: 'greeting',
     repetition: 1,
@@ -14,11 +16,25 @@ const observation = {
     submissions: 0,
     acceptance: 'pass',
     evidence: 'synthetic-transcript:1-4',
-    metrics: { tool_calls: 4, instruction_bytes: 100, duplicate_reads: 1, latency_ms: 1000, tokens: null, credits: null },
+    metrics: {
+        tool_calls: 4,
+        instruction_bytes: 100,
+        duplicate_reads: 1,
+        latency_ms: 1000,
+        tokens: null,
+        credits: null,
+    },
 };
 
 function run(revision: string, observations: unknown[] = [observation]) {
-    return { revision: revision.repeat(40), host: 'synthetic-host', models: 'same', fixture: 'a', settings: 'same', observations };
+    return {
+        revision: revision.repeat(40),
+        host: 'synthetic-host',
+        models: 'same',
+        fixture: 'a',
+        settings: 'same',
+        observations,
+    };
 }
 
 test('paired comparison detects regression and missing corpus coverage without inventing token or credit savings', () => {
@@ -57,7 +73,11 @@ test('missing evidence or observation cannot pass; paired conditions and repetit
     assert.throws(() => compareAgentEvals(corpus, run('a'), run('b', [observation, observation])));
     assert.throws(() => compareAgentEvals(corpus, run('a'), run('b', [])));
     assert.throws(() =>
-        compareAgentEvals(corpus, run('a'), run('b', [{ ...observation, metrics: { ...observation.metrics, tokens: -1 } }])),
+        compareAgentEvals(
+            corpus,
+            run('a'),
+            run('b', [{ ...observation, metrics: { ...observation.metrics, tokens: -1 } }]),
+        ),
     );
 });
 

@@ -198,8 +198,11 @@ export function compareAgentEvals(corpus: BehaviorCorpus, baseline: unknown, can
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
     try {
         const [before, after, ...extra] = process.argv.slice(2);
-        if (!before || !after || extra.length) throw new Error('Uso: node tools/compare-agent-evals.ts antes.json depois.json');
-        const corpus = parse(fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8')) as BehaviorCorpus;
+        if (!before || !after || extra.length)
+            throw new Error('Uso: node tools/compare-agent-evals.ts antes.json depois.json');
+        const corpus = parse(
+            fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8'),
+        ) as BehaviorCorpus;
         const report = compareAgentEvals(
             corpus,
             JSON.parse(fs.readFileSync(before, 'utf8')) as unknown,

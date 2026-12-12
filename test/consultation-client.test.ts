@@ -85,12 +85,15 @@ test('MCP errors do not return sensitive raw diagnostics or fabricate an answer'
         },
     );
     const emptyReply = { structuredContent: { status: 'success' } };
-    assert.deepEqual(normalizeReply(emptyReply, notebookId, (value) => value), {
-        status: 'BLOQUEADO',
-        code: 'EMPTY_ANSWER',
-        message: 'O MCP não retornou uma resposta utilizável.',
-        diagnostic: { phase: 'normalization', submission: 'reply_received' },
-    });
+    assert.deepEqual(
+        normalizeReply(emptyReply, notebookId, (value) => value),
+        {
+            status: 'BLOQUEADO',
+            code: 'EMPTY_ANSWER',
+            message: 'O MCP não retornou uma resposta utilizável.',
+            diagnostic: { phase: 'normalization', submission: 'reply_received' },
+        },
+    );
 });
 
 test('terminal client waits for exactly one real stdio tool call and preserves arguments', async (t) => {

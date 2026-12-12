@@ -149,11 +149,16 @@ function providerFailure(
     if (payload?.code === -32602) {
         return blocked('MCP_INVALID_PARAMS', 'Parâmetros MCP recusados. Confira o contrato instalado.', diagnostic);
     }
-    const detail = typeof value === 'string'
-        ? value
-        : [payload?.error, payload?.message, legacyText].filter((item) => typeof item === 'string').join(' ');
+    const detail =
+        typeof value === 'string'
+            ? value
+            : [payload?.error, payload?.message, legacyText].filter((item) => typeof item === 'string').join(' ');
     if (authError.test(detail)) {
-        return blocked('AUTH_REQUIRED', 'Sessão NLM inválida. O usuário deve executar npm run nlm -- login.', diagnostic);
+        return blocked(
+            'AUTH_REQUIRED',
+            'Sessão NLM inválida. O usuário deve executar npm run nlm -- login.',
+            diagnostic,
+        );
     }
     if (/no sources to query|empty notebook/i.test(detail)) {
         return blocked('EMPTY_NOTEBOOK', 'O notebook não possui fontes consultáveis.', diagnostic);
@@ -162,10 +167,18 @@ function providerFailure(
         return blocked('TIMEOUT', 'O provedor excedeu o prazo. Não reenvie automaticamente.', diagnostic);
     }
     if (/certificate_verify_failed|certificate verify failed|ssl certificate problem/i.test(detail)) {
-        return blocked('TLS_CERTIFICATE', 'Falha de validação TLS. Confira o certificado autorizado do ambiente.', diagnostic);
+        return blocked(
+            'TLS_CERTIFICATE',
+            'Falha de validação TLS. Confira o certificado autorizado do ambiente.',
+            diagnostic,
+        );
     }
     if (/resource_exhausted|rate limit|usage limit was reached/i.test(detail)) {
-        return blocked('QUERY_RATE_LIMIT', 'Limite de uso do provedor atingido. Não reenvie automaticamente.', diagnostic);
+        return blocked(
+            'QUERY_RATE_LIMIT',
+            'Limite de uso do provedor atingido. Não reenvie automaticamente.',
+            diagnostic,
+        );
     }
     return blocked(
         fallback,
@@ -312,11 +325,15 @@ export async function consultNotebook(
                 child.stderr.destroy();
                 child.unref();
                 complete(
-                    transportFailure('TERMINATION_UNCONFIRMED', 'Encerramento do MCP não confirmado; não reenvie o pedido.'),
+                    transportFailure(
+                        'TERMINATION_UNCONFIRMED',
+                        'Encerramento do MCP não confirmado; não reenvie o pedido.',
+                    ),
                 );
             }, 8000);
         };
-        const abort = (): void => finish(transportFailure('CANCELLED', 'Consulta cancelada. Não reenvie automaticamente.'));
+        const abort = (): void =>
+            finish(transportFailure('CANCELLED', 'Consulta cancelada. Não reenvie automaticamente.'));
         const deadline = setTimeout(
             () => finish(transportFailure('TIMEOUT', 'Prazo do processo MCP excedido. Não reenvie automaticamente.')),
             request.timeoutSeconds * 1000 + (options.startupMs ?? 30000),
