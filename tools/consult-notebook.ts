@@ -1,14 +1,12 @@
 import path from 'node:path';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
-import { prepareNlmStorage, resolveNlmStorage } from '../src/infrastructure/runtime/nlm-storage.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
-import { commandEnvironment, resolvePipelineExecutable } from '../src/infrastructure/runtime/runtime.ts';
+import { commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import {
     blocked,
     consultNotebook,
     consultationOutput,
-    isConsultationProvider,
     parseRequest,
     type ConsultationResult,
 } from './consultation-client.ts';
@@ -48,7 +46,7 @@ function targetPolicy() {
     return consultationTargetPolicy(process.env);
 }
 
-/** Only the reserved execution path starts a provider process. */
+/** Only the reserved execution path starts the browser worker. */
 async function execute(input: () => unknown): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const controller = new AbortController();
@@ -66,71 +64,38 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
                 submission: 'not_sent',
             });
         }
-        const provider = process.env.CONSULT_PROVIDER ?? 'mcp';
-        if (!isConsultationProvider(provider)) {
-            return blocked('INVALID_CONSULT_PROVIDER', 'CONSULT_PROVIDER deve ser mcp ou browser.', {
+        let headless: boolean;
+        try {
+            headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
+        } catch {
+            return blocked('INVALID_BROWSER_MODE', 'CONSULT_BROWSER_HEADLESS deve ser true ou false.', {
                 phase: 'preparation',
                 submission: 'not_sent',
             });
         }
-        if (provider === 'browser') {
-            let headless: boolean;
-            try {
-                headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
-            } catch {
-                return blocked('INVALID_BROWSER_MODE', 'CONSULT_BROWSER_HEADLESS deve ser true ou false.', {
-                    phase: 'preparation',
-                    submission: 'not_sent',
-                });
-            }
-            let history;
-            try {
-                history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
-            } catch {
-                return blocked('INVALID_BROWSER_HISTORY', 'CONSULT_BROWSER_HISTORY deve ser fresh ou continue.', {
-                    phase: 'preparation',
-                    submission: 'not_sent',
-                });
-            }
-            const env = commandEnvironment('browser', {
-                CONSULT_BROWSER_HEADLESS: String(headless),
-                CONSULT_BROWSER_HISTORY: history,
+        let history;
+        try {
+            history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
+        } catch {
+            return blocked('INVALID_BROWSER_HISTORY', 'CONSULT_BROWSER_HISTORY deve ser fresh ou continue.', {
+                phase: 'preparation',
+                submission: 'not_sent',
             });
-            transportInvoked = true;
-            const result = await consultNotebook(request, {
-                executable: process.execPath,
-                args: [path.join(projectRoot, 'tools', 'consultation-browser-worker.ts'), 'serve'],
-                cwd: projectRoot,
-                env,
-                signal: controller.signal,
-                sanitize: createDiagnosticSanitizer(envResult.secrets, env),
-            });
-            return { ...result, provider };
         }
-        const storage = resolveNlmStorage({ projectRoot });
-        prepareNlmStorage(storage);
-        const executable = resolvePipelineExecutable('notebooklm-mcp', 'notebooklm-mcp', projectRoot);
-        if (!executable) {
-            return blocked(
-                'MCP_START',
-                'MCP indisponível. O usuário deve verificar npm run doctor ou npm run update.',
-                {
-                    phase: 'initialize',
-                    submission: 'not_sent',
-                },
-            );
-        }
-        const env = commandEnvironment('nlm');
+        const env = commandEnvironment('browser', {
+            CONSULT_BROWSER_HEADLESS: String(headless),
+            CONSULT_BROWSER_HISTORY: history,
+        });
         transportInvoked = true;
         const result = await consultNotebook(request, {
-            executable,
-            args: ['--transport', 'stdio'],
+            executable: process.execPath,
+            args: [path.join(projectRoot, 'tools', 'consultation-browser-worker.ts'), 'serve'],
             cwd: projectRoot,
             env,
             signal: controller.signal,
             sanitize: createDiagnosticSanitizer(envResult.secrets, env),
         });
-        return { ...result, provider };
+        return { ...result, provider: 'browser' };
     } catch {
         return blocked('LOCAL_FAILURE', 'Falha local na consulta. Confira ambiente e preserve a reserva.', {
             phase: 'local',

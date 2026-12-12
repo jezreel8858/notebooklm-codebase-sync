@@ -3,11 +3,7 @@ import { watchNlmCancellation } from '../src/infrastructure/runtime/nlm-process-
 import { commandInvocation } from '../src/infrastructure/runtime/runtime.ts';
 import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 
-export type ConsultationProvider = 'mcp' | 'browser';
-
-export function isConsultationProvider(value: unknown): value is ConsultationProvider {
-    return value === 'mcp' || value === 'browser';
-}
+type ConsultationProvenance = 'browser' | 'mcp'; // The journal still reads provenance from earlier releases.
 
 export interface ConsultationRequest {
     notebookId: string;
@@ -24,7 +20,7 @@ export interface ConsultationDiagnostic {
 export type ConsultationResult =
     | {
           status: 'OK' | 'PARCIAL';
-          provider?: ConsultationProvider;
+          provider?: ConsultationProvenance;
           notebookId: string;
           answer: string;
           conversationId: string | null;
@@ -34,7 +30,7 @@ export type ConsultationResult =
       }
     | {
           status: 'BLOQUEADO' | 'PENDENTE';
-          provider?: ConsultationProvider;
+          provider?: ConsultationProvenance;
           code: string;
           message: string;
           diagnostic?: ConsultationDiagnostic;
@@ -104,11 +100,7 @@ export function parseRequest(value: unknown, defaultNotebookId?: string): Consul
     return { notebookId, question: question.trim(), timeoutSeconds };
 }
 
-const authError =
-    /authentication expired|authentication error|unauthenticated|run ['"\x60]?nlm login|run_nlm_login|auth(?:entication)? is no longer valid|not authenticated|no authentication/i;
-
-// Categories and provider codes emitted by the NLM 0.18.x query service. Only fixed local messages leave this boundary.
-const providerCategories: Readonly<Record<string, readonly [string, string]>> = {
+const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
     browser_start: ['BROWSER_START', 'Chrome ou Playwright local indisponível. Confira o guia do navegador.'],
     browser_busy: ['BROWSER_BUSY', 'Perfil web em uso por outra operação. Preserve o pedido; não reenvie.'],
     browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
@@ -148,97 +140,7 @@ const providerCategories: Readonly<Record<string, readonly [string, string]>> = 
     browser_ui: ['BROWSER_UI', 'Interface web incompatível ou efeito incerto; preserve a reserva.'],
     browser_timeout: ['BROWSER_TIMEOUT', 'Prazo da consulta web excedido sem conclusão comprovada.'],
     browser_limit: ['OUTPUT_LIMIT', 'Resposta web acima de 8 MiB; resultado recusado.'],
-    cancelled: ['CANCELLED', 'O provedor informou cancelamento. Preserve o pedido; não reenvie automaticamente.'],
-    invalid_argument: ['QUERY_INVALID_ARGUMENT', 'Argumento da consulta recusado. Confira notebook e parâmetros.'],
-    deadline_exceeded: ['TIMEOUT', 'O provedor excedeu o prazo. Não reenvie automaticamente.'],
-    not_found: ['NOTEBOOK_NOT_FOUND', 'O provedor não encontrou o notebook ou fonte. Confira a identidade.'],
-    permission_denied: ['NOTEBOOK_ACCESS_DENIED', 'Acesso ao notebook ou fonte recusado. Confira a conta autorizada.'],
-    resource_exhausted: ['QUERY_RATE_LIMIT', 'Limite de uso do provedor atingido. Não reenvie automaticamente.'],
-    internal: ['QUERY_PROVIDER_INTERNAL', 'O provedor informou falha interna. Preserve o pedido.'],
-    unavailable: ['QUERY_PROVIDER_UNAVAILABLE', 'O provedor informou indisponibilidade. Preserve o pedido.'],
-    unauthenticated: ['AUTH_REQUIRED', 'Sessão NLM inválida. O usuário deve executar npm run nlm -- login.'],
 };
-const providerCodeCategory: Readonly<Record<string, string>> = {
-    '1': 'cancelled',
-    '3': 'invalid_argument',
-    '4': 'deadline_exceeded',
-    '5': 'not_found',
-    '7': 'permission_denied',
-    '8': 'resource_exhausted',
-    '13': 'internal',
-    '14': 'unavailable',
-    '16': 'unauthenticated',
-};
-
-function providerFailure(
-    value: unknown,
-    diagnostic: ConsultationDiagnostic,
-    fallback = 'QUERY_FAILED',
-    legacyText = '',
-): ConsultationResult {
-    const payload = record(value);
-    const details = record(payload?.error_details);
-    const category = typeof details?.category === 'string' ? details.category : '';
-    const debugCode = typeof details?.debug_code === 'string' ? details.debug_code : '';
-    const providerCode = details?.provider_code;
-    const codeCategory =
-        (typeof providerCode === 'string' || typeof providerCode === 'number') &&
-        Object.hasOwn(providerCodeCategory, String(providerCode))
-            ? providerCodeCategory[String(providerCode)]
-            : undefined;
-    const candidates = [category, debugCode.startsWith('query_') ? debugCode.slice(6) : '', codeCategory ?? ''];
-    for (const candidate of candidates) {
-        if (!Object.hasOwn(providerCategories, candidate)) continue;
-        const match = providerCategories[candidate];
-        if (match) return blocked(match[0], match[1], diagnostic);
-    }
-
-    // JSON-RPC errors are distinct from provider categories; do not treat arbitrary numeric codes as HTTP status.
-    if (payload?.code === -32601) {
-        return blocked('MCP_METHOD_UNAVAILABLE', 'Método MCP indisponível. Confira versão e capacidade.', diagnostic);
-    }
-    if (payload?.code === -32602) {
-        return blocked('MCP_INVALID_PARAMS', 'Parâmetros MCP recusados. Confira o contrato instalado.', diagnostic);
-    }
-    const detail =
-        typeof value === 'string'
-            ? value
-            : [payload?.error, payload?.message, legacyText].filter((item) => typeof item === 'string').join(' ');
-    if (authError.test(detail)) {
-        return blocked(
-            'AUTH_REQUIRED',
-            'Sessão NLM inválida. O usuário deve executar npm run nlm -- login.',
-            diagnostic,
-        );
-    }
-    if (/no sources to query|empty notebook/i.test(detail)) {
-        return blocked('EMPTY_NOTEBOOK', 'O notebook não possui fontes consultáveis.', diagnostic);
-    }
-    if (/deadline_exceeded|query timed out|query timeout/i.test(detail)) {
-        return blocked('TIMEOUT', 'O provedor excedeu o prazo. Não reenvie automaticamente.', diagnostic);
-    }
-    if (/certificate_verify_failed|certificate verify failed|ssl certificate problem/i.test(detail)) {
-        return blocked(
-            'TLS_CERTIFICATE',
-            'Falha de validação TLS. Confira o certificado autorizado do ambiente.',
-            diagnostic,
-        );
-    }
-    if (/resource_exhausted|rate limit|usage limit was reached/i.test(detail)) {
-        return blocked(
-            'QUERY_RATE_LIMIT',
-            'Limite de uso do provedor atingido. Não reenvie automaticamente.',
-            diagnostic,
-        );
-    }
-    return blocked(
-        fallback,
-        fallback === 'MCP_EXIT'
-            ? 'O processo MCP encerrou sem resposta utilizável. Confira a fase e preserve o pedido.'
-            : 'Falha sem categoria reconhecida. Confira a fase, o contrato e a disponibilidade; preserve o pedido.',
-        diagnostic,
-    );
-}
 
 /** Sanitize the evidence values, not serialized JSON syntax. Keep every native evidence entry. */
 function sanitizeEvidence(value: unknown, sanitize: (text: string) => string): unknown {
@@ -262,25 +164,22 @@ export function normalizeReply(
 ): ConsultationResult {
     const queryDiagnostic: ConsultationDiagnostic = { phase: 'query', submission: 'reply_received' };
     const normalization: ConsultationDiagnostic = { phase: 'normalization', submission: 'reply_received' };
-    const result = record(value);
-    if (!result) return blocked('MCP_PROTOCOL', 'Resposta MCP inválida.', normalization);
-    let payload = record(result.structuredContent);
-    const content = Array.isArray(result.content) ? result.content : [];
-    const texts = content.map(record).filter((item) => item?.type === 'text' && typeof item.text === 'string');
-    const legacyText = texts.map((item) => item?.text).join(' ');
-    if (!payload && texts.length === 1 && typeof texts[0]?.text === 'string') {
-        try {
-            payload = record(JSON.parse(texts[0].text));
-        } catch {
-            return providerFailure(texts[0].text, queryDiagnostic);
-        }
+    const payload = record(value);
+    if (payload?.status === 'error') {
+        const category = payload.category;
+        const match =
+            typeof category === 'string' && Object.hasOwn(browserErrors, category)
+                ? browserErrors[category]
+                : undefined;
+        return match
+            ? blocked(match[0], match[1], queryDiagnostic)
+            : blocked('BROWSER_UI', 'Falha na consulta web. Preserve a reserva.', queryDiagnostic);
     }
-    if (payload && !('status' in payload)) payload = record(payload.result) ?? payload;
-    if (result.isError === true || !payload || payload.status !== 'success') {
-        return providerFailure(payload ?? legacyText, queryDiagnostic, 'QUERY_FAILED', legacyText);
+    if (payload?.status !== 'success') {
+        return blocked('BROWSER_WORKER_PROTOCOL', 'Resposta do worker do navegador inválida.', normalization);
     }
     if (typeof payload.answer !== 'string' || !payload.answer.trim()) {
-        return blocked('EMPTY_ANSWER', 'O MCP não retornou uma resposta utilizável.', normalization);
+        return blocked('EMPTY_ANSWER', 'O navegador não retornou uma resposta utilizável.', normalization);
     }
     const answer = sanitize(payload.answer);
     // Only the consultation answer and its native evidence are retained, not the raw provider envelope.
@@ -337,9 +236,7 @@ export interface ConsultationProcess {
     startupMs?: number;
 }
 
-const protocolVersions = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
-
-/** Narrow stdio client: one session, one tool call, no retry or model-driven polling. */
+/** Run one reserved request through the local browser worker. */
 export async function consultNotebook(
     request: ConsultationRequest,
     options: ConsultationProcess,
@@ -366,16 +263,15 @@ export async function consultNotebook(
     return new Promise<ConsultationResult>((resolve) => {
         let result: ConsultationResult | undefined;
         let stage: 'initialize' | 'query' = 'initialize';
-        const observation = (reply = false): ConsultationDiagnostic => ({
+        const observation = (): ConsultationDiagnostic => ({
             phase: stage,
-            submission: stage === 'initialize' ? 'not_sent' : reply ? 'reply_received' : 'unknown',
+            submission: stage === 'initialize' ? 'not_sent' : 'unknown',
         });
         const transportFailure = (code: string, message: string): ConsultationResult =>
             blocked(code, message, observation());
         let buffer = '';
         let received = 0;
         const decoder = new TextDecoder('utf-8', { fatal: true });
-        let stderr = '';
         let finishing: ReturnType<typeof setTimeout> | undefined;
         let finished = false;
 
@@ -403,7 +299,7 @@ export async function consultNotebook(
                         ? { ...result, status: 'PARCIAL', terminationUnconfirmed: true }
                         : transportFailure(
                               'TERMINATION_UNCONFIRMED',
-                              'Encerramento do MCP não confirmado; não reenvie o pedido.',
+                              'Encerramento do worker do navegador não confirmado; não reenvie o pedido.',
                           ),
                 );
             }, 8000);
@@ -411,65 +307,37 @@ export async function consultNotebook(
         const abort = (): void =>
             finish(transportFailure('CANCELLED', 'Consulta cancelada. Não reenvie automaticamente.'));
         const deadline = setTimeout(
-            () => finish(transportFailure('TIMEOUT', 'Prazo do processo MCP excedido. Não reenvie automaticamente.')),
+            () =>
+                finish(
+                    transportFailure(
+                        'TIMEOUT',
+                        'Prazo do processo do navegador excedido. Não reenvie automaticamente.',
+                    ),
+                ),
             request.timeoutSeconds * 1000 + (options.startupMs ?? 30000),
         );
-        const send = (message: Record<string, unknown>): void => {
-            child.stdin.write(JSON.stringify({ jsonrpc: '2.0', ...message }) + '\n');
-        };
         const onMessage = (line: string): void => {
-            const message = record(JSON.parse(line));
-            if (!message || message.jsonrpc !== '2.0') throw new Error('invalid MCP message');
-            if ('method' in message) {
-                if ('id' in message) throw new Error('unsupported MCP server request');
-                return;
-            }
-            const expectedId = stage === 'initialize' ? 1 : 2;
-            if (message.id !== expectedId) throw new Error('unexpected MCP response id');
-            if ('error' in message) {
-                finish(providerFailure(message.error, observation(true), 'MCP_REMOTE_ERROR'));
-                return;
-            }
-            if (stage === 'initialize') {
-                const initialized = record(message.result);
-                if (
-                    typeof initialized?.protocolVersion !== 'string' ||
-                    !protocolVersions.has(initialized.protocolVersion) ||
-                    !record(record(initialized.capabilities)?.tools)
-                ) {
-                    finish(transportFailure('MCP_PROTOCOL', 'Versão ou capacidade MCP incompatível.'));
-                    return;
-                }
-                stage = 'query';
-                send({ method: 'notifications/initialized' });
-                send({
-                    id: 2,
-                    method: 'tools/call',
-                    params: {
-                        name: 'notebook_query',
-                        arguments: {
-                            notebook_id: request.notebookId,
-                            query: request.question,
-                            timeout: request.timeoutSeconds,
-                            new_conversation: true,
-                        },
-                    },
-                });
-            } else {
-                finish(normalizeReply(message.result, request.notebookId, options.sanitize));
-            }
+            if (stage !== 'query') throw new Error('unexpected browser worker reply');
+            finish(normalizeReply(JSON.parse(line), request.notebookId, options.sanitize));
         };
         child.stdout.on('data', (chunk: Buffer) => {
             if (result || finished) return;
             received += chunk.length;
             if (received > CONSULTATION_MAX_TRANSPORT_BYTES) {
-                finish(transportFailure('OUTPUT_LIMIT', 'Resposta MCP acima de 8 MiB; resultado recusado.'));
+                finish(
+                    transportFailure(
+                        'OUTPUT_LIMIT',
+                        'Resposta do worker do navegador acima de 8 MiB; resultado recusado.',
+                    ),
+                );
                 return;
             }
             try {
                 buffer += decoder.decode(chunk, { stream: true });
             } catch {
-                finish(transportFailure('MCP_ENCODING', 'Resposta MCP não é UTF-8 válido.'));
+                finish(
+                    transportFailure('BROWSER_WORKER_ENCODING', 'Resposta do worker do navegador não é UTF-8 válido.'),
+                );
                 return;
             }
             try {
@@ -481,7 +349,12 @@ export async function consultNotebook(
                     newline = buffer.indexOf('\n');
                 }
             } catch {
-                finish(transportFailure('MCP_PROTOCOL', 'Mensagem MCP inválida ou incompatível.'));
+                finish(
+                    transportFailure(
+                        'BROWSER_WORKER_PROTOCOL',
+                        'Mensagem do worker do navegador inválida ou incompatível.',
+                    ),
+                );
             }
         });
         child.stdout.on('end', () => {
@@ -489,36 +362,43 @@ export async function consultNotebook(
             try {
                 buffer += decoder.decode();
             } catch {
-                finish(transportFailure('MCP_ENCODING', 'Resposta MCP terminou com UTF-8 incompleto.'));
+                finish(
+                    transportFailure(
+                        'BROWSER_WORKER_ENCODING',
+                        'Resposta do worker do navegador terminou com UTF-8 incompleto.',
+                    ),
+                );
                 return;
             }
-            if (buffer.trim()) finish(transportFailure('MCP_PROTOCOL', 'Resposta MCP terminou sem mensagem completa.'));
+            if (buffer.trim())
+                finish(
+                    transportFailure(
+                        'BROWSER_WORKER_PROTOCOL',
+                        'Resposta do worker do navegador terminou sem mensagem completa.',
+                    ),
+                );
         });
-        child.stderr.setEncoding('utf8');
-        child.stderr.on('data', (chunk: string) => {
-            // Only classify known failures; never return raw server diagnostics to the agent.
-            stderr = (stderr + chunk).slice(-4096);
-        });
-        const onIoError = (): void => finish(transportFailure('MCP_IO', 'Falha na comunicação com o MCP.'));
+        child.stderr.resume(); // Drain diagnostics without exposing worker output.
+        const onIoError = (): void =>
+            finish(transportFailure('BROWSER_WORKER_IO', 'Falha na comunicação com o worker do navegador.'));
         child.stdin.on('error', onIoError);
         child.stdout.on('error', onIoError);
         child.stderr.on('error', onIoError);
-        child.once('error', () => finish(transportFailure('MCP_START', 'Não foi possível iniciar o MCP gerenciado.')));
+        child.once('error', () =>
+            finish(transportFailure('BROWSER_START', 'Não foi possível iniciar o worker do navegador.')),
+        );
         child.once('close', () => {
-            complete(result ?? providerFailure(stderr, observation(), 'MCP_EXIT'));
+            complete(
+                result ??
+                    transportFailure('BROWSER_WORKER_EXIT', 'O worker do navegador encerrou sem resposta utilizável.'),
+            );
+        });
+        child.once('spawn', () => {
+            if (result || finished) return;
+            stage = 'query';
+            child.stdin.end(JSON.stringify(request) + '\n');
         });
         options.signal.addEventListener('abort', abort, { once: true });
         if (options.signal.aborted) abort();
-        else {
-            send({
-                id: 1,
-                method: 'initialize',
-                params: {
-                    protocolVersion: '2025-11-25',
-                    capabilities: {},
-                    clientInfo: { name: 'notebooklm-codebase-sync-consult', version: '1.0.0' },
-                },
-            });
-        }
     });
 }

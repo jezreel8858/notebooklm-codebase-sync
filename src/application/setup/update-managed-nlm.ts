@@ -8,7 +8,7 @@ import {
     managedNlmManifestPath,
     managedNlmReleasePaths,
     readManagedNlmRelease,
-    resolveManagedNlmExecutables,
+    resolveManagedNlmExecutable,
     validateNlmVersion,
 } from '../../infrastructure/runtime/managed-nlm.ts';
 import {
@@ -174,10 +174,8 @@ export async function updateManagedNlm({
             { cwd, env: installerEnvironment(installerEnv, overrides), timeoutMs: installTimeoutMs, sanitize },
         );
         const nlmExecutable = resolveExecutable(path.join(binDir, 'nlm'), cwd);
-        const mcpExecutable = resolveExecutable(path.join(binDir, 'notebooklm-mcp'), cwd);
-        if (!nlmExecutable || !mcpExecutable)
-            throw new Error('A instalação candidata não fornece nlm e notebooklm-mcp.');
-        const candidate = { releaseId, releaseDir, nlmExecutable, mcpExecutable };
+        if (!nlmExecutable) throw new Error('A instalação candidata não fornece o executável nlm.');
+        const candidate = { releaseId, releaseDir, nlmExecutable };
         const probeEnv = isolatedProbeEnvironment(path.join(releaseDir, 'probe-data'));
         prepareNlmStorage(resolveNlmStorage({ projectRoot: cwd, env: probeEnv }));
         const installedVersion = validateNlmVersion(await verify(candidate, probeEnv));
@@ -194,7 +192,7 @@ export async function updateManagedNlm({
         const manifestPath = managedNlmManifestPath(toolsDir);
         if (previous?.version === installedVersion) {
             try {
-                const active = resolveManagedNlmExecutables(toolsDir, (filename) => resolveExecutable(filename, cwd));
+                const active = resolveManagedNlmExecutable(toolsDir, (filename) => resolveExecutable(filename, cwd));
                 if (active && validateNlmVersion(await verify(active, probeEnv)) === installedVersion) {
                     return { ...active, manifestPath, previousVersion: previous.version, changed: false };
                 }

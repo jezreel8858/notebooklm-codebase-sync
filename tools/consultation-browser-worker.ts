@@ -26,71 +26,42 @@ function record(value: unknown): Record<string, unknown> | undefined {
     return value && typeof value === 'object' && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
 }
 
-function reply(id: number, result: object): void {
-    const line = JSON.stringify({ jsonrpc: '2.0', id, result });
+function reply(result: object): void {
+    const line = JSON.stringify(result);
     if (Buffer.byteLength(line) >= CONSULTATION_MAX_TRANSPORT_BYTES - 4096) {
         throw new BrowserFailure('browser_limit');
     }
     process.stdout.write(line + '\n');
 }
 
-/** A local stdio adapter only, not a public MCP server. The existing client owns cancellation and output bounds. */
+/** Read a single request from the terminal helper and reply after closing Chrome. */
 async function serve(): Promise<void> {
     const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
-    let state: 'initialize' | 'notification' | 'query' = 'initialize';
     try {
         for await (const line of lines) {
             if (Buffer.byteLength(line) > 32768) throw new BrowserFailure('browser_ui');
-            const message = record(JSON.parse(line));
-            if (message?.jsonrpc !== '2.0') throw new BrowserFailure('browser_ui');
-            if (state === 'initialize' && message.id === 1 && message.method === 'initialize') {
-                reply(1, {
-                    protocolVersion: '2025-11-25',
-                    capabilities: { tools: {} },
-                    serverInfo: { name: 'notebooklm-browser-local', version: '1.0.0' },
+            const request = parseRequest(JSON.parse(line));
+            let context: Awaited<ReturnType<typeof openBrowser>> | undefined;
+            try {
+                context = await openBrowser(parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS));
+                const page = await browserPage(context);
+                const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
+                const result = await queryBrowserChat(
+                    browserChat(page, request, history),
+                    request.timeoutSeconds * 1000,
+                );
+                // The parent owns cancellation and terminates the process tree on uncertainty.
+                await context.close();
+                context = undefined;
+                reply(result);
+            } catch (error) {
+                if (context) await context.close().catch(() => undefined);
+                reply({
+                    status: 'error',
+                    category: error instanceof BrowserFailure ? error.category : 'browser_ui',
                 });
-                state = 'notification';
-            } else if (state === 'notification' && message.method === 'notifications/initialized') {
-                state = 'query';
-            } else if (state === 'query' && message.id === 2 && message.method === 'tools/call') {
-                const params = record(message.params);
-                const args = record(params?.arguments);
-                if (params?.name !== 'notebook_query' || args?.new_conversation !== true) {
-                    throw new BrowserFailure('browser_ui');
-                }
-                const request = parseRequest({
-                    notebookId: args.notebook_id,
-                    question: args.query,
-                    timeoutSeconds: args.timeout,
-                });
-                let context: Awaited<ReturnType<typeof openBrowser>> | undefined;
-                try {
-                    context = await openBrowser(parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS));
-                    const page = await browserPage(context);
-                    const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
-                    const result = await queryBrowserChat(
-                        browserChat(page, request, history),
-                        request.timeoutSeconds * 1000,
-                    );
-                    // Reply only after normal browser closure. The parent kills the process tree on uncertainty.
-                    await context.close();
-                    context = undefined;
-                    reply(2, { structuredContent: result });
-                } catch (error) {
-                    if (context) await context.close().catch(() => undefined);
-                    reply(2, {
-                        structuredContent: {
-                            status: 'error',
-                            error_details: {
-                                category: error instanceof BrowserFailure ? error.category : 'browser_ui',
-                            },
-                        },
-                    });
-                }
-                return;
-            } else {
-                throw new BrowserFailure('browser_ui');
             }
+            return;
         }
     } finally {
         lines.close();

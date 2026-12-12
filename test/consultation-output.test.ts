@@ -59,7 +59,7 @@ test('large answer and every native citation survive journal round-trip and rece
         citations,
         conversation_id: 'conversation',
     };
-    const result = normalizeReply({ structuredContent: payload }, notebookId, (text) => text);
+    const result = normalizeReply(payload, notebookId, (text) => text);
     assert(result.status === 'OK');
     assert.equal(result.truncated, false);
     assert.equal(result.answer, answer);
@@ -74,7 +74,7 @@ test('large answer and every native citation survive journal round-trip and rece
         answerChars: answer.length,
         evidenceChars: result.evidence.length,
     });
-    const partial = normalizeReply({ structuredContent: { ...payload, truncated: true } }, notebookId, (text) => text);
+    const partial = normalizeReply({ ...payload, truncated: true }, notebookId, (text) => text);
     assert(partial.status === 'PARCIAL');
     assert.equal(partial.truncated, true);
     assert.equal(partial.answer, answer);
@@ -86,11 +86,9 @@ test('evidence sanitization retains valid JSON and does not silently clip text',
     const sanitize = (value: string) => value.replaceAll(secret, '***');
     const result = normalizeReply(
         {
-            structuredContent: {
-                status: 'success',
-                answer: 'answer ' + secret,
-                references: [{ cited_text: 'prefix ' + secret + ' suffix' }],
-            },
+            status: 'success',
+            answer: 'answer ' + secret,
+            references: [{ cited_text: 'prefix ' + secret + ' suffix' }],
         },
         notebookId,
         sanitize,
@@ -112,11 +110,8 @@ test('stdio preserves Unicode across chunk boundaries and rejects malformed UTF-
         fixture,
         [
             "const readline = require('node:readline');",
-            "readline.createInterface({input:process.stdin}).on('line', line => {",
-            '  const m = JSON.parse(line);',
-            "  if (m.method === 'initialize') console.log(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{protocolVersion:'2025-11-25',capabilities:{tools:{}}}}));",
-            "  if (m.method !== 'tools/call') return;",
-            "  const bytes = Buffer.from(JSON.stringify({jsonrpc:'2.0',id:m.id,result:{structuredContent:{status:'success',answer:'integrações 🔐'}}})+'\\n');",
+            "readline.createInterface({input:process.stdin}).once('line', () => {",
+            "  const bytes = Buffer.from(JSON.stringify({status:'success',answer:'integrações 🔐'})+'\\n');",
             "  const position = bytes.indexOf(Buffer.from('ç'));",
             "  if (process.argv[2] === 'invalid') bytes[position] = 0xff;",
             '  process.stdout.write(bytes.subarray(0, position + 1));',
@@ -141,7 +136,7 @@ test('stdio preserves Unicode across chunk boundaries and rejects malformed UTF-
             assert.equal(result.answer, 'integrações 🔐');
         } else {
             assert('code' in result);
-            assert.equal(result.code, 'MCP_ENCODING');
+            assert.equal(result.code, 'BROWSER_WORKER_ENCODING');
         }
     }
 });

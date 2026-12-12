@@ -13,27 +13,22 @@ import { createDiagnosticSanitizer, formatProcessFailure } from '../../infrastru
 import { projectRoot } from '../../shared/project-root.ts';
 import { prepareNlmStorage, resolveNlmStorage } from '../../infrastructure/runtime/nlm-storage.ts';
 
-/** Stable entrypoints for the managed package, with a shared portable auth profile. */
-export async function runNlmCli(
-    argv: readonly string[] = process.argv.slice(2),
-    tool: 'nlm' | 'notebooklm-mcp' = 'nlm',
-): Promise<number> {
+/** Stable entrypoint for the publication CLI and its portable auth profile. */
+export async function runNlmCli(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const sanitize = createDiagnosticSanitizer(envResult.secrets);
     const configPath = path.join(projectRoot, 'pipeline.config.ts');
     let baseDir = projectRoot;
-    let bin = tool === 'nlm' ? process.env.NLM_BIN || 'nlm' : tool;
-    if (tool === 'nlm' && fs.existsSync(configPath)) {
+    let bin = process.env.NLM_BIN || 'nlm';
+    if (fs.existsSync(configPath)) {
         const { config } = await loadPipelineConfig(configPath, { dryRun: true, skipUpload: true });
         baseDir = config.baseDir;
         bin = config.runtime.binaries.nlm;
     }
-    const executable = resolvePipelineExecutable(tool, bin, baseDir);
+    const executable = resolvePipelineExecutable('nlm', bin, baseDir);
     if (!executable) {
         throw new Error(
-            tool === 'nlm'
-                ? 'Executável nlm não encontrado. Execute npm run setup ou configure NLM_BIN / runtime.binaries.nlm.'
-                : 'Executável notebooklm-mcp não encontrado. Execute npm run update para instalar o pacote gerenciado.',
+            'Executável nlm não encontrado. Execute npm run setup ou configure NLM_BIN / runtime.binaries.nlm.',
         );
     }
     const storage = resolveNlmStorage({ projectRoot });
@@ -67,7 +62,7 @@ export async function runNlmCli(
         process.on('SIGINT', onSigint);
         process.on('SIGTERM', onSigterm);
         child.once('error', (error) => {
-            console.error(sanitize(`[ERRO] ${formatProcessFailure(tool, { error }, { sanitize })}`));
+            console.error(sanitize(`[ERRO] ${formatProcessFailure('nlm', { error }, { sanitize })}`));
             finish(1);
         });
         child.once('close', (code, signal) => {

@@ -34,7 +34,7 @@ O prompt-engineer publica o recibo READY completo em artefato local validado pel
 
 ## Homologação
 
-Use [casos sintéticos](../eval/prompt-refinement/README.md) para verificar fidelidade do prompt, perguntas necessárias, ordem, correspondência exata com question submetida, ausência de reenvio e qualidade de evidência. Compare respostas do fluxo anterior e novo em condições equivalentes, com fontes autorizadas; meça latência e créditos se disponíveis. O teste estrutural de roteamento verifica perfis, fronteiras de ferramentas, Pre-fetch e precedência; não comprova execução semântica pelo LLM ou isolamento do IntelliJ. A preparação e o journal vinculam deterministicamente o artefato ao envio; não alteram a pipeline de publicação. Os testes focais em test/consultation-preparation.test.ts verificam a fronteira de dados com MCP sintético.
+Use [casos sintéticos](../eval/prompt-refinement/README.md) para verificar fidelidade do prompt, perguntas necessárias, ordem, correspondência exata com question submetida, ausência de reenvio e qualidade de evidência. Compare respostas do fluxo anterior e novo em condições equivalentes, com fontes autorizadas; meça latência e créditos se disponíveis. O teste estrutural de roteamento verifica perfis, fronteiras de ferramentas, Pre-fetch e precedência; não comprova execução semântica pelo LLM ou isolamento do IntelliJ. A preparação e o journal vinculam deterministicamente o artefato ao envio; não alteram a pipeline de publicação. Os testes focais em test/consultation-preparation.test.ts verificam a fronteira de dados com um worker de navegador simulado.
 
 ## Operação da preparação
 

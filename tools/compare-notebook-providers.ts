@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { isRecord } from '../src/shared/validation.ts';
 
-const providers = ['web-manual', 'mcp', 'cli', 'browser'] as const;
+const providers = ['web-manual', 'cli', 'browser'] as const;
 type Provider = (typeof providers)[number];
 const weights = { correctness: 30, coverage: 25, traceability: 20, relationships: 15, depth: 10 } as const;
 type Dimension = keyof typeof weights;
@@ -204,10 +204,8 @@ export function compareNotebookProviders(input: unknown) {
     });
     const browser = metrics.find((item) => item.provider === 'browser');
     const manual = metrics.find((item) => item.provider === 'web-manual');
-    const mcp = metrics.find((item) => item.provider === 'mcp');
     const browserQuality = browser?.quality_0_to_100;
     const manualQuality = manual?.quality_0_to_100;
-    const mcpQuality = mcp?.quality_0_to_100;
     return {
         planned_per_provider: cases.size * input.repetitions,
         comparable,
@@ -218,15 +216,11 @@ export function compareNotebookProviders(input: unknown) {
         meets_proposed_quality_gate:
             comparable &&
             browser !== undefined &&
-            mcp !== undefined &&
             typeof browserQuality === 'number' &&
             typeof manualQuality === 'number' &&
-            typeof mcpQuality === 'number' &&
-            browser.usable >= mcp.usable &&
             browser.integrity_failures === 0 &&
             browser.diagram_failures === 0 &&
-            browserQuality >= manualQuality - 5 &&
-            browserQuality >= mcpQuality + 5,
+            browserQuality >= manualQuality - 5,
     };
 }
 
