@@ -44,6 +44,15 @@ test('only local reads and recovery accept the retired root in named and positio
                 continue;
             }
             assert.deepEqual(parsePreparedArguments(command, args), expected);
+            assert.throws(() => parsePreparedArguments(command, [...args, '--retry-not-sent']));
+            const retry = [...args, '--retry-not-sent', '--report'];
+            if (command === 'prepared')
+                assert.deepEqual(parsePreparedArguments(command, retry), {
+                    ...expected,
+                    report: true,
+                    retryNotSent: true,
+                });
+            else assert.throws(() => parsePreparedArguments(command, retry));
             assert.deepEqual(parsePreparedArguments(command, [...args, '--report']), { ...expected, report: true });
             assert.throws(
                 () => parsePreparedArguments(command, [...args, '--report', '--report']),

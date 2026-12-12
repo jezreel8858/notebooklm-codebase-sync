@@ -28,7 +28,7 @@ A pasta local `.pipeline-runtime/consultations/evidence/<id>/inbox/` recebe some
 npm run --silent evidence -- chat $id eventos.json $sha256DoAnexo
 ```
 
-**Jira.** Para anexos pequenos use o [MCP de leitura](../.github/skills/jira-mcp-usage/references/attachments.md) dentro dos limites de SUPPORT. Para coleta seletiva pelo operador no Jira Cloud, configure em ambiente protegido `EVIDENCE_JIRA_ORIGIN` (origem HTTPS sem caminho), `EVIDENCE_JIRA_PROJECTS` (projetos separados por vírgula) e `EVIDENCE_JIRA_AUTHORIZATION` (cabeçalho Basic ou Bearer de leitura). Nunca informe o segredo no chat, na linha de comando ou no inventário. Não use a coleta alternativa se houve negativa de acesso.
+**Jira.** Para anexos pequenos use o [MCP de leitura](../.github/skills/jira-mcp-usage/references/attachments.md) em SUPPORT e TECHNICAL_LEAD. A primeira leitura do card já inclui o inventário. O especialista analisa automaticamente os conjuntos permitidos e documenta omissões. Se faltar um arquivo indispensável, a consulta aguarda o recorte autorizado. Para coleta seletiva pelo operador no Jira Cloud, configure em ambiente protegido `EVIDENCE_JIRA_ORIGIN` (origem HTTPS sem caminho), `EVIDENCE_JIRA_PROJECTS` (projetos separados por vírgula) e `EVIDENCE_JIRA_AUTHORIZATION` (cabeçalho Basic ou Bearer de leitura). Nunca informe o segredo no chat, na linha de comando ou no inventário. Não use a coleta alternativa se houve negativa de acesso.
 
 ```powershell
 npm run --silent evidence -- jira $id DEMO-123 '42,43'

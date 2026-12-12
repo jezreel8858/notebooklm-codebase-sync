@@ -208,7 +208,9 @@ export function normalizeReply(
                       (payload.check_sources === true
                           ? ' Confira manualmente a seleção anterior no perfil dedicado.'
                           : ''),
-                  queryDiagnostic,
+                  payload.before_submit === true && payload.check_sources !== true
+                      ? { phase: 'query', submission: 'not_sent' }
+                      : queryDiagnostic,
               )
             : blocked('BROWSER_UI', 'Falha na consulta web. Preserve a reserva.', queryDiagnostic);
     }

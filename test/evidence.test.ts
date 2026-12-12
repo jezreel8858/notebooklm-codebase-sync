@@ -87,7 +87,7 @@ function prepare(t: TestContext, long = false, selected = false) {
                     refinement_round: 1,
                     notebook_id: notebook,
                     objective: 'Salvar',
-                    scope: { repositories: [], revision: null, environment: null },
+                    scope: { repositories: [], revision: null, environment: null, issue_key: 'DEMO-1' },
                     output_requirements: { format: 'texto', requirements: [] },
                     refinements: [],
                     assumptions: [],
@@ -189,6 +189,49 @@ test('inline binds both origins and delivers coverage, omissions and answer to t
     assert.match(md, /ATT01 foi observado/);
     assert.doesNotMatch(md, /segredo/);
 });
+
+test('dedicated follow-up reuses the reviewed selection only after cleanup and live inventory validation', async (t) => {
+    const { base, id, root, pack, binding, options, ref } = prepare(t, true, true);
+    const { api, all } = remote();
+    await sourceSession(binding, env, api).publish(pack);
+    const opts = { ...options, evidenceRemote: api };
+    const { review } = await runPreparedConsultation(base, ref, root, async () => answer, opts);
+    assert(review);
+    const next = allocatePreparation(base).request_id;
+    const draft = JSON.parse(fs.readFileSync(path.join(base, id + '.draft.json'), 'utf8')) as {
+        requestId: string;
+        receipt: { id: string; result: Record<string, unknown> };
+    };
+    draft.requestId = next;
+    draft.receipt.id = 'T02-02-01';
+    delete draft.receipt.result.evidence_sha256;
+    Object.assign(draft.receipt.result, {
+        question: 'Detalhe o erro.',
+        source_selection: { method: 'reuse' },
+        follow_up: { investigation_id: id, parent_checkpoint: review.checkpoint, context: 'Fato anterior.' },
+    });
+    fs.writeFileSync(path.join(base, next + '.draft.json'), JSON.stringify(draft));
+    const ready = prepareConsultation(base, next, root, draft.receipt.id, options.targetPolicy(), identity);
+    all.push({ id: 'stale', title: 'intruso', status: 2 });
+    await assert.rejects(
+        runPreparedConsultation(base, ready.prepared_ref, root, async () => assert.fail('stale'), opts),
+    );
+    assert(!fs.existsSync(path.join(base, next + '.started')));
+    all.pop();
+    const receipt = await runPreparedConsultation(
+        base,
+        ready.prepared_ref,
+        root,
+        async (req) => {
+            assert.deepEqual(req.sourcePlan?.selected, ['original']);
+            assert.deepEqual(req.sourcePlan?.temporary, []);
+            return answer;
+        },
+        opts,
+    );
+    assert.equal(receipt.review?.investigation.round, 2);
+});
+
 test('a linked round accepts a new chat log for the bound ticket without replaying previous attachments', async (t) => {
     const { base, ref, root, options, id } = prepare(t);
     const { review } = await runPreparedConsultation(base, ref, root, async () => answer, options);

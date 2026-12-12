@@ -258,6 +258,7 @@ async function main(): Promise<void> {
             {
                 targetPolicy,
                 recoverOnly: parsed.command === 'recover-prepared',
+                retryNotSent: parsed.retryNotSent === true,
                 ...(parsed.report ? { sanitizeReportQuestion } : {}),
             },
         );

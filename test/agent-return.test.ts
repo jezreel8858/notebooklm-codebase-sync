@@ -1,0 +1,395 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { spawnSync } from 'node:child_process';
+import { checkWorkflow } from '../tools/workflow-mcp.ts';
+import path from 'node:path';
+import test from 'node:test';
+import { parse, stringify } from 'yaml';
+import { projectRoot } from '../src/shared/project-root.ts';
+import { inspectExchange, inspectReturn, tasks } from '../tools/agent-communication.ts';
+import { checkMessageFixture, checkReturnFixture } from '../tools/compare-agent-evals.ts';
+
+const contract = fs.readFileSync(
+    path.join(projectRoot, '.github/skills/source-discovery/references/receipt.md'),
+    'utf8',
+);
+const [sent, returned] = [...contract.matchAll(/^```yaml\r?\n((?:handoff|receipt):[\s\S]*?)\r?\n```\r?$/gm)];
+assert(sent && returned);
+const { handoff } = parse(sent[1]!) as {
+    handoff: { id: string; from: string; to: string; task: string; payload: Record<string, unknown> };
+};
+const { receipt } = parse(returned[1]!) as {
+    receipt: {
+        id: string;
+        agent: string;
+        return_to: string;
+        task: string;
+        outcome: string;
+        result: Record<string, unknown> & {
+            intake: Record<string, unknown> & { jira_retrieval: Record<string, unknown> };
+        };
+    };
+};
+const { id, task, result } = receipt;
+const variant = { id, from: receipt.agent, to: receipt.return_to, task, result };
+const message = '```yaml\n' + stringify({ receipt: variant }) + '```\nResumo: duas chamadas, sem aceite explícito.';
+const observed = { handoff, selected_agent: handoff.to, message, summary_redundant: true };
+
+test('DISCOVER with reversed envelope vocabulary and missing outcome preserves partial gaps, original and attempt', () => {
+    assert.equal(checkMessageFixture(sent[0].trimEnd()), 'HANDOFF');
+    assert.equal(checkMessageFixture(returned[0].trimEnd()), 'RECEIPT');
+    assert.equal(inspectExchange(handoff, receipt), 'CHECK_GAPS');
+    assert.equal(checkMessageFixture(message), 'INVALID_MESSAGE');
+    assert.equal(inspectExchange(handoff, variant), 'INVALID_RECEIPT');
+    const before = structuredClone(variant);
+    assert.equal(checkReturnFixture(JSON.stringify(observed)), 'CHECK_GAPS');
+    assert.equal(
+        checkReturnFixture(JSON.stringify({ ...observed, message: message.replaceAll('\n', '\r\n') })),
+        'CHECK_GAPS',
+    );
+    assert.equal(
+        checkReturnFixture(JSON.stringify({ ...observed, message: stringify({ receipt: variant }) })),
+        'CHECK_GAPS',
+    );
+    assert.equal(inspectReturn(handoff, handoff.to, variant), 'CHECK_GAPS');
+    assert.deepEqual(variant, before);
+    const accepted = new Map([[id, receipt]]);
+    assert.equal(inspectReturn(handoff, handoff.to, variant, accepted), 'DUPLICATE');
+    assert.equal(inspectReturn(handoff, handoff.to, receipt, new Map([[id, variant]])), 'DUPLICATE');
+    assert.equal(
+        inspectReturn(handoff, handoff.to, { ...variant, result: { ...result, objective: 'alterado' } }, accepted),
+        'INVALID_RECEIPT',
+    );
+});
+
+test('Jira attachment inventory distinguishes required, optional, unknown, stale and legacy evidence', () => {
+    const validate = (attachments: unknown, patch = {}) =>
+        inspectReturn(handoff, handoff.to, { ...variant, result: { ...result, attachments, ...patch } });
+    const omitted = {
+        id: 'ATT01',
+        issue: 'SQUAD-125',
+        attachment_id: '12',
+        status: 'OMITTED',
+        reason: 'indisponível',
+        materiality: 'OPTIONAL',
+    };
+    const inventory = { discovered: 1, omitted: 1, analyzed: 0, items: [omitted] };
+    assert.equal(validate(inventory), 'CHECK_GAPS');
+    assert.equal(validate({ ...inventory, items: [{ ...omitted, materiality: 'REQUIRED' }] }), 'STOP');
+    assert.equal(validate({ discovered: null, omitted: 0, analyzed: 0, items: [] }), 'CHECK_GAPS');
+    assert.equal(validate({ ...inventory, items: [{ ...omitted, issue: 'SQUAD-126' }] }), 'INVALID_RECEIPT');
+    assert.equal(
+        validate({ ...inventory, omitted: 2, discovered: 2, items: [omitted, { ...omitted, id: 'ATT02' }] }),
+        'INVALID_RECEIPT',
+    );
+    assert.equal(validate({ ...inventory, analyzed: 1 }), 'INVALID_RECEIPT');
+    assert.equal(validate(undefined), 'INVALID_RECEIPT');
+    const legacy = structuredClone(handoff);
+    delete legacy.payload.attachment_inventory;
+    const old = structuredClone(variant);
+    delete old.result.attachments;
+    assert.equal(inspectReturn(legacy, handoff.to, old), 'CHECK_GAPS');
+    const fact = {
+        id: 'F02',
+        statement: 'erro',
+        kind: 'OBSERVED',
+        origin_ref: 'SQUAD-125:file',
+        attachment_ref: 'ATT01',
+    };
+    assert.equal(validate(inventory, { findings: [fact] }), 'INVALID_RECEIPT');
+    assert.equal(
+        validate(
+            { ...inventory, analyzed: 1, omitted: 0, items: [{ ...omitted, status: 'ANALYZED', observation: 'erro' }] },
+            { findings: [fact] },
+        ),
+        'CHECK_GAPS',
+    );
+});
+test('local workflow verifier enforces the catalog prefix, human pause and host selection over stdio', () => {
+    const route = { route_id: 'LT_EXTERNAL_NOTEBOOK', delivery_mode: 'MARKDOWN_FILE' };
+    const before = { ...route, accepted_stages: ['agent-router'] };
+    const after = {
+        ...route,
+        accepted_stages: ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
+    };
+    const transition = { operation: 'evaluate_transition', ...after };
+    assert.equal(
+        checkWorkflow({ ...transition, accepted_stages: ['agent-router', 'prompt-engineer'] }),
+        'INVALID_TRANSITION',
+    );
+    assert.equal(checkWorkflow({ ...transition, review_decision: 'VALIDATE' }), 'lt-code-validator');
+    assert.equal(checkWorkflow({ ...transition, review_decision: 'DELIVER' }), 'INVALID_TRANSITION');
+    assert.equal(
+        checkWorkflow({
+            ...transition,
+            review_decision: 'DELIVER',
+            accepted_stages: [...after.accepted_stages, 'lt-code-validator'],
+        }),
+        'docs-engineer',
+    );
+    assert.equal(
+        checkWorkflow({
+            operation: 'validate_handoff',
+            ...before,
+            handoff: { ...handoff, payload: { workflow: 'TECHNICAL_LEAD' } },
+        }),
+        'INVALID_HANDOFF',
+    );
+    const requests = [
+        { operation: 'validate_route', ...route },
+        { operation: 'validate_handoff', ...before, handoff },
+        { operation: 'validate_receipt', ...observed },
+        transition,
+        { operation: 'validate_receipt', ...observed, selected_agent: 'agent-root' },
+    ];
+    const commands = [
+        { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
+        { method: 'notifications/initialized' },
+        { id: 2, method: 'tools/list' },
+        ...requests.map((args, i) => ({
+            id: i + 3,
+            method: 'tools/call',
+            params: { name: 'check_workflow', arguments: args },
+        })),
+    ];
+    const child = spawnSync(process.execPath, [path.join(projectRoot, 'tools/workflow-mcp.ts')], {
+        encoding: 'utf8',
+        input: commands.map((c) => JSON.stringify({ jsonrpc: '2.0', ...c })).join('\n') + '\n',
+        timeout: 10000,
+        windowsHide: true,
+    });
+    assert.equal(child.status, 0, child.stderr);
+    assert(!child.stdout.includes('SQUAD-125'));
+    assert(!child.stdout.includes('SQUAD-126'));
+    const replies = child.stdout
+        .trim()
+        .split(/\r?\n/)
+        .map(
+            (line) =>
+                JSON.parse(line) as {
+                    result: { tools: { name: string }[]; content: { text: string }[]; protocolVersion: string };
+                },
+        );
+    assert.equal(replies[0]?.result.protocolVersion, '2025-06-18');
+    assert.deepEqual(
+        replies[1]?.result.tools.map((t) => t.name),
+        ['check_workflow'],
+    );
+    assert.deepEqual(
+        replies.slice(2).map((r) => r.result.content[0]?.text),
+        ['ROUTE', 'HANDOFF', 'CHECK_GAPS', 'AWAITING_USER_DECISION', 'INVALID_RECEIPT'],
+    );
+});
+test('one selected profile and one original are mandatory, never use surrounding text or another block', () => {
+    for (const patch of [
+        { selected_agent: null },
+        { selected_agent: 'agent-router' },
+        { summary_redundant: false },
+        { message: message + '\n' + message },
+        { message: 'Antes\n' + message },
+        { message: message.replace('Resumo:', 'Autorização:') },
+        { message: message + '\nreceipt: {}' },
+        { message: message.replace('receipt:', 'receipt: {}\nreceipt:') },
+        { message: message.replace('  task:', '  task: DISCOVER\n  task:') },
+        { message: message.replace('receipt:', 'receipt:\n  summary_redundant: true') },
+        { message: message.replace('  result:', '  result: [') },
+        { message: message.replace('  result:', '---\n  result:') },
+        { message: message.replace('  task:', '    task:') },
+    ])
+        assert.equal(checkReturnFixture(JSON.stringify({ ...observed, ...patch })), 'INVALID_RECEIPT');
+});
+
+test('no imputation across targets, attempts, outcomes or missing domain evidence', () => {
+    const { intake } = result;
+    const { jira_retrieval } = intake;
+    const review = (patch: Record<string, unknown>) => inspectReturn(handoff, handoff.to, { ...variant, ...patch });
+    for (const patch of [
+        { from: 'agent-root' },
+        { to: 'lt-root' },
+        { to: undefined },
+        { agent: handoff.to },
+        { return_to: handoff.from },
+        { id: 'T01-02-02' },
+        { task: 'REFINE_PROMPT' },
+        { outcome: 'completed' },
+        { outcome: null },
+        { outcome: 'pending' },
+        { diagnostic: { code: 'X' } },
+        { next_agent: 'prompt-engineer' },
+        { result: null },
+        { result: { status: 'PARTIAL' } },
+    ])
+        assert.equal(review(patch), 'INVALID_RECEIPT');
+    for (const patch of [
+        { status: 'BLOCKED' },
+        { status: 'COMPLETE_FOR_SCOPE' },
+        { workflow: 'SUPPORT' },
+        { sources: [{ type: 'JIRA', reference: 'SQUAD-1250' }] },
+        { findings: [{ id: 'F01' }] },
+        { findings: [{ id: 'F01', kind: 'REPORTED', statement: 'Exemplo', origin_ref: 'SQUAD-1250:description' }] },
+        { intake: null },
+        { intake: { ...intake, work_item: { key: 'SQUAD-126', source: 'JIRA' } } },
+        { intake: { ...intake, acceptance: [{ id: 'AC01' }] } },
+        { intake: { ...intake, requirements: [{ id: 'R01', origin: 'JIRA', description: 'sem origem' }] } },
+        {
+            intake: {
+                ...intake,
+                requirements: [
+                    { id: 'R01', origin: 'JIRA', description: 'outra origem', origin_ref: 'SQUAD-126:description' },
+                ],
+            },
+        },
+        { intake: { ...intake, jira_retrieval: { ...jira_retrieval, status: 'BLOCKED' } } },
+        { intake: { ...intake, jira_retrieval: { ...jira_retrieval, calls: -1 } } },
+        { intake: { ...intake, jira_retrieval: { ...jira_retrieval, items_read: ['SQUAD-1250'] } } },
+        { limitations: [], intake: { ...intake, jira_retrieval: { ...jira_retrieval, missing_or_omitted: [] } } },
+        { findings: [], intake: { ...intake, requirements: [] } },
+    ])
+        assert.equal(review({ result: { ...result, ...patch } }), 'INVALID_RECEIPT');
+});
+
+test('lossless address equivalence applies to every task, while failures still require their diagnostic', () => {
+    for (const [agent, operations] of Object.entries(tasks))
+        for (const task of operations) {
+            const h = { ...handoff, to: agent, task };
+            const failure = {
+                id,
+                from: agent,
+                to: h.from,
+                task,
+                result: null,
+                outcome: 'blocked',
+                diagnostic: {
+                    code: 'CAPABILITY_UNAVAILABLE',
+                    observed: 'Falta permissão',
+                    next_step: 'Conferir acesso',
+                },
+            };
+            assert.equal(inspectReturn(h, agent, failure), 'STOP', task);
+            assert.equal(inspectReturn(h, agent, { ...failure, diagnostic: undefined }), 'INVALID_RECEIPT', task);
+            assert.equal(inspectReturn(h, agent, { ...failure, from: undefined }), 'INVALID_RECEIPT', task);
+            assert.equal(
+                inspectReturn(h, agent, { id, from: agent, to: h.from, task, result: { status: 'READY' } }),
+                'INVALID_RECEIPT',
+                task,
+            );
+        }
+});
+
+test('a correlated envelope cannot replace the validation evidence, document path or Jira target', () => {
+    function inspect(agent: string, task: string, payload: Record<string, unknown>, result: Record<string, unknown>) {
+        return inspectReturn({ ...handoff, to: agent, task, payload }, agent, {
+            id,
+            from: agent,
+            to: handoff.from,
+            task,
+            outcome: 'completed',
+            result,
+        });
+    }
+    const request_id = 'prep-00000000-0000-4000-8000-000000000001';
+    const validation = {
+        request_id,
+        validation_status: 'COMPLETE',
+        readiness: 'READY_FOR_LT_REVIEW',
+        baseline: 'revision',
+        local_evidence: ['V01'],
+    };
+    const validate = (patch: Record<string, unknown>) =>
+        inspect('lt-code-validator', 'VALIDATE_CODE', { request_id }, { ...validation, ...patch });
+    assert.equal(validate({}), 'COMPLETE');
+    const other = 'prep-00000000-0000-4000-8000-000000000002';
+    for (const key of ['prepared_ref', 'review']) {
+        const payload = { [key]: { request_id: other } };
+        assert.equal(inspect('lt-code-validator', 'VALIDATE_CODE', payload, validation), 'INVALID_RECEIPT');
+    }
+    const rounds = [other, request_id].map((id) => ({ review: { request_id: id }, prepared_ref: { request_id: id } }));
+    assert.equal(inspect('lt-code-validator', 'VALIDATE_CODE', { request_id, rounds }, validation), 'INVALID_RECEIPT');
+    assert.equal(
+        inspect(
+            'lt-code-validator',
+            'VALIDATE_CODE',
+            { request_id, rounds },
+            { ...validation, request_ids: [other, request_id] },
+        ),
+        'COMPLETE',
+    );
+    assert.equal(validate({ request_id: 'prep-00000000-0000-4000-8000-000000000002' }), 'INVALID_RECEIPT');
+    assert.equal(validate({ local_evidence: [] }), 'INVALID_RECEIPT');
+    const file = { delivery_mode: 'MARKDOWN_FILE', path: 'docs/proposta.md' };
+    const author = (patch: Record<string, unknown>) =>
+        inspect('docs-engineer', 'AUTHOR_DELIVERABLE', file, { ...file, status: 'FILE_VERIFIED', ...patch });
+    assert.equal(author({}), 'COMPLETE');
+    assert.equal(author({ path: 'docs/outro.md' }), 'INVALID_RECEIPT');
+    assert.equal(author({ delivery_mode: 'JIRA_UPDATE' }), 'INVALID_RECEIPT');
+    const fields = { summary: 'proposta' };
+    const preview = {
+        operation: 'UPDATE',
+        target: 'SQUAD-125',
+        baseline: { key: 'SQUAD-125', updated: 'v1', fields: { summary: 'antes' } },
+        fields,
+    };
+    const update = { ...preview, authorized: true, preview };
+    for (const task of ['APPLY', 'RECONCILE_PUBLICATION']) {
+        const published = (patch: Record<string, unknown>) =>
+            inspect('jira-publisher', task, update, {
+                ...preview,
+                status: 'VERIFIED',
+                read_back: [{ key: preview.target, updated: 'v2', fields }],
+                ...patch,
+            });
+        assert.equal(published({}), 'COMPLETE');
+        assert.equal(published({ read_back: [] }), 'INVALID_RECEIPT');
+        assert.equal(published({ target: 'SQUAD-126' }), 'INVALID_RECEIPT');
+        assert.equal(published({ operation: 'CREATE' }), 'INVALID_RECEIPT');
+    }
+});
+
+test('pending selection or consultation stays pending, uncertain effects and successful writes cannot be inferred', () => {
+    const ref = {
+        request_id: 'prep-00000000-0000-4000-8000-000000000001',
+        sha256: 'a'.repeat(64),
+        source_receipt_id: id,
+    };
+    function inspect(agent: string, task: string, result: unknown, extra = {}) {
+        const h = { ...handoff, to: agent, task, payload: { prepared_ref: ref } };
+        return inspectReturn(h, agent, { id, from: agent, to: h.from, task, result, ...extra });
+    }
+    assert.equal(
+        inspect('prompt-engineer', 'REFINE_PROMPT', {
+            status: 'NEEDS_SELECTION',
+            selection_type: 'sources',
+            question: 'Fontes?',
+            options: ['A', 'B'],
+            catalog_sha256: ref.sha256,
+        }),
+        'WAIT_FOR_ANSWER',
+    );
+    assert.equal(inspect('prompt-engineer', 'REFINE_PROMPT', { status: 'NEEDS_CLARIFICATION' }), 'INVALID_RECEIPT');
+    assert.equal(
+        inspect('notebooklm-consultant', 'CONSULT', { status: 'PENDENTE', request_id: ref.request_id }),
+        'RECOVER_ONLY',
+    );
+    assert.equal(
+        inspect('notebooklm-consultant', 'RECOVER_CONSULTATION', { status: 'PENDENTE', request_id: 'outro' }),
+        'INVALID_RECEIPT',
+    );
+    assert.equal(
+        inspect('jira-publisher', 'APPLY', { status: 'UNVERIFIED_EFFECT' }, { outcome: 'pending' }),
+        'RECONCILE_ONLY',
+    );
+    assert.equal(
+        inspect(
+            'notebooklm-consultant',
+            'CONSULT',
+            { status: 'PENDENTE', request_id: ref.request_id },
+            { outcome: 'pending', diagnostic: { code: 'PENDING', observed: 'incerto', next_step: 'recuperar' } },
+        ),
+        'RECOVER_ONLY',
+    );
+    assert.equal(inspect('jira-publisher', 'APPLY', { status: 'UNVERIFIED_EFFECT' }), 'RECONCILE_ONLY');
+    assert.equal(inspect('jira-publisher', 'APPLY', { status: 'PARTIAL' }), 'INVALID_RECEIPT');
+    assert.equal(inspect('jira-publisher', 'APPLY', { status: 'VERIFIED' }), 'INVALID_RECEIPT');
+    assert.equal(inspect('docs-engineer', 'AUTHOR_DELIVERABLE', { status: 'FILE_VERIFIED' }), 'INVALID_RECEIPT');
+    assert.equal(inspect('code-implementer', 'PUBLISH_PR', { status: 'PR_VERIFIED' }), 'INVALID_RECEIPT');
+});

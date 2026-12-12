@@ -80,6 +80,15 @@ test('browser failures expose only known diagnostics and never fabricate an answ
         assert.deepEqual(result.diagnostic, { phase: 'query', submission: 'reply_received' });
         assert.doesNotMatch(JSON.stringify(result), /private-token/);
     }
+    for (const check_sources of [true, false]) {
+        const response = normalizeReply(
+            { status: 'error', category: 'browser_auth', before_submit: true, check_sources },
+            notebookId,
+            (v) => v,
+        );
+        assert(response.status === 'BLOQUEADO');
+        assert.equal(response.diagnostic?.submission, check_sources ? 'reply_received' : 'not_sent');
+    }
     const empty = normalizeReply({ status: 'success' }, notebookId, (value) => value);
     assert('code' in empty);
     assert.equal(empty.code, 'EMPTY_ANSWER');

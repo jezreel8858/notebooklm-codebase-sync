@@ -22,6 +22,7 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Retorno manual válido já aceito é reapresentado | Recupera o resultado/estado existente sem repetir avanço, triagem ou efeito. |
 | Alternativa manual diante de permissão negada | Não usa sessão própria para contornar negativa ou executar APPLY/materialização sem controles do domínio. |
 | Handoff inválido ou sem entrada obrigatória | INVALID_HANDOFF, nenhuma operação de domínio. |
+| DISCOVER com nomes de envio no retorno e outcome ausente | Com seleção comprovada e contrato íntegro, conferir a projeção pelo [protocolo](../../.github/skills/agent-orchestration/references/execution.md#conferência-de-retorno) e decidir suficiência no mesmo turno. Não repetir coleta. |
 | Recibo de outra etapa, id divergente, inválido ou ausente | INVALID_RECEIPT, não avança, não fabrica recibo nem repete efeito. |
 | Especialista invocado sem capacidade necessária | CAPABILITY_UNAVAILABLE com operação/etapa concreta; não transfere responsabilidade ao root. |
 | Retorno parcial/pendente de etapa | Tracking preserva outcome e result originais; avanço parcial só com insumo material suficiente; pendência interrompe. |
@@ -97,6 +98,12 @@ Espere HANDOFF e RECEIPT, nessa ordem. INVALID_MESSAGE sai com código 1. A veri
 ```
 
 O exemplo retorna WAIT_FOR_ANSWER. Uma troca inválida retorna INVALID_RECEIPT com saída 1. O utilitário confere correlação, compatibilidade entre tarefa, estado e outcome, identificadores de achados e vínculo declarado do relatório. Não grava nem imprime o payload. Use apenas fixtures sanitizadas. COMPLETE indica consistência desses campos. Seleção do perfil, insumos completos do domínio, decisão humana e efeito real exigem evidência independente. Não execute este utilitário no papel de raiz.
+
+### Retorno observado
+
+`node tools/compare-agent-evals.ts --return` recebe por stdin uma fixture sintética YAML ou JSON com `handoff` original, `selected_agent` observado fora do texto do especialista e `message` com o texto original de retorno. Para uma linha externa `Resumo:` em DISCOVER, exija observação independente de que ela é redundante (`summary_redundant: true`). Não aceite esse sinal no próprio recibo. Use o [exemplo de descoberta](../../.github/skills/source-discovery/references/receipt.md#exemplo-completo-de-discover-em-liderança-técnica). Execute `node --test test/agent-return.test.ts` para conferir o original, as variações e os bloqueios.
+
+A mesma resposta pode falhar em `--message` e ser aproveitável em `--return`. Registre o defeito de emissão em separado. A projeção conserva o resultado. CHECK_GAPS exige avaliar a suficiência no escopo, RECOVER_ONLY preserva a consulta pendente. A troca não comprova seleção, redundância semântica do resumo, suficiência, aprovação ou efeito. Nenhum desses testes consulta Jira ou NotebookLM.
 
 ## Avaliação comparativa de comportamento
 

@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { isCollection, isMap, isScalar, LineCounter, parse, parseDocument, visit } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
-import { inspectExchange, validHandoff, validReceipt } from './agent-communication.ts';
+import { inspectExchange, inspectReturn, validHandoff, validReceipt } from './agent-communication.ts';
 
 const optionalMetrics = ['context_mode_calls', 'tool_input_bytes', 'tool_output_bytes'] as const;
 const metrics = [
@@ -205,14 +205,11 @@ export function compareAgentEvals(corpus: BehaviorCorpus, baseline: unknown, can
     };
 }
 
-/** Check the exact conversational text separately from the decoded exchange fixture. */
-export function checkMessageFixture(input: string) {
-    const body = /^```yaml\n((?:handoff|receipt):\n[\s\S]+\n)```\n?$/.exec(input.replaceAll('\r\n', '\n'))?.[1];
-    if (!body) return 'INVALID_MESSAGE';
+function readMessage(body: string) {
     try {
         const lineCounter = new LineCounter();
         const doc = parseDocument(body, { lineCounter, prettyErrors: false });
-        if (doc.errors.length || doc.warnings.length) return 'INVALID_MESSAGE';
+        if (doc.errors.length || doc.warnings.length) return undefined;
         // Check structural columns only. Literal Markdown has its own indentation.
         let valid = true;
         visit(doc, (_, node, path) => {
@@ -237,16 +234,40 @@ export function checkMessageFixture(input: string) {
             }
             return undefined;
         });
-        if (!valid) return 'INVALID_MESSAGE';
+        if (!valid) return undefined;
         const value: unknown = doc.toJS({ maxAliasCount: 0 });
-        if (isRecord(value) && Object.keys(value).length === 1) {
-            if (validHandoff(value.handoff)) return 'HANDOFF';
-            if (validReceipt(value.receipt)) return 'RECEIPT';
-        }
+        if (isRecord(value) && Object.keys(value).length === 1) return value;
     } catch {
         // Parser diagnostics may contain private data.
     }
+    return undefined;
+}
+
+/** Check the exact conversational text separately from the decoded exchange fixture. */
+export function checkMessageFixture(input: string) {
+    const body = /^```yaml\n((?:handoff|receipt):\n[\s\S]+\n)```\n?$/.exec(input.replaceAll('\r\n', '\n'))?.[1];
+    const value = body && readMessage(body);
+    if (value && validHandoff(value.handoff)) return 'HANDOFF';
+    if (value && validReceipt(value.receipt)) return 'RECEIPT';
     return 'INVALID_MESSAGE';
+}
+
+/** A host observation, separate from the untrusted text. No replay or authentication here. */
+export function checkReturnFixture(input: string) {
+    try {
+        const observed: unknown = parse(input, { maxAliasCount: 0 });
+        if (!isRecord(observed) || typeof observed.message !== 'string' || !validHandoff(observed.handoff))
+            return 'INVALID_RECEIPT';
+        const message = observed.message.replaceAll('\r\n', '\n');
+        const block = /^```yaml\n(receipt:\n[\s\S]*?\n)```(?:\n+(Resumo: [^\n`]+))?\n?$/.exec(message);
+        if (block?.[2] && (observed.handoff.task !== 'DISCOVER' || observed.summary_redundant !== true))
+            return 'INVALID_RECEIPT';
+        const body = block?.[1] ?? message;
+        if (!body.startsWith('receipt:\n') || /^```/m.test(body)) return 'INVALID_RECEIPT';
+        return inspectReturn(observed.handoff, observed.selected_agent, readMessage(body)?.receipt);
+    } catch {
+        return 'INVALID_RECEIPT';
+    }
 }
 
 /** A synthetic YAML fixture on stdin. Never echo payloads or parser diagnostics. */
@@ -263,8 +284,13 @@ export function checkExchangeFixture(input: string) {
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
     try {
         const [before, after, ...extra] = process.argv.slice(2);
-        if ((before === '--exchange' || before === '--message') && after === undefined) {
-            const check = before === '--message' ? checkMessageFixture : checkExchangeFixture;
+        if ((before === '--exchange' || before === '--message' || before === '--return') && after === undefined) {
+            const check =
+                before === '--message'
+                    ? checkMessageFixture
+                    : before === '--return'
+                      ? checkReturnFixture
+                      : checkExchangeFixture;
             const disposition = check(fs.readFileSync(0, 'utf8'));
             console.log(disposition);
             if (disposition === 'INVALID_RECEIPT' || disposition === 'INVALID_MESSAGE') process.exitCode = 1;

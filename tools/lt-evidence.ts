@@ -19,7 +19,7 @@ import {
 
 import { consultationTargetPolicy, consultationsDirectory, reviewSources } from './consultation-preparation.ts';
 import { implementationRequest, resolveImplementation, loadEvidenceConfig } from './implementation-resolution.ts';
-import { implementationCheckout, CheckoutError } from './implementation-checkout.ts';
+import { implementationCheckout, inspectReserved, CheckoutError } from './implementation-checkout.ts';
 import { digestPattern } from './agent-communication.ts';
 
 const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
@@ -88,6 +88,20 @@ async function main(): Promise<void> {
             git,
             scope,
         );
+        if (scope && executable && (operation === 'resume' || operation === 'inspect')) {
+            const context = {
+                workspace: projectRoot,
+                baseDir: config.baseDir,
+                root: process.env.IMPLEMENTATION_ROOT ?? '',
+                executable,
+            };
+            output(
+                inspectReserved(context, scope, selection.notebook, extra[0]!, operation, resolved.plan_sha256),
+                true,
+                sanitize,
+            );
+            return;
+        }
         if (!scope || !resolved.plan || !checkout) {
             const valid = !scope || !!resolved.plan;
             output(

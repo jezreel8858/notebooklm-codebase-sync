@@ -9,7 +9,7 @@ Para ler uma história, enabler ou épico específico, use `jira_get_issue`:
 ```json
 {
   "issue_key": "SQUAD-123",
-  "fields": "summary,description,issuetype,status,updated",
+  "fields": "summary,description,issuetype,status,updated,attachment",
   "comment_limit": 0,
   "update_history": false
 }
@@ -75,10 +75,10 @@ O backend verificado pesquisa por similaridade e pode carregar seu catálogo int
 O mantenedor da IDE pode configurar o servidor sooperset/mcp-atlassian, fora do Git, com as proteções documentadas:
 ```dotenv
 READ_ONLY_MODE=true
-ENABLED_TOOLS=jira_get_issue,jira_search,jira_search_fields
+ENABLED_TOOLS=jira_get_issue,jira_search,jira_search_fields,jira_get_issue_images,jira_download_attachments
 JIRA_PROJECTS_FILTER=SQUAD
 ```
-Substitua SQUAD pelos projetos realmente autorizados. Se a descoberta de campos não for necessária, retire a ferramenta. Utilize credencial/conta com permissões mínimas; filtros do servidor complementam as permissões Jira. Não altere essas opções pelo agente. A configuração acima atende o source-discovery no modo TECHNICAL_LEAD. Para SUPPORT, habilite adicionalmente `jira_get_issue_images` e `jira_download_attachments` no servidor, quando autorizadas, conforme [imagens e anexos](attachments.md). Apenas source-discovery solicita ferramentas desta integração de coleta. jira-publisher usa outra integração de publicação, conforme [write-operations](write-operations.md); raiz, autor documental, consultor e validador não usam Jira diretamente. Se o host não aplicar a seleção de ferramentas, o mantenedor deve limitar o MCP no servidor/IDE; instruções não impedem tecnicamente toda chamada. Outros fornecedores têm configurações diferentes.
+Substitua SQUAD pelos projetos realmente autorizados. Se a descoberta de campos não for necessária, retire a ferramenta. Utilize credencial/conta com permissões mínimas; filtros do servidor complementam as permissões Jira. Não altere essas opções pelo agente. Para ambos os modos, habilite mídia apenas quando permitida. Em SUPPORT mantenha a restrição a get_issue e às duas ferramentas de anexo.
 
 Referências verificadas:
 - [Schema do MCP na revisão consultada](https://github.com/sooperset/mcp-atlassian/blob/fdcec2e0ef46613ab7a4116a59278321592746a1/src/mcp_atlassian/servers/jira.py)

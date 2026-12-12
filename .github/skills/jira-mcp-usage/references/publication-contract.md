@@ -10,9 +10,16 @@ Exemplo abreviado de `receipt.result` dentro do bloco YAML comum. O conteúdo in
 status: PREVIEW_READY
 operation: UPDATE
 target: "EXEMPLO-1"
+fields: {summary: "Título proposto"}
+baseline:
+  key: EXEMPLO-1
+  updated: "2026-01-01T12:00:00Z"
+  fields: {summary: "Anterior"}
 ```
 
 ## PREPARE (sem escrita)
+
+Preserve operation e target em todos os handoffs e retornos. Para UPDATE, target é a chave e fields contém os campos propostos. Em alteração focal use strategy FOCAL, preserve a proposta em proposed_fields e devolva fields com valores finais completos. Para CREATE, target é o projeto e fields contém a lista items aprovada em ordem. A baseline de criação identifica project e types confirmados. Em APPLY e RECONCILE_PUBLICATION envie preview íntegra. APPLY exige authorized true e baseline reconferida idêntica à prévia. Para VERIFIED e NO_CHANGE retorne fields finais e read_back em ordem, uma entrada por alvo com key, updated e fields lidos. Use somente dados de leitura real.
 
 Entrada: modalidade, workflow, alvo e operação solicitados, identidade da integração dedicada/instância autorizada, proposta de campos exatos, origem/parecer, restrições, autorização humana já concedida se houver. Leia apenas dados atuais necessários segundo [write-operations.md](write-operations.md). Retorne PREVIEW_READY ou BLOCKED/PARTIAL. A prévia contém:
 

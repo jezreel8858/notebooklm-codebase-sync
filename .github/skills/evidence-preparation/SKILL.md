@@ -16,7 +16,7 @@ Aplique em SUPPORT e TECHNICAL_LEAD com anexos. O [guia do operador](../../../do
 
 ## Descoberta
 
-O source-discovery mantém suas ferramentas e limites. Use [anexos Jira](../jira-mcp-usage/references/attachments.md) apenas em SUPPORT. Se a fonte não couber no MCP, devolva identidade, metadados autorizados e lacuna. Para arquivos do chat ou grandes volumes, o operador ou host disponibiliza o pacote por referência. Não use a CLI seletiva para contornar uma negativa.
+O source-discovery mantém suas ferramentas e limites. Use [anexos Jira](../jira-mcp-usage/references/attachments.md) em SUPPORT e TECHNICAL_LEAD. Se a fonte não couber no MCP, devolva identidade, metadados autorizados e lacuna. Para arquivos do chat ou grandes volumes, o operador ou host disponibiliza o pacote por referência. Não use a CLI seletiva para contornar uma negativa.
 
 ## Preparação
 

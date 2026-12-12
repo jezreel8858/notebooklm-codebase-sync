@@ -6,7 +6,7 @@ Contrato instrucional, não runtime, sandbox ou prova de identidade/efeito. Dele
 
 Em toda delegação e em todo retorno, inclusive pendência, recuperação, bloqueio e falha, envie **um único bloco Markdown** sem texto externo. Abra com três crases seguidas de `yaml` e feche com três crases, em linhas próprias. A raiz envia somente `handoff`. O especialista devolve somente `receipt`. Não ecoe a entrada nem envie JSON, prosa ou apenas o resultado.
 
-Use um documento YAML em bloco, dois espaços por nível e uma única chave externa. Mantenha o envelope e os campos de payload, result e diagnostic em bloco. Listas curtas e valores internos podem ser compactos. Preserve tipos, ordem das listas e valores decodificados. Cite strings ambíguas e hashes. Para Markdown multilinha, preserve as quebras com escalar literal recuado ou string com escapes, inclusive quando houver código cercado no conteúdo. Use apenas os campos do exemplo e, em falha ou bloqueio, receipt.diagnostic.
+Use um documento YAML em bloco, dois espaços por nível e uma única chave externa. Mantenha o envelope e os campos de payload, result e diagnostic em bloco. Listas curtas e valores internos podem ser compactos. Preserve tipos, ordem das listas e valores decodificados. Cite strings ambíguas e hashes. Para Markdown multilinha, preserve as quebras com escalar literal recuado ou string com escapes, inclusive quando houver código cercado no conteúdo. Use apenas os campos do exemplo e, em falha, bloqueio ou PENDENTE diagnosticado, receipt.diagnostic.
 
 A regra vale para o texto entre agentes. Preserve argumentos nativos das ferramentas, JSON dos helpers e artefatos, perguntas ao humano e entregas ao desenvolvedor conforme seus contratos. O destinatário nunca define a próxima etapa.
 
@@ -42,7 +42,7 @@ receipt:
       missing: "Ambiente afetado"
 ```
 
-Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
+Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Apenas para a retomada pré-envio vinculada de CONSULT, acrescente retry_not_sent true conforme continuity.md. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
 
 | Destinatário | task |
 | --- | --- |
@@ -56,7 +56,9 @@ Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = 
 | docs-engineer | AUTHOR_DELIVERABLE |
 | jira-publisher | PREPARE, APPLY, RECONCILE_PUBLICATION |
 
-Retorne diretamente um único recibo na resposta do subagente, sem comandos echo/printf ou arquivo auxiliar, com id/task originais, agent = to e return_to = from. result contém o resultado integral necessário do contrato de domínio (objeto ou parecer estruturado), sem duplicação. Preserve status/readiness próprios, evidências, limites e efeitos; nunca invente recibos. Na ausência de resultado utilizável, result pode ser null em falha/bloqueio.
+Antes de operar, valide o handoff e reserve a identificação do retorno. Antes de responder, confira as seis chaves de `receipt` na ordem do exemplo. Copie `id` e `task`, use `agent` igual a `handoff.to` e `return_to` igual a `handoff.from`. Os nomes `from`, `to` e `payload` pertencem exclusivamente ao envio. Defina `outcome` pela tabela, mesmo quando `result` já contém `status`. Em blocked/failed acrescente `diagnostic`. PENDENTE também admite esse diagnóstico quando observado. Corrija o próprio envelope antes de devolver, sem repetir trabalho. Termine na cerca de fechamento, sem resumo externo.
+
+Retorne diretamente na resposta do subagente, sem comandos echo/printf ou arquivo auxiliar. result contém o resultado integral necessário do contrato de domínio (objeto ou parecer estruturado), sem duplicação. Preserve status/readiness próprios, evidências, limites e efeitos; nunca invente recibos. Na ausência de resultado utilizável, result pode ser null em falha/bloqueio.
 
 | outcome | Condição |
 | --- | --- |

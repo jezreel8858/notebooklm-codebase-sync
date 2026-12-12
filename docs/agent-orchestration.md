@@ -110,7 +110,28 @@ Entregue o relatório ao desenvolvedor para avaliação. O recibo mantém `retur
 
 Todos os dez perfis seguem a mesma organização: Perfil operacional, Escopo e Guardrails, Pre-fetch, Contrato de entrada, Protocolo operacional numerado, Contrato de saída, Condições de parada e Checklist de conclusão. A raiz segue o protocolo de execution.md. O handoff compartilhado define apresentação, correlação, tarefas, estados e diagnóstico do especialista. A raiz trata o diagnóstico de seleção e transporte. O detalhamento de domínio é carregado na fase pertinente. Escopo e Guardrails tem quatro blocos canônicos: Responsabilidades permitidas; Território e capacidades; Fora de escopo; Guardrails críticos. Regras globais de autoridade e segurança ficam em AGENTS.md, protocolos e orçamentos nas skills; os perfis explicitam fronteiras específicas sem repetir todo o procedimento. A adaptação se baseia também no [protocolo da raiz do Deep Agents](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-root.agent.md) e no [contrato de despacho](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/references/dispatch-runtime.md), sem importar controlador, manifests ou gates daquele projeto.
 
-A raiz envia cada `handoff` e recebe cada `receipt` em um único bloco Markdown identificado como `yaml`, inclusive em erro e recuperação. A entrega humana e o JSON dos helpers conservam seus formatos. A [homologação](../eval/agent-routing/README.md) distingue o texto emitido da renderização do host e separa a verificação individual (`--message`) da correlação (`--exchange`). Os verificadores são locais e não interceptam o chat.
+### Verificador local do fluxo
+
+O `agent-root` pode usar uma ferramenta local de leitura para conferir o mesmo contrato exercitado pelos testes. Configure o servidor stdio no host com Node compatível com o projeto e dependências instaladas no checkout confiável. Ajuste o caminho absoluto e a chave de servidores conforme o cliente. Reinicie o servidor ao mudar de revisão ou catálogo.
+
+```json
+{
+  "mcpServers": {
+    "workflow-contract": {
+      "command": "node",
+      "args": ["D:/workspace/notebooklm-codebase-sync/tools/workflow-mcp.ts"]
+    }
+  }
+}
+```
+
+Confira a exposição de `workflow-contract/check_workflow` somente à raiz. A operação validate_route recebe route_id e delivery_mode. Para validate_handoff, validate_receipt e evaluate_transition siga o [protocolo](../.github/skills/agent-orchestration/references/execution.md#verificação-local-pela-raiz). Use apenas conteúdo sanitizado, até 256 KiB por requisição. O servidor lê o catálogo local e devolve um código ou o próximo perfil, sem executar comandos, consultar integrações ou armazenar a conversa. A ferramenta avalia os dados fornecidos pelo host. A autenticação do perfil e as decisões humanas continuam sob responsabilidade do host. Sem configuração a conferência é manual.
+
+### Mensagens entre agentes
+
+A raiz envia cada `handoff` e recebe cada `receipt` em um único bloco Markdown identificado como `yaml`, inclusive em erro e recuperação. A entrega humana e o JSON dos helpers conservam seus formatos. A [homologação](../eval/agent-routing/README.md) distingue o texto emitido da renderização do host e separa a verificação individual (`--message`) da correlação (`--exchange`). O ensaio `--return` cobre também a [conferência de retorno](../.github/skills/agent-orchestration/references/execution.md#conferência-de-retorno) com a seleção observada no host. Os verificadores são locais e não interceptam o chat.
+
+Se o Jira já trouxe o sintoma e a expectativa, uma descoberta parcial pode sustentar a preparação da consulta. A raiz verifica o retorno e registra as limitações na mesma tentativa. Se o texto só mencionar uma imagem que contém a única evidência do erro, a raiz solicita o dado que falta. O [contrato de descoberta](../.github/skills/source-discovery/references/receipt.md#decisão-de-suficiência) separa essas situações e mantém a contagem de chamadas. Um defeito de formato nunca justifica repetir uma leitura ou um efeito.
 
 O [handoff comum](../.github/skills/agent-orchestration/references/handoff.md) correlaciona id, origem, destinatário, task e payload com receipt.id, agent, return_to, task, outcome e result. O resultado de domínio mantém seus status e identificadores; o envelope não é prova de execução. O [protocolo de execução](../.github/skills/agent-orchestration/references/execution.md) conserva tracking compacto na sessão e exige recibo válido antes de avançar. Em pendência, preserve IDs e fase; não crie journal/telemetria adicionais.
 

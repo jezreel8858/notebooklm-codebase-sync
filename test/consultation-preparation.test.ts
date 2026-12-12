@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { inspectExchange } from '../tools/agent-communication.ts';
+import { inspectExchange, inspectReturn } from '../tools/agent-communication.ts';
 import { fingerprint, saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { consultNotebook, parseRequest } from '../tools/consultation-client.ts';
 import type { ConsultationRequest, ConsultationResult } from '../tools/consultation-client.ts';
@@ -123,6 +123,86 @@ function prepare(directory: string): PreparedReference {
     return prepareConsultation(directory, id, root, receiptId).prepared_ref;
 }
 
+test('an unspecified format is normalized and an external Jira key must agree with LT intake', (t) => {
+    const dir = workspace(t);
+    const publish = (key: string | null) => {
+        const { request_id: id } = allocatePreparation(dir);
+        const value = artifact(id);
+        Object.assign(value.receipt.result, {
+            workflow: 'TECHNICAL_LEAD',
+            mode: 'SOLUTION_ADVISORY',
+            route_id: 'LT_EXTERNAL_NOTEBOOK',
+            scope: { ...value.receipt.result.scope, issue_key: key },
+            output_requirements: { format: null, diagram_type: null, requirements: [] },
+            normalization: {
+                work_item: { type: 'BUG', key: 'DEMO-1', title: 'Exemplo' },
+                requirement_ids: ['R01'],
+                acceptance_ids: [],
+            },
+        });
+        draft(dir, id, value);
+        return prepareConsultation(dir, id, root, receiptId);
+    };
+    assert.throws(() => publish(null), /chave Jira/);
+    assert.throws(() => publish('DEMO-10'), /chave Jira/);
+    assert.equal(publish('DEMO-1').output_requirements.format, 'texto');
+});
+
+test('one explicit recovery of a proven pre-send failure keeps both results and excludes concurrent submissions', async (t) => {
+    const dir = workspace(t),
+        ref = prepare(dir);
+    const retry = { ...linkedOptions, retryNotSent: true };
+    const never = async (): Promise<ConsultationResult> => assert.fail('replay');
+    await assert.rejects(executePreparation(dir, ref, root, never, retry));
+    const failure: ConsultationResult = {
+        status: 'BLOQUEADO',
+        code: 'CANCELLED',
+        message: 'antes',
+        diagnostic: { phase: 'initialize', submission: 'not_sent' },
+    };
+    await executePreparation(dir, ref, root, async () => failure, linkedOptions);
+    assert.deepEqual((await executePreparation(dir, ref, root, never, linkedOptions)).result, failure);
+    const original = path.join(dir, ref.request_id + '.result.json');
+    const before = fs.readFileSync(original);
+    let calls = 0;
+    const run = async () => {
+        calls++;
+        return answer;
+    };
+    await Promise.all([executePreparation(dir, ref, root, run, retry), executePreparation(dir, ref, root, run, retry)]);
+    assert.equal(calls, 1);
+    assert.deepEqual(fs.readFileSync(original), before);
+    assert.deepEqual(
+        (await executePreparation(dir, ref, root, never, { ...linkedOptions, recoverOnly: true })).result,
+        answer,
+    );
+    const other = prepare(dir);
+    await executePreparation(
+        dir,
+        other,
+        root,
+        async () => ({ ...failure, diagnostic: { phase: 'query', submission: 'unknown' } }),
+        linkedOptions,
+    );
+    assert.equal((await executePreparation(dir, other, root, never, retry)).result.status, 'BLOQUEADO');
+    assert(!fs.existsSync(path.join(dir, other.request_id + '.retry.started')));
+});
+
+test('two preparations from one parent can reserve only one next round', async (t) => {
+    const dir = workspace(t),
+        ref = prepare(dir);
+    const { review } = await executePreparation(dir, ref, root, async () => answer, linkedOptions);
+    assert(review);
+    const next = () => followUp(dir, ref.request_id, review.checkpoint, 'Fatos.');
+    const first = next(),
+        other = next();
+    await executePreparation(dir, first.prepared_ref, root, async () => answer, linkedOptions);
+    await assert.rejects(
+        executePreparation(dir, other.prepared_ref, root, async () => assert.fail('second child'), linkedOptions),
+        errorCode('ROUND_ALREADY_LINKED'),
+    );
+    assert(!fs.existsSync(path.join(dir, other.prepared_ref.request_id + '.started')));
+});
 function errorCode(code: string) {
     return (error: unknown): boolean => error instanceof PreparationError && error.code === code;
 }
@@ -548,6 +628,23 @@ test('review delivers the full sanitized Markdown and native evidence to the act
         };
         const receipt = { id: handoff.id, task, agent: handoff.to, return_to: root, outcome: 'partial', result };
         assert.equal(inspectExchange(handoff, receipt), 'AWAITING_USER_DECISION');
+        const observed = { id: handoff.id, task, from: handoff.to, to: root, result };
+        assert.equal(inspectReturn(handoff, handoff.to, observed), 'AWAITING_USER_DECISION');
+        assert.equal(
+            inspectReturn(handoff, handoff.to, { ...observed, result: { ...result, status: 'OK' } }),
+            'AWAITING_USER_DECISION',
+        );
+        assert.equal(
+            inspectReturn(handoff, handoff.to, { ...observed, result: { ...result, review: null } }),
+            'INVALID_RECEIPT',
+        );
+        assert.equal(
+            inspectReturn(handoff, handoff.to, {
+                ...observed,
+                result: { ...result, review: { ...review, released_stages: ['lt-code-validator'] } },
+            }),
+            'INVALID_RECEIPT',
+        );
         assert.equal(
             inspectExchange(handoff, { ...receipt, outcome: 'completed', result: { ...result, status: 'OK' } }),
             'AWAITING_USER_DECISION',

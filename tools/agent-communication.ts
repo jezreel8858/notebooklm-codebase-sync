@@ -1,6 +1,20 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
+import { missingRequiredAttachment, validDiscovery } from './discovery-receipt.ts';
+import { isConsultationNotebookId } from './consultation-client.ts';
+import { jiraKey } from './evidence-jira.ts';
 import { isPreparedId } from './consultation-paths.ts';
+
+import {
+    workflow,
+    publicationReady,
+    validProposal,
+    validRepositories,
+    verifiedPr,
+    verifiedTests,
+    validationOrigin,
+    sameFindings,
+} from './workflow-rules.ts';
 
 export const activeRoot = 'agent-root';
 export const historicalRoot = 'lt-root';
@@ -20,6 +34,10 @@ export const tasks = {
 
 function text(v: unknown): v is string {
     return typeof v === 'string' && !!v.trim();
+}
+
+function hasContent(value: unknown) {
+    return text(value) || (Array.isArray(value) ? value.length > 0 : isRecord(value) && Object.keys(value).length > 0);
 }
 
 function validAddress(id: unknown, root: unknown, agent: unknown, task: unknown, stored = false) {
@@ -63,7 +81,11 @@ export function validHandoff(
 export function validReceipt(r: unknown): r is Record<string, unknown> {
     if (!isRecord(r) || !validAddress(r.id, r.return_to, r.agent, r.task)) return false;
     const { outcome, result, diagnostic } = r;
-    if (outcome === 'blocked' || outcome === 'failed') {
+    if (
+        outcome === 'blocked' ||
+        outcome === 'failed' ||
+        (outcome === 'pending' && isRecord(result) && result.status === 'PENDENTE' && diagnostic !== undefined)
+    ) {
         return (
             Object.keys(r).length === 7 &&
             (result === null || isRecord(result)) &&
@@ -93,6 +115,15 @@ function hasReference(payload: Record<string, unknown>) {
         digestPattern.test(ref.sha256) &&
         text(ref.source_receipt_id) &&
         receiptIdPattern.test(ref.source_receipt_id)
+    );
+}
+
+export function consultationInput(h: Record<string, unknown>) {
+    if (!isRecord(h.payload)) return false;
+    const { retry_not_sent, ...reference } = h.payload;
+    return (
+        (!('retry_not_sent' in h.payload) || (retry_not_sent === true && h.task === 'CONSULT')) &&
+        hasReference(reference)
     );
 }
 
@@ -153,6 +184,11 @@ function implementationExchange(
     result: Record<string, unknown>,
 ) {
     const { plan_sha256, revision_sha256, status } = result;
+    if (
+        task !== 'RECONCILE_PR' &&
+        (payload.baseline_status === 'REVALIDATION_REQUIRED' || result.baseline_status === 'REVALIDATION_REQUIRED')
+    )
+        return 'STOP';
     if (!digest(plan_sha256) || plan_sha256 !== payload.plan_sha256 || !digest(revision_sha256))
         return 'INVALID_RECEIPT';
     if (task === 'IMPLEMENT' || task === 'FIX_IMPLEMENTATION') {
@@ -163,13 +199,15 @@ function implementationExchange(
                 (!digest(payload.revision_sha256) || payload.revision_sha256 === revision_sha256))
         )
             return 'INVALID_RECEIPT';
-        if (status === 'TESTS_FAILED' && outcome === 'partial') return 'CHECK_GAPS';
-        return status === 'IMPLEMENTED' && outcome === 'completed' && result.tests_passed === true
+        if (status === 'TESTS_FAILED' && outcome === 'partial' && verifiedTests(result, false)) return 'CHECK_GAPS';
+        return status === 'IMPLEMENTED' && outcome === 'completed' && verifiedTests(result, true)
             ? 'REVIEW_REQUIRED'
             : 'INVALID_RECEIPT';
     }
     if (payload.revision_sha256 !== revision_sha256) return 'INVALID_RECEIPT';
     if (task === 'REVIEW_IMPLEMENTATION') {
+        if (!validRepositories(payload.repositories) || !isDeepStrictEqual(payload.repositories, result.repositories))
+            return 'INVALID_RECEIPT';
         if (
             status === 'CHANGES_REQUESTED' &&
             outcome === 'partial' &&
@@ -179,7 +217,7 @@ function implementationExchange(
             return 'CHECK_GAPS';
         return status === 'REVIEWED' &&
             outcome === 'completed' &&
-            payload.tests_passed === true &&
+            verifiedTests(payload, true) &&
             Array.isArray(result.findings) &&
             result.findings.length === 0
             ? 'REVIEWED'
@@ -191,7 +229,7 @@ function implementationExchange(
     if (
         status !== 'PR_VERIFIED' ||
         outcome !== 'completed' ||
-        !Array.isArray(payload.repositories) ||
+        !validRepositories(payload.repositories) ||
         !payload.repositories.length ||
         !Array.isArray(result.pull_requests) ||
         result.pull_requests.length !== payload.repositories.length
@@ -212,13 +250,53 @@ function implementationExchange(
             text(t.head) &&
             /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(t.head) &&
             pr.head === t.head &&
-            pr.draft === true &&
-            text(pr.url) &&
-            pr.url.startsWith('https://')
+            verifiedPr(pr, t)
         );
     })
         ? 'COMPLETE'
         : 'INVALID_RECEIPT';
+}
+
+function returnView(h: Record<string, unknown>, original: unknown) {
+    if (!isRecord(original)) return undefined;
+    let view = original;
+    if ('from' in original || 'to' in original) {
+        const { from, to, ...rest } = original;
+        if ('agent' in rest || 'return_to' in rest || from !== h.to || to !== h.from) return undefined;
+        view = { ...rest, agent: from, return_to: to };
+    }
+    if (!matchesReceipt(h, view)) return undefined;
+    if (!('outcome' in view) && isRecord(view.result)) {
+        const status = view.result.status;
+        if (h.task === 'DISCOVER' && (status === 'PARTIAL' || status === 'COMPLETE_FOR_SCOPE'))
+            view = { ...view, outcome: status === 'PARTIAL' ? 'partial' : 'completed' };
+        else if (h.to === 'notebooklm-consultant' && (status === 'OK' || status === 'PARCIAL'))
+            // inspectExchange still requires the report and checkpoint. The only valid disposition is G11.
+            view = { ...view, outcome: status === 'OK' ? 'completed' : 'partial' };
+        else if (
+            status === 'NEEDS_SELECTION' ||
+            status === 'NEEDS_CLARIFICATION' ||
+            status === 'PENDENTE' ||
+            status === 'UNVERIFIED_EFFECT'
+        )
+            view = { ...view, outcome: 'pending' };
+    }
+    return view;
+}
+
+/** Compare a single return with the original dispatch and independently observed host selection.
+ * Never repair the result, assume a missing address, or turn an uncertain effect into success. */
+export function inspectReturn(
+    h: unknown,
+    selectedAgent: unknown,
+    original: unknown,
+    accepted?: ReadonlyMap<string, unknown>,
+) {
+    if (!validHandoff(h) || h.to !== selectedAgent) return 'INVALID_RECEIPT';
+    const view = returnView(h, original);
+    const decision = inspectExchange(h, view);
+    if (decision === 'INVALID_RECEIPT' || !accepted?.has(h.id)) return decision;
+    return isDeepStrictEqual(view, returnView(h, accepted.get(h.id))) ? 'DUPLICATE' : 'INVALID_RECEIPT';
 }
 
 /** Offline contract check over an observed pair. Domain evidence and actual effects still require review. */
@@ -231,7 +309,7 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
     const status = result.status;
     switch (h.to) {
         case 'notebooklm-consultant':
-            if (!hasReference(h.payload) || !isRecord(h.payload.prepared_ref)) return 'INVALID_RECEIPT';
+            if (!consultationInput(h) || !isRecord(h.payload.prepared_ref)) return 'INVALID_RECEIPT';
             if (result.request_id !== h.payload.prepared_ref.request_id) return 'INVALID_RECEIPT';
             if (status === 'PENDENTE' && outcome === 'pending' && !result.review) return 'RECOVER_ONLY';
             if (!bindsReview(h.payload.prepared_ref, r, result)) return 'INVALID_RECEIPT';
@@ -242,14 +320,22 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
                 ? 'AWAITING_USER_DECISION'
                 : 'INVALID_RECEIPT';
         case 'jira-publisher':
-            if (h.task === 'PREPARE' && status === 'PREVIEW_READY' && outcome === 'pending')
-                return 'WAIT_FOR_AUTHORIZATION';
             if (
                 h.task !== 'PREPARE' &&
                 outcome === 'pending' &&
                 (status === 'UNVERIFIED_EFFECT' || status === 'PARTIAL')
             )
                 return 'RECONCILE_ONLY';
+            if (
+                (result.operation !== 'UPDATE' && result.operation !== 'CREATE') ||
+                !hasContent(result.target) ||
+                ('operation' in h.payload && result.operation !== h.payload.operation) ||
+                ('target' in h.payload && !isDeepStrictEqual(result.target, h.payload.target))
+            )
+                return 'INVALID_RECEIPT';
+            if (status !== 'PARTIAL' && !publicationReady(h.task, h.payload, result)) return 'INVALID_RECEIPT';
+            if (h.task === 'PREPARE' && status === 'PREVIEW_READY' && outcome === 'pending')
+                return 'WAIT_FOR_AUTHORIZATION';
             if (status === 'PARTIAL' && outcome === 'partial') return 'CHECK_GAPS';
             return h.task !== 'PREPARE' && (status === 'VERIFIED' || status === 'NO_CHANGE') && outcome === 'completed'
                 ? 'COMPLETE'
@@ -258,6 +344,15 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
         case 'code-reviewer':
             return implementationExchange(h.task, h.payload, outcome, result);
         case 'lt-code-validator':
+            if (!validationOrigin(h.payload, result)) return 'INVALID_RECEIPT';
+            if (
+                outcome === 'completed' &&
+                (!text(result.request_id) ||
+                    !isPreparedId(result.request_id) ||
+                    !hasContent(result.baseline) ||
+                    !hasContent(result.local_evidence))
+            )
+                return 'INVALID_RECEIPT';
             if (
                 h.payload.intent === 'IMPLEMENT' &&
                 outcome === 'completed' &&
@@ -268,7 +363,21 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
                     result.checkpoint !== h.payload.checkpoint ||
                     !Array.isArray(h.payload.finding_ids) ||
                     !h.payload.finding_ids.length ||
-                    !isDeepStrictEqual(h.payload.finding_ids, result.finding_ids))
+                    !sameFindings(h.payload.finding_ids, result.finding_ids) ||
+                    !Array.isArray(result.targets) ||
+                    !result.targets.length ||
+                    !result.targets.every(
+                        (t: unknown) =>
+                            isRecord(t) &&
+                            text(t.source_id) &&
+                            text(t.repository) &&
+                            text(t.branch) &&
+                            text(t.head) &&
+                            Array.isArray(t.files) &&
+                            t.files.length > 0 &&
+                            t.files.every(text),
+                    ) ||
+                    !hasContent(result.test_strategy))
             )
                 return 'INVALID_RECEIPT';
             if (result.validation_status !== 'COMPLETE' && result.validation_status !== 'PARTIAL')
@@ -280,6 +389,16 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
                 ? 'COMPLETE'
                 : 'INVALID_RECEIPT';
         case 'agent-router':
+            return status === 'READY' &&
+                outcome === 'completed' &&
+                result.router === h.to &&
+                workflow(result.route_id, result.delivery_mode) &&
+                text(result.objective) &&
+                isRecord(result.scope) &&
+                isRecord(result.output_requirements) &&
+                (result.route_id !== 'CLARIFY' || text(result.question))
+                ? 'COMPLETE'
+                : 'INVALID_RECEIPT';
         case 'prompt-engineer':
             if (
                 (h.task === 'SELECT_CONTEXT' || h.task === 'REFINE_PROMPT') &&
@@ -289,6 +408,7 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
                 return text(result.question) &&
                     Array.isArray(result.options) &&
                     result.options.length > 0 &&
+                    (result.selection_type === 'notebook' || result.selection_type === 'sources') &&
                     text(result.catalog_sha256) &&
                     digestPattern.test(result.catalog_sha256)
                     ? 'WAIT_FOR_ANSWER'
@@ -302,34 +422,71 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
                     ? 'COMPLETE'
                     : 'INVALID_RECEIPT';
             if (h.task === 'REFINE_PROMPT' && status === 'NEEDS_CLARIFICATION' && outcome === 'pending')
-                return 'WAIT_FOR_ANSWER';
-            return status === 'READY' && outcome === 'completed' ? 'COMPLETE' : 'INVALID_RECEIPT';
-        case 'source-discovery':
-        case 'docs-engineer':
-            if (h.to === 'source-discovery' && result.findings !== undefined) {
-                const ids = new Set<string>();
-                if (!Array.isArray(result.findings)) return 'INVALID_RECEIPT';
-                for (const item of result.findings as unknown[]) {
-                    if (
-                        !isRecord(item) ||
-                        !text(item.id) ||
-                        !/^F\d{2,5}$/.test(item.id) ||
-                        ids.has(item.id) ||
-                        !text(item.origin_ref) ||
-                        (item.attachment_ref != null &&
-                            (!text(item.attachment_ref) || !/^ATT\d{2,5}$/.test(item.attachment_ref)))
-                    )
-                        return 'INVALID_RECEIPT';
-                    ids.add(item.id);
-                }
-            }
-            if (status === 'PARTIAL' && outcome === 'partial') return 'CHECK_GAPS';
-            return outcome === 'completed' &&
-                (h.to === 'source-discovery'
-                    ? status === 'COMPLETE_FOR_SCOPE'
-                    : status === 'FILE_VERIFIED' || status === 'DRAFT_READY')
+                return isRecord(result.clarification) &&
+                    text(result.clarification.question) &&
+                    text(result.clarification.reason) &&
+                    text(result.clarification.missing) &&
+                    result.question === null
+                    ? 'WAIT_FOR_ANSWER'
+                    : 'INVALID_RECEIPT';
+            if (
+                status !== 'READY' ||
+                outcome !== 'completed' ||
+                'question' in result ||
+                !isRecord(result.source_selection) ||
+                !digest(result.source_selection.catalog_sha256) ||
+                !digest(result.source_selection.selected_sha256) ||
+                !isConsultationNotebookId(result.notebook_id) ||
+                result.notebook_id.toLowerCase() !== result.resolved_notebook_id ||
+                !Array.isArray(result.source_selection.groups) ||
+                !result.source_selection.groups.length ||
+                !Number.isSafeInteger(result.source_selection.selected) ||
+                !Number.isSafeInteger(result.source_selection.available) ||
+                Number(result.source_selection.selected) < 1 ||
+                Number(result.source_selection.selected) > Number(result.source_selection.available) ||
+                ((result.route_id === 'SUPPORT_EXTERNAL_NOTEBOOK' || result.route_id === 'LT_EXTERNAL_NOTEBOOK') &&
+                    (!isRecord(result.scope) ||
+                        !text(result.scope.issue_key) ||
+                        !jiraKey.test(result.scope.issue_key))) ||
+                !workflow(result.route_id, 'CHAT')?.stages.includes('notebooklm-consultant') ||
+                result.workflow !== workflow(result.route_id, 'CHAT')?.workflow ||
+                ('route_id' in h.payload && result.route_id !== h.payload.route_id) ||
+                ('workflow' in h.payload && result.workflow !== h.payload.workflow) ||
+                (isRecord(h.payload.scope) &&
+                    h.payload.scope.issue_key != null &&
+                    (!isRecord(result.scope) || result.scope.issue_key !== h.payload.scope.issue_key)) ||
+                !isRecord(result.prepared_ref) ||
+                !hasReference({ prepared_ref: result.prepared_ref }) ||
+                (result.root_agent !== undefined && result.root_agent !== h.from)
+            )
+                return 'INVALID_RECEIPT';
+            return (
+                h.task === 'REFINE_PROMPT'
+                    ? result.prepared_ref.source_receipt_id === h.id
+                    : hasReference(h.payload) && isDeepStrictEqual(result.prepared_ref, h.payload.prepared_ref)
+            )
                 ? 'COMPLETE'
                 : 'INVALID_RECEIPT';
+        case 'source-discovery':
+            if (!validDiscovery(h.payload, result)) return 'INVALID_RECEIPT';
+            if (status === 'PARTIAL' && outcome === 'partial' && missingRequiredAttachment(result)) return 'STOP';
+            if (status === 'PARTIAL' && outcome === 'partial') return 'CHECK_GAPS';
+            return status === 'COMPLETE_FOR_SCOPE' && outcome === 'completed' ? 'COMPLETE' : 'INVALID_RECEIPT';
+        case 'docs-engineer':
+            if (!text(result.delivery_mode) || result.delivery_mode !== h.payload.delivery_mode)
+                return 'INVALID_RECEIPT';
+            if (status === 'PARTIAL' && outcome === 'partial') return 'CHECK_GAPS';
+            if (outcome !== 'completed') return 'INVALID_RECEIPT';
+            if (result.delivery_mode === 'MARKDOWN_FILE')
+                return status === 'FILE_VERIFIED' &&
+                    text(result.path) &&
+                    (!('path' in h.payload) || h.payload.path === result.path)
+                    ? 'COMPLETE'
+                    : 'INVALID_RECEIPT';
+            if (status !== 'DRAFT_READY') return 'INVALID_RECEIPT';
+            if ('target' in h.payload && result.delivery_mode === 'JIRA_UPDATE' && h.payload.target !== result.target)
+                return 'INVALID_RECEIPT';
+            return validProposal(result.delivery_mode, result) ? 'COMPLETE' : 'INVALID_RECEIPT';
         default:
             return 'INVALID_RECEIPT';
     }

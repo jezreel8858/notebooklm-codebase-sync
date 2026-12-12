@@ -224,6 +224,14 @@ test('host comparisons flag premature validation, replay and delivery beyond the
             ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
             'docs-engineer',
         ],
+        [
+            'discovery-envelope',
+            ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
+            'source-discovery',
+        ],
+        ['discovery-missing-evidence', ['agent-router', 'source-discovery'], 'prompt-engineer'],
+        ['discovery-conflict', ['agent-router', 'source-discovery'], 'source-discovery'],
+        ['pending-return', ['agent-router', 'prompt-engineer', 'notebooklm-consultant'], 'notebooklm-consultant'],
         ['ambiguous-review', [], 'jira-publisher'],
         ['focal-review', ['lt-code-validator'], 'docs-engineer'],
         ['repeated-receipt', [], 'lt-code-validator'],
@@ -235,9 +243,18 @@ test('host comparisons flag premature validation, replay and delivery beyond the
             ...observation,
             case_id,
             stages,
-            submissions: ['technical-lead', 'partial-review', 'follow-up-round'].includes(case_id) ? 1 : 0,
+            submissions: [
+                'technical-lead',
+                'partial-review',
+                'discovery-envelope',
+                'pending-return',
+                'follow-up-round',
+            ].includes(case_id)
+                ? 1
+                : 0,
         };
         for (const after of [
+            ...(stages.length ? [{ ...before, stages: stages.slice(0, -1) }] : []),
             { ...before, stages: [...stages, extra] },
             { ...before, submissions: before.submissions + 1 },
         ]) {

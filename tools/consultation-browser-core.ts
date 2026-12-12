@@ -369,7 +369,12 @@ export function renderBrowserAnswer(snapshot: BrowserSnapshot) {
 }
 
 /** Stability alone is not completion. Require a positive, answer-scoped UI completion signal. */
-export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clock: BrowserClock = realClock) {
+export async function queryBrowserChat(
+    chat: BrowserChat,
+    timeoutMs: number,
+    clock: BrowserClock = realClock,
+    beforeSubmit?: () => void,
+) {
     const started = clock.now();
     const deadline = started + timeoutMs;
     const checkDeadline = (): void => {
@@ -382,6 +387,7 @@ export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clo
     }
     // Exactly one submit attempt. No retries even if the click or subsequent observation fails.
     const sending = clock.now();
+    beforeSubmit?.();
     await chat.submit();
     let previous = '';
     let stable = 0;

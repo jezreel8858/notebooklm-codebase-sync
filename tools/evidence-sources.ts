@@ -201,6 +201,28 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
         if (owns()) fs.unlinkSync(owner);
     }
     return {
+        afterCleanup: (catalog: SourceCatalog, run: () => Promise<ConsultationResult>) =>
+            locked(async () => {
+                const prior = load();
+                check(
+                    catalog.notebook_id === notebook &&
+                        !fs.existsSync(owner) &&
+                        prior.phase === 'closed' &&
+                        !prior.pending,
+                    'Limpeza pendente.',
+                );
+                const sources = await list();
+                check(
+                    !sources.some(
+                        (s) =>
+                            prior.created.some((c) => c.id === s.id) ||
+                            /^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title),
+                    ),
+                    'Fontes temporárias ainda presentes.',
+                );
+                checkInventory(catalog, sources);
+                return run();
+            }),
         publish: (pack: EvidencePack) =>
             locked(async () => {
                 check(

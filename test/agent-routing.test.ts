@@ -140,18 +140,22 @@ test('the READY example from prompt-engineer is one displayable receipt with the
 
 test('receipt correlation rejects mismatches and separates pending, partial and terminal results', () => {
     const from = activeRoot;
-    function pair(to: string, task: string, outcome: string, result: unknown) {
+    const prepared_ref = {
+        request_id: 'prep-00000000-0000-4000-8000-000000000001',
+        source_receipt_id: 'T01-01-01',
+        sha256: 'a'.repeat(64),
+    };
+    const contract = read('.github/skills/source-discovery/references/receipt.md').split('```yaml');
+    const briefing = parse(contract[1]?.split('```')[0] ?? '') as Record<string, unknown>;
+    function pair(to: string, task: string, outcome: string, result: unknown, context?: Record<string, unknown>) {
         const id = 'T01-02-01';
         const payload =
-            task === 'CONSULT'
-                ? {
-                      prepared_ref: {
-                          request_id: 'prep-00000000-0000-4000-8000-000000000001',
-                          source_receipt_id: 'T01-01-01',
-                          sha256: 'a'.repeat(64),
-                      },
-                  }
-                : { objective: 'cenário sintético' };
+            context ??
+            (task === 'CONSULT' || task === 'RECOVER_PREPARATION'
+                ? { prepared_ref }
+                : task === 'DISCOVER'
+                  ? briefing
+                  : { objective: 'cenário sintético' });
         const h = { id, from, to, task, payload };
         const r = { id, return_to: from, agent: to, task, outcome, result };
         for (const patch of [
@@ -169,9 +173,7 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
         assert.equal(inspectExchange(h, { ...r, result: { status: 'OTHER' } }, accepted), 'INVALID_RECEIPT');
         return inspectExchange(h, r);
     }
-    const discovery = parse(
-        read('.github/skills/source-discovery/references/receipt.md').split('```yaml')[2]?.split('```')[0] ?? '',
-    ) as { findings: Record<string, unknown>[] };
+    const discovery = parse(contract[2]?.split('```')[0] ?? '') as { findings: Record<string, unknown>[] };
     assert.equal(pair('source-discovery', 'DISCOVER', 'completed', discovery), 'COMPLETE');
     for (const patch of [{ id: 'D01' }, { attachment_ref: 'D01' }, { origin_ref: null }]) {
         assert.equal(
@@ -182,8 +184,53 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
             'INVALID_RECEIPT',
         );
     }
-    assert.equal(pair('source-discovery', 'DISCOVER', 'partial', { status: 'PARTIAL' }), 'CHECK_GAPS');
-    assert.equal(pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', { status: 'READY' }), 'COMPLETE');
+    assert.equal(pair('source-discovery', 'DISCOVER', 'partial', { status: 'PARTIAL' }), 'INVALID_RECEIPT');
+    assert.equal(
+        pair('source-discovery', 'DISCOVER', 'partial', {
+            ...discovery,
+            status: 'PARTIAL',
+            limitations: ['Sem imagem'],
+        }),
+        'CHECK_GAPS',
+    );
+    const ready = {
+        status: 'READY',
+        prepared_ref,
+        workflow: 'SUPPORT',
+        route_id: 'SUPPORT_NOTEBOOK',
+        notebook_id: '11111111-2222-4333-8444-555555555555',
+        resolved_notebook_id: '11111111-2222-4333-8444-555555555555',
+        source_selection: {
+            catalog_sha256: 'a'.repeat(64),
+            selected_sha256: 'b'.repeat(64),
+            groups: [1],
+            selected: 1,
+            available: 1,
+        },
+    };
+    assert.equal(pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', ready), 'COMPLETE');
+    for (const patch of [
+        { notebook_id: 'invalid' },
+        { source_selection: { ...ready.source_selection, selected: 2 } },
+        { route_id: 'SUPPORT_EXTERNAL_NOTEBOOK' },
+    ])
+        assert.equal(
+            pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', { ...ready, ...patch }),
+            'INVALID_RECEIPT',
+        );
+    assert.equal(
+        pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', {
+            ...ready,
+            prepared_ref: { ...prepared_ref, sha256: 'b'.repeat(64) },
+        }),
+        'INVALID_RECEIPT',
+    );
+    for (const [agent, task] of [
+        ['agent-router', 'CLASSIFY_INTENT'],
+        ['prompt-engineer', 'REFINE_PROMPT'],
+        ['prompt-engineer', 'RECOVER_PREPARATION'],
+    ] as const)
+        assert.equal(pair(agent, task, 'completed', { status: 'READY' }), 'INVALID_RECEIPT');
     const catalog_sha256 = 'a'.repeat(64);
     assert.equal(
         pair('prompt-engineer', 'SELECT_CONTEXT', 'completed', { status: 'CATALOG_READY', catalog_sha256 }),
@@ -193,6 +240,7 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
     assert.equal(
         pair('prompt-engineer', 'REFINE_PROMPT', 'pending', {
             status: 'NEEDS_SELECTION',
+            selection_type: 'sources',
             catalog_sha256,
             question: 'Quais fontes?',
             options: ['1. Web', '2. API'],
@@ -207,10 +255,17 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
         'RECOVER_ONLY',
     );
     assert.equal(
-        pair('lt-code-validator', 'VALIDATE_CODE', 'partial', {
-            validation_status: 'COMPLETE',
-            readiness: 'CONDITIONAL',
-        }),
+        pair(
+            'lt-code-validator',
+            'VALIDATE_CODE',
+            'partial',
+            {
+                validation_status: 'COMPLETE',
+                readiness: 'CONDITIONAL',
+                request_id: prepared_ref.request_id,
+            },
+            { prepared_ref },
+        ),
         'CHECK_GAPS',
     );
     assert.equal(
@@ -220,8 +275,66 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
         }),
         'INVALID_RECEIPT',
     );
-    assert.equal(pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', { status: 'DRAFT_READY' }), 'COMPLETE');
-    assert.equal(pair('jira-publisher', 'PREPARE', 'pending', { status: 'PREVIEW_READY' }), 'WAIT_FOR_AUTHORIZATION');
+    const draft = { delivery_mode: 'JIRA_DRAFT', status: 'DRAFT_READY', title: 'Exemplo', draft: 'Diagnóstico' };
+    assert.equal(
+        pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', draft, { delivery_mode: 'JIRA_DRAFT' }),
+        'COMPLETE',
+    );
+    assert.equal(
+        pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', { status: 'DRAFT_READY' }),
+        'INVALID_RECEIPT',
+    );
+    const preview = { operation: 'UPDATE', target: 'SQUAD-125', fields: { summary: 'proposta' } };
+    assert.equal(
+        pair(
+            'jira-publisher',
+            'PREPARE',
+            'pending',
+            {
+                ...preview,
+                status: 'PREVIEW_READY',
+                baseline: { key: preview.target, updated: 'v1', fields: { summary: 'antes' } },
+            },
+            preview,
+        ),
+        'WAIT_FOR_AUTHORIZATION',
+    );
+    const items = [{ project: 'SQUAD', type: 'Bug', summary: 'Exemplo', description: 'Erro' }];
+    const create = { operation: 'CREATE', target: 'SQUAD', fields: items };
+    const baseline = { project: 'SQUAD', types: ['Bug'] };
+    const readyCreate = { ...create, status: 'PREVIEW_READY', baseline };
+    assert.equal(pair('jira-publisher', 'PREPARE', 'pending', readyCreate, create), 'WAIT_FOR_AUTHORIZATION');
+    assert.equal(
+        pair('jira-publisher', 'PREPARE', 'pending', { ...preview, status: 'PREVIEW_READY' }, preview),
+        'INVALID_RECEIPT',
+    );
+    const apply = { ...create, authorized: true, preview: readyCreate, baseline };
+    const verified = {
+        ...create,
+        status: 'VERIFIED',
+        read_back: [{ key: 'SQUAD-88', updated: 'v1', fields: items[0] }],
+    };
+    assert.equal(pair('jira-publisher', 'APPLY', 'completed', verified, apply), 'COMPLETE');
+    for (const patch of [{ authorized: false }, { baseline: {} }, { fields: [] }])
+        assert.equal(pair('jira-publisher', 'APPLY', 'completed', verified, { ...apply, ...patch }), 'INVALID_RECEIPT');
+    for (const mode of ['JIRA_UPDATE', 'JIRA_CREATE']) {
+        const deliver = { delivery_mode: mode };
+        assert.equal(
+            pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', { ...deliver, status: 'DRAFT_READY' }, deliver),
+            'INVALID_RECEIPT',
+        );
+        assert.equal(
+            pair(
+                'docs-engineer',
+                'AUTHOR_DELIVERABLE',
+                'completed',
+                { ...deliver, status: 'DRAFT_READY', ...(mode === 'JIRA_UPDATE' ? preview : { items }) },
+                deliver,
+            ),
+            'COMPLETE',
+        );
+    }
+    assert.equal(pair('jira-publisher', 'PREPARE', 'pending', { status: 'PREVIEW_READY' }), 'INVALID_RECEIPT');
     assert.equal(pair('jira-publisher', 'PREPARE', 'completed', { status: 'VERIFIED' }), 'INVALID_RECEIPT');
     assert.equal(pair('jira-publisher', 'APPLY', 'pending', { status: 'PARTIAL' }), 'RECONCILE_ONLY');
     assert.equal(
@@ -252,9 +365,36 @@ test('implementation cannot advance across different findings, plans, revisions 
             { id, agent, return_to: activeRoot, task, result, outcome },
         );
     };
-    const scope = { checkpoint: 'verified', finding_ids: ['A03'] };
+    const request_id = 'prep-00000000-0000-4000-8000-000000000001';
+    const scope = {
+        checkpoint: request_id + ':T01-01-01:' + plan_sha256 + ':' + revision_sha256,
+        finding_ids: ['A03', 'A01'],
+    };
+    const repo = {
+        repository: 'https://git.example.invalid/team/orders.git',
+        head: 'a'.repeat(40),
+        base: 'develop',
+        branch: 'codex/fix-demo',
+        baseline: 'b'.repeat(40),
+        paths: ['src/api.ts'],
+    };
+    const run = { repository: repo.repository, head: repo.head, command: 'npm test', exit_code: 0 };
     const validation = {
         ...scope,
+        request_id,
+        finding_ids: ['A01', 'A03'],
+        baseline: repo.baseline,
+        local_evidence: ['V01'],
+        test_strategy: ['npm test'],
+        targets: [
+            {
+                source_id: 'source',
+                repository: repo.repository,
+                branch: repo.base,
+                head: repo.baseline,
+                files: repo.paths,
+            },
+        ],
         validation_status: 'COMPLETE',
         readiness: 'READY_FOR_LT_REVIEW',
         unchanged: true,
@@ -271,15 +411,34 @@ test('implementation cannot advance across different findings, plans, revisions 
     ])
         assert.equal(check('VALIDATE_CODE', intent, { ...validation, ...update }), 'INVALID_RECEIPT');
     const approval = { plan_sha256, implementation_authorized: true, unchanged: true };
-    const implementation = { plan_sha256, revision_sha256, tests_passed: true, status: 'IMPLEMENTED' };
+    const implementation = {
+        plan_sha256,
+        revision_sha256,
+        repositories: [repo],
+        test_runs: [run],
+        tests_passed: true,
+        status: 'IMPLEMENTED',
+    };
     assert.equal(check('IMPLEMENT', approval, implementation), 'REVIEW_REQUIRED');
+    for (const patch of [
+        { repositories: [] },
+        { test_runs: [] },
+        { test_runs: [{ ...run, head: repo.baseline }] },
+        { test_runs: [run, { ...run, repository: 'other' }] },
+    ])
+        assert.equal(check('IMPLEMENT', approval, { ...implementation, ...patch }), 'INVALID_RECEIPT');
     assert.equal(
         check('IMPLEMENT', { ...approval, implementation_authorized: false }, implementation),
         'INVALID_RECEIPT',
     );
     assert.equal(check('IMPLEMENT', approval, { ...implementation, tests_passed: false }), 'INVALID_RECEIPT');
     assert.equal(
-        check('IMPLEMENT', approval, { ...implementation, status: 'TESTS_FAILED', tests_passed: false }, 'partial'),
+        check(
+            'IMPLEMENT',
+            approval,
+            { ...implementation, status: 'TESTS_FAILED', tests_passed: false, test_runs: [{ ...run, exit_code: 1 }] },
+            'partial',
+        ),
         'CHECK_GAPS',
     );
     assert.equal(check('FIX_IMPLEMENTATION', { ...approval, revision_sha256 }, implementation), 'INVALID_RECEIPT');
@@ -287,7 +446,7 @@ test('implementation cannot advance across different findings, plans, revisions 
         check('FIX_IMPLEMENTATION', { ...approval, revision_sha256 }, { ...implementation, revision_sha256: changed }),
         'REVIEW_REQUIRED',
     );
-    const reviewed = { plan_sha256, revision_sha256, findings: [], status: 'REVIEWED' };
+    const reviewed = { plan_sha256, revision_sha256, repositories: [repo], findings: [], status: 'REVIEWED' };
     assert.equal(check('REVIEW_IMPLEMENTATION', implementation, reviewed), 'REVIEWED');
     assert.equal(
         check('REVIEW_IMPLEMENTATION', implementation, { ...reviewed, revision_sha256: changed }),
@@ -302,12 +461,6 @@ test('implementation cannot advance across different findings, plans, revisions 
         ),
         'CHECK_GAPS',
     );
-    const repo = {
-        repository: 'https://git.example.invalid/team/orders.git',
-        head: 'a'.repeat(40),
-        base: 'develop',
-        branch: 'codex/fix-demo',
-    };
     const publish = {
         plan_sha256,
         revision_sha256,
@@ -315,12 +468,29 @@ test('implementation cannot advance across different findings, plans, revisions 
         pr_authorized: true,
         repositories: [repo],
     };
-    const pr = { ...repo, draft: true, url: 'https://git.example.invalid/team/orders/pull/1' };
+    const pr = {
+        ...repo,
+        draft: true,
+        state: 'OPEN',
+        number: 1,
+        base_sha: repo.baseline,
+        url: 'https://git.example.invalid/team/orders/pull/1',
+    };
     const verified = { plan_sha256, revision_sha256, status: 'PR_VERIFIED', pull_requests: [pr] };
     assert.equal(check('PUBLISH_PR', publish, verified), 'COMPLETE');
+    assert.equal(check('PUBLISH_PR', { ...publish, baseline_status: 'REVALIDATION_REQUIRED' }, verified), 'STOP');
     for (const update of [{ pr_authorized: false }, { reviewed_revision: changed }, { repositories: [repo, repo] }])
         assert.equal(check('PUBLISH_PR', { ...publish, ...update }, verified), 'INVALID_RECEIPT');
-    for (const update of [{ draft: false }, { branch: 'other' }, { base: 'main' }, { head: 'b'.repeat(40) }])
+    for (const update of [
+        { state: 'CLOSED' },
+        { base_sha: repo.head },
+        { url: 'https://other.invalid/team/orders/pull/1' },
+        { url: 'https://git.example.invalid/team/other/pull/1' },
+        { draft: false },
+        { branch: 'other' },
+        { base: 'main' },
+        { head: 'b'.repeat(40) },
+    ])
         assert.equal(
             check('PUBLISH_PR', publish, { ...verified, pull_requests: [{ ...pr, ...update }] }),
             'INVALID_RECEIPT',
@@ -359,7 +529,7 @@ test('catalog covers every workspace agent exactly once with real profile and co
 
 test('every profile has exactly its authorized tools; new capabilities require an explicit test change', () => {
     const expected: Record<string, string[]> = {
-        'agent-root': ['read_file', 'run_subagent'],
+        'agent-root': ['read_file', 'run_subagent', 'workflow-contract/check_workflow'],
         'agent-router': ['read_file'],
         'prompt-engineer': ['ask_questions', 'create_file', 'read_file', 'run_in_terminal'],
         'notebooklm-consultant': ['context-mode/ctx_execute', 'read_file', 'run_in_terminal'],
@@ -500,6 +670,44 @@ test('every NotebookLM route refines the prompt immediately before its single co
     }
 });
 
+test('router accepts only combinations declared by the catalog for all 75 route and delivery pairs', () => {
+    const h = {
+        id: 'T01-01-01',
+        from: activeRoot,
+        to: 'agent-router',
+        task: 'CLASSIFY_INTENT',
+        payload: { objective: 'teste' },
+    };
+    let checked = 0,
+        rejected = 0;
+    for (const route_id of Object.keys(catalog.routes))
+        for (const [delivery_mode, delivery] of Object.entries(catalog.deliveries)) {
+            const result = {
+                status: 'READY',
+                router: h.to,
+                route_id,
+                delivery_mode,
+                scope: {},
+                output_requirements: {},
+                objective: 'teste',
+                question: route_id === 'CLARIFY' ? 'Alvo?' : null,
+            };
+            const actual = inspectExchange(h, {
+                id: h.id,
+                agent: h.to,
+                return_to: h.from,
+                task: h.task,
+                outcome: 'completed',
+                result,
+            });
+            const allowed = delivery.allowed_routes.includes(route_id);
+            assert.equal(actual, allowed ? 'COMPLETE' : 'INVALID_RECEIPT', route_id + ' ' + delivery_mode);
+            checked++;
+            if (!allowed) rejected++;
+        }
+    assert.equal(checked, 75);
+    assert.equal(rejected, 32);
+});
 test('delivery modes append only compatible specialists and terminal routes never authorize delivery', () => {
     const terminal = new Set(['CLARIFY', 'MAINTENANCE_HANDOFF', 'OUTSIDE_SCOPE', 'NOTEBOOK_CATALOG']);
     const expected: Record<string, string[]> = {

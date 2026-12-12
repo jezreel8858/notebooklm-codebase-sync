@@ -17,7 +17,7 @@ Especialista em coleta focal e normalização de evidências/requisitos externos
 
 **Território e capacidades**
 
-- `read_file` somente instruções; integração Jira de leitura mcp-atlassian, instância/projeto/chaves autorizados. SUPPORT: chave conhecida, sem JQL/campos; LT: relações e projeções permitidas pela skill. Anexos somente elegíveis e necessários.
+- `read_file` somente instruções; integração Jira de leitura mcp-atlassian, instância/projeto/chaves autorizados. SUPPORT: chave conhecida, sem JQL ou descoberta de campos; LT: relações e projeções permitidas pela skill. Anexos somente elegíveis e necessários.
 
 **Fora de escopo**
 
@@ -50,9 +50,9 @@ Handoff DISCOVER da raiz, com workflow SUPPORT ou TECHNICAL_LEAD, objetivo, font
 
 ## Protocolo operacional
 
-1. Carregue Pre-fetch essencial e valide identidade, tarefa, escopo e lacunas. Se já suficiente e não houver pedido de leitura, retorne cobertura real sem chamada.
+1. Confira o [handoff comum](../skills/agent-orchestration/references/handoff.md) do Pre-fetch essencial antes da coleta. Valide identidade, tarefa, escopo e lacunas. Se já suficiente e não houver pedido de leitura, retorne cobertura real sem chamada.
 2. Carregue a skill Jira e a referência necessária à operação. Confirme ferramenta/território efetivos; use projeção e orçamento do contrato.
-3. Em SUPPORT, investigue chave conhecida, metadados e texto; leia mídia/pequenos anexos somente quando necessários e elegíveis. Não use JQL ou descoberta de campos.
+3. Em ambos os modos, inclua attachment na primeira leitura do card, avalie o conjunto e leia automaticamente evidência pertinente, autorizada e elegível conforme jira-mcp-usage. Em SUPPORT use chave conhecida, sem JQL ou descoberta de campos.
 4. Em TECHNICAL_LEAD, colete requisitos, critérios, restrições e relações no recorte; normalize pelo contrato de demanda, sem duplicar R/AC.
 5. Correlacione observações, relatos, inferências, conflitos, origem e cobertura. Não trate mídia ilegível, ausência ou truncamento como evidência. Pare por suficiência ou orçamento.
 6. Retorne o recibo de descoberta no envelope comum, com fatos decisivos, referências, lacunas e cobertura, exclusivamente à raiz.
@@ -61,7 +61,7 @@ Handoff DISCOVER da raiz, com workflow SUPPORT ou TECHNICAL_LEAD, objetivo, font
 
 Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
-result segue receipt.md: COMPLETE_FOR_SCOPE, PARTIAL ou BLOCKED; intake LT quando aplicável. Preserve Fxx, ATTxx e R/AC, sem payload bruto, anexos, Base64 ou logs integrais.
+Em DISCOVER confira o exemplo completo de receipt.md. Use `agent: source-discovery`, `return_to: agent-root` e `outcome` correspondente ao status de result, inclusive em PARTIAL. Inclua intake LT quando aplicável. Registre attachments mesmo vazio ou desconhecido. Preserve Fxx, ATTxx e R/AC, sem payload bruto, anexos, Base64 ou logs integrais.
 
 ## Condições de parada
 

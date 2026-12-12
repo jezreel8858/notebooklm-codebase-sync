@@ -10,7 +10,7 @@ import {
     resolveImplementation,
     loadEvidenceConfig,
 } from '../tools/implementation-resolution.ts';
-import { implementationCheckout } from '../tools/implementation-checkout.ts';
+import { implementationCheckout, inspectReserved } from '../tools/implementation-checkout.ts';
 import type { ResolvedTask } from '../src/domain/config.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { resolveExecutable } from '../src/infrastructure/runtime/runtime.ts';
@@ -382,6 +382,19 @@ test('a separate clone enforces scope through review, refuses replay, drift and 
     const inspected = implementationCheckout(f.ctx, plan, key, 'inspect');
     assert.notEqual(inspected.revision_sha256, checkout.revision_sha256);
     assert.deepEqual(inspected.repositories[0]?.paths, ['service.test.ts', 'service.ts']);
+    const request = implementationRequest(f.req);
+    assert.equal(inspectReserved(f.ctx, request, notebookId, key, 'resume', key).baseline_status, 'CURRENT');
+    assert.throws(
+        () => inspectReserved(f.ctx, { ...request, finding_ids: ['A08'] }, notebookId, key, 'inspect', null),
+        /PLAN_CHANGED/,
+    );
+    assert.throws(() => inspectReserved(f.ctx, request, 'another', key, 'inspect', null), /INVALID_RESERVATION/);
+    f.entry.status = 'STALE';
+    const stale = f.resolve();
+    assert.equal(stale.plan_sha256, null);
+    const retained = inspectReserved(f.ctx, request, notebookId, key, 'inspect', stale.plan_sha256);
+    assert.equal(retained.baseline_status, 'REVALIDATION_REQUIRED');
+    assert.equal(retained.revision_sha256, inspected.revision_sha256);
     assert.equal(f.run('status', '--porcelain'), '');
     assert.equal(f.run('branch', '--show-current'), 'develop');
     assert.equal(fs.readFileSync(path.join(f.clone, 'service.ts'), 'utf8'), 'first\n');

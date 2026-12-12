@@ -23,6 +23,7 @@ export type PreparedArguments =
           rootAgent: string;
           receiptOnly: boolean;
           report?: true;
+          retryNotSent?: true;
       }
     | { command: 'project-prepared'; ref: PreparedReference; rootAgent: string; unit: string; offset: number }
     | {
@@ -63,6 +64,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
     let sourceReceiptId: string;
     let receiptOnly = false;
     let report = false;
+    let retryNotSent = false;
     let field: string | undefined;
     let offset: string | undefined;
     let unit: string | undefined;
@@ -76,6 +78,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
                     'source-receipt-id': { type: 'string' },
                     'receipt-only': { type: 'boolean' },
                     report: { type: 'boolean' },
+                    'retry-not-sent': { type: 'boolean' },
                     field: { type: 'string' },
                     offset: { type: 'string' },
                     unit: { type: 'string' },
@@ -91,6 +94,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             }
             if (
                 (!acceptsReceiptOnly && seen.has('receipt-only')) ||
+                (seen.has('retry-not-sent') && (command !== 'prepared' || !seen.has('report'))) ||
                 (seen.has('report') && !seen.has('receipt-only')) ||
                 (!readsPage && seen.has('field')) ||
                 (!readsPage && !projects && seen.has('offset')) ||
@@ -102,6 +106,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             sourceReceiptId = typeof values['source-receipt-id'] === 'string' ? values['source-receipt-id'] : '';
             receiptOnly = values['receipt-only'] === true;
             report = values.report === true;
+            retryNotSent = values['retry-not-sent'] === true;
             field = typeof values.field === 'string' ? values.field : undefined;
             offset = typeof values.offset === 'string' ? values.offset : undefined;
             unit = typeof values.unit === 'string' ? values.unit : undefined;
@@ -157,5 +162,12 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         return { command, ref, rootAgent, unit: selected, offset: Number(start) };
     }
     if (command === 'inspect-prepared') return { command, ref, rootAgent };
-    return { command, ref, rootAgent, receiptOnly, ...(report ? { report: true } : {}) };
+    return {
+        command,
+        ref,
+        rootAgent,
+        receiptOnly,
+        ...(report ? { report: true } : {}),
+        ...(retryNotSent ? { retryNotSent: true } : {}),
+    };
 }

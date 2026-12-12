@@ -137,9 +137,10 @@ function reservationMarker(binding?: string): string {
 }
 
 /** Read only existing reservation/result; a prepared result is never returned with a different binding. */
-export function readReservedConsultation(directory: string, name: string, binding?: string): ConsultationResult | null {
+function readAttempt(directory: string, name: string, binding?: string, retry = false): ConsultationResult | null {
     if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error('Identificador de consulta inválido.');
     const marker = reservationMarker(binding);
+    if (retry) name += '.retry';
     const resultFile = path.join(directory, name + '.result.json');
     const startedFile = path.join(directory, name + '.started');
     const resultExists = fs.existsSync(resultFile);
@@ -157,16 +158,46 @@ export function readReservedConsultation(directory: string, name: string, bindin
     return started ? pending() : null;
 }
 
+export function retryable(result: ConsultationResult | null) {
+    return (
+        result?.status === 'BLOQUEADO' &&
+        result.diagnostic?.submission === 'not_sent' &&
+        ((result.diagnostic.phase === 'initialize' && ['CANCELLED', 'BROWSER_START'].includes(result.code)) ||
+            (result.diagnostic.phase === 'query' &&
+                [
+                    'BROWSER_AUTH_REQUIRED',
+                    'BROWSER_START',
+                    'BROWSER_BUSY',
+                    'BROWSER_SOURCES',
+                    'BROWSER_FRESH_CHAT',
+                    'BROWSER_HISTORY_UNSTABLE',
+                    'BROWSER_DRAFT_PRESENT',
+                ].includes(result.code)))
+    );
+}
+
+export function readReservedConsultation(directory: string, name: string, binding?: string): ConsultationResult | null {
+    const original = readAttempt(directory, name, binding);
+    if (!binding || !retryable(original)) return original;
+    return readAttempt(directory, name, binding, true) ?? original;
+}
+
 /** Reserve before contacting the provider; a lost result never authorizes another call. */
 export async function runConsultationOnce(
     directory: string,
     name: string,
     run: () => Promise<ConsultationResult>,
     binding?: string,
+    retry = false,
 ): Promise<ConsultationResult> {
-    const existing = readReservedConsultation(directory, name, binding);
+    if (retry && (!binding || !retryable(readAttempt(directory, name, binding))))
+        throw new Error('Retomada indisponível.');
+    const existing = retry
+        ? readAttempt(directory, name, binding, true)
+        : readReservedConsultation(directory, name, binding);
     if (existing) return existing;
-    const startedFile = path.join(directory, name + '.started');
+    const attempt = retry ? name + '.retry' : name;
+    const startedFile = path.join(directory, attempt + '.started');
     if (!publishLocalExclusive(startedFile, reservationMarker(binding))) {
         return readReservedConsultation(directory, name, binding) ?? pending();
     }
@@ -183,6 +214,6 @@ export async function runConsultationOnce(
     if (Buffer.byteLength(JSON.stringify(result, null, 2)) > CONSULTATION_MAX_RESULT_BYTES) {
         throw new Error('Resultado acima do limite seguro de persistência; preserve a reserva.');
     }
-    writeJsonAtomic(path.join(directory, name + '.result.json'), result);
+    writeJsonAtomic(path.join(directory, attempt + '.result.json'), result);
     return result;
 }

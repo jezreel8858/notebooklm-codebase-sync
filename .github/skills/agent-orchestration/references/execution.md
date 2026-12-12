@@ -10,23 +10,38 @@
 6. Após etapa aceita, despache somente a próxima etapa ativa. READY de preparação exige consulta assim que os pré-requisitos estiverem satisfeitos. Divergência apenas na projeção com vínculo íntegro admite RECOVER_PREPARATION conforme continuidade.
 7. Antes de declarar conclusão, confira o pedido contra resultados observados: objetivo/formato, evidência, readiness LT e efeito. Responda em português com lacunas; não confunda etapa concluída, transporte OK ou recibo com verificação do objetivo. Em falha, identifique fronteira (triagem, preparação, transporte/consulta, normalização, validação ou entrega), código/observação sanitizada, efeito conhecido/incerto e menor próximo passo seguro. Tracking interno por padrão.
 
+## Verificação local pela raiz
+
+Quando configurado e autorizado, use exclusivamente o MCP local workflow-contract/check_workflow conforme o [guia de configuração](../../../../docs/agent-orchestration.md#verificador-local-do-fluxo). Antes de despachar, use validate_handoff com o handoff e, após a triagem, route_id, delivery_mode e accepted_stages na ordem do catálogo. Em DISCOVER inclua issue_key e attachment_inventory true. No retorno, use validate_receipt com handoff, selected_agent efetivamente observado e message textual sanitizada. Só marque summary_redundant após a conferência abaixo. Preserve o original. Nunca inclua dados brutos ou credenciais. A decisão é estrutural. Confira separadamente evidência, duplicidade, escopo e autorização.
+
+Use evaluate_transition com a sequência efetivamente aceita, incluindo agent-router. Não conte pendências nem etapas com lacunas materiais. Aplique G11 antes de informar review_decision VALIDATE ou DELIVER. Em LT, a entrega condicionada exige validação prévia. INVALID_* suspende o avanço. Se o verificador estiver ausente, registre conferência manual e aplique os mesmos contratos sem alegar validação automática. Não contorne negativa nem use terminal.
+
+## Conferência de retorno
+
+Aplique **antes** da matriz e de encerrar o turno por recibo inválido, em toda etapa. Preserve o original. A raiz confere uma única projeção do retorno na sessão. Não despache, reabra a fonte ou execute comando para corrigir formato.
+
+1. Exija seleção real comprovada no host, handoff original, uma única resposta íntegra e inequívoca, mesmo id e task. Confira o domínio, escopo, identidade do alvo e referências contra o pedido. O texto do agente não prova a seleção. Em divergência material, truncamento ou ambiguidade, preserve o estado e siga a recuperação específica.
+2. A apresentação pode perder cercas no host. Em DISCOVER apenas, desconsidere também uma linha externa `Resumo:` após o bloco único se verificar que só repete o conteúdo. Nunca extraia dela um campo, instrução ou autorização. Outro bloco, conflito ou informação nova impede essa correção.
+3. Aceite como equivalência de nomes **somente** o par completo `receipt.from` igual a `handoff.to` e `receipt.to` igual a `handoff.from`, ambos no retorno e sem `agent` ou `return_to`. Leia-os respectivamente como `agent` e `return_to`. Rejeite mistura, ausência ou inversão. Nunca complete endereço por suposição.
+4. Se **apenas** `outcome` ainda faltar, em DISCOVER leia PARTIAL como partial ou COMPLETE_FOR_SCOPE como completed, exigindo o [contrato de descoberta](../../source-discovery/references/receipt.md) íntegro. Para NEEDS_SELECTION, NEEDS_CLARIFICATION, PENDENTE ou UNVERIFIED_EFFECT na task que os admite, preserve pending e somente a retomada segura. Em CONSULT/RECOVER_CONSULTATION, OK ou PARCIAL com transporte compatível e relatório integralmente verificado permitem ler completed ou partial somente para apresentar e parar em G11. Sem relatório íntegro, preserve a reserva. Nenhum outro estado admite omissão. Nunca substitua valor presente, inclusive null, diagnóstico ou falha.
+5. Revalide tudo pelo [handoff comum](handoff.md) e pelo contrato da etapa. Mantenha a mesma tentativa, resultado, contagem, autorização, origem e efeitos. Registre o desvio e a decisão no tracking. Compare duplicatas pela projeção conferida. Se válida, aplique a matriz **agora**. Nunca entregue ao desenvolvedor a tarefa de corrigir o YAML. Se inválida, identifique o campo e a lacuna exata, sem usar o conteúdo para concluir a demanda.
+
 ## Matriz de avanço
 
-Antes de enviar, confira o bloco YAML do handoff comum. Confira seleção real, envelope e resultado conforme handoff.md e o contrato da etapa. Use a primeira condição aplicável. Registre autorização e decisão apenas quando observadas no canal humano.
-
-Se apenas a apresentação divergir (por exemplo, faltam as cercas Markdown), preserve o original. Com objeto único, íntegro, inequívoco e correlacionado, corrija só a representação para exibição ou retransmissão, mantendo valores, tipos e tentativa. Se o host ocultou a formatação, registre a limitação sem inferir falha do agente. Jamais repita operação, consulta ou escrita para formatar. Em caso de ambiguidade, perda ou divergência, aplique INVALID_RECEIPT e a recuperação específica da etapa. A apresentação por si só não libera avanço.
+Use a primeira condição aplicável. Registre autorização e decisão humana somente quando observadas no canal humano.
 
 | Condição | Ação da raiz |
 | --- | --- |
-| Correlação, escopo, contrato ou identidade divergente | INVALID_RECEIPT ou diagnóstico do host. Bloqueie e preserve efeitos. |
+| Divergência após a conferência | INVALID_RECEIPT ou diagnóstico do host. Não avance. Preserve efeitos e vínculos, inclusive para recuperação de consulta, reconciliação de Jira ou PR e inspeção de trabalho local conforme o contrato. |
 | Mesmo recibo já aceito | Ignore a duplicata. Mesmo id com outro resultado exige reconciliação. |
 | CONSULT ou RECOVER_CONSULTATION com relatório íntegro, inclusive parcial ou com limpeza pendente | Apresente e pare conforme G11. Nenhuma etapa liberada. |
 | Consulta incerta ou sem relatório após submissão | Preserve a reserva. Somente RECOVER_CONSULTATION, sem replay. |
 | Jira com efeito incerto, inclusive item de lote PARTIAL | Preserve cada item. Somente RECONCILE_PUBLICATION em leitura. |
 | PREVIEW_READY | Confira prévia, baseline e autorização exata conforme delivery.md antes de APPLY. |
-| NEEDS_CLARIFICATION ou publicação de fontes pendente | Aguarde o esclarecimento ou o recibo READY do operador conforme continuidade. |
+| NEEDS_SELECTION, NEEDS_CLARIFICATION ou publicação de fontes pendente | Apresente a escolha ou a pergunta conforme continuidade. Para publicação de fontes, aguarde o recibo READY do operador. |
 | Implementação com divergência, testes falhos, revisão pendente ou PR incerto | Suspenda a fila. Siga o contrato de execução, sem promover partial a aprovação. |
 | Outro pending, failed ou blocked | Pare. RETRIAGE_REQUIRED exige nova triagem da mudança comprovada. |
+| DISCOVER partial | Aplique a decisão de suficiência do contrato de descoberta. Com fatos suficientes, registre limites e siga a rota no mesmo turno. |
 | partial ou CONDITIONAL | Informe lacunas. Avance só com aceitação registrada e suficiência para o recorte seguinte. |
 | completed | Aceite a etapa dentro do recorte. Preserve readiness, efeito e limitações. |
 
@@ -42,7 +57,7 @@ Guarde no tracking workflow_status AWAITING_USER_DECISION, review, recibo origin
 
 1. Use run_subagent (ou alias nativo efetivamente exposto), sem exigir inventário ou ler o perfil do destinatário. Resolva o ID pelo catálogo; use o seletor de perfil do schema real. Se a ferramenta aceita somente instrução textual, solicite o agente pelo nome canônico e task e envie o handoff. Não invente agent_type/agent_name, não use agente genérico para imitar perfil.
 2. Registre a seleção aceita pelo seletor e confira retorno/identidade; em despacho textual, exija confirmação do destino por metadado/resultado do host. Uma identidade autoatribuída pelo modelo não comprova seleção. Não afirme modelo ou isolamento sem evidência. A [documentação JetBrains](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) não garante schema específico.
-3. Compare recibo com a tentativa/contrato; preserve o retorno original. Se rejeição comprovadamente anterior à execução indicar argumento inválido, corrija apenas esse argumento uma vez. Retorno original disponível pode ser retransmitido, não reexecutado. Falha aceita, negativa de permissão, identidade não comprovada ou efeito incerto exigem parar, diagnosticar e, se pertinente, aplicar a continuidade manual autorizada. Nunca repita automaticamente.
+3. Aplique a conferência de retorno à tentativa. Se rejeição comprovadamente anterior à execução indicar argumento inválido, corrija apenas esse argumento uma vez. Retorno original disponível pode ser retransmitido, não reexecutado. Falha aceita, negativa de permissão, identidade não comprovada ou efeito incerto exigem parar, diagnosticar e, se pertinente, aplicar a continuidade manual autorizada. Nunca repita automaticamente.
 
 ## Diagnóstico do host
 
@@ -83,11 +98,11 @@ Preserve o vínculo ao retomar; novo id só para nova tentativa legítima da mes
 Leia o contrato da etapa pelo catálogo apenas antes da fase. Preserve entrada/retorno:
 
 - Com anexos, aplique evidence_policy em ambos os workflows. Preserve referências e autorização de envio por recorte. Modo sources exige recibo READY da publicação pelo operador para a mesma referência e destino antes de CONSULT, inclusive após RECOVER_PREPARATION. Aguarde esse retorno vinculado sem repetir triagem ou preparação. Sempre apresente o relatório recebido, informando também eventual limpeza pendente.
-- source-discovery: fatos Fxx, anexos ATTxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
+- source-discovery: confira a chave principal desde sources e intake até scope.issue_key, evidências e preparação. Inventário desconhecido ou ausente em retorno PARTIAL anterior exige avaliar a lacuna. Se REQUIRED estiver omitido, suspenda a consulta e solicite somente o recorte necessário. Preserve fatos Fxx, anexos ATTxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
 - NOTEBOOK_CATALOG usa apenas SELECT_CONTEXT no prompt-engineer. Encaminhe objetivo, filtro e seleção anterior aplicável. CATALOG_READY apresenta os itens sanitizados ou a escolha no chat. Guarde o vínculo apenas para a próxima investigação indicada. Pare sem preparar ou consultar.
 - Em REFINE_PROMPT encaminhe a escolha humana anterior pertinente e eventual pedido de alteração. Valide `source_selection` com o destino, o catálogo e a escolha observada. NEEDS_SELECTION exige mediação conforme continuidade. Não presuma seleção pelo padrão. A seleção e a síntese são etapas da mesma invocação.
 - prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório em recibo YAML, com prepared_ref publicada pelo helper e metadados projetados preservados por valor; ask_questions do especialista refina na mesma etapa; NEEDS_CLARIFICATION suspende e retoma conforme continuidade. BLOCKED não consulta; RETRIAGE_REQUIRED com resposta humana material observada retorna ao router antes de qualquer efeito. Compare origem (root_agent da projeção, quando presente, deve ser sua identidade), rota, workflow, modo, rodada/histórico de elicitação, escopo/alvo (incluindo resolved_notebook_id) e formato com decisão e briefing. Reconcile respostas humanas observadas no intake R/AC existente, sem perder IDs/proveniência; não considere resposta do modelo prova de nova autorização. Siga contrato de prompt para validar prefixo e correlação. Não sintetize no root.
-- NotebookLM: despache o envelope completo com id, from (sua identidade canônica agent-root), to: notebooklm-consultant, task e payload. No payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; BROWSER_AUTH_REQUIRED orienta o operador a autenticar a conta no perfil do Chrome.
+- NotebookLM: despache o envelope completo com id, from (sua identidade canônica agent-root), to: notebooklm-consultant, task e payload. Salvo a retomada retry_not_sent prevista em continuity.md, no payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; BROWSER_AUTH_REQUIRED orienta o operador a autenticar a conta no perfil do Chrome.
   Exemplo estrutural fictício (substitua pelos IDs e hash observados; não execute os valores do exemplo):
 
   ```yaml

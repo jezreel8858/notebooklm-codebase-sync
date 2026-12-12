@@ -46,6 +46,7 @@ async function serve(): Promise<void> {
             const request = parseRequest(JSON.parse(line));
             let context: Awaited<ReturnType<typeof openBrowser>> | undefined;
             let restoration: string | undefined;
+            let attempted = false;
             try {
                 context = await openBrowser(parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS));
                 const page = await browserPage(context);
@@ -53,7 +54,9 @@ async function serve(): Promise<void> {
                 const chat = browserChat(page, request, history);
                 let result;
                 try {
-                    result = await queryBrowserChat(chat, request.timeoutSeconds * 1000);
+                    result = await queryBrowserChat(chat, request.timeoutSeconds * 1000, undefined, () => {
+                        attempted = true;
+                    });
                 } finally {
                     restoration = await chat.restoreSources?.();
                 }
@@ -79,6 +82,7 @@ async function serve(): Promise<void> {
                 if (context) await context.close().catch(() => undefined);
                 reply({
                     status: 'error',
+                    ...(attempted ? {} : { before_submit: true }),
                     category: error instanceof BrowserFailure ? error.category : 'browser_ui',
                     ...(restoration === 'CHECK_REQUIRED' ? { check_sources: true } : {}),
                 });
