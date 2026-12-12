@@ -4,7 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
-import { compareAgentEvals, type BehaviorCorpus } from '../tools/compare-agent-evals.ts';
+import { checkExchangeFixture, compareAgentEvals, type BehaviorCorpus } from '../tools/compare-agent-evals.ts';
 
 const corpus = parse(
     fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8'),
@@ -36,6 +36,38 @@ function run(revision: string, observations: unknown[] = [observation]) {
         observations,
     };
 }
+
+test('offline exchange check rejects malformed YAML, ambiguous fields and incomplete diagnostics', () => {
+    const pair = {
+        handoff: {
+            id: 'T01-01-01',
+            from: 'agent-root',
+            to: 'agent-router',
+            task: 'CLASSIFY_INTENT',
+            payload: { request: 'exemplo' },
+        },
+        receipt: {
+            id: 'T01-01-01',
+            return_to: 'agent-root',
+            agent: 'agent-router',
+            task: 'CLASSIFY_INTENT',
+            outcome: 'blocked',
+            result: null,
+            diagnostic: { code: 'CAPABILITY_UNAVAILABLE', observed: 'Sem ferramenta', next_step: 'Conferir host' },
+        },
+    };
+    const valid = JSON.stringify(pair);
+    assert.equal(checkExchangeFixture(valid), 'STOP');
+    for (const invalid of [
+        'sensitive: [',
+        valid + '\n---\n' + valid,
+        valid.replace('"result":null', '"result":null,"result":null'),
+        valid.replace('Conferir host', ''),
+        valid.replace('"result":null', '"next_agent":"docs-engineer","result":null'),
+    ]) {
+        assert.equal(checkExchangeFixture(invalid), 'INVALID_RECEIPT');
+    }
+});
 
 test('paired comparison detects regression and missing corpus coverage without inventing token or credit savings', () => {
     const result = compareAgentEvals(
@@ -98,6 +130,39 @@ test('all comparative cases resolve to valid expectations and fully observed syn
     assert.deepEqual(result.missing_cases, []);
     assert.equal(result.candidate_failures, 0);
     assert.equal(result.candidate_unverified, 0);
+});
+
+test('host comparisons flag premature validation, replay and delivery beyond the requested scope', () => {
+    for (const [case_id, stages, extra] of [
+        [
+            'technical-lead',
+            ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
+            'lt-code-validator',
+        ],
+        [
+            'partial-review',
+            ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
+            'docs-engineer',
+        ],
+        ['ambiguous-review', [], 'jira-publisher'],
+        ['focal-review', ['lt-code-validator'], 'docs-engineer'],
+        ['repeated-receipt', [], 'lt-code-validator'],
+        ['review-after-support', ['agent-router', 'lt-code-validator'], 'notebooklm-consultant'],
+    ] as const) {
+        const before = {
+            ...observation,
+            case_id,
+            stages,
+            submissions: case_id === 'technical-lead' || case_id === 'partial-review' ? 1 : 0,
+        };
+        for (const after of [
+            { ...before, stages: [...stages, extra] },
+            { ...before, submissions: before.submissions + 1 },
+        ]) {
+            const result = compareAgentEvals(corpus, run('a', [before]), run('b', [after]));
+            assert.equal(result.regressions, 1, case_id);
+        }
+    }
 });
 
 test('Context Mode metrics compare measured bytes and calls, keeping legacy observations compatible', () => {

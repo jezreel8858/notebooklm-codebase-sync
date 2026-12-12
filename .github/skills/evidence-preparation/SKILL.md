@@ -10,7 +10,7 @@ Aplique em SUPPORT e TECHNICAL_LEAD com anexos. O [guia do operador](../../../do
 ## Raiz de origem
 
 1. Confirme com a triagem quais anexos estão em escopo. No Jira, use source-discovery conforme o modo. No chat, preserve referências disponibilizadas pelo host e o que o usuário descreveu. Não assuma que a mídia acompanha o despacho. Não leia dados brutos nem transfira links autenticados.
-2. Vincule Dxx estáveis à origem e ao recorte. Se faltar evidência decisiva, interrompa antes de consultar. Com omissão opcional, registre justificativa e aceite da limitação. Envie ao prompt-engineer apenas autorização, referências, descrições sanitizadas, contexto mínimo e, quando existente, recibo de init/build da própria investigação.
+2. Vincule ATTxx estáveis à origem e ao recorte. Preserve os IDs já atribuídos no inventário ou descoberta. Antes de combinar Jira e chat, reconcilie colisões por origem e ID real. Não renumere pacotes publicados. Se faltar evidência decisiva, interrompa antes de consultar. Com omissão opcional, registre justificativa e aceite da limitação. Envie ao prompt-engineer apenas autorização, referências, descrições sanitizadas, contexto mínimo e, quando existente, recibo de init/build da própria investigação.
 3. Compare a projeção READY com a autorização, o manifesto, a origem, a revisão e o destino. Em inline exija autorização para enviar o conteúdo sanitizado. Em sources aguarde o operador confirmar revisão dos arquivos e publicação READY do mesmo prepared_ref no destino dedicado. Sem essa autorização, mantenha a etapa pendente. Não mude de notebook, não publique, não repita coleta e não encaminhe caminhos ao consultor.
 4. Depois da resposta, entregue o Markdown integral e o estado da limpeza. Não deduza uso semântico dos IDs citados. Respeite G11 mesmo com cobertura parcial, falha de limpeza ou ausência de citações. Nunca reenvie a pergunta para corrigir o relatório.
 
@@ -22,7 +22,7 @@ O source-discovery mantém suas ferramentas e limites. Use [anexos Jira](../jira
 
 O prompt-engineer usa o [contrato do prompt](../prompt-engineering-patterns/references/prompt-contract.md). Para observações textuais já autorizadas e suficientes, pode executar `npm run --silent evidence -- init` no lugar de allocate, criar apenas o inventário novo no caminho da investigação e executar `npm run --silent evidence -- build <id> <raiz>`. Use o formato do guia. Para arquivos já preparados pelo operador, reutilize o recibo de build e o draft_path dessa alocação. Não leia a inbox, não execute chat, jira, publish ou cleanup. Não sobrescreva inventários nem copie anexos para o draft.
 
-No draft adicione `receipt.result.evidence_sha256` do build. Preserve Dxx. Para pacote que exige fontes confirme o notebook explícito antes de preparar. Não escreva evidence_mode. O helper decide o modo pelo tamanho final e existência de imagem revisada. Repasse a projeção READY completa à raiz, sem perguntas, conteúdo de anexos ou credenciais.
+No draft adicione `receipt.result.evidence_sha256` do build. Preserve ATTxx. Para pacote que exige fontes confirme o notebook explícito antes de preparar. Não escreva evidence_mode. O helper decide o modo pelo tamanho final e existência de imagem revisada. Repasse a projeção READY completa à raiz, sem perguntas, conteúdo de anexos ou credenciais.
 
 ## Consulta e recuperação
 

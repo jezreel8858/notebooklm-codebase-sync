@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { inspectExchange, tasks } from '../tools/agent-communication.ts';
 import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 
@@ -16,6 +17,7 @@ interface AgentEntry {
 }
 
 interface Route {
+    after_review?: string[];
     workflow: Workflow;
     stages: string[];
 }
@@ -71,6 +73,16 @@ interface RoutingCase {
     expected_delivery: string;
     expected_output_requirements?: OutputRequirements;
     expected_stages: string[];
+    expected_after_review?: string[];
+    previous_route?: {
+        root: string;
+        request_id: string;
+        report_sha256: string;
+        status?: string;
+        report_verified?: boolean;
+        decision?: string;
+        scope?: string;
+    };
 }
 
 function read(relativePath: string): string {
@@ -88,8 +100,105 @@ const catalog = parse(read('.github/agents/catalog.yaml')) as Catalog;
 const agentsDir = path.join(projectRoot, '.github', 'agents');
 const scenarios = parse(read('eval/agent-routing/cases.yaml')) as { cases: RoutingCase[] };
 
+test('the common handoff and the executable task list cover exactly the same agents', () => {
+    const contract = read('.github/skills/agent-orchestration/references/handoff.md');
+    const table = [...contract.matchAll(/^\| ([a-z-]+) \| ([A-Z_, ]+) \|\r?$/gm)];
+    assert.deepEqual(Object.fromEntries(table.map(([, agent, list]) => [agent, list?.split(', ')])), tasks);
+    assert.deepEqual(
+        Object.keys(tasks).sort(),
+        Object.keys(catalog.agents)
+            .filter((id) => catalog.agents[id]?.role !== 'orchestrator')
+            .sort(),
+    );
+    const example = parse(contract.split('```yaml')[1]?.split('```')[0] ?? '') as {
+        handoff: unknown;
+        receipt: unknown;
+    };
+    assert.equal(inspectExchange(example.handoff, example.receipt), 'WAIT_FOR_ANSWER');
+});
+
+test('receipt correlation rejects mismatches and separates pending, partial and terminal results', () => {
+    for (const from of ['agent-root', 'lt-root']) {
+        function pair(to: string, task: string, outcome: string, result: unknown) {
+            const id = 'T01-02-01';
+            const payload =
+                task === 'CONSULT'
+                    ? {
+                          prepared_ref: {
+                              request_id: 'prep-00000000-0000-4000-8000-000000000001',
+                              source_receipt_id: 'T01-01-01',
+                              sha256: 'a'.repeat(64),
+                          },
+                      }
+                    : { objective: 'cenário sintético' };
+            const h = { id, from, to, task, payload };
+            const r = { id, return_to: from, agent: to, task, outcome, result };
+            for (const patch of [
+                { id: 'T02-02-01' },
+                { task: 'OTHER' },
+                { return_to: 'wrong' },
+                { agent: 'other' },
+                { result: null },
+            ]) {
+                assert.equal(inspectExchange(h, { ...r, ...patch }), 'INVALID_RECEIPT');
+            }
+            const accepted = new Map([[id, structuredClone(r)]]);
+            assert.equal(inspectExchange(h, r, accepted), 'DUPLICATE');
+            assert.equal(inspectExchange(h, { ...r, result: { status: 'OTHER' } }, accepted), 'INVALID_RECEIPT');
+            return inspectExchange(h, r);
+        }
+        const discovery = parse(
+            read('.github/skills/source-discovery/references/receipt.md').split('```yaml')[2]?.split('```')[0] ?? '',
+        ) as { findings: Record<string, unknown>[] };
+        assert.equal(pair('source-discovery', 'DISCOVER', 'completed', discovery), 'COMPLETE');
+        for (const patch of [{ id: 'D01' }, { attachment_ref: 'D01' }, { origin_ref: null }]) {
+            assert.equal(
+                pair('source-discovery', 'DISCOVER', 'completed', {
+                    ...discovery,
+                    findings: [{ ...discovery.findings[0], ...patch }],
+                }),
+                'INVALID_RECEIPT',
+            );
+        }
+        assert.equal(pair('source-discovery', 'DISCOVER', 'partial', { status: 'PARTIAL' }), 'CHECK_GAPS');
+        assert.equal(pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', { status: 'READY' }), 'COMPLETE');
+        assert.equal(
+            pair('notebooklm-consultant', 'CONSULT', 'pending', {
+                status: 'PENDENTE',
+                request_id: 'prep-00000000-0000-4000-8000-000000000001',
+            }),
+            'RECOVER_ONLY',
+        );
+        assert.equal(
+            pair('lt-code-validator', 'VALIDATE_CODE', 'partial', {
+                validation_status: 'COMPLETE',
+                readiness: 'CONDITIONAL',
+            }),
+            'CHECK_GAPS',
+        );
+        assert.equal(
+            pair('lt-code-validator', 'VALIDATE_CODE', 'completed', {
+                validation_status: 'PARTIAL',
+                readiness: 'READY_FOR_LT_REVIEW',
+            }),
+            'INVALID_RECEIPT',
+        );
+        assert.equal(pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', { status: 'DRAFT_READY' }), 'COMPLETE');
+        assert.equal(
+            pair('jira-publisher', 'PREPARE', 'pending', { status: 'PREVIEW_READY' }),
+            'WAIT_FOR_AUTHORIZATION',
+        );
+        assert.equal(pair('jira-publisher', 'PREPARE', 'completed', { status: 'VERIFIED' }), 'INVALID_RECEIPT');
+        assert.equal(pair('jira-publisher', 'APPLY', 'pending', { status: 'PARTIAL' }), 'RECONCILE_ONLY');
+        assert.equal(
+            pair('jira-publisher', 'RECONCILE_PUBLICATION', 'pending', { status: 'UNVERIFIED_EFFECT' }),
+            'RECONCILE_ONLY',
+        );
+    }
+});
+
 test('catalog covers every workspace agent exactly once with real profile and contract paths', () => {
-    assert.equal(catalog.version, 1);
+    assert.equal(catalog.version, 2);
     assert.equal(catalog.entry_stage, 'agent-router');
     assert.equal(catalog.agents[catalog.entry_stage]?.role, 'router');
     const profiles = fs.readdirSync(agentsDir).filter((name) => name.endsWith('.agent.md'));
@@ -167,7 +276,7 @@ test('routes dispatch only compatible specialists once and keep independent LT v
             continue;
         }
         assert(route.stages.length > 0, id);
-        for (const slug of route.stages) {
+        for (const slug of [...route.stages, ...(route.after_review ?? [])]) {
             const agent = catalog.agents[slug];
             assert(agent, `Unknown destination: ${slug}`);
             assert.equal(agent.role, 'specialist');
@@ -180,7 +289,8 @@ test('routes dispatch only compatible specialists once and keep independent LT v
             assert.equal(route.workflow, 'TECHNICAL_LEAD');
             assert.deepEqual(route.stages, ['lt-code-validator']);
         } else if (route.workflow === 'TECHNICAL_LEAD') {
-            assert.deepEqual(route.stages.slice(-2), ['notebooklm-consultant', 'lt-code-validator'], id);
+            assert.equal(route.stages.at(-1), catalog.review_policy.after_stage, id);
+            assert.deepEqual(route.after_review, ['lt-code-validator'], id);
         } else {
             assert(!route.stages.includes('lt-code-validator'), id);
         }
@@ -251,8 +361,9 @@ test('delivery modes append only compatible specialists and terminal routes neve
         for (const id of delivery.allowed_routes) {
             const route = catalog.routes[id];
             assert(route, id);
-            const stages = [...route.stages, ...delivery.stages];
+            const stages = [...route.stages, ...(route.after_review ?? []), ...delivery.stages];
             assert.equal(new Set(stages).size, stages.length, mode);
+            if (route.workflow !== 'TECHNICAL_LEAD' || id === 'LT_REVIEW') assert.equal(route.after_review, undefined);
             for (const slug of delivery.stages) {
                 const agent = catalog.agents[slug];
                 assert(agent, slug);
@@ -263,7 +374,8 @@ test('delivery modes append only compatible specialists and terminal routes neve
                 assert.equal(route.workflow, 'TECHNICAL_LEAD');
                 assert.deepEqual(route.stages, ['lt-code-validator']);
             } else if (route.workflow === 'TECHNICAL_LEAD') {
-                assert.deepEqual(route.stages.slice(-2), ['notebooklm-consultant', 'lt-code-validator'], id);
+                assert.equal(route.stages.at(-1), catalog.review_policy.after_stage, id);
+                assert.deepEqual(route.after_review, ['lt-code-validator'], id);
             }
         }
     }
@@ -283,8 +395,22 @@ test('synthetic routing cases cover all canonical routes and delivery modes with
         const delivery = catalog.deliveries[scenario.expected_delivery];
         assert(delivery, `Unknown expected delivery: ${scenario.expected_delivery}`);
         assert(delivery.allowed_routes.includes(scenario.expected_route), scenario.id);
-        const stages = [catalog.entry_stage, ...route.stages, ...delivery.stages];
-        assert.deepEqual(stages, scenario.expected_stages, scenario.id);
+        const consultation = route.stages.includes(catalog.review_policy.after_stage);
+        const initial = [catalog.entry_stage, ...route.stages, ...(consultation ? [] : delivery.stages)];
+        const deferred = consultation ? [...(route.after_review ?? []), ...delivery.stages] : [];
+        assert.deepEqual(initial, scenario.expected_stages, scenario.id);
+        assert.deepEqual(deferred, scenario.expected_after_review ?? [], scenario.id);
+        if (consultation) assert.equal(initial.at(-1), catalog.review_policy.after_stage);
+        if (scenario.expected_route === 'LT_REVIEW') {
+            assert(scenario.previous_route);
+            assert.equal(scenario.previous_route.root, scenario.entry);
+            assert.match(scenario.previous_route.request_id, /^prep-[a-f0-9-]{36}$/);
+            assert.match(scenario.previous_route.report_sha256, /^[a-f0-9]{64}$/);
+            assert.equal(scenario.previous_route.status, catalog.review_policy.status);
+            assert.equal(scenario.previous_route.report_verified, true);
+            assert.equal(scenario.previous_route.decision, 'VALIDATE');
+            assert(scenario.previous_route.scope);
+        }
         covered.add(scenario.expected_route);
         deliveries.add(scenario.expected_delivery);
     }
@@ -487,6 +613,7 @@ test('canonical login handoff and routing receipt preserve correlation, target a
     const receipt = (blocks[1] as { receipt: RoutingReceipt }).receipt;
     const scenario = scenarios.cases.find(({ id }) => id === 'login-sequence-diagram');
     assert(scenario);
+    assert.equal(inspectExchange(handoff, receipt), 'COMPLETE');
     assert.equal(handoff.from, scenario.entry);
     assert.equal(handoff.to, catalog.entry_stage);
     assert.equal(handoff.task, 'CLASSIFY_INTENT');

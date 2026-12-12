@@ -26,13 +26,14 @@ function evidenceBlock(evidence: string) {
 }
 
 /** Only called with the validated preparation and its bound, sanitized result. */
-export function publishConsultationReport(
+export function consultationReport(
     directory: string,
     ref: PreparedReference,
     rootAgent: string,
     sanitizedQuestion: string,
     result: Answer,
     attachments?: string,
+    expectedHash?: string,
 ) {
     const { capture } = analyzeNativeEvidence(result.evidence);
     const integrity = browserCaptureIntegrity(
@@ -77,17 +78,25 @@ export function publishConsultationReport(
     const bytes = Buffer.from(markdown, 'utf8');
     const filename = ref.request_id + '.md';
     const file = path.join(directory, filename);
-    if (!publishLocalExclusive(file, bytes) && !readLocalBytes(file, bytes.length).equals(bytes)) {
+    const sha256 = createHash('sha256').update(bytes).digest('hex');
+    // Checking a checkpoint is strictly read-only, including when the report is missing.
+    if (expectedHash !== undefined && expectedHash !== sha256) throw new Error('Hash do relatório divergente.');
+    if (
+        (expectedHash !== undefined || !publishLocalExclusive(file, bytes)) &&
+        !readLocalBytes(file, bytes.length).equals(bytes)
+    ) {
         throw new Error('Relatório existente divergente.');
     }
     return {
         status: 'AWAITING_USER_DECISION',
+        released_stages: [],
+        checkpoint: [ref.request_id, ref.source_receipt_id, ref.sha256, sha256].join(':'),
         return_to: rootAgent,
         request_id: ref.request_id,
         report: {
             format: 'markdown',
             path: '.pipeline-runtime/consultations/reports/' + filename,
-            sha256: createHash('sha256').update(bytes).digest('hex'),
+            sha256,
             bytes: bytes.length,
             self_contained: true,
             capture_integrity: integrity,

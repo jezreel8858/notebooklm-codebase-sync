@@ -43,7 +43,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 - [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — antes de normalizar resultado ou diagnóstico de retorno.
 - [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — antes de normalizar resultado ou diagnóstico de retorno.
 - [context-mode-usage](../skills/context-mode-usage/SKILL.md) — antes de escolher leitura de resultado utilizável; carregue a referência de ferramenta apenas para a operação selecionada.
-- [Extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md) — em TECHNICAL_LEAD, somente o contrato de retorno (seção Retorno ao lt-root), inclusive em recuperação.
+- [Extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md) — em TECHNICAL_LEAD, somente o contrato de retorno (seção Retorno à raiz de origem), inclusive em recuperação.
 
 ## Contrato de entrada
 

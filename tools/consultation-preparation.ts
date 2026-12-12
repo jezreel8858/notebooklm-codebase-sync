@@ -1,3 +1,4 @@
+import { digestPattern, receiptIdPattern, matchesReceipt } from './agent-communication.ts';
 import { composeEvidence, loadPack, reportEvidence } from './evidence-pack.ts';
 import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
@@ -6,7 +7,7 @@ export { PreparationError, isPreparedId };
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
-import { publishConsultationReport } from './consultation-report.ts';
+import { consultationReport } from './consultation-report.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
@@ -20,8 +21,7 @@ import {
 
 const maxPreparationBytes = 32 * 1024;
 const defaultTargetProbe = '11111111-1111-4111-8111-111111111111';
-const digestPattern = /^[0-9a-f]{64}$/;
-const receiptIdPattern = /^T\d{1,8}-\d{1,8}-\d{1,8}$/;
+
 export interface PreparedReference {
     request_id: string;
     sha256: string;
@@ -208,20 +208,18 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
         return invalid('Schema ou identidade do artefato incompatível.');
     }
     const receipt = value.receipt;
-    if (
-        !isRecord(receipt) ||
-        receipt.id !== receiptId ||
-        receipt.agent !== 'prompt-engineer' ||
-        receipt.task !== 'REFINE_PROMPT' ||
-        receipt.outcome !== 'completed'
-    ) {
-        return invalid('Recibo de origem incompatível com o handoff autorizado.');
-    }
-    if (receipt.return_to !== rootAgent) {
+    if (isRecord(receipt) && receipt.return_to !== rootAgent) {
         throw new PreparationError(
             'PREPARATION_ROOT_MISMATCH',
             'root-agent diverge de return_to no recibo REFINE_PROMPT publicado.',
         );
+    }
+    if (
+        !isRecord(receipt) ||
+        !matchesReceipt({ id: receiptId, from: rootAgent, to: 'prompt-engineer', task: 'REFINE_PROMPT' }, receipt) ||
+        receipt.outcome !== 'completed'
+    ) {
+        return invalid('Recibo de origem incompatível com o handoff autorizado.');
     }
     const result = receipt.result;
     if (!isRecord(result) || result.status !== 'READY') {
@@ -462,6 +460,51 @@ export function readPreparedResult(workspaceRoot: string, ref: PreparedReference
     return recoverPreparedState(readPreparedState(consultationsDirectory(workspaceRoot, false), ref, rootAgent));
 }
 
+/** Rebuild only the verified binding. Never infer delivery, human approval or a new submission. */
+export function checkReview(
+    directory: string,
+    rootAgent: string,
+    checkpoint: string,
+    sanitize: (value: string) => string,
+) {
+    try {
+        const [id, receipt, hash, report, ...extra] = checkpoint.split(':');
+        if (!id || !receipt || !hash || !report || extra.length || !digestPattern.test(report)) throw new Error();
+        const ref = { request_id: id, source_receipt_id: receipt, sha256: hash };
+        const state = readPreparedState(directory, ref, rootAgent);
+        const { result, preparation } = recoverPreparedState(state);
+        if (!('answer' in result)) throw new Error();
+        const review = buildReview(directory, state, result, sanitize, undefined, report);
+        return { route_id: preparation.route_id, prepared_ref: ref, review };
+    } catch {
+        throw new PreparationError(
+            'INVALID_CHECKPOINT',
+            'Não foi possível conferir a referência e o relatório original. Preserve a reserva.',
+            { phase: 'local', submission: 'unknown' },
+        );
+    }
+}
+
+function buildReview(
+    directory: string,
+    state: ReturnType<typeof readPreparedState>,
+    result: Extract<ConsultationResult, { answer: string }>,
+    sanitize: (text: string) => string,
+    cleanup?: 'CLOSED' | 'PENDING',
+    expectedHash?: string,
+) {
+    const { prepared_ref: ref, root_agent: root, evidence_sha256: digest, evidence_mode: channel } = state.preparation;
+    const reports = runtimeDirectory(directory, ['reports'], expectedHash === undefined);
+    const attachments =
+        digest && channel
+            ? reportEvidence(loadPack(directory, ref.request_id, root, digest), channel, result.answer)
+            : undefined;
+    return {
+        ...consultationReport(reports, ref, root, sanitize(state.request.question), result, attachments, expectedHash),
+        ...(channel === 'sources' ? { source_cleanup: cleanup ?? ('CHECK_JOURNAL' as const) } : {}),
+    };
+}
+
 /** Validate before reading results or reserving; return only the projected metadata, never the question. */
 export async function runPreparedConsultation(
     directory: string,
@@ -478,7 +521,7 @@ export async function runPreparedConsultation(
 ): Promise<{
     result: ConsultationResult;
     preparation: ReturnType<typeof readPreparedState>['preparation'];
-    review?: ReturnType<typeof publishConsultationReport> & { source_cleanup?: 'CLOSED' | 'PENDING' | 'CHECK_JOURNAL' };
+    review?: ReturnType<typeof buildReview>;
 }> {
     const state = readPreparedState(directory, ref, rootAgent);
     const { request, preparation, existing } = state;
@@ -487,26 +530,7 @@ export async function runPreparedConsultation(
         const bound = state.finish(result);
         if (!options.sanitizeReportQuestion || !('answer' in result)) return bound;
         try {
-            const reports = runtimeDirectory(directory, ['reports'], true);
-            const attachments =
-                digest && channel
-                    ? reportEvidence(loadPack(directory, ref.request_id, rootAgent, digest), channel, result.answer)
-                    : undefined;
-            const review = publishConsultationReport(
-                reports,
-                ref,
-                rootAgent,
-                options.sanitizeReportQuestion(request.question),
-                result,
-                attachments,
-            );
-            return {
-                ...bound,
-                review: {
-                    ...review,
-                    ...(channel === 'sources' ? { source_cleanup: cleanup ?? ('CHECK_JOURNAL' as const) } : {}),
-                },
-            };
+            return { ...bound, review: buildReview(directory, state, result, options.sanitizeReportQuestion, cleanup) };
         } catch {
             throw new PreparationError(
                 'REPORT_UNAVAILABLE',

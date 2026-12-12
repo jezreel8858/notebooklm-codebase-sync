@@ -209,7 +209,9 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                     const sources = await list();
                     check(
                         sources.length &&
-                            sources.every((s) => s.status === 2 && !/^prep-[a-f0-9-]+-(?:part-|D\d+)/i.test(s.title)),
+                            sources.every(
+                                (s) => s.status === 2 && !/^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title),
+                            ),
                         'Use um notebook dedicado com fontes de código prontas e sem investigações anteriores.',
                     );
                     saveOnce(owner, Buffer.from(identity));

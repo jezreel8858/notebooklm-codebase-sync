@@ -6,13 +6,21 @@ import test, { type TestContext } from 'node:test';
 import type { NotebookSource } from '../src/domain/publication.ts';
 import {
     allocatePreparation,
+    checkReview,
     consultationsDirectory,
     prepareConsultation,
     runPreparedConsultation,
     loadPreparedConsultation,
     consultationTargetPolicy,
 } from '../tools/consultation-preparation.ts';
-import { buildPack, loadPack, importChat, evidenceInbox, composeEvidence } from '../tools/evidence-pack.ts';
+import {
+    buildPack,
+    loadPack,
+    importChat,
+    evidenceInbox,
+    composeEvidence,
+    reportEvidence,
+} from '../tools/evidence-pack.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
 import { collectJira } from '../tools/evidence-jira.ts';
 import { extractText, sanitizer, sha } from '../tools/evidence-content.ts';
@@ -23,7 +31,7 @@ const receipt = 'T01-02-01';
 const identity = (s: string) => s;
 const answer = {
     status: 'OK' as const,
-    answer: 'D01 foi observado.',
+    answer: 'ATT01 foi observado. F02 e D02.',
     notebookId: notebook,
     conversationId: null,
     evidence: '{}',
@@ -49,9 +57,9 @@ function prepare(t: TestContext, long = false, root = 'agent-root') {
     const data = '[{"token":"segredo","msg":"' + (long ? '🐞'.repeat(180000) : 'erro') + '"}]';
     fs.writeFileSync(path.join(inbox, 'events.json'), data);
     plan([
-        { id: 'D01', origin: 'chat', file: 'events.json' },
-        { id: 'D02', origin: 'jira', attachment: '76', description: 'Print do erro' },
-        { id: 'D03', origin: 'jira', attachment: '77', omit: 'ZIP', required: false },
+        { id: 'ATT01', origin: 'chat', file: 'events.json' },
+        { id: 'ATT02', origin: 'jira', attachment: '76', description: 'Print do erro' },
+        { id: 'ATT03', origin: 'jira', attachment: '77', omit: 'ZIP', required: false },
     ]);
     const digest = buildPack(base, id, root, identity).sha256;
     const pack = loadPack(base, id, root, digest);
@@ -133,10 +141,10 @@ test('chat import accepts only the exact file and hash under the export director
 test('every inbox file must be included or marked as optional and explicitly omitted', (t) => {
     const { base, id, inbox, plan } = workspace(t);
     fs.writeFileSync(path.join(inbox, 'unused.txt'), 'private');
-    const item = { id: 'D01', origin: 'chat', description: 'Mensagem observada' };
+    const item = { id: 'ATT01', origin: 'chat', description: 'Mensagem observada' };
     plan([item]);
     assert.throws(() => buildPack(base, id, 'agent-root', identity), /Relacione/);
-    plan([item, { id: 'D02', name: 'unused.txt', origin: 'chat', required: false, omit: 'outra sessão' }]);
+    plan([item, { id: 'ATT02', name: 'unused.txt', origin: 'chat', required: false, omit: 'outra sessão' }]);
     assert.equal(buildPack(base, id, 'agent-root', identity).items[1]?.coverage, 'OMITIDO');
 });
 
@@ -160,10 +168,10 @@ test('inline binds both origins and delivers coverage, omissions and answer to t
         assert.equal(first.review?.return_to, root);
         assert.equal(first.review?.status, 'AWAITING_USER_DECISION');
         const md = fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8');
-        assert.match(md, /D01 .*pergunta .*sim/);
-        assert.match(md, /D02 .*pergunta .*não/);
-        assert.match(md, /D03 .*não enviado .*ZIP/);
-        assert.match(md, /D01 foi observado/);
+        assert.match(md, /ATT01 .*pergunta .*sim/);
+        assert.match(md, /ATT02 .*pergunta .*não/);
+        assert.match(md, /ATT03 .*não enviado .*ZIP/);
+        assert.match(md, /ATT01 foi observado/);
         assert.doesNotMatch(md, /segredo/);
     }
 });
@@ -285,7 +293,13 @@ test('cleanup fault preserves answer and journal, competing request and shared n
         },
     });
     assert.equal(result.result.status, 'OK');
-    assert.equal(result.review?.source_cleanup, 'PENDING');
+    assert(result.review);
+    assert.equal(result.review.source_cleanup, 'PENDING');
+    const checked = checkReview(base, root, result.review.checkpoint, identity);
+    assert.equal(checked.review.source_cleanup, 'CHECK_JOURNAL');
+    assert.equal(checked.review.report.sha256, result.review.report.sha256);
+    assert.deepEqual(checked.review.released_stages, []);
+    assert(all.length > 1);
     await session.cleanup();
     assert.equal(all.length, 1);
 });
@@ -331,12 +345,12 @@ test('selective Jira collection checks issue, membership, byte count and omissio
         ),
     );
     await collectJira(inbox, 'DEMO-1', ['1'], config, request);
-    const included = { id: 'D01', origin: 'jira', attachment: '1', file: 'jira-1.log', lines: [2, 3] };
+    const included = { id: 'ATT01', origin: 'jira', attachment: '1', file: 'jira-1.log', lines: [2, 3] };
     plan([included]);
     assert.throws(() => buildPack(base, id, 'agent-root', identity));
-    plan([included, { id: 'D02', origin: 'jira', attachment: '2', omit: 'sem relação', required: false }]);
+    plan([included, { id: 'ATT02', origin: 'jira', attachment: '2', omit: 'sem relação', required: false }]);
     const pack = loadPack(base, id, 'agent-root', buildPack(base, id, 'agent-root', identity).sha256);
-    assert.match(pack.markdown, /D01 L2 trace-01/);
+    assert.match(pack.markdown, /ATT01 L2 trace-01/);
     assert.equal(pack.manifest.items[0]!.coverage, 'PARCIAL');
 });
 test('image requires description and separate reviewed copy. Original bytes stay local', (t) => {
@@ -344,7 +358,7 @@ test('image requires description and separate reviewed copy. Original bytes stay
     const sig = Buffer.from('89504e470d0a1a0a', 'hex');
     fs.writeFileSync(path.join(inbox, 'private.png'), Buffer.concat([sig, Buffer.from('secret')]));
     fs.writeFileSync(path.join(inbox, 'reviewed-01.png'), sig);
-    const row = { id: 'D01', origin: 'chat', file: 'private.png' };
+    const row = { id: 'ATT01', origin: 'chat', file: 'private.png' };
     plan([row]);
     assert.throws(() => buildPack(base, id, 'agent-root', identity));
     plan([{ ...row, description: 'Falha', reviewedImage: 'reviewed-01.png' }]);
@@ -353,6 +367,34 @@ test('image requires description and separate reviewed copy. Original bytes stay
     assert.equal(pack.manifest.assets[0]?.bytes, sig.length);
     assert(!pack.markdown.includes('secret'));
 });
+test('new inventories separate attachment IDs from findings and decisions, keeping published legacy reports stable', (t) => {
+    const { base, id, plan } = workspace(t);
+    const item = { origin: 'chat', description: 'print' };
+    for (const key of ['F01', 'D01', 'ATT1', 'ATT01/', 'ATT000000']) {
+        plan([{ ...item, id: key }]);
+        assert.throws(() => buildPack(base, id, 'agent-root', identity));
+    }
+    plan([{ ...item, id: 'ATT01' }]);
+    const built = buildPack(base, id, 'agent-root', identity);
+    const pack = loadPack(base, id, 'agent-root', built.sha256);
+    assert.match(reportEvidence(pack, 'inline', 'F01 D01 ATT010'), /ATT01 .*pergunta .*não/);
+    assert.match(reportEvidence(pack, 'inline', '[ATT01]'), /ATT01 .*pergunta .*sim/);
+    const file = path.join(pack.directory, 'manifest.json');
+    const asset = pack.manifest.assets[0]!;
+    const source = path.join(pack.directory, asset.name);
+    const content = Buffer.from(fs.readFileSync(source, 'utf8').replaceAll('ATT01', 'D01'));
+    fs.writeFileSync(source, content);
+    const legacy = JSON.stringify({
+        ...pack.manifest,
+        assets: [{ ...asset, sha256: sha(content), bytes: content.length }],
+    }).replaceAll('ATT01', 'D01');
+    fs.writeFileSync(file, legacy);
+    const previous = loadPack(base, id, 'agent-root', sha(Buffer.from(legacy)));
+    assert(!previous.markdown.includes('ATT01'));
+    assert.match(composeEvidence(previous, 'teste').question, /IDs D utilizados/);
+    assert.match(reportEvidence(previous, 'inline', 'D01'), /D01 .*pergunta .*sim/);
+});
+
 test('redaction preserves nested JSON structure, rejects missing mandatory items and path escapes', (t) => {
     const clean = sanitizer(identity);
     const structured = extractText(
@@ -371,7 +413,7 @@ test('redaction preserves nested JSON structure, rejects missing mandatory items
     assert.throws(() => extractText(Buffer.from('x'), 'json', clean, undefined));
     const { base, id, plan } = workspace(t);
     for (const item of [{ omit: 'ignored' }, { file: '../escape.json' }, { file: '.env' }, { file: 'test.zip' }]) {
-        plan([{ id: 'D01', origin: 'chat', ...item }]);
+        plan([{ id: 'ATT01', origin: 'chat', ...item }]);
         assert.throws(() => buildPack(base, id, 'agent-root', identity));
     }
 });
