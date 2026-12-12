@@ -3,7 +3,7 @@ name: agent-orchestration
 description: "Use na raiz ou no router para triagem, composição de rota, despacho e continuidade; não em investigação de domínio."
 ---
 
-# Orquestração consultiva
+# Orquestração de consultas e implementação
 
 Aplique [AGENTS.md](../../../AGENTS.md), [catálogo](../../agents/catalog.yaml) e [handoff comum](references/handoff.md). Catálogo define papéis/rotas/contratos, não autorização; tools/modelos no frontmatter.
 
@@ -87,4 +87,4 @@ receipt:
 
 READY significa decisão de roteamento válida, não investigação, execução ou autorização. CLARIFY/CHAT também é decisão válida e contém uma pergunta focal; OUTSIDE_SCOPE indica a incompatibilidade. delivery_target identifica tipo/caminho ou instância/projeto/chave/pai/campos solicitados, nunca payload de escrita. scope preserva identidades informadas e pistas separadas: discover_integrations permite investigar relações somente no notebook/território autorizado, não amplia acesso. output_requirements preserva formato solicitado e condições, inclusive Mermaid/sequenceDiagram; nenhum formato cria efeito de escrita por si só.
 
-A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Retorne o recibo completo em bloco YAML conforme o handoff comum, com apenas a decisão em result. A raiz resolve as etapas pelo catálogo conforme execution.md. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF, NOTEBOOK_CATALOG e OUTSIDE_SCOPE aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.
+A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Retorne o recibo completo em bloco YAML conforme o handoff comum, com apenas a decisão em result. A raiz resolve as etapas pelo catálogo conforme execution.md. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF, NOTEBOOK_CATALOG, OUTSIDE_SCOPE e as rotas do workflow IMPLEMENTATION aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.

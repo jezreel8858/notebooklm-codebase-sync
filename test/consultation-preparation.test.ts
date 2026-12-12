@@ -14,6 +14,7 @@ import {
     allocatePreparation,
     checkReview,
     reviewHistory,
+    reviewSources,
     consultationsDirectory,
     consultationTargetPolicy,
     inspectPreparedConsultation,
@@ -198,6 +199,8 @@ test('the agent selection is sealed, verified before reservation, recoverable wi
     assert.equal(readReservedConsultation(dir, ref.request_id, ref.sha256), null);
     const first = await executePreparation(dir, ref, root, submit, options);
     assert(first.review?.source_selection?.verified);
+    assert.deepEqual(reviewSources(dir, first.review.checkpoint, options.sanitizeReportQuestion).ids, ['a', 'c']);
+    assert.throws(() => reviewSources(dir, first.review!.checkpoint + 'x', options.sanitizeReportQuestion));
     const report = fs.readFileSync(path.join(dir, 'reports', ref.request_id + '.md'), 'utf8');
     for (const label of ['Catálogo', '2 de 3', '624 ms', 'a.md', 'c.md', 'restaurada'])
         assert(report.includes(label), label);

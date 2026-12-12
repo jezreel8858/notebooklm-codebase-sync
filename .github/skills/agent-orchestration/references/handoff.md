@@ -51,6 +51,8 @@ Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = 
 | prompt-engineer | REFINE_PROMPT, RECOVER_PREPARATION, SELECT_CONTEXT |
 | notebooklm-consultant | CONSULT, RECOVER_CONSULTATION |
 | lt-code-validator | VALIDATE_CODE |
+| code-implementer | IMPLEMENT, FIX_IMPLEMENTATION, PUBLISH_PR, RECONCILE_PR |
+| code-reviewer | REVIEW_IMPLEMENTATION |
 | docs-engineer | AUTHOR_DELIVERABLE |
 | jira-publisher | PREPARE, APPLY, RECONCILE_PUBLICATION |
 
@@ -58,8 +60,8 @@ Retorne diretamente um único recibo na resposta do subagente, sem comandos echo
 
 | outcome | Condição |
 | --- | --- |
-| completed | Resultado válido e etapa concluída: router READY; discovery COMPLETE_FOR_SCOPE; SELECT_CONTEXT CATALOG_READY; prompt READY; consulta OK; validação COMPLETE com READY_FOR_LT_REVIEW; autoria DRAFT_READY/FILE_VERIFIED; publicação VERIFIED/NO_CHANGE. |
-| partial | Resultado utilizável com lacunas: PARTIAL/PARCIAL ou CONDITIONAL; só avança se a próxima etapa puder operar conforme o contrato. |
+| completed | Resultado válido e etapa concluída: router READY; discovery COMPLETE_FOR_SCOPE; SELECT_CONTEXT CATALOG_READY; prompt READY; consulta OK; validação COMPLETE com READY_FOR_LT_REVIEW; implementação IMPLEMENTED, revisão REVIEWED, PR PR_VERIFIED conforme [execução de código](../../code-implementation/references/contract.md); autoria DRAFT_READY/FILE_VERIFIED; publicação VERIFIED/NO_CHANGE. |
+| partial | Resultado utilizável com lacunas: TESTS_FAILED, CHANGES_REQUESTED, PARTIAL/PARCIAL ou CONDITIONAL; só avança se a próxima etapa puder operar conforme o contrato. |
 | pending | NEEDS_SELECTION, NEEDS_CLARIFICATION, PENDENTE, PREVIEW_READY ou efeito incerto (UNVERIFIED_EFFECT/PARTIAL indeterminado); preserve a pendência sem replay. |
 | blocked | Pré-condição, acesso, instrução, autorização ou escopo indispensável ausente; BLOCKED/BLOQUEADO. |
 | failed | Falha operacional comprovada sem resultado utilizável. |
