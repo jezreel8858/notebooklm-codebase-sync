@@ -28,7 +28,7 @@ Exemplo estrutural; payload vazio não autoriza execução. id = turno/etapa/ten
 | --- | --- |
 | agent-router | CLASSIFY_INTENT |
 | source-discovery | DISCOVER |
-| prompt-engineer | REFINE_PROMPT |
+| prompt-engineer | REFINE_PROMPT, RECOVER_PREPARATION |
 | notebooklm-consultant | CONSULT, RECOVER_CONSULTATION |
 | lt-code-validator | VALIDATE_CODE |
 | docs-engineer | AUTHOR_DELIVERABLE |
