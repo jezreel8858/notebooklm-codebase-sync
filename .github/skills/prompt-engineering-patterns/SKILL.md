@@ -5,7 +5,7 @@ description: "Use no prompt-engineer antes de nova consulta NotebookLM, inclusiv
 
 # Engenharia de prompts — preparação consultiva
 
-Elicitação e síntese consultiva: use somente insumos autorizados, sem investigar o domínio.
+Elicitação e síntese consultiva: use somente insumos autorizados, sem investigar o domínio. Antes de aplicar este protocolo, confirme a leitura integral do [contrato de preparação](references/prompt-contract.md), essencial no Pre-fetch do próprio prompt-engineer, conforme G05. Se ainda não estiver integral e atual no contexto desta invocação, leia o arquivo; se indisponível, não prossiga.
 
 ## Protocolo
 

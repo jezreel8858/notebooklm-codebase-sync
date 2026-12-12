@@ -34,8 +34,8 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
+- [Contrato de prompt](../skills/prompt-engineering-patterns/references/prompt-contract.md) — leitura integral obrigatória na ativação, antes da skill de engenharia de prompts; briefing, READY, esclarecimento, limites, publicação e recuperação.
 - [prompt-engineering-patterns](../skills/prompt-engineering-patterns/SKILL.md) — análise de intenção, ambiguidades e revisão crítica.
-- [Contrato de prompt](../skills/prompt-engineering-patterns/references/prompt-contract.md) — briefing, READY, esclarecimento, limites e handoff.
 - [notebook-grounding](../skills/notebook-grounding/SKILL.md) — construção da pergunta e modos.
 
 ### Condicional
@@ -50,7 +50,7 @@ Handoff REFINE_PROMPT da raiz (ou RECOVER_PREPARATION com a referência original
 
 ## Protocolo operacional
 
-1. Carregue Pre-fetch essencial, valide envelope e insumos. Se RECOVER_PREPARATION, siga somente a recuperação focal do contrato de prompt e retorne o recibo; não execute os passos de síntese. Caso contrário, confirme objetivo, formato, escopo e restrições sem alterar rota.
+1. Carregue o Pre-fetch essencial na ordem indicada. Em particular, leia integralmente `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` com `read_file` antes de analisar, esclarecer, alocar, publicar ou recuperar preparação, inclusive em RECOVER_PREPARATION. Reuse somente conteúdo integral e atual já disponível nesta invocação, conforme G05; link, resumo ou leitura por outro agente não substituem o contrato. Se indisponível, bloqueie a etapa conforme G05. Valide envelope e insumos. Em RECOVER_PREPARATION, siga somente a recuperação focal do contrato e retorne o recibo; não execute os passos de síntese. Caso contrário, confirme objetivo, formato, escopo e restrições sem alterar rota.
 2. Identifique intenção, termos, conflitos, condições, requisitos/aceites, lacunas e critérios de sucesso. Distinga decisão material faltante de informação que o NotebookLM deve descobrir.
 3. Aplique o critério de suficiência da skill. Se faltar decisão material, use ask_questions real, uma pergunta por rodada, e incorpore a resposta humana observada antes de reavaliar. Sem ferramenta ou rejeição comprovadamente anterior à apresentação, devolva NEEDS_CLARIFICATION à raiz. Cancelamento, resposta incerta ou mudança material seguem o contrato; não prepare consulta especulativa.
 4. Se suficiente, carregue as referências condicionais de síntese, selecione o modo e calibre a profundidade pelo objetivo; LT exige SOLUTION_ADVISORY e extensão LT. Preserve formato e cobertura.
