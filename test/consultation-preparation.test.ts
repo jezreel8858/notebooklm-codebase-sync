@@ -164,7 +164,10 @@ test('invalid, missing, oversized or non-READY drafts never publish an executabl
     assert.throws(() => prepareConsultation(directory, missing, root, receiptId), errorCode('PREPARATION_NOT_FOUND'));
     draft(directory, missing, { data: 'x'.repeat(32 * 1024) });
     assert.throws(() => prepareConsultation(directory, missing, root, receiptId), errorCode('INVALID_PREPARATION'));
-    assert.throws(() => prepareConsultation(directory, '../outside', root, receiptId), errorCode('INVALID_PREPARATION'));
+    assert.throws(
+        () => prepareConsultation(directory, '../outside', root, receiptId),
+        errorCode('INVALID_PREPARATION'),
+    );
 });
 
 test('consumer rejects missing references, mixed sessions, altered bytes, wrong root or receipt before any reservation', async (t) => {
@@ -320,7 +323,11 @@ test('redirected runtime directory is rejected before creating a child outside t
     const outside = path.join(directory, 'outside');
     fs.mkdirSync(checkout);
     fs.mkdirSync(outside);
-    fs.symlinkSync(outside, path.join(checkout, '.pipeline-runtime'), process.platform === 'win32' ? 'junction' : 'dir');
+    fs.symlinkSync(
+        outside,
+        path.join(checkout, '.pipeline-runtime'),
+        process.platform === 'win32' ? 'junction' : 'dir',
+    );
     assert.throws(() => consultationsDirectory(checkout), errorCode('INVALID_PREPARATION'));
     assert(!fs.existsSync(path.join(outside, 'consultations')));
 });

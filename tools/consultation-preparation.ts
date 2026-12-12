@@ -4,7 +4,12 @@ import { createHash, randomUUID } from 'node:crypto';
 import { isRecord } from '../src/shared/validation.ts';
 import { blocked, parseRequest } from './consultation-client.ts';
 import type { ConsultationResult } from './consultation-client.ts';
-import { publishLocalExclusive, readLocalBytes, readReservedConsultation, runConsultationOnce } from './consultation-journal.ts';
+import {
+    publishLocalExclusive,
+    readLocalBytes,
+    readReservedConsultation,
+    runConsultationOnce,
+} from './consultation-journal.ts';
 
 const maxPreparationBytes = 32 * 1024;
 const defaultTargetProbe = '11111111-1111-4111-8111-111111111111';
@@ -178,7 +183,9 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
         !isRecord(requirements) ||
         !nonempty(requirements.format) ||
         !stringList(requirements.requirements) ||
-        ('diagram_type' in requirements && requirements.diagram_type !== null && !nonempty(requirements.diagram_type)) ||
+        ('diagram_type' in requirements &&
+            requirements.diagram_type !== null &&
+            !nonempty(requirements.diagram_type)) ||
         !Array.isArray(result.refinements) ||
         !Array.isArray(result.assumptions) ||
         !Array.isArray(result.limitations) ||

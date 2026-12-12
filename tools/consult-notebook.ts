@@ -92,7 +92,14 @@ async function main(): Promise<void> {
     }
     if (name === 'prepared' || name === 'recover-prepared') {
         const [id, sha256, root, receiptId, flag] = args;
-        if (!id || !sha256 || !root || !receiptId || args.length > 5 || (flag !== undefined && flag !== '--receipt-only')) {
+        if (
+            !id ||
+            !sha256 ||
+            !root ||
+            !receiptId ||
+            args.length > 5 ||
+            (flag !== undefined && flag !== '--receipt-only')
+        ) {
             throw new PreparationError('INVALID_PREPARATION', 'Referência ou argumentos de consulta inválidos.');
         }
         const result = await runPreparedConsultation(
