@@ -15,6 +15,7 @@ export type BrowserFailureCode =
     | 'browser_turn_question'
     | 'browser_turn_order'
     | 'browser_turn_newness'
+    | 'browser_chat_layout'
     | 'browser_sources'
     | 'browser_ui'
     | 'browser_timeout'
@@ -139,10 +140,16 @@ export interface BrowserHistoryObservation {
     userTurns: number;
     answers: number;
     draftPresent: boolean;
+    layoutKnown?: boolean;
 }
 
 export function sameTurnCounts(left: BrowserHistoryObservation, right: BrowserHistoryObservation): boolean {
-    return left.userTurns === right.userTurns && left.answers === right.answers;
+    return (
+        left.layoutKnown !== false &&
+        right.layoutKnown !== false &&
+        left.userTurns === right.userTurns &&
+        left.answers === right.answers
+    );
 }
 
 /** Counts must settle before we anchor a new query; no history content is returned. */
@@ -159,7 +166,7 @@ export async function waitForBrowserHistory(
         if (clock.now() >= deadline) break;
         if (previous && sameTurnCounts(previous, state) && previous.draftPresent === state.draftPresent) stable++;
         else stable = 1;
-        if (stable >= 3) return state;
+        if (stable >= 3 && state.layoutKnown !== false) return state;
         previous = state;
         await clock.pause();
     }

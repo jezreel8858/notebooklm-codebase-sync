@@ -368,3 +368,17 @@ test('question comparison accepts complete presentation variants, never prefixes
     );
     assert.equal(JSON.stringify(comparison).includes('Mapeie o fluxo'), false);
 });
+
+test('unknown chat layout never certifies empty or stable history', async () => {
+    let time = 0;
+    const clock = {
+        now: () => time,
+        pause: async () => {
+            time += 1000;
+        },
+    };
+    const state = { userTurns: 0, answers: 0, draftPresent: false, layoutKnown: false };
+    assert.equal(sameTurnCounts(state, state), false);
+    const result = await waitForBrowserHistory(async () => state, 5000, clock);
+    assert.equal(result, null);
+});

@@ -140,6 +140,7 @@ const providerCategories: Readonly<Record<string, readonly [string, string]>> = 
         'BROWSER_TURN_NEWNESS',
         'Resposta encontrada sem evidência suficiente de que pertence ao novo envio.',
     ],
+    browser_chat_layout: ['BROWSER_CHAT_LAYOUT', 'DOM do chat não reconhecido ou ambíguo. Operador: execute check.'],
     browser_sources: [
         'BROWSER_SOURCES',
         'Seleção de todas as fontes não comprovada antes do envio web. Operador: execute o diagnóstico check.',

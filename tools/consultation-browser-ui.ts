@@ -19,11 +19,16 @@ import {
     type BrowserHistoryObservation,
     type BrowserSnapshot,
     type BrowserTranscriptTurn,
-    type BrowserQuestionCandidate,
     type ComposerState,
 } from './consultation-browser-core.ts';
 import { hasErrorCode } from '../src/shared/validation.ts';
 import type { ConsultationRequest } from './consultation-client.ts';
+import {
+    browserChatDom,
+    inspectBrowserAnswer,
+    inspectBrowserTranscript,
+    inspectChatLayout,
+} from './consultation-browser-dom.ts';
 
 // Optional, locally installed Playwright: keep the regular pipeline and CI dependency graph unchanged.
 // These are the only operations used from its public API.
@@ -78,8 +83,8 @@ interface Playwright {
 // Never use a generic textarea, send button, or last answer from another chat as a fallback.
 const ui = {
     question: 'textarea.query-box-input',
-    answers: '.to-user-container',
-    userTurns: '.from-user-container',
+    answers: browserChatDom.answer,
+    userTurns: browserChatDom.user,
     sources: '.single-source-container',
     sourceTotal: '.cover-subtitle-source-count',
     newChat: /^(new chat|new conversation|nova conversa|novo chat|iniciar nova conversa)$/i,
@@ -190,100 +195,27 @@ async function selectFreshChat(page: Page): Promise<void> {
     await start.click({ timeout: actionTimeout });
 }
 
-async function observeHistory(page: Page, question: Locator): Promise<BrowserHistoryObservation> {
-    const [userTurns, answers, input] = await Promise.all([
-        page.locator(ui.userTurns).count(),
-        page.locator(ui.answers).count(),
-        question.inputValue({ timeout: actionTimeout }),
-    ]);
-    return { userTurns, answers, draftPresent: input !== '' };
+function readChatLayout(page: Page) {
+    return page.locator('body').evaluate(inspectChatLayout, browserChatDom);
 }
 
-/**
- * Inspect only user-message containers. Known presentation controls are excluded in
- * additional variants; the original rendered text is still compared unchanged.
- * Return full candidates only within the local worker, never through diagnostics.
- */
-async function observeTranscriptDetails(page: Page, question: string, diagnostics = false) {
-    const inspect = (elements: HTMLElement[], options: { question: string; diagnostics: boolean }) => {
-        const normalize = (value: string): string => value.normalize('NFC').replace(/\s+/g, ' ').trim();
-        const expected = normalize(options.question);
-        let lastUser = -1;
-        for (let index = elements.length - 1; index >= 0; index--) {
-            if (elements[index]?.matches('.from-user-container')) {
-                lastUser = index;
-                break;
-            }
-        }
-        const collect = (root: HTMLElement, prefix: string): BrowserQuestionCandidate[] => {
-            const candidates: BrowserQuestionCandidate[] = [];
-            const add = (kind: string, text: string | null | undefined) => {
-                if (typeof text === 'string' && text.length <= 16384) candidates.push({ kind: prefix + kind, text });
-            };
-            add('_visible', root.innerText);
-            add('_text', root.textContent);
-            const clone = root.cloneNode(true) as HTMLElement;
-            clone
-                .querySelectorAll('button, [role="button"], mat-icon, svg, script, style')
-                .forEach((node) => node.remove());
-            add('_without_controls', clone.textContent);
-            // TextContent alone loses boundaries between adjacent rendered paragraphs.
-            const render = (node: Node, markdown: boolean): string => {
-                if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
-                if (node.nodeType !== Node.ELEMENT_NODE) return '';
-                const element = node as HTMLElement;
-                const tag = element.tagName.toLowerCase();
-                if (tag === 'br') return '\n';
-                const content = Array.from(element.childNodes, (child) => render(child, markdown)).join('');
-                if (/^h[1-6]$/.test(tag)) {
-                    const heading = markdown ? '#'.repeat(Number(tag[1])) + ' ' : '';
-                    return '\n' + heading + content + '\n';
-                }
-                if (markdown && /^(strong|b)$/.test(tag)) return '**' + content + '**';
-                if (markdown && /^(em|i)$/.test(tag)) return '*' + content + '*';
-                if (markdown && tag === 'code' && !element.closest('pre')) return '\x60' + content + '\x60';
-                if (/^(p|div|section|article|li|ul|ol|pre|blockquote)$/.test(tag)) {
-                    const marker = markdown && tag === 'li' && element.parentElement?.tagName === 'UL' ? '- ' : '';
-                    return '\n' + marker + content + '\n';
-                }
-                return content;
-            };
-            add('_structured_text', render(clone, false));
-            add('_structured_markdown', render(clone, true));
-            return candidates;
-        };
-        let latestCandidates: BrowserQuestionCandidate[] = [];
-        type QuestionStructure = { body_present: boolean; controls: number; expand_control: boolean };
-        let latestQuestionStructure: QuestionStructure | null = null;
-        const turns = elements.map((node, index): BrowserTranscriptTurn => {
-            if (!node.matches('.from-user-container')) return { role: 'answer', matchesQuestion: false };
-            const body = node.querySelector<HTMLElement>('.message-text-content');
-            const candidates = [...(body ? collect(body, 'body') : []), ...collect(node, 'container')];
-            if (options.diagnostics && index === lastUser) {
-                latestCandidates = candidates;
-                const controls = Array.from(node.querySelectorAll('button, [role="button"]'));
-                const expandControl = controls.some((control) => {
-                    const label =
-                        control.getAttribute('aria-label') ??
-                        control.getAttribute('title') ??
-                        control.textContent ??
-                        '';
-                    return /^(show more|read more|expand|ver mais|mostrar mais|ler mais|expandir)$/i.test(label.trim());
-                });
-                latestQuestionStructure = {
-                    body_present: body !== null,
-                    controls: controls.length,
-                    expand_control: expandControl,
-                };
-            }
-            return {
-                role: 'user',
-                matchesQuestion: expected.length > 0 && candidates.some(({ text }) => normalize(text) === expected),
-            };
-        });
-        return { turns, latestCandidates, latestQuestionStructure };
+function knownLayout(layout: Awaited<ReturnType<typeof readChatLayout>>): boolean {
+    return layout.unclassified_bodies === 0 && layout.ambiguous_turns === 0;
+}
+
+async function observeHistory(page: Page, question: Locator): Promise<BrowserHistoryObservation> {
+    const [layout, input] = await Promise.all([readChatLayout(page), question.inputValue({ timeout: actionTimeout })]);
+    return {
+        userTurns: layout.user_turns,
+        answers: layout.answers,
+        draftPresent: input !== '',
+        layoutKnown: knownLayout(layout),
     };
-    const observed = await page.locator(ui.userTurns + ', ' + ui.answers).evaluateAll(inspect, {
+}
+
+async function observeTranscriptDetails(page: Page, question: string, diagnostics = false) {
+    const observed = await page.locator(browserChatDom.turns).evaluateAll(inspectBrowserTranscript, {
+        selectors: browserChatDom,
         question,
         diagnostics,
     });
@@ -298,8 +230,15 @@ async function observeTranscript(page: Page, question: string): Promise<BrowserT
     return (await observeTranscriptDetails(page, question)).turns;
 }
 
-function stableHistory(page: Page, question: Locator) {
-    return waitForBrowserHistory(() => observeHistory(page, question), 12000);
+function stableHistory(page: Page, question: Locator, expectTurns = false) {
+    const read = async () => {
+        const state = await observeHistory(page, question);
+        if (expectTurns && state.userTurns === 0 && state.answers === 0) {
+            return { ...state, layoutKnown: false };
+        }
+        return state;
+    };
+    return waitForBrowserHistory(read, 12000);
 }
 
 async function historyBaseline(
@@ -308,7 +247,10 @@ async function historyBaseline(
     historyPolicy: BrowserHistoryPolicy,
 ): Promise<BrowserHistoryObservation> {
     let baseline = await stableHistory(page, question);
-    if (!baseline) throw new BrowserFailure('browser_history_unstable');
+    if (!baseline) {
+        if (!knownLayout(await readChatLayout(page))) throw new BrowserFailure('browser_chat_layout');
+        throw new BrowserFailure('browser_history_unstable');
+    }
     if (baseline.draftPresent) throw new BrowserFailure('browser_draft_present');
     if (historyPolicy === 'fresh' && (baseline.userTurns !== 0 || baseline.answers !== 0)) {
         await selectFreshChat(page);
@@ -352,10 +294,10 @@ async function observeSources(page: Page) {
     });
     // The actual UI shows e.g. "43 fontes" beside the send control. Search only
     // the composer, never answer prose, source names or arbitrary page content.
-    const composerCount = await page.locator(ui.question).evaluate((input) => {
+    const readComposerCount = (input: HTMLElement, turnSelector: string) => {
         let parent = input.parentElement;
         for (let depth = 0; parent && depth < 8; depth++, parent = parent.parentElement) {
-            if (parent.querySelector('.to-user-container, .from-user-container')) break;
+            if (parent.querySelector(turnSelector)) break;
             if (parent.querySelectorAll('button.submit-button').length !== 1) continue;
             const values = new Set<number>();
             for (const element of parent.querySelectorAll<HTMLElement>('span, div, button, mat-label')) {
@@ -366,7 +308,8 @@ async function observeSources(page: Page) {
             if (values.size) return values.size === 1 ? ([...values][0] ?? null) : null;
         }
         return null;
-    });
+    };
+    const composerCount = await page.locator(ui.question).evaluate(readComposerCount, browserChatDom.turns);
     return {
         master_matches: masters.length,
         master_state: masters.length === 1 ? (masters[0] ?? 'unknown') : ('unknown' as const),
@@ -407,7 +350,7 @@ interface ComposerObservation {
 
 /** Find the nearest composer scope. Never search or click controls in the chat transcript. */
 async function observeComposer(question: Locator): Promise<ComposerObservation> {
-    return question.evaluate((element) => {
+    const inspect = (element: HTMLElement, turnSelector: string): ComposerObservation => {
         const field = element as HTMLTextAreaElement;
         const inputReady = !field.disabled && !field.readOnly && field.getAttribute('aria-busy') !== 'true';
         const empty = field.value === '';
@@ -462,7 +405,7 @@ async function observeComposer(question: Locator): Promise<ComposerObservation> 
         };
         let parent = field.parentElement;
         for (let depth = 1; parent && depth <= 10; depth++, parent = parent.parentElement) {
-            if (parent.querySelector('.to-user-container, .from-user-container')) break;
+            if (parent.querySelector(turnSelector)) break;
             if (parent.querySelectorAll('textarea').length !== 1) break;
             const buttons = Array.from(parent.querySelectorAll<HTMLButtonElement>('button'), describe).filter(
                 (item) => item.visible,
@@ -504,7 +447,8 @@ async function observeComposer(question: Locator): Promise<ComposerObservation> 
             return observation;
         }
         return observation;
-    });
+    };
+    return question.evaluate(inspect, browserChatDom.turns);
 }
 
 function composerDiagnostics(observation: ComposerObservation) {
@@ -562,53 +506,8 @@ async function clickSend(
 }
 
 /** The same DOM observation serves read-only diagnostics and final-answer capture. */
-function inspectAnswer(container: HTMLElement, capture: boolean) {
-    const body = container.querySelector<HTMLElement>('.message-text-content');
-    const copy = Array.from(container.querySelectorAll('button')).some((button) => {
-        const label =
-            button.getAttribute('aria-label') ??
-            button.getAttribute('title') ??
-            button.getAttribute('mattooltip') ??
-            '';
-        const material = button.querySelector('mat-icon');
-        const svg = button.querySelector('svg');
-        const icon = (
-            material?.getAttribute('data-mat-icon-name') ??
-            material?.getAttribute('svgicon') ??
-            material?.textContent ??
-            svg?.getAttribute('data-icon') ??
-            ''
-        ).trim();
-        return (
-            !button.disabled &&
-            !button.closest('pre, code') &&
-            button.getClientRects().length > 0 &&
-            (/^(copy response|copy answer|copiar resposta)$/i.test(label) ||
-                (!body?.contains(button) &&
-                    (/^(copy|copiar|copiar texto)$/i.test(label) || /^(content_copy|file_copy|copy)$/i.test(icon))))
-        );
-    });
-    const busy = container.matches('[aria-busy="true"]') || container.querySelector('[aria-busy="true"]') !== null;
-    const complete = body !== null && copy && !busy;
-    const code = Array.from(body?.querySelectorAll<HTMLElement>('pre') ?? []);
-    const citations = Array.from(
-        body?.querySelectorAll<HTMLElement>('button.citation-marker, button[data-citation]') ?? [],
-    );
-    return {
-        body_present: body !== null,
-        copy_control: copy,
-        code_block_count: code.length,
-        citation_marker_count: citations.length,
-        answer: capture ? (body?.innerText ?? '') : '',
-        codeBlocks: capture
-            ? code.map((block) => block.querySelector('code')?.textContent ?? block.textContent ?? '')
-            : [],
-        codeDisplayTexts: capture ? code.map((block) => block.innerText) : [],
-        references: capture
-            ? citations.map((marker) => ({ text: marker.innerText, label: marker.getAttribute('aria-label') }))
-            : [],
-        complete,
-    };
+function inspectAnswer(answer: Locator, capture: boolean) {
+    return answer.evaluate(inspectBrowserAnswer, { selectors: browserChatDom, capture });
 }
 
 /** Operator-only read-only check. No fresh-chat click, prompt, or query is issued. */
@@ -628,33 +527,39 @@ export async function checkBrowserNotebook(
     const sourceDiagnostics = await sourceSelection(page);
     const newChat = page.getByRole('button', { name: ui.newChat });
     const history = page.getByRole('button', { name: ui.history });
-    const settled = await stableHistory(page, question);
+    const settled = await stableHistory(page, question, expectedQuestion !== undefined);
+    const chatLayout = await readChatLayout(page);
     const observed = settled ?? (await observeHistory(page, question));
     const priorUserTurns = observed.userTurns;
     const priorAnswers = observed.answers;
     const previous =
-        priorAnswers > 0 ? await page.locator(ui.answers).nth(priorAnswers - 1).evaluate(inspectAnswer, false) : null;
+        priorAnswers > 0 ? await inspectAnswer(page.locator(ui.answers).nth(priorAnswers - 1), false) : null;
     const composer = composerDiagnostics(await observeComposer(question));
     const details =
         expectedQuestion === undefined ? null : await observeTranscriptDetails(page, expectedQuestion, true);
     const transcript = details ? summarizeBrowserTranscript(details.turns) : null;
     const matchedAnswer =
         transcript && transcript.latestAnswerIndex !== null
-            ? await page.locator(ui.answers).nth(transcript.latestAnswerIndex).evaluate(inspectAnswer, false)
+            ? await inspectAnswer(page.locator(ui.answers).nth(transcript.latestAnswerIndex), false)
             : null;
     return {
         notebook_target_verified: true,
         history_policy: historyPolicy,
         prior_user_turns: priorUserTurns,
         prior_answers: priorAnswers,
-        history_stable: settled !== null,
+        history_stable: settled !== null && knownLayout(chatLayout),
+        chat_layout: chatLayout,
+        chat_layout_known: knownLayout(chatLayout),
         draft_present: observed.draftPresent,
         previous_answer: previous
             ? {
                   body_present: previous.body_present,
                   copy_control: previous.copy_control,
                   complete: previous.complete,
+                  final_content_present: previous.final_content_present,
+                  thinking_components: previous.thinking_components,
                   code_blocks: previous.code_block_count,
+                  mermaid_blocks: previous.mermaid_block_count,
                   citation_markers: previous.citation_marker_count,
               }
             : null,
@@ -674,6 +579,7 @@ export async function checkBrowserNotebook(
                       answer_body_present: matchedAnswer?.body_present ?? false,
                       answer_complete: matchedAnswer?.complete ?? false,
                       code_blocks: matchedAnswer?.code_block_count ?? 0,
+                      mermaid_blocks: matchedAnswer?.mermaid_block_count ?? 0,
                       citation_markers: matchedAnswer?.citation_marker_count ?? 0,
                       request_attribution: 'NOT_VERIFIED',
                       question_structure: details?.latestQuestionStructure ?? null,
@@ -741,6 +647,7 @@ export function browserChat(
         },
         async snapshot(): Promise<BrowserSnapshot | null> {
             checkTarget(page, request.notebookId);
+            if (!knownLayout(await readChatLayout(page))) return null;
             const { state } = await observeComposer(question);
             const transcript = await observeTranscript(page, request.question);
             const current = summarizeBrowserTranscript(transcript);
@@ -752,7 +659,7 @@ export function browserChat(
                     const candidate = current.latestAnswerIndex;
                     if (
                         current.answersAfterLatestUser === 0 ||
-                        (candidate !== null && !(await answers.nth(candidate).evaluate(inspectAnswer, false)).complete)
+                        (candidate !== null && !(await inspectAnswer(answers.nth(candidate), false)).complete)
                     ) {
                         activeMatchingTurnObserved = true;
                     }
@@ -783,7 +690,7 @@ export function browserChat(
             }
             divergentSignature = '';
             divergentObservations = 0;
-            const snapshot = await answers.nth(correlation.answerIndex).evaluate(inspectAnswer, true);
+            const snapshot = await inspectAnswer(answers.nth(correlation.answerIndex), true);
             const afterCapture = await observeTranscript(page, request.question);
             if (JSON.stringify(afterCapture) !== JSON.stringify(transcript)) return null;
             return {

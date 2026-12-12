@@ -130,6 +130,7 @@ async function check(): Promise<void> {
             !result.composer_idle ||
             !result.selected_sources ||
             !result.history_stable ||
+            !result.chat_layout_known ||
             result.draft_present ||
             !historyReady ||
             (result.previous_answer !== null && !result.previous_answer.complete)

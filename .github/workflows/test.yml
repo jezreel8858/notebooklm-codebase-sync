@@ -36,6 +36,11 @@ jobs:
         run: npm test
         env:
           NLM_REQUIRE_SHELL_TESTS: '1'
+      - name: Smoke do DOM NotebookLM em Chrome real (HTML sintético)
+        if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
+        run: |
+          npm install --prefix .pipeline-tools/notebooklm-browser --no-save --no-package-lock --ignore-scripts playwright@1.66.0
+          node --test tools/test-browser-dom-smoke.ts
   nlm-storage:
     name: NLM real — armazenamento e update (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
