@@ -2,8 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isRecord } from '../src/shared/validation.ts';
-import { blocked, parseRequest } from './consultation-client.ts';
-import type { ConsultationResult } from './consultation-client.ts';
+import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
+import type { ConsultationRequest, ConsultationResult } from './consultation-client.ts';
 import {
     publishLocalExclusive,
     readLocalBytes,
@@ -48,6 +48,44 @@ interface PreparedRequest {
     notebookId: string | null;
     question: string;
     timeoutSeconds: number;
+}
+
+export interface ConsultationTargetPolicy {
+    defaultNotebookId: string | null;
+    allowedNotebookIds: readonly string[];
+}
+
+/** Local operator configuration is the ceiling for prepared consultation, not proof of user authorization. */
+export function consultationTargetPolicy(env: NodeJS.ProcessEnv): ConsultationTargetPolicy {
+    const defaultValue = env.NOTEBOOK_ID?.trim();
+    const defaultNotebookId = isConsultationNotebookId(defaultValue) ? defaultValue.toLowerCase() : null;
+    const raw = env.CONSULT_ALLOWED_NOTEBOOK_IDS?.trim();
+    const additional = raw ? raw.split(',').map((item) => item.trim()) : [];
+    if (additional.some((item) => !isConsultationNotebookId(item))) {
+        throw new PreparationError(
+            'NOTEBOOK_POLICY_INVALID',
+            'CONSULT_ALLOWED_NOTEBOOK_IDS inválido; confira a configuração local.',
+        );
+    }
+    const allowedNotebookIds = [
+        ...new Set([...(defaultNotebookId ? [defaultNotebookId] : []), ...additional.map((id) => id.toLowerCase())]),
+    ];
+    return { defaultNotebookId, allowedNotebookIds };
+}
+
+function resolveTarget(requested: string | null, policy: ConsultationTargetPolicy): string {
+    const target = requested ?? policy.defaultNotebookId;
+    if (!isConsultationNotebookId(target)) {
+        throw new PreparationError(
+            'NOTEBOOK_TARGET_UNAVAILABLE',
+            'Notebook padrão ausente ou inválido; confira a configuração local.',
+        );
+    }
+    const id = target.toLowerCase();
+    if (!policy.allowedNotebookIds.includes(id)) {
+        throw new PreparationError('NOTEBOOK_TARGET_DENIED', 'Notebook fora da allowlist local de consulta.');
+    }
+    return id;
 }
 
 function invalid(message: string): never {
@@ -120,7 +158,7 @@ function readArtifact(file: string): Buffer {
     }
 }
 
-function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: string) {
+function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: string, draft = false) {
     let value: unknown;
     try {
         value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
@@ -129,9 +167,13 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
     }
     if (
         !isRecord(value) ||
-        value.schemaVersion !== 1 ||
+        (value.schemaVersion !== 1 && (draft || value.schemaVersion !== 2)) ||
         value.requestId !== id ||
-        Object.keys(value).some((key) => !['schemaVersion', 'requestId', 'receipt', 'timeoutSeconds'].includes(key))
+        Object.keys(value).some(
+            (key) =>
+                !['schemaVersion', 'requestId', 'receipt', 'timeoutSeconds'].includes(key) &&
+                !(value.schemaVersion === 2 && key === 'resolvedNotebookId'),
+        )
     ) {
         return invalid('Schema ou identidade do artefato incompatível.');
     }
@@ -195,6 +237,17 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
     ) {
         return invalid('Recibo READY incompleto, escopo divergente ou question não normalizada.');
     }
+    // Version 1 is the draft format and legacy published format. Only version 2 binds a resolved target.
+    let resolvedNotebookId: string | null = null;
+    if (value.schemaVersion === 2) {
+        if (!isConsultationNotebookId(value.resolvedNotebookId)) {
+            return invalid('Preparação publicada sem destino NotebookLM válido.');
+        }
+        resolvedNotebookId = value.resolvedNotebookId.toLowerCase();
+        if (notebookId !== null && notebookId.toLowerCase() !== resolvedNotebookId) {
+            return invalid('Notebook solicitado diverge do destino fixado.');
+        }
+    }
     const normalization = result.normalization;
     if (lt) {
         if (
@@ -226,6 +279,7 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
         mode,
         refinement_round: round,
         notebook_id: notebookId,
+        resolved_notebook_id: resolvedNotebookId,
         objective: result.objective,
         scope,
         output_requirements: requirements,
@@ -233,18 +287,27 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
         limitations: result.limitations,
         ...(lt ? { normalization } : {}),
     };
-    return { request, summary };
+    return { artifact: value, request, summary };
 }
 
-/** Publish the exact validated draft bytes, exclusively; identical preparation retries return the same reference. */
-export function prepareConsultation(directory: string, id: string, root: string, receiptId: string) {
+/** Publish the validated receipt and its fixed target exclusively; the decoded question is unchanged. */
+export function prepareConsultation(
+    directory: string,
+    id: string,
+    root: string,
+    receiptId: string,
+    policy: ConsultationTargetPolicy,
+) {
     validateIdentity(id, root, receiptId);
     const target = path.join(directory, id + '.prepared.json');
     const draft = path.join(directory, id + '.draft.json');
-    const bytes = readArtifact(draft);
+    const { artifact, request } = parseArtifact(readArtifact(draft), id, root, receiptId, true);
+    const resolvedNotebookId = resolveTarget(request.notebookId, policy);
+    const bytes = Buffer.from(JSON.stringify({ ...artifact, schemaVersion: 2, resolvedNotebookId }), 'utf8');
+    if (bytes.length > maxPreparationBytes) return invalid('Preparação publicada acima de 32 KiB.');
     const { summary } = parseArtifact(bytes, id, root, receiptId);
     if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
-        throw new PreparationError('PREPARATION_CONFLICT', 'Preparação já publicada com conteúdo diferente.');
+        throw new PreparationError('PREPARATION_CONFLICT', 'Preparação já publicada com conteúdo ou destino diferente.');
     }
     const prepared_ref: PreparedReference = { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId };
     return { ...summary, prepared_ref };
@@ -261,20 +324,49 @@ export function loadPreparedConsultation(directory: string, ref: PreparedReferen
     return parseArtifact(bytes, ref.request_id, root, ref.source_receipt_id);
 }
 
-/** Verify before reservation or external work, and bind every replay to the published artifact hash. */
+/** Validate before reading results or reserving; return only the projected metadata, never the question. */
 export async function runPreparedConsultation(
     directory: string,
     ref: PreparedReference,
     root: string,
-    run: (request: PreparedRequest) => Promise<ConsultationResult>,
-    recoverOnly = false,
-): Promise<ConsultationResult> {
-    const { request } = loadPreparedConsultation(directory, ref, root);
-    if (recoverOnly) {
-        return (
-            readReservedConsultation(directory, ref.request_id, ref.sha256) ??
-            blocked('PREPARATION_NOT_SUBMITTED', 'Preparação sem reserva; recuperação não submete consultas.')
+    run: (request: ConsultationRequest) => Promise<ConsultationResult>,
+    options: { targetPolicy: () => ConsultationTargetPolicy; recoverOnly?: boolean },
+) {
+    const { request, summary } = loadPreparedConsultation(directory, ref, root);
+    const preparation = { ...summary, prepared_ref: ref };
+    const finish = (result: ConsultationResult) => {
+        if (
+            'notebookId' in result &&
+            summary.resolved_notebook_id !== null &&
+            result.notebookId.toLowerCase() !== summary.resolved_notebook_id
+        ) {
+            throw new PreparationError('NOTEBOOK_RESULT_MISMATCH', 'Resultado não pertence ao destino fixado.');
+        }
+        return { result, preparation };
+    };
+    const existing = readReservedConsultation(directory, ref.request_id, ref.sha256);
+    if (existing) return finish(existing);
+    if (options.recoverOnly) {
+        return finish(blocked('PREPARATION_NOT_SUBMITTED', 'Preparação sem reserva; recuperação não submete consultas.'));
+    }
+    if (summary.resolved_notebook_id === null) {
+        throw new PreparationError(
+            'PREPARATION_TARGET_UNBOUND',
+            'Preparação legada sem destino fixado; somente recuperação permitida.',
         );
     }
-    return runConsultationOnce(directory, ref.request_id, () => run(request), ref.sha256);
+    const target = resolveTarget(request.notebookId, options.targetPolicy());
+    if (target !== summary.resolved_notebook_id) {
+        throw new PreparationError(
+            'NOTEBOOK_TARGET_CHANGED',
+            'Destino padrão mudou desde a preparação; não houve submissão.',
+        );
+    }
+    const result = await runConsultationOnce(
+        directory,
+        ref.request_id,
+        () => run({ ...request, notebookId: target }),
+        ref.sha256,
+    );
+    return finish(result);
 }

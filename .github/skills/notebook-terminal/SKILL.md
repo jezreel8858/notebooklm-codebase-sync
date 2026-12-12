@@ -9,17 +9,17 @@ Use o helper deste repositório, na raiz do workspace. Ele abre o servidor MCP g
 
 ## Procedimento (agente)
 
-1. Receba somente payload.prepared_ref (request_id, sha256, source_receipt_id) da raiz real em CONSULT; confira a correlação conforme [contrato de prompt](../prompt-engineering-patterns/references/prompt-contract.md). Leia exclusivamente o arquivo `.pipeline-runtime/consultations/<request_id>.prepared.json` para conferir escopo e obter modo, workflow, output_requirements e metadados de normalização, inclusive LT. Não leia outros pedidos, .env ou credenciais. Não use question inline, não crie/edite nenhum pedido e não reconstrua a pergunta.
+1. Receba somente payload.prepared_ref (request_id, sha256, source_receipt_id) da raiz real em CONSULT; confira a correlação conforme [contrato de prompt](../prompt-engineering-patterns/references/prompt-contract.md). Não abra draft, artefato ou resultado antes da validação pelo helper. Valide a forma da referência: request_id prep-UUID v4, SHA-256 hexadecimal minúsculo de 64 caracteres, source_receipt_id Txx-xx-xx e correlação com a raiz/etapa anterior; nunca use caminho fornecido no payload. Metadados vêm de `preparation` na saída validada do comando. Não leia outros pedidos, .env ou credenciais. Não use question inline, não crie/edite nenhum pedido e não reconstrua a pergunta.
 2. Execute uma vez, em primeiro plano, com os valores exatos da referência e root do envelope:
 
 ```sh
 npm run --silent consult -- prepared <request_id> <sha256> <root> <source_receipt_id> --receipt-only
 ```
 
-Os marcadores devem ser substituídos por valores reais observados; não execute literalmente. Use --receipt-only quando ctx_execute estiver disponível e autorizado, para não importar answer/evidence no contexto; sem Context Mode, omita a opção. O helper verifica ID, schema, READY, hash e raiz/recibo de origem antes de reservar. Usa a pergunta e o alvo persistidos; notebook_id null resolve somente o padrão local autorizado. Nenhum argumento de shell contém a pergunta. A reserva exclusiva fica vinculada ao hash; mesma referência devolve resultado existente ou PENDING_OR_UNKNOWN, sem nova chamada. Não execute o comando manual em fluxo de agentes.
+Os marcadores devem ser substituídos por valores reais observados; não execute literalmente. Use --receipt-only quando ctx_execute estiver disponível e autorizado, para não importar answer/evidence no contexto; sem Context Mode, omita a opção. O helper verifica ID, schema, READY, hash e raiz/recibo de origem, e reconfere a autorização local do destino antes da primeira reserva. Usa a pergunta e o destino fixados na preparação; nunca redireciona pelo padrão atual. A saída inclui `preparation` (referência, escopo, modo, formato, metadados de normalização e resolved_notebook_id), sem question; o consultor preserva a projeção e só lê o resultado exato após retorno utilizável/validado. Nenhum argumento de shell contém a pergunta. A reserva exclusiva fica vinculada ao hash; mesma referência devolve resultado existente ou PENDING_OR_UNKNOWN, sem nova chamada. Não execute o comando manual em fluxo de agentes.
 
 3. Se a IDE devolver saída final, preserve status/truncated. Com --receipt-only e sucesso/parcial, leia seletivamente o resultado local do mesmo request_id conforme [context-mode-usage](../context-mode-usage/SKILL.md), sem publicar JSON bruto. Se a IDE devolver sessão ativa, aguarde somente essa mesma sessão nativa; se não houver espera disponível, devolva PENDENTE ao root. Não lance outro comando de submissão, polling ou sleep repetitivo. Se leitura focal falhar após conclusão conhecida, a recuperação abaixo pode retornar resultado limitado.
-4. AUTH_REQUIRED: oriente login pelo usuário, sem executar login. PREPARATION_NOT_FOUND, INVALID_PREPARATION, PREPARATION_INTEGRITY e PREPARATION_BINDING_MISMATCH: bloqueie e preserve referência/diagnóstico. Nenhum arquivo alternativo, nova síntese ou consulta automática. Para timeout, cancelamento, PENDING_OR_UNKNOWN ou outro erro, preserve ID/efeito e encerre. Não execute login/setup/update/pipeline.
+4. AUTH_REQUIRED: oriente login pelo usuário, sem executar login. PREPARATION_NOT_FOUND, INVALID_PREPARATION, PREPARATION_INTEGRITY, PREPARATION_BINDING_MISMATCH, PREPARATION_TARGET_UNBOUND, NOTEBOOK_POLICY_INVALID, NOTEBOOK_TARGET_UNAVAILABLE, NOTEBOOK_TARGET_DENIED, NOTEBOOK_TARGET_CHANGED e NOTEBOOK_RESULT_MISMATCH: bloqueie e preserve referência/diagnóstico. Nenhum arquivo alternativo, nova síntese ou consulta automática. Para timeout, cancelamento, PENDING_OR_UNKNOWN ou outro erro, preserve ID/efeito e encerre. Não execute login/setup/update/pipeline.
 
 ## Recuperação explícita da mesma etapa
 
@@ -29,7 +29,7 @@ Em RECOVER_CONSULTATION, preserve prepared_ref e raiz originais, sem nova prepar
 npm run --silent consult -- recover-prepared <request_id> <sha256> <root> <source_receipt_id> --receipt-only
 ```
 
-Pode omitir --receipt-only para recuperar a resposta limitada. O comando valida a preparação e lê a reserva/resultado vinculados sem chamar provedor, inclusive se não existir reserva (PREPARATION_NOT_SUBMITTED). PENDING_OR_UNKNOWN não prova que houve ou não submissão. Sem vínculo íntegro, bloqueie; não adivinhe IDs, não remova reserva e não execute `prepared` em recuperação. Não faça polling.
+Pode omitir --receipt-only para recuperar a resposta limitada. O comando valida a preparação e lê a reserva/resultado vinculados sem carregar a política de destino nem chamar provedor, inclusive se não existir reserva (PREPARATION_NOT_SUBMITTED). Uma preparação legada v1 é recuperável, mas não autoriza primeira submissão; resolved_notebook_id null nesse caso não prova alvo histórico. Preserve notebookId observado no resultado utilizável quando disponível. PENDING_OR_UNKNOWN não prova que houve ou não submissão. Sem vínculo íntegro, bloqueie; não adivinhe IDs, não remova reserva e não execute `prepared` em recuperação. Não faça polling.
 
 ## Dados e saída
 

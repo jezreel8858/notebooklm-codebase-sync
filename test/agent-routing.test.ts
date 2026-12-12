@@ -96,47 +96,44 @@ test('catalog covers every workspace agent exactly once with real profile and co
     }
 });
 
-test('only roots delegate and Jira collection and publication have isolated tool sets', () => {
+test('every profile has exactly its authorized tools; new capabilities require an explicit test change', () => {
+    const expected: Record<string, string[]> = {
+        'agent-root': ['read_file', 'run_subagent'],
+        'lt-root': ['read_file', 'run_subagent'],
+        'agent-router': ['read_file'],
+        'prompt-engineer': ['create_file', 'read_file', 'run_in_terminal'],
+        'notebooklm-consultant': ['context-mode/ctx_execute', 'read_file', 'run_in_terminal'],
+        'source-discovery': [
+            'mcp-atlassian/jira_download_attachments',
+            'mcp-atlassian/jira_get_issue',
+            'mcp-atlassian/jira_get_issue_images',
+            'mcp-atlassian/jira_search',
+            'mcp-atlassian/jira_search_fields',
+            'read_file',
+        ],
+        'lt-code-validator': [
+            'context-mode/ctx_execute',
+            'context-mode/ctx_search',
+            'create_file',
+            'file_search',
+            'grep_search',
+            'list_dir',
+            'read_file',
+            'run_in_terminal',
+        ],
+        'docs-engineer': ['create_file', 'read_file', 'replace_string_in_file'],
+        'jira-publisher': [
+            'mcp-atlassian-write/jira_create_issue',
+            'mcp-atlassian-write/jira_get_create_fields',
+            'mcp-atlassian-write/jira_get_issue',
+            'mcp-atlassian-write/jira_get_project_issue_types',
+            'mcp-atlassian-write/jira_update_issue',
+            'read_file',
+        ],
+    };
+    assert.deepEqual(Object.keys(catalog.agents).sort(), Object.keys(expected).sort());
     for (const [id, entry] of Object.entries(catalog.agents)) {
-        const tools = readProfile(entry.profile).tools;
-        if (entry.role === 'orchestrator') {
-            assert.deepEqual([...tools].sort(), ['read_file', 'run_subagent']);
-        } else {
-            assert(!tools.includes('run_subagent'));
-        }
-        if (entry.role === 'router') {
-            assert.deepEqual(tools, ['read_file']);
-        } else if (id === 'prompt-engineer') {
-            assert.deepEqual([...tools].sort(), ['create_file', 'read_file', 'run_in_terminal']);
-        } else if (id === 'notebooklm-consultant') {
-            assert.deepEqual([...tools].sort(), ['context-mode/ctx_execute', 'read_file', 'run_in_terminal']);
-        }
-        const jira = tools.filter((tool) => tool.startsWith('mcp-atlassian'));
-        if (id === 'source-discovery') {
-            assert.deepEqual(jira.sort(), [
-                'mcp-atlassian/jira_download_attachments',
-                'mcp-atlassian/jira_get_issue',
-                'mcp-atlassian/jira_get_issue_images',
-                'mcp-atlassian/jira_search',
-                'mcp-atlassian/jira_search_fields',
-            ]);
-            assert.equal(tools.length, jira.length + 1);
-            assert(tools.includes('read_file'));
-        } else if (id === 'jira-publisher') {
-            assert.deepEqual([...tools].sort(), [
-                'mcp-atlassian-write/jira_create_issue',
-                'mcp-atlassian-write/jira_get_create_fields',
-                'mcp-atlassian-write/jira_get_issue',
-                'mcp-atlassian-write/jira_get_project_issue_types',
-                'mcp-atlassian-write/jira_update_issue',
-                'read_file',
-            ]);
-        } else {
-            assert.equal(jira.length, 0);
-            if (id === 'docs-engineer') {
-                assert.deepEqual([...tools].sort(), ['create_file', 'read_file', 'replace_string_in_file']);
-            }
-        }
+        assert.deepEqual([...readProfile(entry.profile).tools].sort(), expected[id], id);
     }
     assert.equal(catalog.agents['agent-root']?.preference, 'AUTO');
     assert.equal(catalog.agents['lt-root']?.preference, 'TECHNICAL_LEAD');
@@ -331,7 +328,7 @@ test('prompt authoring and consultation load only their respective instructions'
 
 test('all profiles expose ordered operational sections and a numbered protocol', () => {
     const expected = [
-        'Escopo e não escopo',
+        'Escopo e Guardrails',
         'Pre-fetch',
         'Contrato de entrada',
         'Protocolo operacional',
@@ -342,6 +339,12 @@ test('all profiles expose ordered operational sections and a numbered protocol',
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const profile = read(entry.profile).replace(/\r\n/g, '\n');
         assert(profile.includes(`# Perfil operacional — ${id}`), id);
+        const guardrails = profile.split('\n## Escopo e Guardrails\n')[1]?.split('\n## ')[0] ?? '';
+        assert.deepEqual(
+            [...guardrails.matchAll(/^\*\*(.+)\*\*$/gm)].map((match) => match[1]),
+            ['Responsabilidades permitidas', 'Território e capacidades', 'Fora de escopo', 'Guardrails críticos'],
+            id,
+        );
         assert.deepEqual(
             [...profile.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
             expected,
