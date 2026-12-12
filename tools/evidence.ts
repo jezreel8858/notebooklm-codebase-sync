@@ -9,6 +9,7 @@ import {
     consultationTargetPolicy,
     isPreparedId,
     loadPreparedConsultation,
+    verifyFollowUp,
 } from './consultation-preparation.ts';
 import { check } from './evidence-content.ts';
 import { buildPack, importChat, evidenceInbox, loadPack } from './evidence-pack.ts';
@@ -58,6 +59,7 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
     const session = sourceSession({ base, ref, notebook, digest }, process.env, evidenceClient());
     if (command === 'cleanup') return session.cleanup();
     check((process.env.CONSULT_BROWSER_HISTORY ?? 'fresh') === 'fresh');
+    verifyFollowUp(base, id, summary, createDiagnosticSanitizer(env.secrets));
     return session.publish(loadPack(base, id, root, digest));
 }
 

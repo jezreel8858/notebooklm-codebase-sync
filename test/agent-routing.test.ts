@@ -420,14 +420,14 @@ test('synthetic routing cases cover all canonical routes and delivery modes with
         assert.deepEqual(initial, scenario.expected_stages, scenario.id);
         assert.deepEqual(deferred, scenario.expected_after_review ?? [], scenario.id);
         if (consultation) assert.equal(initial.at(-1), catalog.review_policy.after_stage);
-        if (scenario.expected_route === 'LT_REVIEW') {
+        if (scenario.expected_route === 'LT_REVIEW' || scenario.previous_route?.decision === 'FOLLOW_UP') {
             assert(scenario.previous_route);
             assert.equal(scenario.previous_route.root, scenario.entry);
             assert.match(scenario.previous_route.request_id, /^prep-[a-f0-9-]{36}$/);
             assert.match(scenario.previous_route.report_sha256, /^[a-f0-9]{64}$/);
             assert.equal(scenario.previous_route.status, catalog.review_policy.status);
             assert.equal(scenario.previous_route.report_verified, true);
-            assert.equal(scenario.previous_route.decision, 'VALIDATE');
+            assert.equal(scenario.previous_route.decision, consultation ? 'FOLLOW_UP' : 'VALIDATE');
             assert(scenario.previous_route.scope);
         }
         covered.add(scenario.expected_route);

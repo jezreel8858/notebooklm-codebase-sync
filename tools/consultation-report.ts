@@ -34,6 +34,7 @@ export function consultationReport(
     result: Answer,
     attachments?: string,
     expectedHash?: string,
+    investigation?: { id: string; round: number; parent_request_id: string | null },
 ) {
     const { capture } = analyzeNativeEvidence(result.evidence);
     const integrity = browserCaptureIntegrity(
@@ -50,6 +51,13 @@ export function consultationReport(
         'A validação no código está pendente.',
         '',
         '- Consulta `' + ref.request_id + '`',
+        // Preserve the bytes of reports produced before linked rounds existed.
+        ...(investigation?.parent_request_id
+            ? [
+                  '- Investigação `' + investigation.id + '` · rodada ' + investigation.round,
+                  '- Consulta anterior `' + investigation.parent_request_id + '`',
+              ]
+            : []),
         '- Origem `' + rootAgent + '` · recibo `' + ref.source_receipt_id + '`',
         '- Notebook `' + result.notebookId + '`',
         '- Transporte `' + result.status + '` · captura `' + integrity + '`',
@@ -90,6 +98,11 @@ export function consultationReport(
     return {
         status: 'AWAITING_USER_DECISION',
         released_stages: [],
+        investigation: {
+            id: investigation?.id ?? ref.request_id,
+            round: investigation?.round ?? 1,
+            parent_request_id: investigation?.parent_request_id ?? null,
+        },
         checkpoint: [ref.request_id, ref.source_receipt_id, ref.sha256, sha256].join(':'),
         return_to: rootAgent,
         request_id: ref.request_id,

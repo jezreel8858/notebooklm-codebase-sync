@@ -5,7 +5,7 @@ description: "Use no notebooklm-consultant para submissão única ou recuperaç�
 
 # Despacho único pelo terminal
 
-Use o helper na raiz deste repositório. Ele inicia um worker local que usa Chrome com Playwright e faz uma única submissão. O operador configura o modo headless e a política de histórico. O padrão fresh exige chat vazio ou novo. O modo continue captura apenas a nova resposta e registra a influência possível do histórico. O processo controla a espera e o prazo.
+Use o helper na raiz deste repositório. Ele inicia um worker local que usa Chrome com Playwright e faz uma única submissão. O operador configura o modo headless e a política de histórico. O padrão fresh exige chat vazio ou novo. Aprofundamentos vinculados e pacotes de evidências exigem fresh. O modo continue captura apenas a nova resposta e registra a influência possível do histórico. O processo controla a espera e o prazo.
 
 ## Relatório operacional obrigatório
 

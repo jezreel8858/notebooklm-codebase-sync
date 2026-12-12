@@ -44,7 +44,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ## Contrato de entrada
 
-Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, decisão explícita posterior à apresentação, recorte, prepared_ref e review vinculados, recibo consultivo utilizável, escopo/revisões e formato. Em LT_REVIEW aceite resposta anterior de suporte, preservando intake e R/AC quando aplicáveis. Não aceite hipótese sem proveniência ou substitua consulta ausente por investigação improvisada.
+Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, decisão explícita posterior à apresentação, recorte, prepared_ref e review vinculados, recibo consultivo utilizável, escopo/revisões e formato. Em LT_REVIEW aceite resposta anterior de suporte, preservando intake e R/AC quando aplicáveis. Em análise de múltiplas rodadas, confira cada vínculo de rounds e qualifique achados por rodada e ID. Aponte contradições e lacunas de cobertura. Não aceite hipótese sem proveniência ou substitua consulta ausente por investigação improvisada.
 
 ## Protocolo operacional
 

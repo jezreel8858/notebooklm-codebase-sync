@@ -12,6 +12,7 @@ import { readReservedConsultation, runConsultationOnce } from '../tools/consulta
 import {
     allocatePreparation,
     checkReview,
+    reviewHistory,
     consultationsDirectory,
     consultationTargetPolicy,
     inspectPreparedConsultation,
@@ -119,6 +120,144 @@ function errorCode(code: string) {
     return (error: unknown): boolean => error instanceof PreparationError && error.code === code;
 }
 
+const linkedOptions = {
+    targetPolicy: () => defaultPolicy,
+    sanitizeReportQuestion: (value: string) => value.replaceAll('private-value', '[redigido]'),
+    evidenceEnv: { CONSULT_BROWSER_HISTORY: 'fresh' },
+};
+
+function followUp(
+    directory: string,
+    investigation_id: string,
+    parent_checkpoint: string,
+    context: string,
+    patch: Record<string, unknown> = {},
+    policy = defaultPolicy,
+) {
+    const { request_id: id } = allocatePreparation(directory);
+    const value = artifact(id);
+    value.receipt.id = 'T02-02-01';
+    Object.assign(value.receipt.result, {
+        question: 'Aprofunde a hipótese e cite a origem.',
+        follow_up: { investigation_id, parent_checkpoint, context },
+        ...patch,
+    });
+    draft(directory, id, value);
+    return publishPreparation(directory, id, root, value.receipt.id, policy, linkedOptions.sanitizeReportQuestion);
+}
+
+test('three independent rounds preserve only selected context, review pauses and verified ancestry', async (t) => {
+    const dir = workspace(t);
+    const first = prepare(dir);
+    const sent: string[] = [];
+    const submit = async (request: ConsultationRequest) => {
+        sent.push(request.question);
+        return {
+            ...answer,
+            status: sent.length === 2 ? ('PARCIAL' as const) : ('OK' as const),
+            answer: 'A03: concorrência. Não reenviar o restante ' + sent.length,
+        };
+    };
+    const start = await executePreparation(dir, first, root, submit, linkedOptions);
+    assert(start.review);
+    const checkpoint = start.review.checkpoint;
+    const ready = followUp(dir, first.request_id, checkpoint, 'Rodada 1, A03: concorrência.');
+    const second = ready.prepared_ref;
+    assert.equal(ready.investigation.round, 2);
+    assert.equal(ready.refinement_round, 1);
+    assert.equal(ready.investigation.parent_request_id, first.request_id);
+    assert.deepEqual(inspectPreparedConsultation(dir, second, root), ready);
+    assert.doesNotMatch(JSON.stringify(ready), /concorrência/);
+    const next = await executePreparation(dir, second, root, submit, linkedOptions);
+    assert(next.review);
+    const third = followUp(dir, first.request_id, next.review.checkpoint, 'Rodada 1 A03 e lacuna da rodada 2.');
+    const end = await executePreparation(dir, third.prepared_ref, root, submit, linkedOptions);
+    assert(end.review);
+    assert.deepEqual(end.review.investigation, {
+        id: first.request_id,
+        round: 3,
+        parent_request_id: second.request_id,
+    });
+    const lastCheckpoint = end.review.checkpoint;
+    const history = reviewHistory(dir, root, lastCheckpoint, linkedOptions.sanitizeReportQuestion);
+    assert.deepEqual(
+        history.map((h) => h.prepared_ref),
+        [first, second, third.prepared_ref],
+    );
+    for (const item of history) {
+        assert.equal(item.review.status, 'AWAITING_USER_DECISION');
+        assert.deepEqual(item.review.released_stages, []);
+    }
+    assert.doesNotMatch(JSON.stringify(history), /concorrência|Não reenviar/);
+    assert.match(sent[1]!, /Rodada 1, A03: concorrência/);
+    assert.match(sent[2]!, /lacuna da rodada 2/);
+    assert.doesNotMatch(sent.slice(1).join(''), /prep-|Não reenviar|Rastreie a ação/);
+    const md = fs.readFileSync(path.join(dir, 'reports', third.prepared_ref.request_id + '.md'), 'utf8');
+    assert(md.includes(second.request_id) && md.includes('rodada 3') && md.includes('Não reenviar o restante 3'));
+    assert.deepEqual(
+        (await executePreparation(dir, second, root, submit, { ...linkedOptions, recoverOnly: true })).review,
+        next.review,
+    );
+    fs.appendFileSync(path.join(dir, 'reports', first.request_id + '.md'), 'alterado');
+    assert.throws(
+        () => reviewHistory(dir, root, lastCheckpoint, linkedOptions.sanitizeReportQuestion),
+        errorCode('INVALID_CHECKPOINT'),
+    );
+    assert.deepEqual(
+        (await executePreparation(dir, third.prepared_ref, root, submit, { ...linkedOptions, recoverOnly: true }))
+            .review,
+        end.review,
+    );
+    assert.equal(sent.length, 3);
+});
+
+test('follow-up rejects foreign investigations, scope drift, unsafe context and changed artifacts before effects', async (t) => {
+    const dir = workspace(t);
+    const ref = prepare(dir);
+    const other = prepare(dir);
+    const { review } = await executePreparation(dir, ref, root, async () => answer, linkedOptions);
+    assert(review);
+    const { checkpoint } = review;
+    const scope = artifact(ref.request_id).receipt.result.scope;
+    const issue = { ...scope, issue_key: 'BUG-123' };
+    const moved = consultationTargetPolicy({ NOTEBOOK_ID: '00000000-0000-4000-8000-000000000012' });
+    assert.throws(() => followUp(dir, ref.request_id, checkpoint, 'A03', {}, moved), errorCode('INVALID_PREPARATION'));
+    assert.throws(() => followUp(dir, other.request_id, checkpoint, 'A03'), errorCode('INVALID_PREPARATION'));
+    assert.throws(
+        () => followUp(dir, ref.request_id, checkpoint, 'A03', { scope: issue }),
+        errorCode('INVALID_PREPARATION'),
+    );
+    assert.throws(
+        () => followUp(dir, ref.request_id, checkpoint, 'A03', { scope: { ...scope, revision: 'other' } }),
+        errorCode('INVALID_PREPARATION'),
+    );
+    assert.throws(() => followUp(dir, ref.request_id, checkpoint + '0', 'A03'), errorCode('INVALID_CHECKPOINT'));
+    for (const context of [' ', 'private-value', 'x'.repeat(3500)]) {
+        assert.throws(() => followUp(dir, ref.request_id, checkpoint, context), errorCode('INVALID_PREPARATION'));
+    }
+    const next = followUp(dir, ref.request_id, checkpoint, 'A03').prepared_ref;
+    let calls = 0;
+    const send = async () => {
+        calls++;
+        return answer;
+    };
+    await assert.rejects(
+        executePreparation(dir, next, root, send, {
+            ...linkedOptions,
+            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
+        }),
+        errorCode('INVALID_PREPARATION'),
+    );
+    await assert.rejects(
+        executePreparation(dir, next, root, send, { targetPolicy: () => defaultPolicy }),
+        errorCode('INVALID_PREPARATION'),
+    );
+    fs.appendFileSync(path.join(dir, 'reports', ref.request_id + '.md'), 'alterado');
+    await assert.rejects(executePreparation(dir, next, root, send, linkedOptions), errorCode('INVALID_CHECKPOINT'));
+    assert.equal(readReservedConsultation(dir, next.request_id, next.sha256), null);
+    assert.equal(calls, 0);
+});
+
 test('review delivers the full sanitized Markdown and native evidence to the active root exactly once', async (t) => {
     const directory = workspace(t);
     const { request_id: id } = allocatePreparation(directory);
@@ -185,6 +324,9 @@ test('review delivers the full sanitized Markdown and native evidence to the act
             { return_to: 'wrong' },
             { checkpoint: null },
             { released_stages: ['lt-code-validator'] },
+            { investigation: null },
+            { investigation: { ...review.investigation, round: 2 } },
+            { investigation: { ...review.investigation, parent_request_id: id } },
             { report: { ...review.report, sha256: '0'.repeat(64) } },
             { request_id: 'wrong' },
         ]) {
