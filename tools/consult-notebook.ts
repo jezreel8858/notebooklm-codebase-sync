@@ -156,7 +156,10 @@ async function main(): Promise<void> {
             try {
                 page = consultationPage(result[parsed.field], parsed.offset);
             } catch {
-                throw new PreparationError('INVALID_RESULT_RANGE', 'Offset fora do resultado ou em caractere dividido.');
+                throw new PreparationError(
+                    'INVALID_RESULT_RANGE',
+                    'Offset fora do resultado ou em caractere dividido.',
+                );
             }
             emit({
                 status: result.status,
