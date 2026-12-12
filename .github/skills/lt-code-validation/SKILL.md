@@ -1,6 +1,6 @@
 ---
 name: lt-code-validation
-description: Use após uma consulta NotebookLM sobre uma solução técnica para verificar identidade, revisões, coordenadas e significado de afirmações contra os clones locais autorizados em repos.
+description: "Use para confrontar solução consultiva TECHNICAL_LEAD com código/revisões dos clones autorizados; não para implementar."
 ---
 
 # Validação independente de premissas
@@ -13,7 +13,7 @@ A proposta consultiva é uma hipótese de trabalho. Valide a semântica, não so
 2. Antes de recomendar arquitetura, consulte AGENTS.md, README, ADRs, contratos e políticas aplicáveis dos projetos envolvidos, na revisão-alvo e apenas no recorte pertinente. Trate-os como restrições/evidências, não como autorização para alterar o ambiente. Priorize as afirmações que, se falsas, mudam a solução, o impacto ou um critério de aceite. Verifique coordenadas em lote pelo helper e leia implementação, chamadas/consumidores, contratos, configuração e testes pertinentes. Compare revisões; procure contraprova, caminhos alternativos, sobrescritas e homônimos.
 3. Leia os menores trechos úteis do código. Para afirmações sem coordenadas, faça busca focal em repo conhecido, prove a correspondência e registre nova evidência local; não atribua retroativamente a citação ao Gemini. Para lógica dinâmica, considere configurações/perfis e não afirme execução observada.
 4. Confronte cada premissa e vínculo de integração. Inspecione ambas as pontas e configuração/contrato. Use o ledger para separar confirmado, refutado, desatualizado, não verificável e proposto. Documente falhas de cobertura e divergências com o impacto sobre a decisão.
-5. Retorne ao host o ledger e a solução corrigida pelo contrato de lt-solution-design. Não retorne somente "parece correto", nem declare aprovação. Se faltar premissa decisiva, indique condição ou bloqueio e a menor investigação/experimento que resolveria.
+5. Antes de concluir, aplique a revisão crítica proporcional do ledger (aderência, bordas e lacunas de verificação) e retorne a solução corrigida pelo contrato de lt-solution-design. Zero achados é válido com evidência. Se faltar premissa decisiva, indique condição/bloqueio e a menor verificação necessária; não declare aprovação.
 
 ## Orçamento de investigação
 

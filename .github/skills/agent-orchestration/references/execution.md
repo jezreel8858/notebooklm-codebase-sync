@@ -7,7 +7,7 @@
 3. Resolva entry_stage já executada + etapas da rota + etapas da modalidade. Despache apenas a primeira etapa não concluída/aceita. delivery.md governa o segmento não CHAT, sem executá-lo duas vezes.
 4. Leia o contrato exato do catálogo antes da etapa. Envie handoff correlacionado com insumos necessários; não envie contratos integrais, dados brutos ou histórico. Registre running somente após chamada aceita; o especialista aplica seu Pre-fetch.
 5. Valide o recibo original e identidade: id/agent/return_to/task, outcome, status/readiness, escopo, evidências e efeito. completed só se o contrato autorizar avanço; partial só com insumos suficientes e aceitação explícita das lacunas no tracking. failed/blocked/pending, recibo inválido ou efeito incerto não avançam. Aplique continuidade, sem replay ou fallback de domínio na raiz.
-6. Consolide resultados observados em português, no formato solicitado; preserve referências, lacunas, transporte, parecer e efeitos. Em falha, exponha etapa, causa/local observados e próximo passo; tracking/envelopes internos por padrão.
+6. Antes de declarar conclusão, confira o pedido contra resultados observados: objetivo/formato, evidência, readiness LT e efeito. Responda em português com lacunas; não confunda etapa concluída, transporte OK ou recibo com verificação do objetivo. Em falha, identifique fronteira (triagem, preparação, transporte/consulta, normalização, validação ou entrega), código/observação sanitizada, efeito conhecido/incerto e menor próximo passo seguro. Tracking interno por padrão.
 
 ## Despacho real pela raiz (Copilot)
 
@@ -50,10 +50,10 @@ Preserve o vínculo ao retomar; novo id só para nova tentativa legítima da mes
 
 ## Handoffs de domínio
 
-O catálogo fornece o contrato exato; preserve sua entrada/retorno sem duplicar regras:
+Leia o contrato da etapa pelo catálogo apenas antes da fase. Preserve entrada/retorno:
 
 - source-discovery: fatos Dxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
 - prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório com prepared_ref publicada pelo helper e metadados projetados; NEEDS_CLARIFICATION suspende e retoma conforme continuidade, BLOCKED não consulta. Compare a origem, rota, workflow, modo, rodada, escopo/alvo (incluindo resolved_notebook_id fixado pelo helper) e formato com a decisão e briefing autorizados. Não sintetize no root.
 - NotebookLM: encaminhe somente payload.prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; AUTH_REQUIRED orienta login NLM pelo usuário.
 - TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Sem descoberta, normalize só texto humano; com descoberta, reutilize o intake. Entregue R/AC/lacunas ao prompt-engineer; somente READY em TECHNICAL_LEAD/SOLUTION_ADVISORY permite consulta. Lacuna material não vira requisito. Com resposta utilizável, despache lt-code-validator com o mesmo intake, recibo original, request_id e referência local exata. Exija contraprovas; se indisponível, não declare solução validada. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), preserve readiness, evidências e origens distintas Dxx; não renumere R/AC. Autoria reutiliza parecer, sem repetir validação.
-- SUPPORT: consolide conforme [contrato consultivo](../../notebook-grounding/references/response-contract.md), preservando Mermaid/tipo solicitado, passos e evidências por elo; sem inventar relações. Em descoberta externa isolada, não alegue consulta Gemini ou leitura de código.
+- SUPPORT: consolide conforme [contrato consultivo](../../notebook-grounding/references/response-contract.md); ajuste profundidade ao objetivo sem perder formato/evidência. Em descoberta externa isolada, não alegue consulta Gemini ou leitura de código.

@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
-import { blocked, type ConsultationResult } from './consultation-client.ts';
+import { blocked, isConsultationDiagnostic, type ConsultationResult } from './consultation-client.ts';
 
 /** Read a bounded regular file and reject symbolic links or a changed file identity. */
 export function readLocalBytes(file: string, limit: number): Buffer {
@@ -64,7 +64,12 @@ export function publishLocalExclusive(file: string, contents: Buffer | string): 
 }
 
 function pending(): ConsultationResult {
-    return { status: 'PENDENTE', code: 'PENDING_OR_UNKNOWN', message: 'Pedido reservado sem resultado. Não reenvie.' };
+    return {
+        status: 'PENDENTE',
+        code: 'PENDING_OR_UNKNOWN',
+        message: 'Pedido reservado sem resultado. Não reenvie.',
+        diagnostic: { phase: 'journal', submission: 'unknown' },
+    };
 }
 
 function readResult(file: string): ConsultationResult {
@@ -101,7 +106,17 @@ function readResult(file: string): ConsultationResult {
         'message' in value &&
         typeof value.message === 'string'
     ) {
-        return { status: value.status, code: value.code, message: value.message };
+        if ('diagnostic' in value && !isConsultationDiagnostic(value.diagnostic)) {
+            throw new Error('Diagnóstico local inválido; preserve a reserva.');
+        }
+        return {
+            status: value.status,
+            code: value.code,
+            message: value.message,
+            ...('diagnostic' in value && isConsultationDiagnostic(value.diagnostic)
+                ? { diagnostic: value.diagnostic }
+                : {}),
+        };
     }
     throw new Error('Resultado local inválido; preserve a reserva.');
 }
@@ -123,7 +138,10 @@ export function readReservedConsultation(directory: string, name: string, bindin
         (started && readLocalBytes(startedFile, 128).toString('utf8') !== marker) ||
         (!started && resultExists && binding !== undefined)
     ) {
-        return blocked('PREPARATION_BINDING_MISMATCH', 'Reserva ou resultado não pertence à preparação informada.');
+        return blocked('PREPARATION_BINDING_MISMATCH', 'Reserva ou resultado não pertence à preparação informada.', {
+            phase: 'journal',
+            submission: 'unknown',
+        });
     }
     if (resultExists) return readResult(resultFile);
     return started ? pending() : null;
@@ -146,7 +164,10 @@ export async function runConsultationOnce(
     try {
         result = await run();
     } catch {
-        result = blocked('LOCAL_FAILURE', 'Falha na consulta. Preserve a reserva e verifique o ambiente.');
+        result = blocked('LOCAL_FAILURE', 'Falha na consulta. Preserve a reserva e verifique o ambiente.', {
+            phase: 'local',
+            submission: 'unknown',
+        });
     }
     writeJsonAtomic(path.join(directory, name + '.result.json'), result);
     return result;

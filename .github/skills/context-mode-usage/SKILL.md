@@ -1,6 +1,6 @@
 ---
 name: context-mode-usage
-description: Use Context Mode MCP para controlar o contexto em investigação, análise de código, logs, JSON e resultados extensos; selecione ferramentas e retorne evidência focal sem importar o corpus.
+description: "Use antes de processamento local volumoso ou investigação focal autorizada; não para tarefas sem leitura de dados."
 ---
 
 # Context Mode — processamento local, evidência mínima

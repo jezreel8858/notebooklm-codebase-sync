@@ -23,3 +23,7 @@ Registre revisão, perfil/modelo efetivo, ferramentas e ordem observadas, pergun
 ## Fronteira determinística
 
 `node --test test/consultation-preparation.test.ts test/consultation-client.test.ts` verifica a política de notebook, mudança de destino, revogação, referência/recibo, recuperação de v1, preservação exata da pergunta e projeção sem question. Use notebook autorizado de teste para homologar a passagem de `prepared_ref` e o novo retorno `preparation` no IntelliJ. O consultor não abre o artefato de preparação diretamente.
+
+## Profundidade e carregamento tardio
+
+Compare a dúvida focal de localização (caminhos/símbolos e evidências decisivos, sem desenho obrigatório) com login sequencial (elos, integrações, persistência e lacunas) e LT (premissas falsificáveis, impactos e R/AC). Pedido que exige esclarecimento não carrega contratos de resposta/evidências até síntese READY; o consultor não carrega contrato de autoria e normaliza apenas após retorno. Observe as leituras efetivas e preserve uma submissão por preparação. Use [avaliação comparativa](../agent-routing/README.md#avaliação-comparativa-de-comportamento).

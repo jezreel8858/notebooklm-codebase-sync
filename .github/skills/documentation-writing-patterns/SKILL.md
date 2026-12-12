@@ -1,6 +1,6 @@
 ---
 name: documentation-writing-patterns
-description: Redige e revisa documentos técnicos em Markdown com estrutura proporcional à finalidade, evidências e leitura progressiva; não investiga ou autoriza publicação.
+description: "Use para autoria ou atualização documental solicitada a partir de fatos e pareceres; não para investigar nem publicar Jira."
 ---
 
 # Redação técnica

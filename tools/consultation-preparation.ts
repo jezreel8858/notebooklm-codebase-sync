@@ -351,7 +351,10 @@ export async function runPreparedConsultation(
     if (existing) return finish(existing);
     if (options.recoverOnly) {
         return finish(
-            blocked('PREPARATION_NOT_SUBMITTED', 'Preparação sem reserva; recuperação não submete consultas.'),
+            blocked('PREPARATION_NOT_SUBMITTED', 'Preparação sem reserva; recuperação não submete consultas.', {
+                phase: 'journal',
+                submission: 'not_sent',
+            }),
         );
     }
     if (summary.resolved_notebook_id === null) {

@@ -29,11 +29,11 @@ Especialista em coleta focal e normalização de evidências/requisitos externos
 
 ## Pre-fetch
 
-Leia o conteúdo essencial antes da primeira operação da tarefa; se já carregado no contexto atual e na revisão correta, não repita. O carregamento condicional é obrigatório antes da fase indicada, nunca antecipado por conveniência. Siga G05.
+Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — se não estiverem integralmente disponíveis no contexto.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — identidade, tarefa, envelope, recibo e diagnóstico.
+- [Regras globais](../../AGENTS.md) — conforme G05.
+- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [source-discovery](../skills/source-discovery/SKILL.md) — protocolo de coleta.
 - [Recibo de descoberta](../skills/source-discovery/references/receipt.md) — briefing e retorno.
 

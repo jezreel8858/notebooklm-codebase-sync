@@ -44,20 +44,32 @@ function targetPolicy() {
 /** Only the reserved execution path starts a provider process. */
 async function execute(input: () => unknown): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
-    const sanitize = createDiagnosticSanitizer(envResult.secrets);
     const controller = new AbortController();
     const abort = (): void => controller.abort();
     process.on('SIGINT', abort);
     process.on('SIGTERM', abort);
+    let transportInvoked = false;
     try {
-        const request = parseRequest(input(), process.env.NOTEBOOK_ID);
+        let request;
+        try {
+            request = parseRequest(input(), process.env.NOTEBOOK_ID);
+        } catch {
+            return blocked('INVALID_REQUEST', 'Pedido local inválido. Confira os parâmetros sem alterar a reserva.', {
+                phase: 'preparation',
+                submission: 'not_sent',
+            });
+        }
         const storage = resolveNlmStorage({ projectRoot });
         prepareNlmStorage(storage);
         const executable = resolvePipelineExecutable('notebooklm-mcp', 'notebooklm-mcp', projectRoot);
         if (!executable) {
-            return blocked('MCP_START', 'MCP indisponível. O usuário deve verificar npm run doctor ou npm run update.');
+            return blocked('MCP_START', 'MCP indisponível. O usuário deve verificar npm run doctor ou npm run update.', {
+                phase: 'initialize',
+                submission: 'not_sent',
+            });
         }
         const env = commandEnvironment('nlm');
+        transportInvoked = true;
         return await consultNotebook(request, {
             executable,
             args: ['--transport', 'stdio'],
@@ -66,11 +78,11 @@ async function execute(input: () => unknown): Promise<ConsultationResult> {
             signal: controller.signal,
             sanitize: createDiagnosticSanitizer(envResult.secrets, env),
         });
-    } catch (error) {
-        return blocked(
-            'LOCAL_FAILURE',
-            error instanceof Error ? sanitize(error.message).slice(0, 500) : 'Falha local na consulta.',
-        );
+    } catch {
+        return blocked('LOCAL_FAILURE', 'Falha local na consulta. Confira ambiente e preserve a reserva.', {
+            phase: 'local',
+            submission: transportInvoked ? 'unknown' : 'not_sent',
+        });
     } finally {
         process.removeListener('SIGINT', abort);
         process.removeListener('SIGTERM', abort);
@@ -144,10 +156,14 @@ async function main(): Promise<void> {
 main().catch((error: unknown) => {
     output(
         error instanceof PreparationError
-            ? blocked(error.code, error.message)
+            ? blocked(error.code, error.message, {
+                  phase: error.code === 'NOTEBOOK_RESULT_MISMATCH' ? 'normalization' : 'preparation',
+                  submission: 'unknown',
+              })
             : blocked(
                   'LOCAL_FAILURE',
                   'Falha local na preparação, consulta ou registro. Confira o guia e preserve a reserva.',
+                  { phase: 'local', submission: 'unknown' },
               ),
     );
 });

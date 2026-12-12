@@ -1,6 +1,6 @@
 ---
 name: lt-demand-analysis
-description: Use quando um líder técnico precisar transformar demandas Jira, épicos, histórias, enablers, bugs ou spikes em requisitos claros e um briefing mínimo para investigar o ecossistema.
+description: "Use para intake de demanda técnica LT com requisitos, aceites, alvo e lacunas; não para mera leitura de ticket."
 ---
 
 # Intake de demanda técnica
