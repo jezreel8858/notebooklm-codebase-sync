@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { watchNlmCancellation } from '../src/infrastructure/runtime/nlm-process-cancellation.ts';
 import { commandInvocation } from '../src/infrastructure/runtime/runtime.ts';
+import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 
 export interface ConsultationRequest {
     notebookId: string;
@@ -22,6 +23,7 @@ export type ConsultationResult =
           conversationId: string | null;
           evidence: string;
           truncated: boolean;
+          terminationUnconfirmed?: true;
       }
     | {
           status: 'BLOQUEADO' | 'PENDENTE';
@@ -36,6 +38,7 @@ export function consultationOutput(result: ConsultationResult, receiptOnly: bool
     return {
         status: result.status,
         truncated: result.truncated,
+        ...(result.terminationUnconfirmed ? { terminationUnconfirmed: true } : {}),
         answerChars: result.answer.length,
         evidenceChars: result.evidence.length,
     };
@@ -189,6 +192,19 @@ function providerFailure(
     );
 }
 
+/** Sanitize the evidence values, not serialized JSON syntax. Keep every native evidence entry. */
+function sanitizeEvidence(value: unknown, sanitize: (text: string) => string): unknown {
+    if (typeof value === 'string') return sanitize(value);
+    if (Array.isArray(value)) return value.map((item: unknown) => sanitizeEvidence(item, sanitize));
+    const item = record(value);
+    if (!item) return value;
+    const entries = Object.entries(item).map(([key, child]) => [sanitize(key), sanitizeEvidence(child, sanitize)] as const);
+    if (new Set(entries.map(([key]) => key)).size !== entries.length) {
+        throw new Error('Chaves de evidência ambíguas após sanitização.');
+    }
+    return Object.fromEntries(entries);
+}
+
 export function normalizeReply(
     value: unknown,
     notebookId: string,
@@ -217,38 +233,34 @@ export function normalizeReply(
         return blocked('EMPTY_ANSWER', 'O MCP não retornou uma resposta utilizável.', normalization);
     }
     const answer = sanitize(payload.answer);
-    const references = Array.isArray(payload.references) ? payload.references : [];
-    const sources = Array.isArray(payload.sources_used) ? payload.sources_used : [];
-    const citations = Object.entries(record(payload.citations) ?? {});
-    let omitted = references.length > 24 || sources.length > 50 || citations.length > 50;
-    const compactReferences = references.slice(0, 24).map((reference: unknown) => {
-        const item = record(reference);
-        const citedText = typeof item?.cited_text === 'string' ? item.cited_text : undefined;
-        if (citedText && citedText.length > 180) omitted = true;
-        return {
-            source_id: typeof item?.source_id === 'string' ? item.source_id : undefined,
-            citation_number: typeof item?.citation_number === 'number' ? item.citation_number : undefined,
-            cited_text: citedText?.slice(0, 180),
-        };
-    });
-    const evidence = sanitize(
-        JSON.stringify({
-            sources_used: sources.slice(0, 50).filter((source: unknown) => typeof source === 'string'),
-            citations: Object.fromEntries(citations.slice(0, 50).filter(([, source]) => typeof source === 'string')),
-            references: compactReferences,
-        }),
-    );
-    const evidenceOmitted = evidence.length > 9000;
-    const truncated = answer.length > 12000 || evidenceOmitted || omitted;
+    // Only the consultation answer and its native evidence are retained, not the raw provider envelope.
+    // Do not shorten a valid response or discard citation metadata to fit model context.
+    let evidence: string;
+    try {
+        evidence = JSON.stringify(
+            sanitizeEvidence(
+                {
+                    sources_used: payload.sources_used ?? [],
+                    citations: payload.citations ?? {},
+                    references: payload.references ?? [],
+                },
+                sanitize,
+            ),
+        );
+    } catch {
+        return blocked('INVALID_EVIDENCE', 'Metadados de evidência inválidos; não reenvie automaticamente.', normalization);
+    }
+    const truncated = payload.truncated === true;
+    const invalidEvidence =
+        (payload.sources_used !== undefined && !Array.isArray(payload.sources_used)) ||
+        (payload.references !== undefined && !Array.isArray(payload.references)) ||
+        (payload.citations !== undefined && !record(payload.citations));
     return {
-        status: truncated ? 'PARCIAL' : 'OK',
+        status: truncated || invalidEvidence ? 'PARCIAL' : 'OK',
         notebookId,
-        answer: answer.slice(0, 12000),
-        conversationId:
-            typeof payload.conversation_id === 'string' ? sanitize(payload.conversation_id).slice(0, 200) : null,
-        evidence: evidenceOmitted
-            ? '[Metadados nativos excederam o limite; use as referências presentes na resposta.]'
-            : evidence,
+        answer,
+        conversationId: typeof payload.conversation_id === 'string' ? sanitize(payload.conversation_id) : null,
+        evidence,
         truncated,
     };
 }
@@ -265,7 +277,6 @@ export interface ConsultationProcess {
 }
 
 const protocolVersions = new Set(['2024-11-05', '2025-03-26', '2025-06-18', '2025-11-25']);
-const maxOutput = 2 * 1024 * 1024;
 
 /** Narrow stdio client: one session, one tool call, no retry or model-driven polling. */
 export async function consultNotebook(
@@ -302,6 +313,7 @@ export async function consultNotebook(
             blocked(code, message, observation());
         let buffer = '';
         let received = 0;
+        const decoder = new TextDecoder('utf-8', { fatal: true });
         let stderr = '';
         let finishing: ReturnType<typeof setTimeout> | undefined;
         let finished = false;
@@ -324,11 +336,14 @@ export async function consultNotebook(
                 child.stdout.destroy();
                 child.stderr.destroy();
                 child.unref();
+                // A complete received answer is still usable even if process cleanup is uncertain.
                 complete(
-                    transportFailure(
-                        'TERMINATION_UNCONFIRMED',
-                        'Encerramento do MCP não confirmado; não reenvie o pedido.',
-                    ),
+                    result && 'answer' in result
+                        ? { ...result, status: 'PARCIAL', terminationUnconfirmed: true }
+                        : transportFailure(
+                              'TERMINATION_UNCONFIRMED',
+                              'Encerramento do MCP não confirmado; não reenvie o pedido.',
+                          ),
                 );
             }, 8000);
         };
@@ -383,15 +398,19 @@ export async function consultNotebook(
                 finish(normalizeReply(message.result, request.notebookId, options.sanitize));
             }
         };
-        child.stdout.setEncoding('utf8');
-        child.stdout.on('data', (chunk: string) => {
+        child.stdout.on('data', (chunk: Buffer) => {
             if (result || finished) return;
-            received += Buffer.byteLength(chunk);
-            if (received > maxOutput) {
-                finish(transportFailure('OUTPUT_LIMIT', 'Resposta MCP acima do limite seguro de transporte.'));
+            received += chunk.length;
+            if (received > CONSULTATION_MAX_TRANSPORT_BYTES) {
+                finish(transportFailure('OUTPUT_LIMIT', 'Resposta MCP acima de 8 MiB; nenhum resultado parcial aceito.'));
                 return;
             }
-            buffer += chunk;
+            try {
+                buffer += decoder.decode(chunk, { stream: true });
+            } catch {
+                finish(transportFailure('MCP_ENCODING', 'Resposta MCP não é UTF-8 válido.'));
+                return;
+            }
             try {
                 let newline = buffer.indexOf('\n');
                 while (newline >= 0 && !result) {
@@ -403,6 +422,16 @@ export async function consultNotebook(
             } catch {
                 finish(transportFailure('MCP_PROTOCOL', 'Mensagem MCP inválida ou incompatível.'));
             }
+        });
+        child.stdout.on('end', () => {
+            if (result || finished) return;
+            try {
+                buffer += decoder.decode();
+            } catch {
+                finish(transportFailure('MCP_ENCODING', 'Resposta MCP terminou com UTF-8 incompleto.'));
+                return;
+            }
+            if (buffer.trim()) finish(transportFailure('MCP_PROTOCOL', 'Resposta MCP terminou sem mensagem completa.'));
         });
         child.stderr.setEncoding('utf8');
         child.stderr.on('data', (chunk: string) => {
