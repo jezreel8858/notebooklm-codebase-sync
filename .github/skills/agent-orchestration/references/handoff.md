@@ -24,7 +24,7 @@ receipt:
     question: null
 ```
 
-Exemplo estrutural abreviado. Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root` ou `lt-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
+Exemplo estrutural abreviado. Para executar, exija os insumos do domínio. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
 
 | Destinatário | task |
 | --- | --- |

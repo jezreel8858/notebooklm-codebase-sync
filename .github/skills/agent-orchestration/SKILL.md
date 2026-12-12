@@ -28,7 +28,6 @@ handoff:
   to: agent-router
   task: CLASSIFY_INTENT
   payload:
-    preference: AUTO
     request: "Quero o Mermaid sequencial do login do frontend sistema-x, integrações, backend e banco."
     objective: "Rastrear login até a persistência."
     output_requirements:

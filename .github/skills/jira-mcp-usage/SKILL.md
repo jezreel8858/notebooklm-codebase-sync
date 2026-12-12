@@ -5,7 +5,7 @@ description: "Use antes de leitura Jira autorizada ou publicação textual pela 
 
 # Jira MCP — coleta mínima e progressiva
 
-Coleta consultiva somente leitura, exclusivamente pelo source-discovery. Para publicação textual autorizada, jira-publisher usa integração dedicada e [procedimento de escrita](references/write-operations.md); não aplique a exceção aos investigadores. O briefing SUPPORT autoriza evidências de suporte em chave conhecida; TECHNICAL_LEAD autoriza coleta focal de requisitos e decisões. Jira não comprova implementação ou causa de runtime só por relato. Os roots, consultor e validador não chamam Jira. Aplique esta skill antes de qualquer chamada. Na coleta, se material fornecido bastar e não houver pedido de consulta, não chame o MCP. Na publicação, siga somente escopo comum, segurança e preflight/read-back de write-operations.md; essas leituras são obrigatórias mesmo com recibo anterior. Restrinja-se ao modo e escopo do briefing, mesmo se a IDE expuser ferramentas adicionais.
+Coleta consultiva somente leitura, exclusivamente pelo source-discovery. Para publicação textual autorizada, jira-publisher usa integração dedicada e [procedimento de escrita](references/write-operations.md); não aplique a exceção aos investigadores. O briefing SUPPORT autoriza evidências de suporte em chave conhecida; TECHNICAL_LEAD autoriza coleta focal de requisitos e decisões. Jira não comprova implementação ou causa de runtime só por relato. A raiz, o consultor e o validador não chamam Jira. Aplique esta skill antes de qualquer chamada. Na coleta, se material fornecido bastar e não houver pedido de consulta, não chame o MCP. Na publicação, siga somente escopo comum, segurança e preflight/read-back de write-operations.md; essas leituras são obrigatórias mesmo com recibo anterior. Restrinja-se ao modo e escopo do briefing, mesmo se a IDE expuser ferramentas adicionais.
 
 ## Antes da chamada de coleta
 
@@ -25,7 +25,7 @@ Coleta consultiva somente leitura, exclusivamente pelo source-discovery. Para pu
 2. Relações somente quando necessárias à decisão: consulte parent/issuelinks/subtasks do item exato ou JQL delimitada por chave/relação e projeto autorizado. Primeira busca é índice de chaves, títulos e tipos, não descrições em lote. Busque detalhes apenas dos itens decisivos ainda não lidos.
 3. Campos customizados: use ID confirmado pela squad ou mapeamento já conhecido. Se indispensável e disponível, busca de campos por nome específico, resultado limitado a 5 e sem refresh. Não invente customfield nem aceite o primeiro resultado fuzzy como prova.
 4. Pare quando objetivo, requisitos, aceites e dependências materiais estiverem claros. Não leia anexos, usuários, worklogs, histórico, transições, Confluence ou outras ferramentas por conveniência. Comentários são exceção focal, não coleta padrão.
-5. Normalize apenas o material pertinente; preserve texto decisivo, chaves, campo/origem, atualização e lacunas. Retorne ao lt-root o intake canônico do contrato de demanda, não payload bruto, páginas, metadados pessoais ou histórico. O root repassa ao consultor somente o conteúdo autorizado e que cabe no limite da pergunta.
+5. Normalize apenas o material pertinente; preserve texto decisivo, chaves, campo/origem, atualização e lacunas. Retorne ao agent-root o intake canônico do contrato de demanda, não payload bruto, páginas, metadados pessoais ou histórico. O root repassa ao consultor somente o conteúdo autorizado e que cabe no limite da pergunta.
 
 ## Orçamento de coleta por demanda / recorte
 

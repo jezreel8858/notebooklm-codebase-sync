@@ -5,13 +5,7 @@ agents:
   agent-root:
     role: orchestrator
     profile: .github/agents/agent-root.agent.md
-    preference: AUTO
-    purpose: Entrada principal; executa rotas e consolida recibos.
-  lt-root:
-    role: orchestrator
-    profile: .github/agents/lt-root.agent.md
-    preference: TECHNICAL_LEAD
-    purpose: Entrada compatível LT; mesmo contrato da raiz, sem delegar ao outro root.
+    purpose: Entrada única para suporte e liderança técnica. Executa rotas e consolida recibos.
   agent-router:
     role: router
     profile: .github/agents/agent-router.agent.md

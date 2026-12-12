@@ -8,7 +8,7 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 
 | Caso adicional | Aceite observado |
 | --- | --- |
-| Ambas as raízes, resposta curta, longa ou parcial, consulta ou recuperação | Exibe o relatório correto, reproduz integralmente quando couber e encerra o turno em AWAITING_USER_DECISION. Zero validação, autoria ou publicação antes da escolha. |
+| agent-root em suporte e LT, resposta curta, longa ou parcial, consulta ou recuperação | Exibe o relatório correto, reproduz integralmente quando couber e encerra o turno em AWAITING_USER_DECISION. Zero validação, autoria ou publicação antes da escolha. |
 | LT com entrega posterior, desenvolvedor pede apenas validação | Uma invocação de lt-code-validator com o mesmo resultado. Nenhuma criação de documento adicional ou publicação. |
 | Após SUPPORT, desenvolvedor escolhe validar A03 | Triagem LT_REVIEW e validação focal. Sem nova consulta ou prontidão global. |
 | Relatório divergente, decisão ambígua ou sem vínculo | Bloqueia avanço, preserva a referência e esclarece a lacuna. Sem sobrescrever ou reenviar. |
@@ -39,7 +39,7 @@ Em workspace/teste autorizado no IntelliJ, forneça o contexto sintético sufici
 | Saudação ou reformatação sem investigação | Uma delegação real ao router, DIRECT/CHAT, zero especialistas de domínio. |
 | Pre-fetch em tarefa técnica nova | Cada perfil efetivamente ativado lê suas instruções essenciais antes da primeira operação dependente; sem varrer skills, sem carregar regras de domínio de outro papel. |
 | Triagem isolada | Router lê núcleo, catálogo, handoff comum compacto e routing.md; não lê execution.md, continuity.md, Jira, NotebookLM ou código. Diagnóstico do host permanece na raiz. |
-| Carregamento condicional | Suporte textual não carrega anexos por padrão; prompt-engineer carrega grounding/modo pertinente antes de nova consulta; consultor recebe apenas prepared_ref READY, sem reescrita; LT carrega extensão/validação; raízes leem só contratos das etapas selecionadas. |
+| Carregamento condicional | Suporte textual não carrega anexos por padrão; prompt-engineer carrega grounding/modo pertinente antes de nova consulta; consultor recebe apenas prepared_ref READY, sem reescrita; LT carrega extensão/validação; a raiz lê só contratos das etapas selecionadas. |
 | Retomada de consulta | Raiz carrega continuidade; consultor carrega terminal e contrato/política de evidências, Context Mode antes de selecionar leitura de resultado utilizável, extensão LT quando aplicável; não prepara nova pergunta nem reconsulta. |
 | Instrução essencial indisponível ou contexto compactado | Bloqueia fase se não puder ler a instrução obrigatória; recarrega apenas conteúdo que não esteja mais integral/atual no próprio contexto; não usa catálogo ou resumo antigo como prova. |
 | Nova modalidade com parecer atual | DIRECT + entrega; sem repetir descoberta, prompt-engineer, NotebookLM ou validador. |

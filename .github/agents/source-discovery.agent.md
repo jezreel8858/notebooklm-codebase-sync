@@ -1,6 +1,6 @@
 ---
 name: source-discovery
-description: Especialista em descoberta focal de fontes externas autorizadas; coleta, correlaciona e normaliza requisitos e evidências, devolvendo recibo compacto aos agentes raiz.
+description: Especialista em descoberta focal de fontes externas autorizadas; coleta, correlaciona e normaliza requisitos e evidências, devolvendo recibo compacto ao agent-root.
 model: "Claude Haiku 5.5"
 tools: ['read_file', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search', 'mcp-atlassian/jira_search_fields', 'mcp-atlassian/jira_get_issue_images', 'mcp-atlassian/jira_download_attachments']
 ---

@@ -1,6 +1,6 @@
 # Investigação de sub-bugs com anexos
 
-A rota começa no agent-router e termina com o Markdown para avaliação do desenvolvedor. O [contrato de evidências](../.github/skills/evidence-preparation/SKILL.md) cobre agent-root e lt-root. A análise no código continua dependendo de uma decisão posterior.
+A rota começa no agent-router e termina com o Markdown para avaliação do desenvolvedor. O [contrato de evidências](../.github/skills/evidence-preparation/SKILL.md) se aplica a suporte e liderança técnica pelo agent-root. A análise no código continua dependendo de uma decisão posterior.
 
 ## Quando usar cada caminho
 
@@ -88,6 +88,8 @@ Após publicação READY, a raiz despacha o [consultor](../.github/skills/notebo
 ```powershell
 npm run --silent evidence -- cleanup $id $root $sourceReceiptId $preparedSha256 --confirm
 ```
+
+Para [consultas históricas](agent-orchestration.md#consultas-históricas) de `lt-root`, use essa identidade apenas em `cleanup` com confirmação explícita e journal vinculado às fontes antigas. Montagem e publicação exigem `agent-root`.
 
 A limpeza não apaga o histórico remoto nem os dados locais. Consulte o registro em `.pipeline-runtime/consultations/source-sessions/<id>.json`. Em falha, preserve também a reserva e evite nova consulta. A recuperação pelo consultor é local.
 

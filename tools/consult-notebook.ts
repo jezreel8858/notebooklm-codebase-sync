@@ -145,7 +145,7 @@ async function main(): Promise<void> {
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
                 'Conferência local: consult -- check-review <root-agent> <checkpoint>',
                 'Projeção: project-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--unit <index|answer|evidence|mermaid-N|section-N>] [--offset <n>]',
-                'root-agent = agent-root ou lt-root (handoff.from), nunca o diretório do workspace.',
+                'Use agent-root (handoff.from). lt-root somente em leitura, conferência e recuperação locais de consultas antigas.',
                 'Sintaxe posicional anterior continua aceita para operadores.',
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
             ].join('\n'),

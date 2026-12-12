@@ -119,136 +119,130 @@ function errorCode(code: string) {
     return (error: unknown): boolean => error instanceof PreparationError && error.code === code;
 }
 
-test('review delivers the full sanitized Markdown and native evidence to either originating root exactly once', async (t) => {
-    for (const owner of [root, 'lt-root']) {
-        const directory = workspace(t);
-        const { request_id: id } = allocatePreparation(directory);
-        const draftValue = artifact(id);
-        draftValue.receipt.return_to = owner;
-        draftValue.receipt.result.question += '\n```text\nprivate-test-value\n```';
-        draft(directory, id, draftValue);
-        const ref = prepareConsultation(directory, id, owner, receiptId).prepared_ref;
-        const text =
-            '## Ação 🔎\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n' +
-            'evidência [1]\n'.repeat(1500) +
-            '\n```mermaid\nsequenceDiagram\nA->>B: Olá\n```\nFim.';
-        const evidence = JSON.stringify({
-            references: [{ citation_number: 1, source_id: 's1' }],
-            browser_capture: { capture_version: 1, capture_integrity: 'NO_DETECTED_LOSS' },
-        });
-        const options = {
-            targetPolicy: () => defaultPolicy,
-            sanitizeReportQuestion: createDiagnosticSanitizer(['private-test-value'], {}),
+test('review delivers the full sanitized Markdown and native evidence to the active root exactly once', async (t) => {
+    const directory = workspace(t);
+    const { request_id: id } = allocatePreparation(directory);
+    const draftValue = artifact(id);
+    draftValue.receipt.result.question += '\n```text\nprivate-test-value\n```';
+    draft(directory, id, draftValue);
+    const ref = prepareConsultation(directory, id, root, receiptId).prepared_ref;
+    const text =
+        '## Ação 🔎\n\n| A | B |\n| --- | --- |\n| 1 | 2 |\n\n' +
+        'evidência [1]\n'.repeat(1500) +
+        '\n```mermaid\nsequenceDiagram\nA->>B: Olá\n```\nFim.';
+    const evidence = JSON.stringify({
+        references: [{ citation_number: 1, source_id: 's1' }],
+        browser_capture: { capture_version: 1, capture_integrity: 'NO_DETECTED_LOSS' },
+    });
+    const options = {
+        targetPolicy: () => defaultPolicy,
+        sanitizeReportQuestion: createDiagnosticSanitizer(['private-test-value'], {}),
+    };
+    const response = await executePreparation(
+        directory,
+        ref,
+        root,
+        async () => ({
+            ...answer,
+            provider: 'browser',
+            answer: text,
+            evidence,
+        }),
+        options,
+    );
+    const review = response.review;
+    assert(review);
+    assert.equal(review.status, 'AWAITING_USER_DECISION');
+    assert.equal(review.request_id, id);
+    assert.equal(review.return_to, root);
+    assert.deepEqual(review.released_stages, []);
+    for (const task of ['CONSULT', 'RECOVER_CONSULTATION']) {
+        const handoff = {
+            id: 'T01-03-01',
+            task,
+            from: root,
+            to: 'notebooklm-consultant',
+            payload: { prepared_ref: ref },
         };
-        const response = await executePreparation(
-            directory,
-            ref,
-            owner,
-            async () => ({
-                ...answer,
-                provider: 'browser',
-                answer: text,
-                evidence,
-            }),
-            options,
+        const result: Record<string, unknown> = {
+            request_id: id,
+            status: 'PARCIAL',
+            transport_status: 'OK',
+            review,
+        };
+        const receipt = { id: handoff.id, task, agent: handoff.to, return_to: root, outcome: 'partial', result };
+        assert.equal(inspectExchange(handoff, receipt), 'AWAITING_USER_DECISION');
+        assert.equal(
+            inspectExchange(handoff, { ...receipt, outcome: 'completed', result: { ...result, status: 'OK' } }),
+            'AWAITING_USER_DECISION',
         );
-        const review = response.review;
-        assert(review);
-        assert.equal(review.status, 'AWAITING_USER_DECISION');
-        assert.equal(review.request_id, id);
-        assert.equal(review.return_to, owner);
-        assert.deepEqual(review.released_stages, []);
-        for (const task of ['CONSULT', 'RECOVER_CONSULTATION']) {
-            const handoff = {
-                id: 'T01-03-01',
-                task,
-                from: owner,
-                to: 'notebooklm-consultant',
-                payload: { prepared_ref: ref },
-            };
-            const result: Record<string, unknown> = {
-                request_id: id,
-                status: 'PARCIAL',
-                transport_status: 'OK',
-                review,
-            };
-            const receipt = { id: handoff.id, task, agent: handoff.to, return_to: owner, outcome: 'partial', result };
-            assert.equal(inspectExchange(handoff, receipt), 'AWAITING_USER_DECISION');
+        assert.equal(inspectExchange(handoff, { ...receipt, outcome: 'completed' }), 'INVALID_RECEIPT');
+        assert.equal(
+            inspectExchange({ ...handoff, payload: { ...handoff.payload, question: 'outra' } }, receipt),
+            'INVALID_RECEIPT',
+        );
+        for (const patch of [
+            { return_to: 'wrong' },
+            { checkpoint: null },
+            { released_stages: ['lt-code-validator'] },
+            { report: { ...review.report, sha256: '0'.repeat(64) } },
+            { request_id: 'wrong' },
+        ]) {
             assert.equal(
-                inspectExchange(handoff, { ...receipt, outcome: 'completed', result: { ...result, status: 'OK' } }),
-                'AWAITING_USER_DECISION',
-            );
-            assert.equal(inspectExchange(handoff, { ...receipt, outcome: 'completed' }), 'INVALID_RECEIPT');
-            assert.equal(
-                inspectExchange({ ...handoff, payload: { ...handoff.payload, question: 'outra' } }, receipt),
+                inspectExchange(handoff, { ...receipt, result: { ...result, review: { ...review, ...patch } } }),
                 'INVALID_RECEIPT',
             );
-            for (const patch of [
-                { return_to: 'wrong' },
-                { checkpoint: null },
-                { released_stages: ['lt-code-validator'] },
-                { report: { ...review.report, sha256: '0'.repeat(64) } },
-                { request_id: 'wrong' },
-            ]) {
-                assert.equal(
-                    inspectExchange(handoff, { ...receipt, result: { ...result, review: { ...review, ...patch } } }),
-                    'INVALID_RECEIPT',
-                );
-            }
         }
-        const check = (key = review.checkpoint, agent = owner) =>
-            checkReview(directory, agent, key, options.sanitizeReportQuestion);
-        assert.deepEqual(check(), { route_id: 'SUPPORT_NOTEBOOK', prepared_ref: ref, review });
-        assert.throws(
-            () => check(review.checkpoint, owner === root ? 'lt-root' : root),
-            errorCode('INVALID_CHECKPOINT'),
-        );
-        for (const key of [
-            '../x',
-            review.checkpoint + ':a',
-            review.checkpoint.replace(ref.sha256, 'f'.repeat(64)),
-            review.checkpoint.replace(review.report.sha256, '0'.repeat(64)),
-            review.checkpoint.replace(receiptId, 'T03-01-02'),
-        ]) {
-            assert.throws(() => check(key), errorCode('INVALID_CHECKPOINT'));
-        }
-        assert.equal(review.report.path, '.pipeline-runtime/consultations/reports/' + id + '.md');
-        assert.equal(review.report.capture_integrity, 'NO_DETECTED_LOSS');
-        const file = path.join(directory, 'reports', id + '.md');
-        const markdown = fs.readFileSync(file, 'utf8');
-        assert(markdown.includes(text));
-        assert(markdown.includes(JSON.stringify(JSON.parse(evidence), null, 2)));
-        assert(markdown.includes(question));
-        assert(!markdown.includes('private-test-value'));
-        assert.equal(review.report.bytes, Buffer.byteLength(markdown));
-        assert.equal(review.report.sha256, createHash('sha256').update(markdown).digest('hex'));
-        assert(!JSON.stringify(review).includes('evidência'));
-        const recover = () =>
-            executePreparation(directory, ref, owner, async () => assert.fail('replay'), {
-                ...options,
-                recoverOnly: true,
-                targetPolicy: () => assert.fail('target policy'),
-            });
-        assert.deepEqual((await recover()).review, review);
-        const marker = path.join(directory, id + '.started');
-        const reserved = fs.readFileSync(marker);
-        fs.writeFileSync(marker, 'RESERVED\n');
-        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
-        fs.writeFileSync(marker, reserved);
-        const journal = path.join(directory, id + '.result.json');
-        const bytes = fs.readFileSync(journal, 'utf8');
-        fs.writeFileSync(journal, bytes.replace('Fim.', 'Alterado.'));
-        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
-        fs.writeFileSync(journal, bytes);
-        assert.deepEqual(check().review, review);
-        fs.unlinkSync(file);
-        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
-        assert(!fs.existsSync(file));
-        fs.writeFileSync(file, 'divergente');
-        assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
-        await assert.rejects(recover(), errorCode('REPORT_UNAVAILABLE'));
-        assert.equal(fs.readFileSync(file, 'utf8'), 'divergente');
     }
+    const check = (key = review.checkpoint, agent = root) =>
+        checkReview(directory, agent, key, options.sanitizeReportQuestion);
+    assert.deepEqual(check(), { route_id: 'SUPPORT_NOTEBOOK', prepared_ref: ref, review });
+    assert.throws(() => check(review.checkpoint, 'lt-root'), errorCode('INVALID_CHECKPOINT'));
+    for (const key of [
+        '../x',
+        review.checkpoint + ':a',
+        review.checkpoint.replace(ref.sha256, 'f'.repeat(64)),
+        review.checkpoint.replace(review.report.sha256, '0'.repeat(64)),
+        review.checkpoint.replace(receiptId, 'T03-01-02'),
+    ]) {
+        assert.throws(() => check(key), errorCode('INVALID_CHECKPOINT'));
+    }
+    assert.equal(review.report.path, '.pipeline-runtime/consultations/reports/' + id + '.md');
+    assert.equal(review.report.capture_integrity, 'NO_DETECTED_LOSS');
+    const file = path.join(directory, 'reports', id + '.md');
+    const markdown = fs.readFileSync(file, 'utf8');
+    assert(markdown.includes(text));
+    assert(markdown.includes(JSON.stringify(JSON.parse(evidence), null, 2)));
+    assert(markdown.includes(question));
+    assert(!markdown.includes('private-test-value'));
+    assert.equal(review.report.bytes, Buffer.byteLength(markdown));
+    assert.equal(review.report.sha256, createHash('sha256').update(markdown).digest('hex'));
+    assert(!JSON.stringify(review).includes('evidência'));
+    const recover = () =>
+        executePreparation(directory, ref, root, async () => assert.fail('replay'), {
+            ...options,
+            recoverOnly: true,
+            targetPolicy: () => assert.fail('target policy'),
+        });
+    assert.deepEqual((await recover()).review, review);
+    const marker = path.join(directory, id + '.started');
+    const reserved = fs.readFileSync(marker);
+    fs.writeFileSync(marker, 'RESERVED\n');
+    assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
+    fs.writeFileSync(marker, reserved);
+    const journal = path.join(directory, id + '.result.json');
+    const bytes = fs.readFileSync(journal, 'utf8');
+    fs.writeFileSync(journal, bytes.replace('Fim.', 'Alterado.'));
+    assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
+    fs.writeFileSync(journal, bytes);
+    assert.deepEqual(check().review, review);
+    fs.unlinkSync(file);
+    assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
+    assert(!fs.existsSync(file));
+    fs.writeFileSync(file, 'divergente');
+    assert.throws(() => check(), errorCode('INVALID_CHECKPOINT'));
+    await assert.rejects(recover(), errorCode('REPORT_UNAVAILABLE'));
+    assert.equal(fs.readFileSync(file, 'utf8'), 'divergente');
 });
 
 test('recovery materializes a legacy partial answer without resubmission, never a missing or redirected result', async (t) => {
@@ -390,7 +384,7 @@ test('consumer rejects missing references, mixed sessions, altered bytes, wrong 
         { ref: { ...ref, request_id: missing }, root, code: 'PREPARATION_NOT_FOUND' },
         { ref: { ...ref, sha256: other.sha256 }, root, code: 'PREPARATION_INTEGRITY' },
         { ref: { ...ref, source_receipt_id: 'T01-02-02' }, root, code: 'INVALID_PREPARATION' },
-        { ref, root: 'lt-root', code: 'PREPARATION_ROOT_MISMATCH' },
+        { ref, root: 'lt-root', code: 'INVALID_ROOT_AGENT' },
         { ref, root: 'D:/workspace/public/notebooklm-codebase-sync', code: 'INVALID_ROOT_AGENT' },
         { ref: { ...ref, request_id: '../outside' }, root, code: 'INVALID_REQUEST_ID' },
         { ref: { ...ref, source_receipt_id: 'wrong' }, root, code: 'INVALID_SOURCE_RECEIPT_ID' },
@@ -417,7 +411,6 @@ test('LT metadata survives the reference and requires the solution-advisory mode
         ...support,
         receipt: {
             ...support.receipt,
-            return_to: 'lt-root',
             result: {
                 ...support.receipt.result,
                 route_id: 'LT_NOTEBOOK',
@@ -429,9 +422,9 @@ test('LT metadata survives the reference and requires the solution-advisory mode
         },
     };
     draft(directory, id, value);
-    const ready = prepareConsultation(directory, id, 'lt-root', receiptId);
+    const ready = prepareConsultation(directory, id, root, receiptId);
     assert.deepEqual(ready.normalization, normalization);
-    const loaded = loadPreparedConsultation(directory, ready.prepared_ref, 'lt-root');
+    const loaded = loadPreparedConsultation(directory, ready.prepared_ref, root);
     assert.equal(loaded.request.notebookId, notebookId);
     assert.equal(loaded.summary.mode, 'SOLUTION_ADVISORY');
     assert.deepEqual(loaded.summary.normalization, normalization);
@@ -439,10 +432,7 @@ test('LT metadata survives the reference and requires the solution-advisory mode
     value.requestId = another;
     value.receipt.result.mode = 'FLOW_TRACING';
     draft(directory, another, value);
-    assert.throws(
-        () => prepareConsultation(directory, another, 'lt-root', receiptId),
-        errorCode('INVALID_PREPARATION'),
-    );
+    assert.throws(() => prepareConsultation(directory, another, root, receiptId), errorCode('INVALID_PREPARATION'));
 });
 
 test('reference-only consumer sends exact prepared question once through a real stdio fixture', async (t) => {
@@ -635,6 +625,47 @@ test('validated consumer returns bound target and normalization without exposing
     assert.deepEqual(recovered, result);
 });
 
+test('retired root preserves historical reports and checkpoints without authorization to submit or rebind', async (t) => {
+    const directory = workspace(t);
+    const id = allocatePreparation(directory).request_id;
+    const former = 'lt-root';
+    const value = artifact(id);
+    value.receipt.return_to = former;
+    draft(directory, id, value);
+    assert.throws(() => prepareConsultation(directory, id, former, receiptId), errorCode('INVALID_ROOT_AGENT'));
+    assert.throws(() => prepareConsultation(directory, id, root, receiptId), errorCode('PREPARATION_ROOT_MISMATCH'));
+    const bytes = Buffer.from(JSON.stringify({ ...value, schemaVersion: 2, resolvedNotebookId: notebookId }));
+    const file = path.join(directory, id + '.prepared.json');
+    fs.writeFileSync(file, bytes, { flag: 'wx' });
+    const ref = {
+        request_id: id,
+        source_receipt_id: receiptId,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
+    const sanitize = (text: string) => text;
+    const run = (recoverOnly: boolean, agent = former) =>
+        executePreparation(directory, ref, agent, async () => assert.fail('provider'), {
+            recoverOnly,
+            targetPolicy: () => assert.fail('policy'),
+            sanitizeReportQuestion: sanitize,
+        });
+    await assert.rejects(run(false), errorCode('INVALID_ROOT_AGENT'));
+    await assert.rejects(run(true, root), errorCode('PREPARATION_ROOT_MISMATCH'));
+    const absent = await run(true);
+    assert('code' in absent.result && absent.result.code === 'PREPARATION_NOT_SUBMITTED');
+    assert(!fs.existsSync(path.join(directory, id + '.started')));
+    await runConsultationOnce(directory, id, async () => answer, ref.sha256);
+    await assert.rejects(run(false), errorCode('INVALID_ROOT_AGENT'));
+    const { review } = await run(true);
+    assert(review);
+    assert.equal(review.return_to, former);
+    assert.equal(review.status, 'AWAITING_USER_DECISION');
+    assert.deepEqual(review.released_stages, []);
+    assert.deepEqual(checkReview(directory, former, review.checkpoint, sanitize).review, review);
+    assert.throws(() => checkReview(directory, root, review.checkpoint, sanitize), errorCode('INVALID_CHECKPOINT'));
+    assert.deepEqual((await run(true)).review, review);
+    assert.deepEqual(fs.readFileSync(file), bytes);
+});
 test('legacy unbound prepared artifact is recovery-only and cannot silently use a new default', async (t) => {
     const directory = workspace(t);
     const id = allocatePreparation(directory).request_id;

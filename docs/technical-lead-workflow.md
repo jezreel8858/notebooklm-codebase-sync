@@ -1,12 +1,12 @@
 # Liderança técnica — soluções Jira fundamentadas no código
 
-Esta frente complementa o suporte. O LT pode selecionar agent-root (AUTO) ou lt-root (preferência TECHNICAL_LEAD) e recebe uma proposta para revisão, podendo solicitar entrega documental ou publicação textual autorizada. Não há implementação ou escrita Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
+Esta frente complementa o suporte. O desenvolvedor solicita a solução técnica ao agent-root e recebe uma proposta para revisão, podendo solicitar entrega documental ou publicação textual autorizada. Não há implementação ou escrita Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
 
 ## Arquitetura e custo
 
 ```text
 Jira / texto do LT
-    → agent-root ou lt-root (raiz)
+    → agent-root (raiz)
     → agent-router (LT_NOTEBOOK ou LT_EXTERNAL_NOTEBOOK)
     → raiz (executa a rota do catálogo)
     → source-discovery (somente LT_EXTERNAL_NOTEBOOK; intake R/AC e cobertura)
@@ -19,11 +19,11 @@ Jira / texto do LT
     → raiz (entrega e recibo para revisão humana)
 ```
 
-Os fluxos compartilham source-discovery, prompt-engineer e notebooklm-consultant. Ambas as raízes usam o contrato único de orquestração; agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Siga o Pre-fetch de cada perfil e carregue referências somente por fase e risco, conforme [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva); dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa. O lt-root é preferência de entrada, não outro workflow.
+Os fluxos compartilham source-discovery, prompt-engineer e notebooklm-consultant. O agent-router classifica a intenção e lt-code-validator verifica o código. Nenhum agente por tipo de Jira ou fonte. Siga o Pre-fetch de cada perfil e carregue referências somente por fase e risco, conforme [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva); dados brutos de Jira, Gemini e código permanecem nos especialistas competentes. O router seleciona LT_NOTEBOOK quando o intake já for suficiente e não houver pedido de coleta externa.
 
 | Perfil | Modelo solicitado no frontmatter | Responsabilidade |
 | --- | --- | --- |
-| agent-root / lt-root | GPT-6.1 Terra | Executam a rota e consolidam; não classificam nem coletam. |
+| agent-root | GPT-6.1 Terra | Executa a rota e consolida os recibos. Não classifica nem coleta. |
 | agent-router | Claude Haiku 5.5 | Triagem sem discovery de domínio; seleciona route_id. |
 | source-discovery | Claude Haiku 5.5 | Coleta focal, normalização de requisitos, aceites e evidências. |
 | prompt-engineer | GPT-6.1 Terra | Elicitação proporcional, preservação de R/AC, prompt SOLUTION_ADVISORY revisado. |
@@ -38,10 +38,10 @@ Os modelos são solicitados no frontmatter, não uma garantia da execução efet
 
 ## Configuração
 
-1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Confirme agent-router e os IDs do [catálogo](../.github/agents/catalog.yaml). As ferramentas Jira de investigação pertencem ao source-discovery, não às raízes; configure esse MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
+1. Abra o checkout desta pipeline no IntelliJ, habilite subagents e confira os agentes e ferramentas da IDE. Confirme agent-router e os IDs do [catálogo](../.github/agents/catalog.yaml). As ferramentas Jira de investigação pertencem ao source-discovery, não à raiz; configure esse MCP Jira **somente leitura**, com projetos e ferramentas restritos, conforme a [skill jira-mcp-usage](../.github/skills/jira-mcp-usage/SKILL.md) e seus [padrões de consulta](../.github/skills/jira-mcp-usage/references/query-patterns.md). Confira os argumentos/aliases pelo Configure Tools; a descoberta focal de campo customizado é opcional. Sem MCP Jira, cole título, descrição, critérios, tipo e dependências pertinentes; não precisa instalar integração para usar a feature.
 2. Mantenha .env e pipeline.config.ts locais com NOTEBOOK_ID autorizado, configuração dos clones e autenticação NLM. Verifique `npm run doctor`; se necessário, `npm run nlm -- login`. Não envie credenciais nem conteúdo corporativo fora do notebook autorizado.
 3. Use clones previamente sincronizados pela pipeline. Não execute a pipeline simultaneamente à investigação. O helper só lê repositórios configurados e não faz fetch/reset/checkout. Crie pelo editor as pastas ignoradas .pipeline-runtime/consultations e .pipeline-runtime/lt se necessário.
-4. Selecione agent-root ou lt-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
+4. Selecione agent-root e envie a chave Jira ou descrição. Exemplos: "Elabore a solução técnica de SQUAD-123, validando a proposta no código e indicando histórias e critérios de aceite."; "Avalie este enabler de resiliência, considerando integrações existentes e impacto de compatibilidade."; "Proponha um spike para confirmar a causa de uma falha entre serviços."
 5. Em toda solicitação nova, a raiz invoca efetivamente agent-router após Pre-fetch, usando o [handoff comum](../.github/skills/agent-orchestration/references/handoff.md). Em LT_EXTERNAL_NOTEBOOK, recebe intake da descoberta; em LT_NOTEBOOK, normaliza o texto humano. A raiz envia intake e pedido ao prompt-engineer, que resolve lacunas materiais por ask_questions (fallback pela raiz) e publica preparação READY conforme [preparação do prompt](prompt-refinement.md). A raiz confere o histórico, reconcilia respostas humanas no intake sem perder R/AC e encaminha somente a referência original ao consultor; com resposta, apresenta o Markdown autocontido e aguarda a escolha do desenvolvedor. Ao receber decisão explícita de validação, despacha o validador na sequência canônica. Não pule a validação. Sem resultado não inventa proposta do Gemini; se houver bloqueio de autenticação, corrija a sessão e faça uma nova solicitação explícita. A recomendação técnica não executa código. Caso a modalidade peça arquivo ou publicação, as etapas posteriores seguem [entregáveis técnicos](technical-deliverables.md), sem repetir investigação válida.
 
 ## Produção documental e Jira
@@ -56,7 +56,7 @@ Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validat
 
 Anexos de sub-bugs podem acompanhar o intake por [pacote de evidências](investigation-evidence.md) do operador. Preserve IDs ATTxx e origem separadamente de R/AC. A leitura de anexos no MCP segue restrita a SUPPORT. O fluxo LT aceita material já disponibilizado pelo host ou autorizado pelo operador.
 
-A coleta Jira pelos agentes pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. Nenhuma raiz executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
+A coleta Jira pelos agentes pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. A raiz não executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
 
 Uma demanda simples tem como alvo uma chamada e teto de três. Épicos/relações complexas têm teto de oito chamadas por recorte, até duas buscas de dez registros cada, três complementos de detalhes e uma descoberta focal de campo. São limites instrucionais, não enforcement do runtime. O agente interrompe a coleta antes se os requisitos bastarem; limites esgotados, filtros indisponíveis, falha ou cobertura parcial são explicitados. Não repete páginas e não reabre tickets já lidos para repassar informações.
 

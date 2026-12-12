@@ -131,7 +131,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         return { command, requestId, rootAgent, sourceReceiptId };
     }
     const ref = { request_id: requestId, sha256, source_receipt_id: sourceReceiptId };
-    validatePreparedReference(ref, rootAgent);
+    validatePreparedReference(ref, rootAgent, command === 'prepared' ? 'active' : 'stored');
     if (command === 'read-prepared') {
         if (
             (field !== 'answer' && field !== 'evidence') ||

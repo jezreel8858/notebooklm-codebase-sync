@@ -33,7 +33,7 @@ JIRA_PROJECTS_FILTER=PROJ
 ENABLED_TOOLS=jira_get_issue,jira_get_project_issue_types,jira_get_create_fields,jira_create_issue,jira_update_issue
 ```
 
-Atribua os aliases `mcp-atlassian-write/jira_*` específicos somente a jira-publisher; não habilite wildcard. Não acrescente escrita ao source-discovery nem aos roots. Confirme READ_ONLY_MODE efetivo, escopo, identidade da conta, schema e modo de markup realmente anunciados. Se a instância não permitir a mesma seleção ou houver herança de ferramentas que impeça controlar efeitos, não habilite escrita na sessão de investigação. Use sessão dedicada do publisher com ferramenta/credencial de menor privilégio, prévia íntegra e aprovação real pelo host quando suportada, ou entregue apenas o rascunho. O frontmatter é instrucional, não uma sandbox nem garantia de isolamento.
+Atribua os aliases `mcp-atlassian-write/jira_*` específicos somente a jira-publisher; não habilite wildcard. Não acrescente escrita ao source-discovery nem à raiz. Confirme READ_ONLY_MODE efetivo, escopo, identidade da conta, schema e modo de markup realmente anunciados. Se a instância não permitir a mesma seleção ou houver herança de ferramentas que impeça controlar efeitos, não habilite escrita na sessão de investigação. Use sessão dedicada do publisher com ferramenta/credencial de menor privilégio, prévia íntegra e aprovação real pelo host quando suportada, ou entregue apenas o rascunho. O frontmatter é instrucional, não uma sandbox nem garantia de isolamento.
 
 ## Protocolo e limitações
 

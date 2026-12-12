@@ -1,4 +1,4 @@
-import { digestPattern, receiptIdPattern, matchesReceipt } from './agent-communication.ts';
+import { activeRoot, historicalRoot, digestPattern, receiptIdPattern, matchesReceipt } from './agent-communication.ts';
 import { composeEvidence, loadPack, reportEvidence } from './evidence-pack.ts';
 import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
@@ -78,14 +78,19 @@ function resolveTarget(requested: string | null, policy: ConsultationTargetPolic
 }
 
 /** The orchestrator ID is never a filesystem path. Check before reading any preparation or policy. */
-export function validatePreparationIdentity(id: string, rootAgent: string, sourceReceiptId: string): void {
+export function validatePreparationIdentity(
+    id: string,
+    rootAgent: string,
+    sourceReceiptId: string,
+    source: 'active' | 'stored' = 'active',
+): void {
     if (!isPreparedId(id)) {
         throw new PreparationError('INVALID_REQUEST_ID', 'request_id deve ser um prep-UUID v4 válido.');
     }
-    if (!['agent-root', 'lt-root'].includes(rootAgent)) {
+    if (rootAgent !== activeRoot && !(source === 'stored' && rootAgent === historicalRoot)) {
         throw new PreparationError(
             'INVALID_ROOT_AGENT',
-            'root-agent deve ser agent-root ou lt-root, exatamente como handoff.from; não é o caminho do workspace.',
+            'Use agent-root em novas operações. lt-root identifica apenas registros históricos.',
         );
     }
     if (!receiptIdPattern.test(sourceReceiptId)) {
@@ -93,8 +98,12 @@ export function validatePreparationIdentity(id: string, rootAgent: string, sourc
     }
 }
 
-export function validatePreparedReference(ref: PreparedReference, rootAgent: string): void {
-    validatePreparationIdentity(ref.request_id, rootAgent, ref.source_receipt_id);
+export function validatePreparedReference(
+    ref: PreparedReference,
+    rootAgent: string,
+    source: 'active' | 'stored' = 'active',
+): void {
+    validatePreparationIdentity(ref.request_id, rootAgent, ref.source_receipt_id, source);
     if (!digestPattern.test(ref.sha256)) {
         throw new PreparationError(
             'INVALID_PREPARATION_HASH',
@@ -216,7 +225,11 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     }
     if (
         !isRecord(receipt) ||
-        !matchesReceipt({ id: receiptId, from: rootAgent, to: 'prompt-engineer', task: 'REFINE_PROMPT' }, receipt) ||
+        !matchesReceipt(
+            { id: receiptId, from: rootAgent, to: 'prompt-engineer', task: 'REFINE_PROMPT' },
+            receipt,
+            draft ? 'handoff' : 'stored',
+        ) ||
         receipt.outcome !== 'completed'
     ) {
         return invalid('Recibo de origem incompatível com o handoff autorizado.');
@@ -405,7 +418,7 @@ export function prepareConsultation(
 
 /** Validate the original artifact by reference; no prompt or target supplied by the consumer can replace it. */
 export function loadPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
-    validatePreparedReference(ref, rootAgent);
+    validatePreparedReference(ref, rootAgent, 'stored');
     const bytes = readArtifact(path.join(directory, ref.request_id + '.prepared.json'));
     if (digest(bytes) !== ref.sha256) {
         throw new PreparationError('PREPARATION_INTEGRITY', 'SHA-256 não confere com a preparação original.');
@@ -456,7 +469,7 @@ function recoverPreparedState(state: ReturnType<typeof readPreparedState>) {
 
 /** Local projection consumers get the bound result in memory; no policy, writes or provider callback. */
 export function readPreparedResult(workspaceRoot: string, ref: PreparedReference, rootAgent: string) {
-    validatePreparedReference(ref, rootAgent);
+    validatePreparedReference(ref, rootAgent, 'stored');
     return recoverPreparedState(readPreparedState(consultationsDirectory(workspaceRoot, false), ref, rootAgent));
 }
 
@@ -523,6 +536,7 @@ export async function runPreparedConsultation(
     preparation: ReturnType<typeof readPreparedState>['preparation'];
     review?: ReturnType<typeof buildReview>;
 }> {
+    if (!options.recoverOnly) validatePreparedReference(ref, rootAgent);
     const state = readPreparedState(directory, ref, rootAgent);
     const { request, preparation, existing } = state;
     const { evidence_sha256: digest, evidence_mode: channel } = preparation;

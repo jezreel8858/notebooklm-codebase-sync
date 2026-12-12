@@ -36,7 +36,7 @@ Em outro modo, substitua os campos pelos definidos na respectiva seção. Use ex
 
 O prompt-engineer adapta a pergunta; consultor e raiz preservam essa intenção no recibo/entrega. Não use tamanho como meta de preenchimento ou teto semântico: preserve evidência, limitações e cobertura decisivas. O helper persiste answer e metadados nativos de evidência completos, sanitizados, dentro do teto de segurança de transporte/armazenamento. A projeção para contexto é separada. Truncamento legado ou indicado pelo provedor, falha de transporte e cobertura incompleta são limitações, não ausência de evidência.
 
-## Recibo do notebooklm-consultant para agent-root ou lt-root
+## Recibo do notebooklm-consultant para agent-root
 
 Use YAML conciso (strings com aspas quando necessário; omita campos opcionais não aplicáveis ou use null quando desconhecidos). O exemplo abaixo ilustra o formato, não dados de um projeto.
 
@@ -116,7 +116,7 @@ Sempre devolva `review` original com o relatório disponível, inclusive se houv
 
 Meta do recibo: até 6.000 caracteres quando suficiente, não um teto. Priorize conclusão e evidências decisivas e não repita a resposta bruta. Exceda a meta quando necessário para preservar a unidade completa solicitada, especialmente Mermaid, passos e evidências por elo. Se o host impedir a entrega integral, declare a lacuna e preserve a referência ao resultado local; não corte sintaxe nem alegue completude. Se precisar omitir informação material, indique PARCIAL e o que ficou de fora. Preserve nomes e coordenadas exatos. Formato imperfeito não autoriza reenvio; extraia os dados úteis e registre a limitação.
 
-## Primeira entrega de agent-root ou lt-root
+## Primeira entrega de agent-root
 
 Siga G11 e review_policy. Apresente o Markdown do helper e, quando disponível, answer_markdown fiel. Indique limitações e aguarde decisão. Mesmo em LT, a resposta original antecede a análise e a validação.
 
