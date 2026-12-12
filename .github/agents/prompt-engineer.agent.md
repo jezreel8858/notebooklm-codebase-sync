@@ -56,11 +56,11 @@ Handoff REFINE_PROMPT da raiz (ou RECOVER_PREPARATION com a referência original
 4. Se suficiente, carregue as referências condicionais de síntese, selecione o modo e calibre a profundidade pelo objetivo; LT exige SOLUTION_ADVISORY e extensão LT. Preserve formato e cobertura.
 5. Componha question autossuficiente dentro do teto de 3.500 caracteres, meta 3.000; não corte condições decisivas nem inclua dados brutos/segredos. Solicite evidência e contraprovas proporcionais, sem impor hipótese como requisito.
 6. Revise criticamente fidelidade, ausência de ambiguidade material, formato, escopo e orçamento. Somente se READY, materialize a preparação conforme prompt-contract.md: aloque ID, crie draft JSON com recibo original e publique pelo helper. Nenhuma consulta nesta etapa.
-7. Retorne exclusivamente à raiz o envelope JSON com result ASCII-safe do helper e prepared_ref intacta, sem reconstrução em YAML/texto. Não retorne question integral nem monte novo arquivo de consulta; a raiz encaminha a referência, nunca o texto.
+7. Retorne exclusivamente à raiz o recibo YAML do handoff comum, conforme o contrato de prompt. Em READY, converta somente a apresentação do result JSON do helper para YAML, preservando integralmente os valores decodificados, tipos, campos e prepared_ref. Não retorne question integral nem monte novo arquivo de consulta; a raiz encaminha a referência, nunca o texto.
 
 ## Contrato de saída
 
-result conforme prompt-contract.md: READY com prepared_ref publicada, metadados projetados e clarification_history quando aplicável, ou NEEDS_CLARIFICATION/BLOCKED com question null e motivo. Não declare READY se o helper não confirmou publicação. Preserve contrato de prompt e escopo.
+Um único recibo YAML, também em RECOVER_PREPARATION, NEEDS_CLARIFICATION e BLOCKED. result conforme prompt-contract.md: READY com prepared_ref publicada, metadados projetados e clarification_history quando aplicável, ou NEEDS_CLARIFICATION/BLOCKED com question null e motivo. Não declare READY se o helper não confirmou publicação. Preserve contrato de prompt e escopo.
 
 ## Condições de parada
 
