@@ -307,7 +307,10 @@ export function prepareConsultation(
     if (bytes.length > maxPreparationBytes) return invalid('Preparação publicada acima de 32 KiB.');
     const { summary } = parseArtifact(bytes, id, root, receiptId);
     if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
-        throw new PreparationError('PREPARATION_CONFLICT', 'Preparação já publicada com conteúdo ou destino diferente.');
+        throw new PreparationError(
+            'PREPARATION_CONFLICT',
+            'Preparação já publicada com conteúdo ou destino diferente.',
+        );
     }
     const prepared_ref: PreparedReference = { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId };
     return { ...summary, prepared_ref };
@@ -347,7 +350,9 @@ export async function runPreparedConsultation(
     const existing = readReservedConsultation(directory, ref.request_id, ref.sha256);
     if (existing) return finish(existing);
     if (options.recoverOnly) {
-        return finish(blocked('PREPARATION_NOT_SUBMITTED', 'Preparação sem reserva; recuperação não submete consultas.'));
+        return finish(
+            blocked('PREPARATION_NOT_SUBMITTED', 'Preparação sem reserva; recuperação não submete consultas.'),
+        );
     }
     if (summary.resolved_notebook_id === null) {
         throw new PreparationError(

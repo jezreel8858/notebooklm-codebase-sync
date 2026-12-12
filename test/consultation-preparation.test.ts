@@ -365,7 +365,6 @@ test('prepared lookup without an existing runtime directory does not create one'
     assert(!fs.existsSync(path.join(directory, '.pipeline-runtime')));
 });
 
-
 test('operator policy rejects arbitrary explicit targets and binds the default or an explicitly allowed notebook', (t) => {
     const directory = workspace(t);
     const other = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
@@ -446,13 +445,10 @@ test('validated consumer returns bound target and normalization without exposing
     assert.equal(result.preparation.resolved_notebook_id, notebookId);
     assert.equal(result.preparation.output_requirements.diagram_type, 'sequenceDiagram');
     assert(!Object.hasOwn(result.preparation, 'question'));
-    const recovered = await executePreparation(
-        directory,
-        ref,
-        root,
-        async () => assert.fail('provider must not run'),
-        { targetPolicy: () => assert.fail('recovery must not load configuration'), recoverOnly: true },
-    );
+    const recovered = await executePreparation(directory, ref, root, async () => assert.fail('provider must not run'), {
+        targetPolicy: () => assert.fail('recovery must not load configuration'),
+        recoverOnly: true,
+    });
     assert.deepEqual(recovered, result);
 });
 
@@ -461,7 +457,11 @@ test('legacy unbound prepared artifact is recovery-only and cannot silently use 
     const id = allocatePreparation(directory).request_id;
     const bytes = Buffer.from(JSON.stringify(artifact(id)), 'utf8');
     fs.writeFileSync(path.join(directory, id + '.prepared.json'), bytes);
-    const ref = { request_id: id, source_receipt_id: receiptId, sha256: createHash('sha256').update(bytes).digest('hex') };
+    const ref = {
+        request_id: id,
+        source_receipt_id: receiptId,
+        sha256: createHash('sha256').update(bytes).digest('hex'),
+    };
     const provider = async (): Promise<ConsultationResult> => assert.fail('provider must not run');
     await assert.rejects(
         executePreparation(directory, ref, root, provider, { targetPolicy: () => defaultPolicy }),
@@ -483,7 +483,10 @@ test('prepared recovery rejects a usable result from a different bound notebook'
     const ref = prepare(directory);
     await runPreparedConsultation(directory, ref, root, async () => answer);
     const other = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
-    fs.writeFileSync(path.join(directory, ref.request_id + '.result.json'), JSON.stringify({ ...answer, notebookId: other }));
+    fs.writeFileSync(
+        path.join(directory, ref.request_id + '.result.json'),
+        JSON.stringify({ ...answer, notebookId: other }),
+    );
     await assert.rejects(
         runPreparedConsultation(directory, ref, root, async () => assert.fail('provider must not run'), true),
         errorCode('NOTEBOOK_RESULT_MISMATCH'),
