@@ -10,6 +10,7 @@ import {
     waitForBrowserHistory,
     sameTurnCounts,
     correlateBrowserTranscript,
+    compareBrowserQuestion,
     isComposerGenerating,
     summarizeBrowserTranscript,
     type BrowserChat,
@@ -18,6 +19,7 @@ import {
     type BrowserHistoryObservation,
     type BrowserSnapshot,
     type BrowserTranscriptTurn,
+    type BrowserQuestionCandidate,
     type ComposerState,
 } from './consultation-browser-core.ts';
 import { hasErrorCode } from '../src/shared/validation.ts';
@@ -197,21 +199,103 @@ async function observeHistory(page: Page, question: Locator): Promise<BrowserHis
     return { userTurns, answers, draftPresent: input !== '' };
 }
 
-/** Compare complete rendered question variants; never accept substring or fuzzy matches. */
-async function observeTranscript(page: Page, question: string): Promise<BrowserTranscriptTurn[]> {
-    return page.locator(ui.userTurns + ', ' + ui.answers).evaluateAll((nodes, expected) => {
+/**
+ * Inspect only user-message containers. Known presentation controls are excluded in
+ * additional variants; the original rendered text is still compared unchanged.
+ * Return full candidates only within the local worker, never through diagnostics.
+ */
+async function observeTranscriptDetails(page: Page, question: string, diagnostics = false) {
+    const inspect = (elements: HTMLElement[], options: { question: string; diagnostics: boolean }) => {
         const normalize = (value: string): string => value.normalize('NFC').replace(/\s+/g, ' ').trim();
-        const wanted = normalize(expected);
-        return nodes.map((node): BrowserTranscriptTurn => {
+        const expected = normalize(options.question);
+        let lastUser = -1;
+        for (let index = elements.length - 1; index >= 0; index--) {
+            if (elements[index]?.matches('.from-user-container')) {
+                lastUser = index;
+                break;
+            }
+        }
+        const collect = (root: HTMLElement, prefix: string): BrowserQuestionCandidate[] => {
+            const candidates: BrowserQuestionCandidate[] = [];
+            const add = (kind: string, text: string | null | undefined) => {
+                if (typeof text === 'string' && text.length <= 16384) candidates.push({ kind: prefix + kind, text });
+            };
+            add('_visible', root.innerText);
+            add('_text', root.textContent);
+            const clone = root.cloneNode(true) as HTMLElement;
+            clone
+                .querySelectorAll('button, [role="button"], mat-icon, svg, script, style')
+                .forEach((node) => node.remove());
+            add('_without_controls', clone.textContent);
+            // TextContent alone loses boundaries between adjacent rendered paragraphs.
+            const render = (node: Node, markdown: boolean): string => {
+                if (node.nodeType === Node.TEXT_NODE) return node.textContent ?? '';
+                if (node.nodeType !== Node.ELEMENT_NODE) return '';
+                const element = node as HTMLElement;
+                const tag = element.tagName.toLowerCase();
+                if (tag === 'br') return '\n';
+                const content = Array.from(element.childNodes, (child) => render(child, markdown)).join('');
+                if (/^h[1-6]$/.test(tag)) {
+                    const heading = markdown ? '#'.repeat(Number(tag[1])) + ' ' : '';
+                    return '\n' + heading + content + '\n';
+                }
+                if (markdown && /^(strong|b)$/.test(tag)) return '**' + content + '**';
+                if (markdown && /^(em|i)$/.test(tag)) return '*' + content + '*';
+                if (markdown && tag === 'code' && !element.closest('pre')) return '\x60' + content + '\x60';
+                if (/^(p|div|section|article|li|ul|ol|pre|blockquote)$/.test(tag)) {
+                    const marker = markdown && tag === 'li' && element.parentElement?.tagName === 'UL' ? '- ' : '';
+                    return '\n' + marker + content + '\n';
+                }
+                return content;
+            };
+            add('_structured_text', render(clone, false));
+            add('_structured_markdown', render(clone, true));
+            return candidates;
+        };
+        let latestCandidates: BrowserQuestionCandidate[] = [];
+        type QuestionStructure = { body_present: boolean; controls: number; expand_control: boolean };
+        let latestQuestionStructure: QuestionStructure | null = null;
+        const turns = elements.map((node, index): BrowserTranscriptTurn => {
             if (!node.matches('.from-user-container')) return { role: 'answer', matchesQuestion: false };
             const body = node.querySelector<HTMLElement>('.message-text-content');
-            const variants = [body?.innerText, body?.textContent, node.innerText, node.textContent];
+            const candidates = [...(body ? collect(body, 'body') : []), ...collect(node, 'container')];
+            if (options.diagnostics && index === lastUser) {
+                latestCandidates = candidates;
+                const controls = Array.from(node.querySelectorAll('button, [role="button"]'));
+                const expandControl = controls.some((control) => {
+                    const label =
+                        control.getAttribute('aria-label') ??
+                        control.getAttribute('title') ??
+                        control.textContent ??
+                        '';
+                    return /^(show more|read more|expand|ver mais|mostrar mais|ler mais|expandir)$/i.test(label.trim());
+                });
+                latestQuestionStructure = {
+                    body_present: body !== null,
+                    controls: controls.length,
+                    expand_control: expandControl,
+                };
+            }
             return {
                 role: 'user',
-                matchesQuestion: variants.some((text) => typeof text === 'string' && normalize(text) === wanted),
+                matchesQuestion: expected.length > 0 && candidates.some(({ text }) => normalize(text) === expected),
             };
         });
-    }, question);
+        return { turns, latestCandidates, latestQuestionStructure };
+    };
+    const observed = await page.locator(ui.userTurns + ', ' + ui.answers).evaluateAll(inspect, {
+        question,
+        diagnostics,
+    });
+    return {
+        turns: observed.turns,
+        latestQuestionComparison: diagnostics ? compareBrowserQuestion(question, observed.latestCandidates) : null,
+        latestQuestionStructure: observed.latestQuestionStructure,
+    };
+}
+
+async function observeTranscript(page: Page, question: string): Promise<BrowserTranscriptTurn[]> {
+    return (await observeTranscriptDetails(page, question)).turns;
 }
 
 function stableHistory(page: Page, question: Locator) {
@@ -504,11 +588,8 @@ function inspectAnswer(container: HTMLElement, capture: boolean) {
                     (/^(copy|copiar|copiar texto)$/i.test(label) || /^(content_copy|file_copy|copy)$/i.test(icon))))
         );
     });
-    const complete =
-        body !== null &&
-        copy &&
-        !container.matches('[aria-busy="true"]') &&
-        !container.querySelector('[aria-busy="true"]');
+    const busy = container.matches('[aria-busy="true"]') || container.querySelector('[aria-busy="true"]') !== null;
+    const complete = body !== null && copy && !busy;
     const code = Array.from(body?.querySelectorAll<HTMLElement>('pre') ?? []);
     const citations = Array.from(
         body?.querySelectorAll<HTMLElement>('button.citation-marker, button[data-citation]') ?? [],
@@ -554,12 +635,11 @@ export async function checkBrowserNotebook(
     const previous =
         priorAnswers > 0 ? await page.locator(ui.answers).nth(priorAnswers - 1).evaluate(inspectAnswer, false) : null;
     const composer = composerDiagnostics(await observeComposer(question));
-    const transcript =
-        expectedQuestion === undefined
-            ? null
-            : summarizeBrowserTranscript(await observeTranscript(page, expectedQuestion));
+    const details =
+        expectedQuestion === undefined ? null : await observeTranscriptDetails(page, expectedQuestion, true);
+    const transcript = details ? summarizeBrowserTranscript(details.turns) : null;
     const matchedAnswer =
-        transcript?.latestUserMatches && transcript.latestAnswerIndex !== null
+        transcript && transcript.latestAnswerIndex !== null
             ? await page.locator(ui.answers).nth(transcript.latestAnswerIndex).evaluate(inspectAnswer, false)
             : null;
     return {
@@ -596,6 +676,8 @@ export async function checkBrowserNotebook(
                       code_blocks: matchedAnswer?.code_block_count ?? 0,
                       citation_markers: matchedAnswer?.citation_marker_count ?? 0,
                       request_attribution: 'NOT_VERIFIED',
+                      question_structure: details?.latestQuestionStructure ?? null,
+                      question_comparison: details?.latestQuestionComparison ?? null,
                   },
               }
             : {}),

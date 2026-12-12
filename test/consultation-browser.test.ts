@@ -12,6 +12,7 @@ import {
     waitForBrowserHistory,
     classifyNewTurn,
     correlateBrowserTranscript,
+    compareBrowserQuestion,
     isComposerGenerating,
     summarizeBrowserTranscript,
     type BrowserTranscriptTurn,
@@ -347,4 +348,23 @@ test('generation is observed only from positive busy indicators, not arbitrary d
     assert.equal(isComposerGenerating({ ...idle, inputReady: false }), false);
     assert.equal(isComposerGenerating({ ...idle, placeholder: 'Respondendo...' }), true);
     assert.equal(isComposerGenerating({ ...idle, stopVisible: true }), true);
+});
+
+test('question comparison accepts complete presentation variants, never prefixes or unrelated messages', () => {
+    const expected = '## Tarefa\nMapeie o fluxo.\n\n## Contexto\nUse as fontes.';
+    const comparison = compareBrowserQuestion(expected, [
+        { kind: 'visible', text: '## Tarefa Mapeie o fluxo. ## Contexto Use as fontes. copy' },
+        { kind: 'structured_markdown', text: expected.replace(/\n/g, '\r\n') },
+        { kind: 'prefix', text: '## Tarefa\nMapeie o fluxo.' },
+    ]);
+    assert.equal(comparison.matchesQuestion, true);
+    assert.deepEqual(comparison.matching_variants, ['structured_markdown']);
+    assert.equal(comparison.candidates[2]?.prefix_only, true);
+    assert.equal(compareBrowserQuestion(expected, [{ kind: 'prefix', text: '## Tarefa' }]).matchesQuestion, false);
+    assert.equal(
+        compareBrowserQuestion(expected, [{ kind: 'different', text: expected.replace('fluxo', 'outro fluxo') }])
+            .matchesQuestion,
+        false,
+    );
+    assert.equal(JSON.stringify(comparison).includes('Mapeie o fluxo'), false);
 });

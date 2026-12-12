@@ -173,6 +173,46 @@ export function classifyNewTurn(baseline: BrowserHistoryObservation, current: Br
     return users === 1 && answers === 1 ? 'appended' : 'pending';
 }
 
+export interface BrowserQuestionCandidate {
+    kind: string;
+    text: string;
+}
+
+/** Compare the whole question. Diagnostic output contains lengths/flags, never text. */
+export function compareBrowserQuestion(expected: string, candidates: readonly BrowserQuestionCandidate[]) {
+    const normalize = (value: string): string => value.normalize('NFC').replace(/\s+/g, ' ').trim();
+    const wanted = normalize(expected);
+    const comparisons = candidates.map(({ kind, text }) => {
+        const observed = normalize(text);
+        let prefix = 0;
+        let suffix = 0;
+        const shorter = Math.min(wanted.length, observed.length);
+        while (prefix < shorter && wanted[prefix] === observed[prefix]) prefix++;
+        while (suffix < shorter && wanted[wanted.length - 1 - suffix] === observed[observed.length - 1 - suffix]) {
+            suffix++;
+        }
+        return {
+            kind,
+            chars: text.length,
+            normalized_chars: observed.length,
+            exact_match: text === expected,
+            normalized_match: observed === wanted,
+            common_prefix_chars: prefix,
+            common_suffix_chars: suffix,
+            prefix_only: observed.length < wanted.length && prefix === observed.length,
+        };
+    });
+    return {
+        expected_chars: expected.length,
+        expected_normalized_chars: wanted.length,
+        matchesQuestion: wanted.length > 0 && comparisons.some((candidate) => candidate.normalized_match),
+        matching_variants: comparisons
+            .filter((candidate) => candidate.normalized_match)
+            .map((candidate) => candidate.kind),
+        candidates: comparisons,
+    };
+}
+
 export interface BrowserTranscriptTurn {
     role: 'user' | 'answer';
     matchesQuestion: boolean;

@@ -1,4 +1,6 @@
 import { createInterface } from 'node:readline/promises';
+import { createHash } from 'node:crypto';
+import { readLocalBytes } from './consultation-journal.ts';
 import {
     BrowserFailure,
     parseBrowserHeadless,
@@ -15,6 +17,7 @@ import { parsePreparedArguments } from './consultation-arguments.ts';
 import {
     consultationTargetPolicy,
     consultationsDirectory,
+    isPreparedId,
     loadPreparedConsultation,
     readPreparedResult,
 } from './consultation-preparation.ts';
@@ -140,10 +143,31 @@ async function check(): Promise<void> {
 
 /** Operator-only, read-only diagnosis of an existing failed browser consultation. */
 async function inspectTurn(): Promise<void> {
-    const parsed = parsePreparedArguments('inspect-prepared', process.argv.slice(3));
+    const directory = consultationsDirectory(projectRoot, false);
+    let args = process.argv.slice(3);
+    // Operator shorthand: resolve only the explicitly named artifact, then validate
+    // its computed digest against the existing reservation through readPreparedResult.
+    if (args.length === 1) {
+        const id = args[0];
+        if (!id || !isPreparedId(id)) throw new BrowserFailure('browser_ui');
+        const bytes = readLocalBytes(path.join(directory, id + '.prepared.json'), 32 * 1024);
+        const artifact = record(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
+        const receipt = record(artifact?.receipt);
+        if (typeof receipt?.id !== 'string' || typeof receipt.return_to !== 'string') {
+            throw new BrowserFailure('browser_ui');
+        }
+        args = [
+            id,
+            createHash('sha256').update(bytes).digest('hex'),
+            '--root-agent',
+            receipt.return_to,
+            '--source-receipt-id',
+            receipt.id,
+        ];
+    }
+    const parsed = parsePreparedArguments('inspect-prepared', args);
     if (parsed.command !== 'inspect-prepared') throw new BrowserFailure('browser_ui');
     const { ref, rootAgent } = parsed;
-    const directory = consultationsDirectory(projectRoot, false);
     const { result } = readPreparedResult(projectRoot, ref, rootAgent);
     if (
         result.status !== 'BLOQUEADO' ||
