@@ -15,6 +15,19 @@ Peça Markdown em português, com esta base comum:
 
 Acrescente somente as seções pertinentes ao modo: fluxo/relações, diagnóstico causal e hipóteses, impactos, regras de negócio, linhagem de dados, alternativas, recomendações e verificações. Use Mermaid quando solicitado (obrigatório preservar o tipo indicado, por exemplo sequenceDiagram) ou útil, com relações sustentadas e lacunas rotuladas. Solicite referências por elo, sem transformar caminho hipotético em confirmado. Não exija YAML do Gemini.
 
+## Registros verificáveis por modo
+
+Para permitir avaliação determinística além do Mermaid, use o formato de lista Markdown V1 nos achados materiais do modo principal. O prompt-engineer pede somente os campos base e condicionais da seção selecionada de [modos de investigação](investigation-modes.md), dentro do orçamento da pergunta. Não use tabela, JSON, YAML ou bloco de código para os registros: a captura renderizada pode perder separadores de tabela; linhas explícitas funcionam no texto e no Markdown.
+
+Cada registro tem um ID único V01, V02 etc. em linha própria e um campo por linha, com o nome canônico ASCII seguido de dois pontos. Campos de evidência contêm apenas IDs E declarados no catálogo (ex.: E01, E02), ou desconhecido quando não disponíveis. Informe desconhecido ou não se aplica em vez de inventar dados. Não use prosa livre entre os campos do registro; ela encerra o registro. Campos opcionais só quando pertinentes. Exemplo estrutural breve para GENERAL_SUPPORT, sem duplicar a resposta:
+
+- V01
+- resposta: O comportamento está documentado no contrato consultado.
+- evidencias: E01
+- limites: execução não demonstrada.
+
+Em outro modo, substitua os campos pelos definidos na respectiva seção. Use exatamente os nomes/valores das categorias quando especificados. Preserve o texto, os diagramas, contradições e o catálogo de evidências; o identificador V não é evidência. Uma resposta fora dessa convenção continua legível, mas a avaliação específica não é demonstrada (NOT_CHECKED). Não reconsulte por falta de registros. Para pergunta breve use apenas um registro compacto.
+
 ## Profundidade proporcional (não é rota, campo ou novo estado)
 
 - Focal: localização, regra ou dúvida específica. Peça resposta direta, poucos trechos/símbolos decisivos e lacunas; não exija arquitetura, diagrama, alternativas ou plano sem necessidade. Resposta direta, com extensão necessária ao objetivo.
@@ -80,6 +93,8 @@ Regras de status:
 - `status: OK` indica resposta utilizável que atende ao recorte solicitado com referências suficientes para a conclusão apresentada; não certifica cobertura total, verdade semântica ou atualidade.
 - `status: PARCIAL` para resposta utilizável com truncamento, ausência material de evidência/coordenadas, contradição não resolvida ou cobertura insuficiente. Nunca promova PARCIAL do helper a OK, inclusive históricos. Com transporte OK, classifique a análise independentemente. Issues estruturais materiais (Mermaid obrigatório ausente/incorreto, cerca não fechada, conflito ou evidência inconsistente) exigem registrar a lacuna e PARCIAL quando houver resposta utilizável. NOT_CHECKED não equivale a falha nem a validação; não o converta em VALID.
 - `status: BLOQUEADO` ou `PENDENTE` quando não há resposta utilizável, a consulta falhou ou seu resultado é indeterminado. Informe request_id, modo, código e mensagem reais; preserve phase/submission do diagnostic do helper quando disponíveis em diagnostic.observed do recibo, com próximo passo seguro. Não invente conclusão/achados nem apresente erro como resposta do ecossistema.
+
+A projeção `validation.mode_validation` usa exclusivamente o modo publicado na preparação e os registros V1 reconhecidos fora de fences. Preserve contagens, issues e omitted_issues; missing/unknown/invalid/duplicate descrevem campos, não veracidade. A taxa record_structure_percent usa registros completos/observados; declared_fields_percent e known_fields_percent usam campos base/condicionais observados como denominador; evidence_slot_percent mede campos de evidência resolvidos integralmente, e evidence_reference_percent mede referências declaradas univocamente entre as listadas. Em SOLUTION_ADVISORY com intake LT, intake_coverage confronta menções de R/AC com os IDs publicados; não comprova que um requisito foi atendido. As verificações de sequência e igualdade literal de fronteiras em trilhas não provam continuidade de execução; intervalos e caminhos sintáticos não provam existência no código. NOT_CHECKED sem registros significa ausência de formato verificável, não resposta incorreta. Não use os percentuais como confiança global. Analise materialidade das lacunas na sustentação e nunca invente campos para elevar a métrica.
 
 Métricas: evidence_labels.reference_coverage_percent = IDs distintos reconhecidos, referenciados e declarados uma única vez / IDs distintos reconhecidos e referenciados × 100 (null sem denominador); não é cobertura de integrações nem verificação de código. native_citations distingue mapeamento explícito de marcador e conflito; semantic_quality.accuracy_percent permanece null sem avaliação independente. No LT, preserve coordinate_checks dos lotes realmente verificados; não combine lotes repetidos como evidência nova. Capture NO_DETECTED_LOSS é limitada à reconstrução observada, com redaction e history_policy explícitos. Não atribua percentual de confiança ao LLM. Use grounding da política de evidências em cada afirmação material. Todos os evidence_refs devem apontar a IDs declarados, sem inventar entradas. Em citation_mapping, use MATCHED somente quando o mapa nativo disponível confirma a associação número → source_id, CONFLICTING quando divergir e NOT_CHECKED quando indisponível. MATCHED não é validação semântica.
 
