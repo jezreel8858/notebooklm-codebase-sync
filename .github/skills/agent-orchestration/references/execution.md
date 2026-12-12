@@ -54,7 +54,24 @@ Preserve o vínculo ao retomar; novo id só para nova tentativa legítima da mes
 Leia o contrato da etapa pelo catálogo apenas antes da fase. Preserve entrada/retorno:
 
 - source-discovery: fatos Dxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
-- prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório com prepared_ref publicada pelo helper e metadados projetados; ask_questions do especialista refina na mesma etapa; NEEDS_CLARIFICATION suspende e retoma conforme continuidade. BLOCKED não consulta; RETRIAGE_REQUIRED com resposta humana material observada retorna ao router antes de qualquer efeito. Compare origem, rota, workflow, modo, rodada/histórico de elicitação, escopo/alvo (incluindo resolved_notebook_id) e formato com decisão e briefing. Reconcile respostas humanas observadas no intake R/AC existente, sem perder IDs/proveniência; não considere resposta do modelo prova de nova autorização. Siga contrato de prompt para validar prefixo e correlação. Não sintetize no root.
-- NotebookLM: encaminhe somente payload.prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; AUTH_REQUIRED orienta login NLM pelo usuário.
+- prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório com prepared_ref publicada pelo helper e metadados projetados; ask_questions do especialista refina na mesma etapa; NEEDS_CLARIFICATION suspende e retoma conforme continuidade. BLOCKED não consulta; RETRIAGE_REQUIRED com resposta humana material observada retorna ao router antes de qualquer efeito. Compare origem (root_agent da projeção, quando presente, deve ser sua identidade), rota, workflow, modo, rodada/histórico de elicitação, escopo/alvo (incluindo resolved_notebook_id) e formato com decisão e briefing. Reconcile respostas humanas observadas no intake R/AC existente, sem perder IDs/proveniência; não considere resposta do modelo prova de nova autorização. Siga contrato de prompt para validar prefixo e correlação. Não sintetize no root.
+- NotebookLM: despache o envelope completo com id, from (sua identidade canônica agent-root ou lt-root), to: notebooklm-consultant, task e payload. No payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; AUTH_REQUIRED orienta login NLM pelo usuário.
+  Exemplo estrutural fictício (substitua pelos IDs e hash observados; não execute os valores do exemplo):
+
+  ```yaml
+  handoff:
+    id: T01-03-01
+    from: agent-root
+    to: notebooklm-consultant
+    task: CONSULT
+    payload:
+      prepared_ref:
+        request_id: prep-11111111-2222-4333-8444-555555555555
+        sha256: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        source_receipt_id: T01-02-01
+  ```
+
+  Em lt-root, from é literalmente lt-root. Nunca substitua from pelo workspace. Em RECOVER_CONSULTATION, preserve from e prepared_ref, alterando somente task e id da tentativa.
+
 - TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Sem descoberta, normalize só texto humano; com descoberta, reutilize o intake. Entregue R/AC/lacunas ao prompt-engineer; somente READY em TECHNICAL_LEAD/SOLUTION_ADVISORY permite consulta. Lacuna material não vira requisito. Com resposta utilizável, despache lt-code-validator com o mesmo intake, recibo original, request_id e referência local exata. Exija contraprovas; se indisponível, não declare solução validada. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), preserve readiness, evidências e origens distintas Dxx; não renumere R/AC. Autoria reutiliza parecer, sem repetir validação.
 - SUPPORT: consolide conforme [contrato consultivo](../../notebook-grounding/references/response-contract.md); ajuste profundidade ao objetivo sem perder formato/evidência. Em descoberta externa isolada, não alegue consulta Gemini ou leitura de código.

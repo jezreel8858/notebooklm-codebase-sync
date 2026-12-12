@@ -21,6 +21,7 @@ import {
 import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consultation-preparation.ts';
 
 import { asciiJson } from '../tools/consultation-output.ts';
+import { parsePreparedArguments } from '../tools/consultation-arguments.ts';
 
 const root = 'agent-root';
 const receiptId = 'T01-02-01';
@@ -121,6 +122,7 @@ test('producer publishes once; root receives metadata/reference without copying 
     draft(directory, id, original);
     const result = prepareConsultation(directory, id, root, receiptId);
     assert.equal(result.status, 'READY');
+    assert.equal(result.root_agent, root);
     assert.equal(result.prepared_ref.source_receipt_id, receiptId);
     assert.deepEqual(result.output_requirements, original.receipt.result.output_requirements);
     assert.equal(result.refinement_round, 1);
@@ -193,10 +195,7 @@ test('invalid, missing, oversized or non-READY drafts never publish an executabl
     assert.throws(() => prepareConsultation(directory, missing, root, receiptId), errorCode('PREPARATION_NOT_FOUND'));
     draft(directory, missing, { data: 'x'.repeat(32 * 1024) });
     assert.throws(() => prepareConsultation(directory, missing, root, receiptId), errorCode('INVALID_PREPARATION'));
-    assert.throws(
-        () => prepareConsultation(directory, '../outside', root, receiptId),
-        errorCode('INVALID_PREPARATION'),
-    );
+    assert.throws(() => prepareConsultation(directory, '../outside', root, receiptId), errorCode('INVALID_REQUEST_ID'));
 });
 
 test('consumer rejects missing references, mixed sessions, altered bytes, wrong root or receipt before any reservation', async (t) => {
@@ -209,8 +208,11 @@ test('consumer rejects missing references, mixed sessions, altered bytes, wrong 
         { ref: { ...ref, request_id: missing }, root, code: 'PREPARATION_NOT_FOUND' },
         { ref: { ...ref, sha256: other.sha256 }, root, code: 'PREPARATION_INTEGRITY' },
         { ref: { ...ref, source_receipt_id: 'T01-02-02' }, root, code: 'INVALID_PREPARATION' },
-        { ref, root: 'lt-root', code: 'INVALID_PREPARATION' },
-        { ref: { ...ref, request_id: '../outside' }, root, code: 'INVALID_PREPARATION' },
+        { ref, root: 'lt-root', code: 'PREPARATION_ROOT_MISMATCH' },
+        { ref, root: 'D:/workspace/public/notebooklm-codebase-sync', code: 'INVALID_ROOT_AGENT' },
+        { ref: { ...ref, request_id: '../outside' }, root, code: 'INVALID_REQUEST_ID' },
+        { ref: { ...ref, source_receipt_id: 'wrong' }, root, code: 'INVALID_SOURCE_RECEIPT_ID' },
+        { ref: { ...ref, sha256: 'wrong' }, root, code: 'INVALID_PREPARATION_HASH' },
     ];
     for (const item of cases) {
         await assert.rejects(runPreparedConsultation(directory, item.ref, item.root, fail), errorCode(item.code));
@@ -527,6 +529,54 @@ test('lost textual projection is recoverable from the same published hash, witho
     assert.equal(calls, 1);
 });
 
+test('wrong workspace argument is rejected; corrected reference recovers and submits at most once', async (t) => {
+    const directory = workspace(t);
+    const ref = prepare(directory);
+    const before = fs.readdirSync(directory).sort();
+    let calls = 0;
+    const provider = async (request: ConsultationRequest): Promise<ConsultationResult> => {
+        calls++;
+        assert.equal(request.question, question);
+        assert.equal(request.notebookId, notebookId);
+        return answer;
+    };
+    const named = (agent: string) => [
+        ref.request_id,
+        ref.sha256,
+        '--root-agent',
+        agent,
+        '--source-receipt-id',
+        ref.source_receipt_id,
+        '--receipt-only',
+    ];
+    assert.throws(
+        () => parsePreparedArguments('prepared', named('D:/workspace/public/notebooklm-codebase-sync')),
+        (error: unknown) => {
+            assert(error instanceof PreparationError);
+            assert.equal(error.code, 'INVALID_ROOT_AGENT');
+            assert.deepEqual(error.diagnostic, { phase: 'preparation', submission: 'not_sent' });
+            return true;
+        },
+    );
+    assert.deepEqual(fs.readdirSync(directory).sort(), before);
+    const recovered = parsePreparedArguments('recover-prepared', named(root));
+    assert(recovered.command === 'recover-prepared');
+    const absent = await runPreparedConsultation(directory, recovered.ref, recovered.rootAgent, provider, true);
+    assert('code' in absent);
+    assert.equal(absent.code, 'PREPARATION_NOT_SUBMITTED');
+    assert.equal(calls, 0);
+    assert.deepEqual(fs.readdirSync(directory).sort(), before);
+    const corrected = parsePreparedArguments('prepared', named(root));
+    assert(corrected.command === 'prepared');
+    assert.deepEqual(await runPreparedConsultation(directory, corrected.ref, corrected.rootAgent, provider), answer);
+    assert.deepEqual(
+        await runPreparedConsultation(directory, recovered.ref, recovered.rootAgent, provider, true),
+        answer,
+    );
+    assert.deepEqual(await runPreparedConsultation(directory, corrected.ref, corrected.rootAgent, provider), answer);
+    assert.equal(calls, 1);
+});
+
 test('direct and mediated clarification history survives preparation and inspection, without leaking into consumer projection', async (t) => {
     const directory = workspace(t);
     const id = allocatePreparation(directory).request_id;
@@ -555,6 +605,7 @@ test('direct and mediated clarification history survives preparation and inspect
     draft(directory, id, { ...value, receipt: { ...value.receipt, id: resumedReceiptId, result } });
     const prepared = prepareConsultation(directory, id, root, resumedReceiptId);
     assert.equal(prepared.refinement_round, 3);
+    assert.equal(prepared.root_agent, root);
     assert.deepEqual(prepared.clarification_history, clarification_history);
     assert.deepEqual(JSON.parse(asciiJson(prepared)), prepared);
     assert(!Object.hasOwn(prepared, 'question'));
@@ -572,6 +623,7 @@ test('direct and mediated clarification history survives preparation and inspect
         { targetPolicy: () => defaultPolicy },
     );
     assert.equal(calls, 1);
+    assert.equal(executed.preparation.root_agent, root);
     assert(!Object.hasOwn(executed.preparation, 'clarification_history'));
     assert(!Object.hasOwn(executed.preparation, 'question'));
     assert.deepEqual(executed.result, answer);

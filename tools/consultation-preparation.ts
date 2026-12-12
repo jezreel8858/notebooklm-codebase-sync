@@ -3,7 +3,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isRecord } from '../src/shared/validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
-import type { ConsultationRequest, ConsultationResult } from './consultation-client.ts';
+import type { ConsultationDiagnostic, ConsultationRequest, ConsultationResult } from './consultation-client.ts';
 import {
     publishLocalExclusive,
     readLocalBytes,
@@ -31,10 +31,16 @@ const modes = new Set([
 
 export class PreparationError extends Error {
     readonly code: string;
+    readonly diagnostic: ConsultationDiagnostic;
 
-    constructor(code: string, message: string) {
+    constructor(
+        code: string,
+        message: string,
+        diagnostic: ConsultationDiagnostic = { phase: 'preparation', submission: 'not_sent' },
+    ) {
         super(message);
         this.code = code;
+        this.diagnostic = diagnostic;
     }
 }
 
@@ -96,9 +102,29 @@ export function isPreparedId(id: string): boolean {
     return preparedIdPattern.test(id);
 }
 
-function validateIdentity(id: string, root: string, receiptId: string): void {
-    if (!isPreparedId(id) || !receiptIdPattern.test(receiptId) || !['agent-root', 'lt-root'].includes(root)) {
-        invalid('Identificador da preparação, raiz ou recibo de origem inválido.');
+/** The orchestrator ID is never a filesystem path. Check before reading any preparation or policy. */
+export function validatePreparationIdentity(id: string, rootAgent: string, sourceReceiptId: string): void {
+    if (!isPreparedId(id)) {
+        throw new PreparationError('INVALID_REQUEST_ID', 'request_id deve ser um prep-UUID v4 válido.');
+    }
+    if (!['agent-root', 'lt-root'].includes(rootAgent)) {
+        throw new PreparationError(
+            'INVALID_ROOT_AGENT',
+            'root-agent deve ser agent-root ou lt-root, exatamente como handoff.from; não é o caminho do workspace.',
+        );
+    }
+    if (!receiptIdPattern.test(sourceReceiptId)) {
+        throw new PreparationError('INVALID_SOURCE_RECEIPT_ID', 'source-receipt-id deve identificar REFINE_PROMPT.');
+    }
+}
+
+export function validatePreparedReference(ref: PreparedReference, rootAgent: string): void {
+    validatePreparationIdentity(ref.request_id, rootAgent, ref.source_receipt_id);
+    if (!digestPattern.test(ref.sha256)) {
+        throw new PreparationError(
+            'INVALID_PREPARATION_HASH',
+            'SHA-256 deve conter 64 dígitos hexadecimais minúsculos.',
+        );
     }
 }
 
@@ -115,8 +141,8 @@ function digest(bytes: Buffer): string {
 }
 
 /** Resolve workspace runtime directories, rejecting redirected parents before creating children. */
-export function consultationsDirectory(root: string, create = true): string {
-    let current = fs.realpathSync(root);
+export function consultationsDirectory(workspaceRoot: string, create = true): string {
+    let current = fs.realpathSync(workspaceRoot);
     for (const component of ['.pipeline-runtime', 'consultations']) {
         current = path.join(current, component);
         if (create) {
@@ -203,7 +229,7 @@ function parseClarificationHistory(
     });
 }
 
-function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: string, draft = false) {
+function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: string, draft = false) {
     let value: unknown;
     try {
         value = JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)) as unknown;
@@ -227,11 +253,16 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
         !isRecord(receipt) ||
         receipt.id !== receiptId ||
         receipt.agent !== 'prompt-engineer' ||
-        receipt.return_to !== root ||
         receipt.task !== 'REFINE_PROMPT' ||
         receipt.outcome !== 'completed'
     ) {
         return invalid('Recibo de origem incompatível com o handoff autorizado.');
+    }
+    if (receipt.return_to !== rootAgent) {
+        throw new PreparationError(
+            'PREPARATION_ROOT_MISMATCH',
+            'root-agent diverge de return_to no recibo REFINE_PROMPT publicado.',
+        );
     }
     const result = receipt.result;
     if (!isRecord(result) || result.status !== 'READY') {
@@ -320,6 +351,7 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
     }
     const summary = {
         status: 'READY' as const,
+        root_agent: rootAgent,
         route_id: route,
         workflow,
         mode,
@@ -340,18 +372,18 @@ function parseArtifact(bytes: Buffer, id: string, root: string, receiptId: strin
 export function prepareConsultation(
     directory: string,
     id: string,
-    root: string,
+    rootAgent: string,
     receiptId: string,
     policy: ConsultationTargetPolicy,
 ) {
-    validateIdentity(id, root, receiptId);
+    validatePreparationIdentity(id, rootAgent, receiptId);
     const target = path.join(directory, id + '.prepared.json');
     const draft = path.join(directory, id + '.draft.json');
-    const { artifact, request } = parseArtifact(readArtifact(draft), id, root, receiptId, true);
+    const { artifact, request } = parseArtifact(readArtifact(draft), id, rootAgent, receiptId, true);
     const resolvedNotebookId = resolveTarget(request.notebookId, policy);
     const bytes = Buffer.from(JSON.stringify({ ...artifact, schemaVersion: 2, resolvedNotebookId }), 'utf8');
     if (bytes.length > maxPreparationBytes) return invalid('Preparação publicada acima de 32 KiB.');
-    const { summary, clarificationHistory } = parseArtifact(bytes, id, root, receiptId);
+    const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
     if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
         throw new PreparationError(
             'PREPARATION_CONFLICT',
@@ -367,19 +399,18 @@ export function prepareConsultation(
 }
 
 /** Validate the original artifact by reference; no prompt or target supplied by the consumer can replace it. */
-export function loadPreparedConsultation(directory: string, ref: PreparedReference, root: string) {
-    validateIdentity(ref.request_id, root, ref.source_receipt_id);
-    if (!digestPattern.test(ref.sha256)) return invalid('SHA-256 da preparação inválido.');
+export function loadPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
+    validatePreparedReference(ref, rootAgent);
     const bytes = readArtifact(path.join(directory, ref.request_id + '.prepared.json'));
     if (digest(bytes) !== ref.sha256) {
         throw new PreparationError('PREPARATION_INTEGRITY', 'SHA-256 não confere com a preparação original.');
     }
-    return parseArtifact(bytes, ref.request_id, root, ref.source_receipt_id);
+    return parseArtifact(bytes, ref.request_id, rootAgent, ref.source_receipt_id);
 }
 
 /** Reproject the same published preparation without reading the draft, policy or provider. */
-export function inspectPreparedConsultation(directory: string, ref: PreparedReference, root: string) {
-    const { summary, clarificationHistory } = loadPreparedConsultation(directory, ref, root);
+export function inspectPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
+    const { summary, clarificationHistory } = loadPreparedConsultation(directory, ref, rootAgent);
     return {
         ...summary,
         ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
@@ -391,11 +422,11 @@ export function inspectPreparedConsultation(directory: string, ref: PreparedRefe
 export async function runPreparedConsultation(
     directory: string,
     ref: PreparedReference,
-    root: string,
+    rootAgent: string,
     run: (request: ConsultationRequest) => Promise<ConsultationResult>,
     options: { targetPolicy: () => ConsultationTargetPolicy; recoverOnly?: boolean },
 ) {
-    const { request, summary } = loadPreparedConsultation(directory, ref, root);
+    const { request, summary } = loadPreparedConsultation(directory, ref, rootAgent);
     const preparation = { ...summary, prepared_ref: ref };
     const finish = (result: ConsultationResult) => {
         if (
@@ -403,7 +434,10 @@ export async function runPreparedConsultation(
             summary.resolved_notebook_id !== null &&
             result.notebookId.toLowerCase() !== summary.resolved_notebook_id
         ) {
-            throw new PreparationError('NOTEBOOK_RESULT_MISMATCH', 'Resultado não pertence ao destino fixado.');
+            throw new PreparationError('NOTEBOOK_RESULT_MISMATCH', 'Resultado não pertence ao destino fixado.', {
+                phase: 'normalization',
+                submission: 'unknown',
+            });
         }
         return { result, preparation };
     };

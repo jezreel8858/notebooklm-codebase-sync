@@ -22,7 +22,7 @@ receipt:
     question: null
 ```
 
-Exemplo estrutural; payload vazio não autoriza execução. id = turno/etapa/tentativa; from = raiz real; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: prepared_ref original, sem question ou reconstrução. Preserve payload aprovado, referências e IDs exatos.
+Exemplo estrutural; payload vazio não autoriza execução. id = turno/etapa/tentativa; from = identidade canônica da raiz real (`agent-root` ou `lt-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, com prepared_ref original em payload, sem question ou reconstrução. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
 
 | Destinatário | task |
 | --- | --- |
@@ -34,7 +34,7 @@ Exemplo estrutural; payload vazio não autoriza execução. id = turno/etapa/ten
 | docs-engineer | AUTHOR_DELIVERABLE |
 | jira-publisher | PREPARE, APPLY, RECONCILE_PUBLICATION |
 
-Retorne um único recibo com id/task originais, agent = to e return_to = from. result contém o resultado integral necessário do contrato de domínio (objeto ou parecer estruturado), sem duplicação. Preserve status/readiness próprios, evidências, limites e efeitos; nunca invente recibos. Na ausência de resultado utilizável, result pode ser null em falha/bloqueio.
+Retorne diretamente um único recibo na resposta do subagente, sem comandos echo/printf ou arquivo auxiliar, com id/task originais, agent = to e return_to = from. result contém o resultado integral necessário do contrato de domínio (objeto ou parecer estruturado), sem duplicação. Preserve status/readiness próprios, evidências, limites e efeitos; nunca invente recibos. Na ausência de resultado utilizável, result pode ser null em falha/bloqueio.
 
 | outcome | Condição |
 | --- | --- |

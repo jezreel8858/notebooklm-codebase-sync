@@ -76,7 +76,7 @@ Campos obrigatórios quando existe resposta utilizável: status, transport_statu
 - `alternatives`, `recommended_actions`: propostas, riscos, validações e evidências de base quando disponíveis; jamais ações executadas.
 
 Regras de status:
-- `transport_status` copia o status do helper, se disponível. Ele descreve transporte/retorno, não validade da análise. Se a IDE não entregou resultado, use PENDENTE; não invente sucesso.
+- `transport_status` copia literalmente o status do helper: OK, PARCIAL, BLOQUEADO ou PENDENTE. Ele descreve transporte/retorno, não validade da análise; fase/submission pertencem ao diagnostic.observed, não ao status. Se a IDE não entregou resultado, use PENDENTE; se o handoff falhou antes do terminal, omita transport_status e informe INVALID_HANDOFF. Não invente status composto ou diagnóstico do helper.
 - `status: OK` indica resposta utilizável que atende ao recorte solicitado com referências suficientes para a conclusão apresentada; não certifica cobertura total, verdade semântica ou atualidade.
 - `status: PARCIAL` para resposta utilizável com truncamento, ausência material de evidência/coordenadas, contradição não resolvida ou cobertura insuficiente. Nunca promova PARCIAL do helper a OK.
 - `status: BLOQUEADO` ou `PENDENTE` quando não há resposta utilizável, a consulta falhou ou seu resultado é indeterminado. Informe request_id, modo, código e mensagem reais; preserve phase/submission do diagnostic do helper quando disponíveis em diagnostic.observed do recibo, com próximo passo seguro. Não invente conclusão/achados nem apresente erro como resposta do ecossistema.
