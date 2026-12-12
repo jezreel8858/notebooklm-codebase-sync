@@ -1,5 +1,9 @@
 # Papéis, catálogo e roteamento consultivo
 
+## Anexos em investigações
+
+O catálogo aplica evidence_policy às consultas com anexos em SUPPORT e TECHNICAL_LEAD. O [procedimento de evidências](investigation-evidence.md) define os papéis, o vínculo e a limpeza. A parada de review_policy permanece obrigatória.
+
 ## Decisão arquitetural
 
 A raiz deve executar a sequência de uma decisão de rota, não disputar com o roteador a classificação nem realizar discovery. A análise do deep-agents-copilot na revisão ab30431b01811ccad950d9d4353a7385629ba4c9 identificou práticas aplicáveis: [Router First e execução pela raiz](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/copilot-instructions.md), [Zero Discovery e Delegação Plana](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-router.agent.md), [catálogo](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/catalog.yaml) e [contratos de entrada/saída e não-escopo](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/SKILL.md).

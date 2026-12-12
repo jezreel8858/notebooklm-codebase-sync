@@ -1,3 +1,8 @@
+import { composeEvidence, loadPack, reportEvidence } from './evidence-pack.ts';
+import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
+import type { NotebookClient } from '../src/domain/ports.ts';
+import { runtimeDirectory, PreparationError, invalid, isPreparedId } from './consultation-paths.ts';
+export { PreparationError, isPreparedId };
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
@@ -5,7 +10,7 @@ import { publishConsultationReport } from './consultation-report.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
-import type { ConsultationDiagnostic, ConsultationRequest, ConsultationResult } from './consultation-client.ts';
+import type { ConsultationRequest, ConsultationResult } from './consultation-client.ts';
 import {
     publishLocalExclusive,
     readLocalBytes,
@@ -15,25 +20,8 @@ import {
 
 const maxPreparationBytes = 32 * 1024;
 const defaultTargetProbe = '11111111-1111-4111-8111-111111111111';
-const preparedIdPattern = /^prep-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const digestPattern = /^[0-9a-f]{64}$/;
 const receiptIdPattern = /^T\d{1,8}-\d{1,8}-\d{1,8}$/;
-
-export class PreparationError extends Error {
-    readonly code: string;
-    readonly diagnostic: ConsultationDiagnostic;
-
-    constructor(
-        code: string,
-        message: string,
-        diagnostic: ConsultationDiagnostic = { phase: 'preparation', submission: 'not_sent' },
-    ) {
-        super(message);
-        this.code = code;
-        this.diagnostic = diagnostic;
-    }
-}
-
 export interface PreparedReference {
     request_id: string;
     sha256: string;
@@ -49,6 +37,7 @@ interface PreparedRequest {
 export interface ConsultationTargetPolicy {
     defaultNotebookId: string | null;
     allowedNotebookIds: readonly string[];
+    isolatedNotebookIds?: readonly string[];
 }
 
 /** Local operator configuration is the ceiling for prepared consultation, not proof of user authorization. */
@@ -66,7 +55,11 @@ export function consultationTargetPolicy(env: NodeJS.ProcessEnv): ConsultationTa
     const allowedNotebookIds = [
         ...new Set([...(defaultNotebookId ? [defaultNotebookId] : []), ...additional.map((id) => id.toLowerCase())]),
     ];
-    return { defaultNotebookId, allowedNotebookIds };
+    return {
+        defaultNotebookId,
+        allowedNotebookIds,
+        isolatedNotebookIds: allowedNotebookIds.filter((id) => isolated(id, env)),
+    };
 }
 
 function resolveTarget(requested: string | null, policy: ConsultationTargetPolicy): string {
@@ -82,14 +75,6 @@ function resolveTarget(requested: string | null, policy: ConsultationTargetPolic
         throw new PreparationError('NOTEBOOK_TARGET_DENIED', 'Notebook fora da allowlist local de consulta.');
     }
     return id;
-}
-
-function invalid(message: string): never {
-    throw new PreparationError('INVALID_PREPARATION', message);
-}
-
-export function isPreparedId(id: string): boolean {
-    return preparedIdPattern.test(id);
 }
 
 /** The orchestrator ID is never a filesystem path. Check before reading any preparation or policy. */
@@ -133,26 +118,6 @@ function digest(bytes: Buffer): string {
 /** Resolve workspace runtime directories, rejecting redirected parents before creating children. */
 export function consultationsDirectory(workspaceRoot: string, create = true): string {
     return runtimeDirectory(workspaceRoot, ['.pipeline-runtime', 'consultations'], create);
-}
-
-function runtimeDirectory(workspaceRoot: string, components: string[], create: boolean): string {
-    let current = fs.realpathSync(workspaceRoot);
-    for (const component of components) {
-        current = path.join(current, component);
-        if (create) {
-            try {
-                fs.mkdirSync(current, { mode: 0o700 });
-            } catch (error) {
-                if (!isRecord(error) || error.code !== 'EEXIST') throw error;
-            }
-        } else if (!fs.existsSync(current)) {
-            throw new PreparationError('PREPARATION_NOT_FOUND', 'Diretório da preparação não encontrado.');
-        }
-        if (!fs.lstatSync(current).isDirectory() || fs.realpathSync(current) !== current) {
-            invalid('Diretório de consultas redirecionado; operação recusada.');
-        }
-    }
-    return current;
 }
 
 /** IDs are independent of the model's session-local Txx counter. No provider or credentials are used. */
@@ -351,7 +316,21 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     } catch {
         return invalid('Notebook, tamanho da pergunta ou timeout inválido.');
     }
+    const digest = result.evidence_sha256;
+    const channel = result.evidence_mode;
+    if (
+        digest === undefined
+            ? channel !== undefined
+            : typeof digest !== 'string' ||
+              !digestPattern.test(digest) ||
+              (draft ? channel !== undefined : channel !== 'inline' && channel !== 'sources')
+    ) {
+        return invalid('Referência de evidências inválida.');
+    }
     const summary = {
+        ...(typeof digest === 'string'
+            ? { evidence_sha256: digest, evidence_mode: channel as 'inline' | 'sources' }
+            : {}),
         status: 'READY' as const,
         root_agent: rootAgent,
         route_id: route,
@@ -367,10 +346,10 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
         limitations: result.limitations,
         ...(lt ? { normalization } : {}),
     };
-    return { artifact: value, request, summary, clarificationHistory };
+    return { artifact: value, receipt, result, request, summary, clarificationHistory };
 }
 
-/** Publish the validated receipt and its fixed target exclusively; the decoded question is unchanged. */
+/** Seal the original task plus the deterministic evidence appendix, when explicitly bound. */
 export function prepareConsultation(
     directory: string,
     id: string,
@@ -381,8 +360,34 @@ export function prepareConsultation(
     validatePreparationIdentity(id, rootAgent, receiptId);
     const target = path.join(directory, id + '.prepared.json');
     const draft = path.join(directory, id + '.draft.json');
-    const { artifact, request } = parseArtifact(readArtifact(draft), id, rootAgent, receiptId, true);
+    const {
+        artifact,
+        request,
+        receipt,
+        result,
+        summary: draftSummary,
+    } = parseArtifact(readArtifact(draft), id, rootAgent, receiptId, true);
     const resolvedNotebookId = resolveTarget(request.notebookId, policy);
+    if (draftSummary.evidence_sha256) {
+        try {
+            const pack = loadPack(directory, id, rootAgent, draftSummary.evidence_sha256);
+            const appendix = composeEvidence(pack, request.question);
+            const dedicated = policy.isolatedNotebookIds?.includes(resolvedNotebookId);
+            if (appendix.mode === 'inline' && dedicated)
+                return invalid('Evidências inline exigem um destino sem fontes temporárias.');
+            if (appendix.mode === 'sources' && (!request.notebookId || !dedicated))
+                return invalid('Informe explicitamente o notebook dedicado para as fontes.');
+            artifact.receipt = {
+                ...receipt,
+                result: { ...result, question: appendix.question, evidence_mode: appendix.mode },
+            };
+        } catch (error) {
+            if (error instanceof PreparationError) throw error;
+            return invalid('Pacote inválido ou pergunta sem espaço para as evidências.');
+        }
+    } else if (fs.existsSync(path.join(directory, 'evidence', id))) {
+        return invalid('Investigação com anexos exige evidence_sha256.');
+    }
     const bytes = Buffer.from(JSON.stringify({ ...artifact, schemaVersion: 2, resolvedNotebookId }), 'utf8');
     if (bytes.length > maxPreparationBytes) return invalid('Preparação publicada acima de 32 KiB.');
     const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
@@ -466,28 +471,42 @@ export async function runPreparedConsultation(
     options: {
         targetPolicy: () => ConsultationTargetPolicy;
         recoverOnly?: boolean;
+        evidenceEnv?: NodeJS.ProcessEnv;
+        evidenceRemote?: Pick<NotebookClient, 'add' | 'delete' | 'get' | 'list'>;
         sanitizeReportQuestion?: (text: string) => string;
     },
 ): Promise<{
     result: ConsultationResult;
     preparation: ReturnType<typeof readPreparedState>['preparation'];
-    review?: ReturnType<typeof publishConsultationReport>;
+    review?: ReturnType<typeof publishConsultationReport> & { source_cleanup?: 'CLOSED' | 'PENDING' | 'CHECK_JOURNAL' };
 }> {
     const state = readPreparedState(directory, ref, rootAgent);
     const { request, preparation, existing } = state;
-    function finish(result: ConsultationResult) {
+    const { evidence_sha256: digest, evidence_mode: channel } = preparation;
+    function finish(result: ConsultationResult, cleanup?: 'CLOSED' | 'PENDING') {
         const bound = state.finish(result);
         if (!options.sanitizeReportQuestion || !('answer' in result)) return bound;
         try {
             const reports = runtimeDirectory(directory, ['reports'], true);
+            const attachments =
+                digest && channel
+                    ? reportEvidence(loadPack(directory, ref.request_id, rootAgent, digest), channel, result.answer)
+                    : undefined;
             const review = publishConsultationReport(
                 reports,
                 ref,
                 rootAgent,
                 options.sanitizeReportQuestion(request.question),
                 result,
+                attachments,
             );
-            return { ...bound, review };
+            return {
+                ...bound,
+                review: {
+                    ...review,
+                    ...(channel === 'sources' ? { source_cleanup: cleanup ?? ('CHECK_JOURNAL' as const) } : {}),
+                },
+            };
         } catch {
             throw new PreparationError(
                 'REPORT_UNAVAILABLE',
@@ -514,11 +533,40 @@ export async function runPreparedConsultation(
             'Destino padrão mudou desde a preparação; não houve submissão.',
         );
     }
-    const result = await runConsultationOnce(
-        directory,
-        ref.request_id,
-        () => run({ ...request, notebookId: target }),
-        ref.sha256,
-    );
-    return finish(result);
+    const submit = () =>
+        runConsultationOnce(directory, ref.request_id, () => run({ ...request, notebookId: target }), ref.sha256);
+    const env = options.evidenceEnv ?? process.env;
+    if (digest) {
+        if (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh') {
+            return invalid('Evidências exigem relatório e conversa fresh.');
+        }
+        let pack;
+        try {
+            pack = loadPack(directory, ref.request_id, rootAgent, digest);
+        } catch {
+            return invalid('Evidências ausentes ou divergentes. Nenhum envio.');
+        }
+        if (channel === 'sources') {
+            try {
+                const session = sourceSession(
+                    { base: directory, ref, notebook: target, digest },
+                    env,
+                    options.evidenceRemote ?? evidenceClient(),
+                );
+                const receipt = await session.consult(pack, submit);
+                return finish(receipt.result, receipt.cleanup);
+            } catch (error) {
+                if (error instanceof PreparationError) throw error;
+                throw new PreparationError(
+                    'EVIDENCE_SESSION',
+                    'Confira a publicação autorizada, o destino isolado e o estado das fontes. Preserve a reserva.',
+                    { phase: 'local', submission: 'unknown' },
+                );
+            }
+        }
+    }
+    if (isolated(target, env) || fs.existsSync(path.join(directory, 'source-sessions', target + '.owner'))) {
+        return invalid('Destino reservado para investigações com fontes.');
+    }
+    return finish(await submit());
 }

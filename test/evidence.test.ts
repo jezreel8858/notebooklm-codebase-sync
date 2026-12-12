@@ -1,0 +1,377 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import type { NotebookSource } from '../src/domain/publication.ts';
+import {
+    allocatePreparation,
+    consultationsDirectory,
+    prepareConsultation,
+    runPreparedConsultation,
+    loadPreparedConsultation,
+    consultationTargetPolicy,
+} from '../tools/consultation-preparation.ts';
+import { buildPack, loadPack, importChat, evidenceInbox, composeEvidence } from '../tools/evidence-pack.ts';
+import { sourceSession } from '../tools/evidence-sources.ts';
+import { collectJira } from '../tools/evidence-jira.ts';
+import { extractText, sanitizer, sha } from '../tools/evidence-content.ts';
+
+const notebook = '11111111-2222-3333-4444-555555555555';
+const env = { CONSULT_ALLOWED_NOTEBOOK_IDS: notebook, EVIDENCE_ISOLATED_NOTEBOOK_IDS: notebook };
+const receipt = 'T01-02-01';
+const identity = (s: string) => s;
+const answer = {
+    status: 'OK' as const,
+    answer: 'D01 foi observado.',
+    notebookId: notebook,
+    conversationId: null,
+    evidence: '{}',
+    truncated: false,
+};
+
+function workspace(t: TestContext) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'ev-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const base = consultationsDirectory(dir);
+    const { request_id: id } = allocatePreparation(base);
+    const inbox = evidenceInbox(base, id, true);
+    function plan(items: unknown[]) {
+        fs.writeFileSync(
+            path.join(inbox, '..', 'inventory.json'),
+            JSON.stringify({ issue: 'DEMO-1', request: 'Analisar falha', context: 'Ao salvar', items }),
+        );
+    }
+    return { base, id, inbox, plan };
+}
+function prepare(t: TestContext, long = false, root = 'agent-root') {
+    const { base, id, inbox, plan } = workspace(t);
+    const data = '[{"token":"segredo","msg":"' + (long ? '🐞'.repeat(180000) : 'erro') + '"}]';
+    fs.writeFileSync(path.join(inbox, 'events.json'), data);
+    plan([
+        { id: 'D01', origin: 'chat', file: 'events.json' },
+        { id: 'D02', origin: 'jira', attachment: '76', description: 'Print do erro' },
+        { id: 'D03', origin: 'jira', attachment: '77', omit: 'ZIP', required: false },
+    ]);
+    const digest = buildPack(base, id, root, identity).sha256;
+    const pack = loadPack(base, id, root, digest);
+    fs.writeFileSync(
+        path.join(base, id + '.draft.json'),
+        JSON.stringify({
+            schemaVersion: 1,
+            requestId: id,
+            timeoutSeconds: 30,
+            receipt: {
+                id: receipt,
+                agent: 'prompt-engineer',
+                return_to: root,
+                task: 'REFINE_PROMPT',
+                outcome: 'completed',
+                result: {
+                    status: 'READY',
+                    route_id: 'SUPPORT_EXTERNAL_NOTEBOOK',
+                    workflow: 'SUPPORT',
+                    mode: 'FLOW_TRACING',
+                    refinement_round: 1,
+                    notebook_id: notebook,
+                    objective: 'Salvar',
+                    scope: { repositories: [], revision: null, environment: null },
+                    output_requirements: { format: 'texto', requirements: [] },
+                    refinements: [],
+                    assumptions: [],
+                    limitations: [],
+                    clarification: null,
+                    question: 'Analise.',
+                    evidence_sha256: digest,
+                },
+            },
+        }),
+    );
+    const targetPolicy = () => consultationTargetPolicy(long ? env : { NOTEBOOK_ID: notebook });
+    const prepared = prepareConsultation(base, id, root, receipt, targetPolicy());
+    const ref = prepared.prepared_ref;
+    const binding = { base, ref, notebook, digest };
+    const options = { targetPolicy, sanitizeReportQuestion: identity, evidenceEnv: long ? env : {} };
+    return { base, id, root, pack, ref, binding, options, prepared };
+}
+function remote() {
+    const all: NotebookSource[] = [{ id: 'original', title: 'codigo.md', status: 2 }];
+    const contents = new Map<string, string>();
+    const removed: string[] = [];
+    const api = {
+        list: async () => structuredClone(all),
+        add: async (_book: string, file: string) => {
+            const id = 'id' + contents.size;
+            contents.set(id, fs.readFileSync(file, 'utf8'));
+            all.push({ id, title: path.basename(file), status: 2 });
+            return id;
+        },
+        get: async (id: string) => contents.get(id)!,
+        delete: async (id: string) => {
+            assert.notEqual(id, 'original');
+            removed.push(id);
+            all.splice(
+                all.findIndex((x) => x.id === id),
+                1,
+            );
+        },
+    };
+    return { api, all, contents, removed };
+}
+
+test('chat import accepts only the exact file and hash under the export directory', (t) => {
+    const { inbox, base } = workspace(t);
+    const data = 'conteúdo';
+    fs.writeFileSync(path.join(base, 'sample.log'), data);
+    assert.throws(() => importChat(inbox, base, 'sample.log', sha('changed')));
+    assert.throws(() => importChat(inbox, base, '../sample.log', sha(data)));
+    assert.throws(() => importChat(inbox, base, '.env', sha(data)));
+    assert.equal(importChat(inbox, base, 'sample.log', sha(data)).sha256, sha(data));
+    assert.equal(fs.readFileSync(path.join(inbox, 'sample.log'), 'utf8'), data);
+});
+
+test('every inbox file must be included or marked as optional and explicitly omitted', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    fs.writeFileSync(path.join(inbox, 'unused.txt'), 'private');
+    const item = { id: 'D01', origin: 'chat', description: 'Mensagem observada' };
+    plan([item]);
+    assert.throws(() => buildPack(base, id, 'agent-root', identity), /Relacione/);
+    plan([item, { id: 'D02', name: 'unused.txt', origin: 'chat', required: false, omit: 'outra sessão' }]);
+    assert.equal(buildPack(base, id, 'agent-root', identity).items[1]?.coverage, 'OMITIDO');
+});
+
+test('inline binds both origins and delivers coverage, omissions and answer to the original host without replay', async (t) => {
+    for (const host of ['agent-root', 'lt-root']) {
+        const { base, ref, root, options, prepared, pack, id } = prepare(t, false, host);
+        assert.equal(prepared.evidence_mode, 'inline');
+        const { request } = loadPreparedConsultation(base, ref, root);
+        assert.match(request.question, /DEMO-1#76/);
+        assert.doesNotMatch(request.question, /segredo/);
+        assert.equal(request.question, composeEvidence(pack, 'Analise.').question);
+        let attempts = 0;
+        const submit = async () => {
+            attempts++;
+            return answer;
+        };
+        const first = await runPreparedConsultation(base, ref, root, submit, options);
+        const replay = await runPreparedConsultation(base, ref, root, submit, { ...options, recoverOnly: true });
+        assert.equal(attempts, 1);
+        assert.deepEqual(first.review, replay.review);
+        assert.equal(first.review?.return_to, root);
+        assert.equal(first.review?.status, 'AWAITING_USER_DECISION');
+        const md = fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8');
+        assert.match(md, /D01 .*pergunta .*sim/);
+        assert.match(md, /D02 .*pergunta .*não/);
+        assert.match(md, /D03 .*não enviado .*ZIP/);
+        assert.match(md, /D01 foi observado/);
+        assert.doesNotMatch(md, /segredo/);
+    }
+});
+test('mismatched host, altered asset and wrong history block before reservation', async (t) => {
+    const { base, id, ref, root, options, pack, binding } = prepare(t);
+    assert.throws(() => loadPack(base, id, 'lt-root', binding.digest));
+    await assert.rejects(
+        runPreparedConsultation(base, ref, root, async () => answer, {
+            ...options,
+            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
+        }),
+    );
+    fs.appendFileSync(path.join(pack.directory, pack.manifest.assets[0]!.name), 'extra');
+    await assert.rejects(runPreparedConsultation(base, ref, root, async () => answer, options));
+    assert(!fs.existsSync(path.join(base, id + '.started')));
+});
+test('large pack is verified, sent once and cleaned after durable result, including after recovery', async (t) => {
+    const { base, ref, root, options, pack, prepared, binding } = prepare(t, true);
+    assert.equal(prepared.evidence_mode, 'sources');
+    assert.equal(pack.manifest.assets.length, 2);
+    assert.equal(pack.markdown.match(/🐞/gu)?.length, 180000);
+    const { api, removed, all } = remote();
+    const session = sourceSession(binding, env, api);
+    const run = async () =>
+        runPreparedConsultation(
+            base,
+            ref,
+            root,
+            async (request) => {
+                assert(request.question.includes(ref.request_id) && request.question.length < 3500);
+                assert.equal(all.length, 3);
+                return answer;
+            },
+            { ...options, evidenceRemote: api },
+        );
+    await assert.rejects(run());
+    await session.publish(pack);
+    await session.publish(pack);
+    assert.equal(all.length, 3);
+    all.push({ id: 'other', title: 'outro', status: 2 });
+    await assert.rejects(run());
+    all.pop();
+    const result = await run();
+    assert.equal(result.result.status, 'OK');
+    assert.deepEqual(removed, ['id0', 'id1']);
+    assert.equal(all.length, 1);
+    assert.equal((await run()).review?.report.sha256, result.review?.report.sha256);
+    await session.cleanup();
+    assert.equal(removed.length, 2);
+    await assert.rejects(session.publish(pack));
+});
+test('lost acknowledgement is reconciled by exact Markdown with no re-upload or deletion by title', async (t) => {
+    const { binding, pack } = prepare(t, true);
+    const { api, all, contents, removed } = remote();
+    let failed = false;
+    const session = sourceSession(binding, env, {
+        ...api,
+        add: async (book, file) => {
+            const id = await api.add(book, file);
+            if (!failed) {
+                failed = true;
+                throw new Error('lost');
+            }
+            return id;
+        },
+    });
+    await assert.rejects(session.publish(pack));
+    const original = contents.get('id0')!;
+    contents.set('id0', 'different');
+    await assert.rejects(session.publish(pack));
+    assert.equal(contents.size, 1);
+    contents.set('id0', original);
+    await session.publish(pack);
+    assert.equal(contents.size, 2);
+    const name = all[1]!.title;
+    all[1]!.title = 'renamed';
+    await assert.rejects(session.cleanup());
+    assert.equal(removed.length, 0);
+    all[1]!.title = name;
+    await session.cleanup();
+    assert.deepEqual(removed, ['id0', 'id1']);
+});
+test('an unresolved upload never authorizes a second add or deletion of an unproven copy', async (t) => {
+    const { binding, pack } = prepare(t, true);
+    const { api, removed, all } = remote();
+    let added = 0;
+    const session = sourceSession(binding, env, {
+        ...api,
+        add: async (book, file) => {
+            added++;
+            if (added === 2) throw new Error('lost');
+            return api.add(book, file);
+        },
+    });
+    await assert.rejects(session.publish(pack));
+    await assert.rejects(session.publish(pack));
+    assert.equal(added, 2);
+    await assert.rejects(session.cleanup());
+    assert.deepEqual(removed, ['id0']);
+    assert.equal(all.length, 1);
+    await assert.rejects(session.publish(pack));
+});
+
+test('cleanup fault preserves answer and journal, competing request and shared notebook are rejected', async (t) => {
+    const { base, ref, root, options, pack, binding } = prepare(t, true);
+    const { api, all } = remote();
+    assert.throws(() => sourceSession(binding, { ...env, NOTEBOOK_ID: notebook }, api));
+    const session = sourceSession(binding, env, api);
+    await session.publish(pack);
+    const concurrent = prepare(t, true);
+    await assert.rejects(sourceSession({ ...concurrent.binding, base }, env, api).publish(concurrent.pack));
+    const result = await runPreparedConsultation(base, ref, root, async () => answer, {
+        ...options,
+        evidenceRemote: {
+            ...api,
+            delete: async () => {
+                throw Error('offline');
+            },
+        },
+    });
+    assert.equal(result.result.status, 'OK');
+    assert.equal(result.review?.source_cleanup, 'PENDING');
+    await session.cleanup();
+    assert.equal(all.length, 1);
+});
+test('selective Jira collection checks issue, membership, byte count and omission coverage', async (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const config = {
+        EVIDENCE_JIRA_ORIGIN: 'https://jira.example.org',
+        EVIDENCE_JIRA_PROJECTS: 'DEMO',
+        EVIDENCE_JIRA_AUTHORIZATION: 'Bearer test',
+    };
+    const log = 'evento\n2026-01-01T00:00:00Z traceId=trace-01\nok';
+    const meta = JSON.stringify({
+        key: 'DEMO-1',
+        fields: {
+            attachment: [
+                {
+                    id: '1',
+                    filename: 'errors.log',
+                    size: log.length,
+                    mimeType: 'text/plain',
+                    content: 'https://invalid.example.org',
+                },
+                { id: '2' },
+            ],
+        },
+    });
+    const request: typeof fetch = async (url, options) => {
+        assert.equal(options?.redirect, 'error');
+        assert.match(String(url), /^https:\/\/jira\.example\.org\/rest\/api\/3\//);
+        if (String(url).includes('?fields=attachment')) return new Response(meta);
+        assert.match(String(url), /attachment\/content\/1\?redirect=false$/);
+        return new Response(log);
+    };
+    await assert.rejects(collectJira(inbox, 'DEMO-2', ['1'], config, request));
+    await assert.rejects(collectJira(inbox, 'DEMO-1', ['3'], config, request));
+    await assert.rejects(
+        collectJira(
+            inbox,
+            'DEMO-1',
+            ['1'],
+            config,
+            async (url) => new Response(String(url).includes('issue') ? meta : 'short'),
+        ),
+    );
+    await collectJira(inbox, 'DEMO-1', ['1'], config, request);
+    const included = { id: 'D01', origin: 'jira', attachment: '1', file: 'jira-1.log', lines: [2, 3] };
+    plan([included]);
+    assert.throws(() => buildPack(base, id, 'agent-root', identity));
+    plan([included, { id: 'D02', origin: 'jira', attachment: '2', omit: 'sem relação', required: false }]);
+    const pack = loadPack(base, id, 'agent-root', buildPack(base, id, 'agent-root', identity).sha256);
+    assert.match(pack.markdown, /D01 L2 trace-01/);
+    assert.equal(pack.manifest.items[0]!.coverage, 'PARCIAL');
+});
+test('image requires description and separate reviewed copy. Original bytes stay local', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const sig = Buffer.from('89504e470d0a1a0a', 'hex');
+    fs.writeFileSync(path.join(inbox, 'private.png'), Buffer.concat([sig, Buffer.from('secret')]));
+    fs.writeFileSync(path.join(inbox, 'reviewed-01.png'), sig);
+    const row = { id: 'D01', origin: 'chat', file: 'private.png' };
+    plan([row]);
+    assert.throws(() => buildPack(base, id, 'agent-root', identity));
+    plan([{ ...row, description: 'Falha', reviewedImage: 'reviewed-01.png' }]);
+    const pack = loadPack(base, id, 'agent-root', buildPack(base, id, 'agent-root', identity).sha256);
+    assert.equal(composeEvidence(pack, 'teste').mode, 'sources');
+    assert.equal(pack.manifest.assets[0]?.bytes, sig.length);
+    assert(!pack.markdown.includes('secret'));
+});
+test('redaction preserves nested JSON structure, rejects missing mandatory items and path escapes', (t) => {
+    const clean = sanitizer(identity);
+    const structured = extractText(
+        Buffer.from('{"token":"abc","service":"api","status":500}'),
+        'log',
+        clean,
+        undefined,
+    );
+    assert.match(structured.text, /api/);
+    assert.doesNotMatch(structured.text, /abc/);
+    const data = JSON.stringify({ msg: JSON.stringify({ senha: 'abc', count: 2 }), email: 'a@test.com' });
+    const text = extractText(Buffer.from(data + '\n' + data), 'ndjson', clean, undefined).text;
+    assert.match(text, /count/);
+    assert.doesNotMatch(text, /abc|a@test/);
+    assert.doesNotMatch(clean('Authorization: Bearer value\npassword=secret\nfoo@test.com'), /value|secret|foo/);
+    assert.throws(() => extractText(Buffer.from('x'), 'json', clean, undefined));
+    const { base, id, plan } = workspace(t);
+    for (const item of [{ omit: 'ignored' }, { file: '../escape.json' }, { file: '.env' }, { file: 'test.zip' }]) {
+        plan([{ id: 'D01', origin: 'chat', ...item }]);
+        assert.throws(() => buildPack(base, id, 'agent-root', identity));
+    }
+});

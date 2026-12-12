@@ -1,0 +1,48 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { isRecord } from '../src/shared/validation.ts';
+import type { ConsultationDiagnostic } from './consultation-client.ts';
+const preparedIdPattern = /^prep-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+
+export class PreparationError extends Error {
+    readonly code: string;
+    readonly diagnostic: ConsultationDiagnostic;
+
+    constructor(
+        code: string,
+        message: string,
+        diagnostic: ConsultationDiagnostic = { phase: 'preparation', submission: 'not_sent' },
+    ) {
+        super(message);
+        this.code = code;
+        this.diagnostic = diagnostic;
+    }
+}
+
+export function invalid(message: string): never {
+    throw new PreparationError('INVALID_PREPARATION', message);
+}
+
+export function isPreparedId(id: string): boolean {
+    return preparedIdPattern.test(id);
+}
+
+export function runtimeDirectory(workspaceRoot: string, components: string[], create: boolean): string {
+    let current = fs.realpathSync(workspaceRoot);
+    for (const component of components) {
+        current = path.join(current, component);
+        if (create) {
+            try {
+                fs.mkdirSync(current, { mode: 0o700 });
+            } catch (error) {
+                if (!isRecord(error) || error.code !== 'EEXIST') throw error;
+            }
+        } else if (!fs.existsSync(current)) {
+            throw new PreparationError('PREPARATION_NOT_FOUND', 'Diretório da preparação não encontrado.');
+        }
+        if (!fs.lstatSync(current).isDirectory() || fs.realpathSync(current) !== current) {
+            invalid('Diretório de consultas redirecionado; operação recusada.');
+        }
+    }
+    return current;
+}

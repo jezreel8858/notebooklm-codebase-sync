@@ -40,6 +40,8 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Condicional
 
+- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
+
 - [Continuidade](../skills/agent-orchestration/references/continuity.md) — na retomada, mudança material, lacuna de estado ou alternativa manual.
 - [Entrega](../skills/agent-orchestration/references/delivery.md) — somente modalidade diferente de CHAT, antes do despacho documental ou publicação.
 - Contrato da etapa no catálogo antes de despachar/validar; intake e entrega LT conforme execution.md.

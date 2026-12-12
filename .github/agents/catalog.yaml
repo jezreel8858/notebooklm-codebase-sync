@@ -55,6 +55,13 @@ agents:
     contract: .github/skills/jira-mcp-usage/references/publication-contract.md
     purpose: Prepara, aplica e verifica criação/atualização textual autorizada no Jira.
 
+evidence_policy:
+  contract: .github/skills/evidence-preparation/SKILL.md
+  origins: [chat, jira]
+  workflows: [SUPPORT, TECHNICAL_LEAD]
+  bind_at: prompt-engineer
+  modes: [inline, sources]
+  publication: explicit_operator_only
 # Aplica-se a toda ocorrência dessa etapa, inclusive na recuperação.
 review_policy:
   after_stage: notebooklm-consultant

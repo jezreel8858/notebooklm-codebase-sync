@@ -54,7 +54,9 @@ Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validat
 
 ## Controle de contexto do Jira
 
-A coleta Jira pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. Nenhuma raiz executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
+Anexos de sub-bugs podem acompanhar o intake por [pacote de evidências](investigation-evidence.md) do operador. Preserve IDs Dxx e origem separadamente de R/AC. A leitura de anexos no MCP segue restrita a SUPPORT. O fluxo LT aceita material já disponibilizado pelo host ou autorizado pelo operador.
+
+A coleta Jira pelos agentes pertence exclusivamente ao source-discovery, compartilhado com agent-root e restrito ao modo TECHNICAL_LEAD neste fluxo. Nenhuma raiz executa descoberta direta, e os especialistas NotebookLM/código não recebem ferramentas Jira. A skill jira-mcp-usage exige seleção de campos na própria chamada MCP, comentários desativados por padrão, JQL delimitada por projeto/relação, busca inicial de metadados sem descrições e detalhes apenas dos itens decisivos. Ela também proíbe sobrescrever o filtro de projetos do servidor e buscar catálogos completos de campos.
 
 Uma demanda simples tem como alvo uma chamada e teto de três. Épicos/relações complexas têm teto de oito chamadas por recorte, até duas buscas de dez registros cada, três complementos de detalhes e uma descoberta focal de campo. São limites instrucionais, não enforcement do runtime. O agente interrompe a coleta antes se os requisitos bastarem; limites esgotados, filtros indisponíveis, falha ou cobertura parcial são explicitados. Não repete páginas e não reabre tickets já lidos para repassar informações.
 
