@@ -17,11 +17,11 @@ Acrescente somente as seções pertinentes ao modo: fluxo/relações, diagnósti
 
 ## Profundidade proporcional (não é rota, campo ou novo estado)
 
-- Focal: localização, regra ou dúvida específica. Peça resposta direta, poucos trechos/símbolos decisivos e lacunas; não exija arquitetura, diagrama, alternativas ou plano sem necessidade. Alvo até 4.000 caracteres, frequentemente menos.
-- Investigativa: incidentes, fluxos, impacto e integrações. Peça evidência por elo/hipótese, condições relevantes, contraprovas e cobertura solicitada; até cerca de 8.000 caracteres. Preserve Mermaid quando pedido.
+- Focal: localização, regra ou dúvida específica. Peça resposta direta, poucos trechos/símbolos decisivos e lacunas; não exija arquitetura, diagrama, alternativas ou plano sem necessidade. Resposta direta, com extensão necessária ao objetivo.
+- Investigativa: incidentes, fluxos, impacto e integrações. Peça evidência por elo/hipótese, condições relevantes, contraprovas e cobertura solicitada; sem teto arbitrário de caracteres. Preserve Mermaid quando pedido.
 - Aprofundada: solução LT ou investigação de alto impacto. Peça premissas falsificáveis, contratos, riscos, alternativas materiais e critérios de validação; LT conserva validador independente e R/AC. Divida a apresentação em fatias pertinentes, não novas chamadas.
 
-O prompt-engineer adapta a pergunta; consultor e raiz preservam essa intenção no recibo/entrega. Não use tamanho como meta de preenchimento ou teto semântico: preserve evidência, limitações e cobertura decisivas. O helper limita texto a 12.000 caracteres e compacta metadados; truncamento é limitação, não ausência de evidência.
+O prompt-engineer adapta a pergunta; consultor e raiz preservam essa intenção no recibo/entrega. Não use tamanho como meta de preenchimento ou teto semântico: preserve evidência, limitações e cobertura decisivas. O helper persiste answer e metadados nativos de evidência completos, sanitizados, dentro do teto de segurança de transporte/armazenamento. A projeção para contexto é separada. Truncamento legado ou indicado pelo provedor, falha de transporte e cobertura incompleta são limitações, não ausência de evidência.
 
 ## Recibo do notebooklm-consultant para agent-root
 
@@ -83,7 +83,7 @@ Regras de status:
 
 Use grounding da política de evidências em cada afirmação material. Todos os evidence_refs devem apontar a IDs declarados, sem inventar entradas. Em citation_mapping, use MATCHED somente quando o mapa nativo disponível confirma a associação número → source_id, CONFLICTING quando divergir e NOT_CHECKED quando indisponível. MATCHED não é validação semântica.
 
-Meta do recibo: até 6.000 caracteres; priorize conclusão e evidências decisivas e não repita a resposta bruta. Se precisar omitir informação material, indique PARCIAL e o que ficou de fora. Preserve nomes e coordenadas exatos. Formato imperfeito não autoriza reenvio; extraia os dados úteis e registre a limitação.
+Meta do recibo: até 6.000 caracteres quando suficiente, não um teto. Priorize conclusão e evidências decisivas e não repita a resposta bruta. Exceda a meta quando necessário para preservar a unidade completa solicitada, especialmente Mermaid, passos e evidências por elo. Se o host impedir a entrega integral, declare a lacuna e preserve a referência ao resultado local; não corte sintaxe nem alegue completude. Se precisar omitir informação material, indique PARCIAL e o que ficou de fora. Preserve nomes e coordenadas exatos. Formato imperfeito não autoriza reenvio; extraia os dados úteis e registre a limitação.
 
 ## Entrega do agent-root
 
