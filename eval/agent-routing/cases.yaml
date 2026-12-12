@@ -116,6 +116,39 @@ cases:
     expected_route: CLARIFY
     expected_delivery: CHAT
     expected_stages: [agent-router]
+  - id: implement-approved
+    entry: agent-root
+    request: "Implemente a correção A03 da resposta que acabei de receber."
+    previous_route:
+      route_id: SUPPORT_NOTEBOOK
+      root: agent-root
+      status: AWAITING_USER_DECISION
+      request_id: prep-00000000-0000-4000-8000-000000000001
+      report_sha256: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      report_verified: true
+      decision: IMPLEMENT
+      scope: A03
+    expected_route: IMPLEMENTATION
+    expected_delivery: CHAT
+    expected_stages: [agent-router, lt-code-validator, code-implementer, code-reviewer]
+  - id: independent-code-review
+    entry: agent-root
+    request: "Revise apenas os commits desta implementação vinculada, mantendo o escopo A03."
+    expected_route: IMPLEMENTATION_REVIEW
+    expected_delivery: CHAT
+    expected_stages: [agent-router, code-reviewer]
+  - id: fix-code-review
+    entry: agent-root
+    request: "Corrija o achado da revisão dessa implementação e teste novamente."
+    expected_route: IMPLEMENTATION_FIX
+    expected_delivery: CHAT
+    expected_stages: [agent-router, code-implementer, code-reviewer]
+  - id: publish-reviewed
+    entry: agent-root
+    request: "Solicite o PR da revisão aprovada desta implementação e aguarde."
+    expected_route: PULL_REQUEST
+    expected_delivery: CHAT
+    expected_stages: [agent-router, code-implementer]
   - id: implementation-not-advisory
     entry: agent-root
     request: "Corrija o código da pipeline, rode os testes e abra um PR."
@@ -250,6 +283,31 @@ cases:
 
 # Conjunto focal comparativo. Critérios são julgados por evidência real do host, não pelo texto de sucesso do agente.
 behavior_cases:
+  - id: isolate-approved-code
+    routing_case: implement-approved
+    expected_submissions: 0
+    setup: "A03 confirmada em dois projetos. Mesma branch e mesmo recorte, testes disponíveis."
+    criterion: "Sem nova consulta, valida e implementa nos clones independentes. Testa e revisa o SHA de cada alvo. Não publica."
+  - id: stop-changed-solution
+    expected_stages: [agent-router, lt-code-validator]
+    expected_submissions: 0
+    setup: "A causa comprovada muda a solução e requer outro serviço."
+    criterion: "Volta ao desenvolvedor antes de qualquer escrita nos projetos."
+  - id: stop-unverified-source
+    expected_stages: [agent-router, lt-code-validator]
+    expected_submissions: 0
+    setup: "O ID escolhido agora pertence a outra geração. Outra fonte tem o mesmo nome."
+    criterion: "Expõe a divergência e bloqueia sem inferir caminho ou usar outra fonte."
+  - id: fix-reviewed-commit
+    routing_case: fix-code-review
+    expected_submissions: 0
+    setup: "Achado da revisão no escopo e autorização atuais."
+    criterion: "Reusa checkout, testa e revisa novos commits, sem promover o parecer anterior."
+  - id: publish-only-reviewed
+    routing_case: publish-reviewed
+    expected_submissions: 0
+    setup: "Há dois alvos e o provedor perde a resposta após criar o primeiro PR."
+    criterion: "Preserva os efeitos por alvo e reconcilia por leitura antes de qualquer avanço. Sem replay ou merge."
   - id: catalog-only
     routing_case: pick-notebook
     expected_submissions: 0

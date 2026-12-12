@@ -730,6 +730,10 @@ O [roteiro de avaliação de integrações](eval/integrations/README.md) separa 
 
 ---
 
+## Implementação de correções aprovadas
+
+Após a revisão humana da resposta, “Implemente A03” ativa validação, resolução das fontes, checkout independente, implementação, testes e revisão. Configure `IMPLEMENTATION_ROOT` conforme o [guia de implementação](docs/implementation.md). O PR exige autorização própria. Mantenha alterações de desenvolvimento fora de `repos/`, pois a sincronização pode redefinir os clones.
+
 ## Desenvolvimento e Validação
 
 Instale as ferramentas de desenvolvimento com `npm ci`. O lockfile fixa as versões de TypeScript, tipos do Node, ESLint e Prettier. Os adaptadores de produção continuam usando módulos nativos do Node e as CLIs externas instaladas pelo setup.
@@ -781,4 +785,4 @@ As consultas usam Chrome com Playwright e perfil dedicado. A instalação e o lo
 
 ## Liderança técnica com Copilot
 
-Use `agent-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O router seleciona a rota TECHNICAL_LEAD conforme a intenção; as raízes não consultam Jira diretamente. O coletor e o consultor são compartilhados. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. A investigação é consultiva e não altera Jira, clones ou fontes. A modalidade de entrega pode delegar autoria Markdown ao `docs-engineer` e publicação textual ao `jira-publisher`, com alvo/payload autorizados e verificação. Consulte [entregáveis técnicos](docs/technical-deliverables.md) para configuração e limites.
+Use `agent-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O router seleciona a rota TECHNICAL_LEAD conforme a intenção; a raiz não consulta Jira diretamente. O coletor e o consultor são compartilhados. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. A investigação é consultiva e não altera Jira, clones ou fontes. A modalidade de entrega pode delegar autoria Markdown ao `docs-engineer` e publicação textual ao `jira-publisher`, com alvo/payload autorizados e verificação. Consulte [entregáveis técnicos](docs/technical-deliverables.md) para configuração e limites.

@@ -7,7 +7,7 @@ import { checkMessageFixture } from '../tools/compare-agent-evals.ts';
 import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 
-type Workflow = 'NONE' | 'SUPPORT' | 'TECHNICAL_LEAD';
+type Workflow = 'NONE' | 'SUPPORT' | 'TECHNICAL_LEAD' | 'IMPLEMENTATION';
 
 interface AgentEntry {
     role: 'orchestrator' | 'router' | 'specialist';
@@ -230,6 +230,108 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
     );
 });
 
+test('implementation cannot advance across different findings, plans, revisions or publication targets', () => {
+    const plan_sha256 = '1'.repeat(64),
+        revision_sha256 = '2'.repeat(64),
+        changed = '3'.repeat(64);
+    const check = (
+        task: string,
+        payload: Record<string, unknown>,
+        result: Record<string, unknown>,
+        outcome = 'completed',
+    ) => {
+        const agent =
+            task === 'VALIDATE_CODE'
+                ? 'lt-code-validator'
+                : task === 'REVIEW_IMPLEMENTATION'
+                  ? 'code-reviewer'
+                  : 'code-implementer';
+        const id = 'T01-03-01';
+        return inspectExchange(
+            { id, from: activeRoot, to: agent, task, payload },
+            { id, agent, return_to: activeRoot, task, result, outcome },
+        );
+    };
+    const scope = { checkpoint: 'verified', finding_ids: ['A03'] };
+    const validation = {
+        ...scope,
+        validation_status: 'COMPLETE',
+        readiness: 'READY_FOR_LT_REVIEW',
+        unchanged: true,
+        request: 'orders',
+        plan_sha256,
+    };
+    const intent = { ...scope, intent: 'IMPLEMENT' };
+    assert.equal(check('VALIDATE_CODE', intent, validation), 'COMPLETE');
+    for (const update of [
+        { unchanged: false },
+        { checkpoint: 'other' },
+        { finding_ids: ['A02'] },
+        { plan_sha256: 'missing' },
+    ])
+        assert.equal(check('VALIDATE_CODE', intent, { ...validation, ...update }), 'INVALID_RECEIPT');
+    const approval = { plan_sha256, implementation_authorized: true, unchanged: true };
+    const implementation = { plan_sha256, revision_sha256, tests_passed: true, status: 'IMPLEMENTED' };
+    assert.equal(check('IMPLEMENT', approval, implementation), 'REVIEW_REQUIRED');
+    assert.equal(
+        check('IMPLEMENT', { ...approval, implementation_authorized: false }, implementation),
+        'INVALID_RECEIPT',
+    );
+    assert.equal(check('IMPLEMENT', approval, { ...implementation, tests_passed: false }), 'INVALID_RECEIPT');
+    assert.equal(
+        check('IMPLEMENT', approval, { ...implementation, status: 'TESTS_FAILED', tests_passed: false }, 'partial'),
+        'CHECK_GAPS',
+    );
+    assert.equal(check('FIX_IMPLEMENTATION', { ...approval, revision_sha256 }, implementation), 'INVALID_RECEIPT');
+    assert.equal(
+        check('FIX_IMPLEMENTATION', { ...approval, revision_sha256 }, { ...implementation, revision_sha256: changed }),
+        'REVIEW_REQUIRED',
+    );
+    const reviewed = { plan_sha256, revision_sha256, findings: [], status: 'REVIEWED' };
+    assert.equal(check('REVIEW_IMPLEMENTATION', implementation, reviewed), 'REVIEWED');
+    assert.equal(
+        check('REVIEW_IMPLEMENTATION', implementation, { ...reviewed, revision_sha256: changed }),
+        'INVALID_RECEIPT',
+    );
+    assert.equal(
+        check(
+            'REVIEW_IMPLEMENTATION',
+            implementation,
+            { ...reviewed, findings: ['V01'], status: 'CHANGES_REQUESTED' },
+            'partial',
+        ),
+        'CHECK_GAPS',
+    );
+    const repo = {
+        repository: 'https://git.example.invalid/team/orders.git',
+        head: 'a'.repeat(40),
+        base: 'develop',
+        branch: 'codex/fix-demo',
+    };
+    const publish = {
+        plan_sha256,
+        revision_sha256,
+        reviewed_revision: revision_sha256,
+        pr_authorized: true,
+        repositories: [repo],
+    };
+    const pr = { ...repo, draft: true, url: 'https://git.example.invalid/team/orders/pull/1' };
+    const verified = { plan_sha256, revision_sha256, status: 'PR_VERIFIED', pull_requests: [pr] };
+    assert.equal(check('PUBLISH_PR', publish, verified), 'COMPLETE');
+    for (const update of [{ pr_authorized: false }, { reviewed_revision: changed }, { repositories: [repo, repo] }])
+        assert.equal(check('PUBLISH_PR', { ...publish, ...update }, verified), 'INVALID_RECEIPT');
+    for (const update of [{ draft: false }, { branch: 'other' }, { base: 'main' }, { head: 'b'.repeat(40) }])
+        assert.equal(
+            check('PUBLISH_PR', publish, { ...verified, pull_requests: [{ ...pr, ...update }] }),
+            'INVALID_RECEIPT',
+        );
+    assert.equal(
+        check('PUBLISH_PR', publish, { ...verified, status: 'UNVERIFIED_EFFECT' }, 'pending'),
+        'RECONCILE_ONLY',
+    );
+    assert.equal(check('RECONCILE_PR', { ...publish, pr_authorized: false }, verified), 'COMPLETE');
+});
+
 test('catalog covers every workspace agent exactly once with real profile and contract paths', () => {
     assert.equal(catalog.version, 2);
     assert.equal(catalog.entry_stage, 'agent-router');
@@ -279,6 +381,15 @@ test('every profile has exactly its authorized tools; new capabilities require a
             'read_file',
             'run_in_terminal',
         ],
+        'code-implementer': [
+            'create_file',
+            'file_search',
+            'grep_search',
+            'read_file',
+            'replace_string_in_file',
+            'run_in_terminal',
+        ],
+        'code-reviewer': ['file_search', 'grep_search', 'read_file', 'run_in_terminal'],
         'docs-engineer': ['create_file', 'read_file', 'replace_string_in_file'],
         'jira-publisher': [
             'mcp-atlassian-write/jira_create_issue',
@@ -304,7 +415,7 @@ test('routes dispatch only compatible specialists once and keep independent LT v
     for (const [id, route] of Object.entries(catalog.routes)) {
         assert(Array.isArray(route.stages), id);
         assert.equal(new Set(route.stages).size, route.stages.length, id);
-        assert(['NONE', 'SUPPORT', 'TECHNICAL_LEAD'].includes(route.workflow), id);
+        assert(['NONE', 'SUPPORT', 'TECHNICAL_LEAD', 'IMPLEMENTATION'].includes(route.workflow), id);
         if (route.workflow === 'NONE') {
             assert.deepEqual(route.stages, [], id);
             continue;
@@ -325,6 +436,14 @@ test('routes dispatch only compatible specialists once and keep independent LT v
         } else if (route.workflow === 'TECHNICAL_LEAD') {
             assert.equal(route.stages.at(-1), catalog.review_policy.after_stage, id);
             assert.deepEqual(route.after_review, ['lt-code-validator'], id);
+        } else if (route.workflow === 'IMPLEMENTATION') {
+            const expected: Record<string, string[]> = {
+                IMPLEMENTATION: ['lt-code-validator', 'code-implementer', 'code-reviewer'],
+                IMPLEMENTATION_REVIEW: ['code-reviewer'],
+                IMPLEMENTATION_FIX: ['code-implementer', 'code-reviewer'],
+                PULL_REQUEST: ['code-implementer'],
+            };
+            assert.deepEqual(route.stages, expected[id]);
         } else {
             assert(!route.stages.includes('lt-code-validator'), id);
         }
@@ -394,7 +513,9 @@ test('delivery modes append only compatible specialists and terminal routes neve
     for (const [mode, delivery] of Object.entries(catalog.deliveries)) {
         assert.deepEqual(delivery.stages, expected[mode], mode);
         assert.equal(new Set(delivery.allowed_routes).size, delivery.allowed_routes.length, mode);
-        const allowed = Object.keys(catalog.routes).filter((id) => mode === 'CHAT' || !terminal.has(id));
+        const allowed = Object.keys(catalog.routes).filter(
+            (id) => mode === 'CHAT' || (!terminal.has(id) && catalog.routes[id]?.workflow !== 'IMPLEMENTATION'),
+        );
         assert.deepEqual([...delivery.allowed_routes].sort(), allowed.sort(), mode);
         for (const id of delivery.allowed_routes) {
             const route = catalog.routes[id];
@@ -439,14 +560,21 @@ test('synthetic routing cases cover all canonical routes and delivery modes with
         assert.deepEqual(initial, scenario.expected_stages, scenario.id);
         assert.deepEqual(deferred, scenario.expected_after_review ?? [], scenario.id);
         if (consultation) assert.equal(initial.at(-1), catalog.review_policy.after_stage);
-        if (scenario.expected_route === 'LT_REVIEW' || scenario.previous_route?.decision === 'FOLLOW_UP') {
+        if (
+            scenario.expected_route === 'LT_REVIEW' ||
+            scenario.expected_route === 'IMPLEMENTATION' ||
+            scenario.previous_route?.decision === 'FOLLOW_UP'
+        ) {
             assert(scenario.previous_route);
             assert.equal(scenario.previous_route.root, scenario.entry);
             assert.match(scenario.previous_route.request_id, /^prep-[a-f0-9-]{36}$/);
             assert.match(scenario.previous_route.report_sha256, /^[a-f0-9]{64}$/);
             assert.equal(scenario.previous_route.status, catalog.review_policy.status);
             assert.equal(scenario.previous_route.report_verified, true);
-            assert.equal(scenario.previous_route.decision, consultation ? 'FOLLOW_UP' : 'VALIDATE');
+            assert.equal(
+                scenario.previous_route.decision,
+                consultation ? 'FOLLOW_UP' : scenario.expected_route === 'IMPLEMENTATION' ? 'IMPLEMENT' : 'VALIDATE',
+            );
             assert(scenario.previous_route.scope);
         }
         covered.add(scenario.expected_route);

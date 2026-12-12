@@ -2,6 +2,8 @@
 
 Esta frente complementa o suporte. O desenvolvedor solicita a solução técnica ao agent-root e recebe uma proposta para revisão, podendo solicitar entrega documental ou publicação textual autorizada. Não há implementação ou escrita Jira automática. A investigação usa o notebook autorizado como fonte consultiva; a validação acontece nas cópias reais em repos/.
 
+Para implementar uma correção escolhida após ler o relatório, siga o [fluxo de implementação](implementation.md). A decisão vincula o recorte, e o parecer LT permanece separado das alterações e da revisão de commits.
+
 ## Arquitetura e custo
 
 ```text

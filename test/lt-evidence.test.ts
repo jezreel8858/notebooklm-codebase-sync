@@ -3,7 +3,14 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import test from 'node:test';
+import test, { type TestContext } from 'node:test';
+import { sourceCatalog } from '../tools/consultation-selection.ts';
+import {
+    implementationRequest,
+    resolveImplementation,
+    loadEvidenceConfig,
+} from '../tools/implementation-resolution.ts';
+import { implementationCheckout } from '../tools/implementation-checkout.ts';
 import type { ResolvedTask } from '../src/domain/config.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { resolveExecutable } from '../src/infrastructure/runtime/runtime.ts';
@@ -189,6 +196,238 @@ test('Git citations are checked against immutable blobs and historical revisions
     const wrongOrigin = inspectRepository(base, configured, git);
     assert.equal(wrongOrigin.checkout, 'ORIGIN_MISMATCH');
     assert.equal(verifyEvidence([wrongOrigin], head, git, identity).reason, 'CHECKOUT_NOT_VERIFIED');
+});
+
+async function setupImplementation(t: TestContext) {
+    const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'lt-implementation-')));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const workspace = path.join(base, 'pipeline'),
+        root = path.join(base, 'development');
+    fs.mkdirSync(root);
+    fs.mkdirSync(workspace);
+    const config = {
+        defaults: { notebookId, enableCodegraph: false, enableRepomix: false },
+        groups: [
+            {
+                id: 'backend',
+                repos: [
+                    { url: repository, enableUpload: true },
+                    { url: 'https://git.example.invalid/disabled.git', enableUpload: false },
+                ],
+            },
+        ],
+    };
+    fs.writeFileSync(path.join(workspace, 'pipeline.config.ts'), 'export default ' + JSON.stringify(config) + ';');
+    const { tasks } = await loadEvidenceConfig(workspace, true);
+    const configured = tasks[0]!;
+    assert(configured.enableUpload);
+    assert.equal(tasks[1]?.enableUpload, false);
+    assert.match(configured.localDirName, /^repo-orders__[0-9a-f]{20}$/);
+    const clone = path.join(workspace, 'repos', configured.localDirName);
+    fs.mkdirSync(clone, { recursive: true });
+    const executable = resolveExecutable('git', base);
+    assert(executable);
+    const ctx = { workspace, root, baseDir: workspace, executable };
+    const git = createGitReader(executable);
+    const run = (...args: string[]) => gitCommand(clone, args);
+    run('init', '-b', 'develop');
+    run('config', 'core.autocrlf', 'false');
+    run('remote', 'add', 'origin', repository);
+    const contents = 'first\n';
+    fs.writeFileSync(path.join(clone, 'service.ts'), contents);
+    run('add', 'service.ts');
+    run('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'base');
+    const head = run('rev-parse', 'HEAD');
+    const directory = path.join(
+        workspace,
+        'repos',
+        '.artifacts',
+        hashIdentity(configured.stateKey).slice(0, 16),
+        generationId,
+    );
+    fs.mkdirSync(directory, { recursive: true });
+    const entry = {
+        notebookId,
+        generationId,
+        snapshotId,
+        status: 'OK',
+        state_version: 2,
+        active: {
+            primary: {
+                phase: 'confirmed',
+                sourceId: 'source-a',
+                generationId,
+                snapshotId,
+                displayTitle: 'orders.md',
+                digest: 'c'.repeat(64),
+            },
+        },
+    };
+    const state = { [configured.stateKey]: entry };
+    const catalog = () =>
+        sourceCatalog(
+            notebookId,
+            'demo',
+            [
+                { id: 'source-a', title: 'orders.md', status: 2 },
+                { id: 'manual', title: 'orders.md', status: 2 },
+            ],
+            state,
+            (x) => x,
+        );
+    const manifest = {
+        artifact_schema_version: 2,
+        generation_id: generationId,
+        snapshot_id: snapshotId,
+        snapshot_type: 'local',
+        repo_identity: repository,
+        branch: 'develop',
+        source: configured.sourceName,
+        inventory: [{ path: 'service.ts', inclusion: 'included', raw_sha256: sha256(contents) }],
+    };
+    const save = () => fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(manifest));
+    save();
+    const selected = { notebook: notebookId, ids: ['source-a', 'manual'], publications: catalog().publications! };
+    const req = {
+        checkpoint: 'test',
+        finding_ids: ['A03'],
+        targets: [{ source_id: 'source-a', head, files: ['service.ts'], new_files: ['service.test.ts'] }],
+    };
+    const resolve = () =>
+        resolveImplementation(selected, state, [configured], workspace, git, implementationRequest(req));
+    return { ctx, clone, configured, git, state, entry, selected, req, manifest, save, resolve, catalog, run };
+}
+
+test('resolution pins the verified publication, task, selected ID and exact local bytes independently of a homonymous source', async (t) => {
+    const f = await setupImplementation(t);
+    const resolved = f.resolve();
+    assert.equal(resolved.plan?.targets[0]?.revision_status, 'MATCHED_CONTENT');
+    assert.equal(resolved.plan?.targets[0]?.directory, f.clone);
+    const target = f.req.targets[0]!;
+    target.source_id = 'manual';
+    assert.equal(f.resolve().sources[0]?.revision_status, 'UNVERIFIED');
+    target.source_id = 'source-a';
+    f.selected.ids = ['manual'];
+    assert(!f.resolve().plan);
+    f.selected.ids.push('source-a');
+    f.entry.status = 'PARCIAL';
+    assert.equal(f.resolve().sources[0]?.revision_status, 'STALE');
+    f.entry.status = 'OK';
+    f.state.duplicate = f.entry;
+    assert.equal(f.resolve().sources[0]?.revision_status, 'AMBIGUOUS');
+    delete f.state.duplicate;
+    f.entry.active.primary.digest = 'e'.repeat(64);
+    assert.equal(f.resolve().sources[0]?.revision_status, 'STALE');
+    f.entry.active.primary.digest = 'c'.repeat(64);
+    f.manifest.inventory[0]!.raw_sha256 = sha256('diverged');
+    f.save();
+    assert.equal(f.resolve().sources[0]?.revision_status, 'STALE');
+    f.manifest.inventory[0]!.raw_sha256 = sha256('first\n');
+    f.save();
+    target.files = ['../escape'];
+    assert.throws(f.resolve);
+    target.files = ['.env'];
+    assert.throws(f.resolve);
+    target.files = ['service.ts'];
+    target.new_files = ['service.ts'];
+    assert.throws(f.resolve);
+    target.new_files = [];
+    f.run('remote', 'set-url', 'origin', 'https://git.example.invalid/other');
+    assert(!f.resolve().plan);
+});
+
+test('a published Git snapshot requires the same commit and tree, then a changed HEAD invalidates the approved plan', async (t) => {
+    const f = await setupImplementation(t);
+    const snapshot = hashIdentity(['git-tree', f.run('rev-parse', 'HEAD^{tree}')]);
+    f.manifest.snapshot_type = 'git';
+    Object.assign(f.manifest, { commit: f.run('rev-parse', 'HEAD'), snapshot_id: snapshot });
+    f.entry.snapshotId = snapshot;
+    f.entry.active.primary.snapshotId = snapshot;
+    f.selected.publications = f.catalog().publications!;
+    f.save();
+    assert.equal(f.resolve().plan?.targets[0]?.revision_status, 'MATCHED_COMMIT');
+    f.run('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '--allow-empty', '-m', 'changed');
+    assert.equal(f.resolve().sources[0]?.revision_status, 'STALE');
+});
+
+test('a separate clone enforces scope through review, refuses replay, drift and reverted foreign commits', async (t) => {
+    const f = await setupImplementation(t);
+    const { plan, plan_sha256: key } = f.resolve();
+    assert(plan && key);
+    assert.throws(() => implementationCheckout({ ...f.ctx, root: f.clone }, plan, key, 'isolate'), /UNSAFE/);
+    assert.throws(
+        () => implementationCheckout(f.ctx, { ...plan, finding_ids: ['A02'] }, key, 'isolate'),
+        /PLAN_CHANGED/,
+    );
+    const checkout = implementationCheckout(f.ctx, plan, key, 'isolate');
+    const dest = checkout.repositories[0]!.directory;
+    const extra = path.join(f.ctx.root, 'shared.ts');
+    fs.linkSync(path.join(dest, 'service.ts'), extra);
+    assert.throws(() => implementationCheckout(f.ctx, plan, key, 'resume'), /UNSAFE_FILE/);
+    fs.unlinkSync(extra);
+    const run = (...args: string[]) => gitCommand(dest, args);
+    assert.notEqual(fs.realpathSync.native(dest), f.clone);
+    assert.equal(run('remote', 'get-url', 'origin'), repository);
+    assert.throws(() => implementationCheckout(f.ctx, plan, key, 'isolate'), /ALREADY_RESERVED/);
+    assert.equal(implementationCheckout(f.ctx, plan, key, 'resume').revision_sha256, checkout.revision_sha256);
+    assert.throws(() => implementationCheckout(f.ctx, plan, key, 'inspect'), /EMPTY_DIFF/);
+    const commit = () => {
+        run('add', '--all');
+        run('-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-m', 'fix');
+    };
+    fs.writeFileSync(path.join(dest, 'service.ts'), 'second\n');
+    fs.writeFileSync(path.join(dest, 'service.test.ts'), 'test\n');
+    assert.throws(() => implementationCheckout(f.ctx, plan, key, 'inspect'), /UNCOMMITTED/);
+    commit();
+    const inspected = implementationCheckout(f.ctx, plan, key, 'inspect');
+    assert.notEqual(inspected.revision_sha256, checkout.revision_sha256);
+    assert.deepEqual(inspected.repositories[0]?.paths, ['service.test.ts', 'service.ts']);
+    assert.equal(f.run('status', '--porcelain'), '');
+    assert.equal(f.run('branch', '--show-current'), 'develop');
+    assert.equal(fs.readFileSync(path.join(f.clone, 'service.ts'), 'utf8'), 'first\n');
+    fs.writeFileSync(path.join(dest, 'outside.ts'), 'forbidden');
+    commit();
+    fs.unlinkSync(path.join(dest, 'outside.ts'));
+    commit();
+    assert.throws(() => implementationCheckout(f.ctx, plan, key, 'inspect'), /OUT_OF_SCOPE/);
+});
+
+test('an implementation involving two repositories cannot pass inspection with only one committed change', async (t) => {
+    const f = await setupImplementation(t);
+    const plan = f.resolve().plan!;
+    const other = path.join(f.ctx.workspace, 'repos', 'repo-web__fixture');
+    gitCommand(f.ctx.workspace, ['clone', '--no-local', '--', f.clone, other]);
+    const otherURL = 'https://git.example.invalid/team/web.git';
+    gitCommand(other, ['remote', 'set-url', 'origin', otherURL]);
+    plan.targets.push({
+        ...plan.targets[0]!,
+        source_id: 'source-b',
+        repository: otherURL,
+        source_name: 'web',
+        directory: other,
+    });
+    const key = sha256(JSON.stringify(plan));
+    const checkout = implementationCheckout(f.ctx, plan, key, 'isolate');
+    assert.equal(new Set(checkout.repositories.map((r) => r.directory)).size, 2);
+    for (const [index, r] of checkout.repositories.entries()) {
+        const dir = r.directory;
+        fs.writeFileSync(path.join(dir, 'service.ts'), 'fixed ' + index + '\\n');
+        gitCommand(dir, ['-c', 'user.name=Test', '-c', 'user.email=test@example.invalid', 'commit', '-am', 'fix']);
+        if (!index) assert.throws(() => implementationCheckout(f.ctx, plan, key, 'inspect'), /EMPTY_DIFF/);
+    }
+    const inspected = implementationCheckout(f.ctx, plan, key, 'inspect');
+    assert.deepEqual(
+        inspected.repositories.map((r) => r.repository),
+        [repository, otherURL],
+    );
+    gitCommand(inspected.repositories[1]!.directory, [
+        'remote',
+        'set-url',
+        '--push',
+        'origin',
+        'https://git.example.invalid/wrong.git',
+    ]);
+    assert.throws(() => implementationCheckout(f.ctx, plan, key, 'inspect'), /CHECKOUT_MISMATCH/);
 });
 
 test('coordinate verification percent includes mismatches and unavailable checks, not semantic accuracy', () => {

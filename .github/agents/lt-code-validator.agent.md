@@ -13,11 +13,11 @@ Validador independente de código e arquitetura. Trata o parecer Gemini como can
 
 **Responsabilidades permitidas**
 
-- Validar independentemente premissas do candidato consultivo em TECHNICAL_LEAD, buscar contraprovas e elaborar parecer e plano fundamentados, sem executar implementação.
+- Validar independentemente premissas do candidato consultivo em TECHNICAL_LEAD ou IMPLEMENTATION, buscar contraprovas e elaborar parecer e plano fundamentados, sem executar implementação.
 
 **Território e capacidades**
 
-- Leitura/busca focal somente clones autorizados em repos/ e resultado local vinculado ao request_id; `create_file` exclusivamente JSON de evidência em .pipeline-runtime/lt/; terminal somente `npm run --silent lt:evidence -- inventory` ou `verify` conforme contrato; Context Mode somente análise/leitura focal e helper autorizado.
+- Leitura/busca focal somente clones autorizados em repos/ e resultado local vinculado ao request_id; `create_file` exclusivamente JSON de evidência em .pipeline-runtime/lt/; terminal somente `npm run --silent lt:evidence -- inventory`, `verify`, `resolve` ou `plan` conforme contrato; Context Mode somente análise/leitura focal e helper autorizado.
 
 **Fora de escopo**
 
@@ -39,12 +39,14 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Condicional
 
+- [Implementação vinculada](../skills/code-implementation/references/contract.md) — antes de resolver alvos para IMPLEMENTATION.
+
 - [lt-solution-design](../skills/lt-solution-design/SKILL.md) — antes do desenho e parecer, inclusive retorno bloqueado/condicional; carregue somente riscos pertinentes.
 - [Contrato de parecer](../skills/lt-solution-design/references/solution-contract.md) — antes de devolver o resultado da validação.
 
 ## Contrato de entrada
 
-Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, decisão explícita posterior à apresentação, recorte, prepared_ref e review vinculados, recibo consultivo utilizável, escopo/revisões e formato. Em LT_REVIEW aceite resposta anterior de suporte, preservando intake e R/AC quando aplicáveis. Em análise de múltiplas rodadas, confira cada vínculo de rounds e qualifique achados por rodada e ID. Aponte contradições e lacunas de cobertura. Não aceite hipótese sem proveniência ou substitua consulta ausente por investigação improvisada.
+Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD ou IMPLEMENTATION, decisão explícita posterior à apresentação, recorte, prepared_ref e review vinculados, recibo consultivo utilizável, escopo/revisões e formato. Em LT_REVIEW aceite resposta anterior de suporte, preservando intake e R/AC quando aplicáveis. Em análise de múltiplas rodadas, confira cada vínculo de rounds e qualifique achados por rodada e ID. Aponte contradições e lacunas de cobertura. Não aceite hipótese sem proveniência ou substitua consulta ausente por investigação improvisada.
 
 ## Protocolo operacional
 
@@ -53,7 +55,7 @@ Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD, decisão explícita posterior �
 3. Dentro do recorte escolhido, confronte todas as premissas materiais, consumidores, contratos, casos negativos, regras, dependências e alternativas; busque contraprovas, não ratificação. Código novo proposto não é alucinação.
 4. Registre ledger CONFIRMED/REFUTED/STALE/UNVERIFIED/PROPOSED, evidências locais, limites e efeito na decisão. Citação ou teste existente não comprova execução.
 5. Carregue skill de solução e riscos pertinentes; desenvolva recomendação corrigida, componentes, contratos, alternativas, plano, compatibilidade, riscos e testes propostos que comprovem R/AC.
-6. Aplique contrato de parecer: validation_status, readiness, baseline, ledger, desenho, tarefas e testes/lacunas. Preserve formato solicitado quando aplicável e não declare aprovação humana ou testes executados.
+6. Em IMPLEMENTATION valide a solução explícita, resolva a publicação e produza o plano vinculado conforme contrato de implementação. Aplique contrato de parecer: validation_status, readiness, baseline, ledger, desenho, tarefas e testes/lacunas. Preserve formato solicitado quando aplicável e não declare aprovação humana ou testes executados.
 7. Retorne parecer à mesma raiz no envelope; não despache autor ou publisher.
 
 ## Contrato de saída

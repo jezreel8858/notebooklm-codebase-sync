@@ -12,6 +12,8 @@ export const tasks = {
     'prompt-engineer': ['REFINE_PROMPT', 'RECOVER_PREPARATION', 'SELECT_CONTEXT'],
     'notebooklm-consultant': ['CONSULT', 'RECOVER_CONSULTATION'],
     'lt-code-validator': ['VALIDATE_CODE'],
+    'code-implementer': ['IMPLEMENT', 'FIX_IMPLEMENTATION', 'PUBLISH_PR', 'RECONCILE_PR'],
+    'code-reviewer': ['REVIEW_IMPLEMENTATION'],
     'docs-engineer': ['AUTHOR_DELIVERABLE'],
     'jira-publisher': ['PREPARE', 'APPLY', 'RECONCILE_PUBLICATION'],
 };
@@ -141,6 +143,84 @@ function bindsReview(ref: Record<string, unknown>, r: Record<string, unknown>, r
     );
 }
 
+function digest(value: unknown): value is string {
+    return text(value) && digestPattern.test(value);
+}
+function implementationExchange(
+    task: unknown,
+    payload: Record<string, unknown>,
+    outcome: unknown,
+    result: Record<string, unknown>,
+) {
+    const { plan_sha256, revision_sha256, status } = result;
+    if (!digest(plan_sha256) || plan_sha256 !== payload.plan_sha256 || !digest(revision_sha256))
+        return 'INVALID_RECEIPT';
+    if (task === 'IMPLEMENT' || task === 'FIX_IMPLEMENTATION') {
+        if (
+            payload.implementation_authorized !== true ||
+            payload.unchanged !== true ||
+            (task === 'FIX_IMPLEMENTATION' &&
+                (!digest(payload.revision_sha256) || payload.revision_sha256 === revision_sha256))
+        )
+            return 'INVALID_RECEIPT';
+        if (status === 'TESTS_FAILED' && outcome === 'partial') return 'CHECK_GAPS';
+        return status === 'IMPLEMENTED' && outcome === 'completed' && result.tests_passed === true
+            ? 'REVIEW_REQUIRED'
+            : 'INVALID_RECEIPT';
+    }
+    if (payload.revision_sha256 !== revision_sha256) return 'INVALID_RECEIPT';
+    if (task === 'REVIEW_IMPLEMENTATION') {
+        if (
+            status === 'CHANGES_REQUESTED' &&
+            outcome === 'partial' &&
+            Array.isArray(result.findings) &&
+            result.findings.length
+        )
+            return 'CHECK_GAPS';
+        return status === 'REVIEWED' &&
+            outcome === 'completed' &&
+            payload.tests_passed === true &&
+            Array.isArray(result.findings) &&
+            result.findings.length === 0
+            ? 'REVIEWED'
+            : 'INVALID_RECEIPT';
+    }
+    if (task === 'PUBLISH_PR' && (payload.pr_authorized !== true || payload.reviewed_revision !== revision_sha256))
+        return 'INVALID_RECEIPT';
+    if (outcome === 'pending' && status === 'UNVERIFIED_EFFECT') return 'RECONCILE_ONLY';
+    if (
+        status !== 'PR_VERIFIED' ||
+        outcome !== 'completed' ||
+        !Array.isArray(payload.repositories) ||
+        !payload.repositories.length ||
+        !Array.isArray(result.pull_requests) ||
+        result.pull_requests.length !== payload.repositories.length
+    )
+        return 'INVALID_RECEIPT';
+    const targets = payload.repositories;
+    return result.pull_requests.every((pr: unknown, i: number) => {
+        const t: unknown = targets[i];
+        return (
+            isRecord(t) &&
+            isRecord(pr) &&
+            text(t.repository) &&
+            pr.repository === t.repository &&
+            text(t.base) &&
+            pr.base === t.base &&
+            text(t.branch) &&
+            pr.branch === t.branch &&
+            text(t.head) &&
+            /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(t.head) &&
+            pr.head === t.head &&
+            pr.draft === true &&
+            text(pr.url) &&
+            pr.url.startsWith('https://')
+        );
+    })
+        ? 'COMPLETE'
+        : 'INVALID_RECEIPT';
+}
+
 /** Offline contract check over an observed pair. Domain evidence and actual effects still require review. */
 export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown>) {
     if (!validHandoff(h) || !validReceipt(r) || !matchesReceipt(h, r)) return 'INVALID_RECEIPT';
@@ -174,7 +254,23 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
             return h.task !== 'PREPARE' && (status === 'VERIFIED' || status === 'NO_CHANGE') && outcome === 'completed'
                 ? 'COMPLETE'
                 : 'INVALID_RECEIPT';
+        case 'code-implementer':
+        case 'code-reviewer':
+            return implementationExchange(h.task, h.payload, outcome, result);
         case 'lt-code-validator':
+            if (
+                h.payload.intent === 'IMPLEMENT' &&
+                outcome === 'completed' &&
+                (result.unchanged !== true ||
+                    !digest(result.plan_sha256) ||
+                    !text(result.request) ||
+                    !text(h.payload.checkpoint) ||
+                    result.checkpoint !== h.payload.checkpoint ||
+                    !Array.isArray(h.payload.finding_ids) ||
+                    !h.payload.finding_ids.length ||
+                    !isDeepStrictEqual(h.payload.finding_ids, result.finding_ids))
+            )
+                return 'INVALID_RECEIPT';
             if (result.validation_status !== 'COMPLETE' && result.validation_status !== 'PARTIAL')
                 return 'INVALID_RECEIPT';
             if (result.readiness === 'CONDITIONAL' && outcome === 'partial') return 'CHECK_GAPS';
