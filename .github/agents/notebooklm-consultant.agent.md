@@ -45,17 +45,17 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ## Contrato de entrada
 
-Handoff CONSULT ou RECOVER_CONSULTATION com payload.prepared_ref (request_id, sha256, source_receipt_id) publicado pelo prompt-engineer e raiz original no envelope. A referência identifica o recibo e os metadados exatos; não exija question inline. Ausência, divergência ou referência de outra etapa bloqueiam antes do terminal.
+Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com prepared_ref (request_id, sha256, source_receipt_id) publicado pelo prompt-engineer no payload. A identidade --root-agent deriva exclusivamente de handoff.from (agent-root ou lt-root), nunca do workspace. A referência identifica o recibo e os metadados exatos; não exija question inline. Ausência, divergência ou referência de outra etapa bloqueiam antes do terminal.
 
 ## Protocolo operacional
 
-1. Carregue Pre-fetch essencial; valide envelope, tarefa e capacidades. Em TECHNICAL_LEAD, preserve propostas e premissas para contraprovas do validador.
+1. Carregue Pre-fetch essencial; valide envelope completo, from/to, tarefa e capacidades. Sem identidade canônica válida, devolva INVALID_HANDOFF antes do terminal. Em TECHNICAL_LEAD, preserve propostas e premissas para contraprovas do validador.
 2. Confira forma/correlação da referência por notebook-terminal; não abra o artefato. O helper valida bytes, hash, status, identidade e destino antes da reserva e retorna `preparation` projetada para normalização, sem question.
 3. Em RECOVER_CONSULTATION, aguarde a mesma sessão ou use exclusivamente `recover-prepared` com a mesma referência. Não submete mesmo sem reserva.
 4. Em CONSULT, execute uma vez `prepared` com os parâmetros do contrato em primeiro plano; não use a CLI manual nem chame notebook_query/start/status diretamente.
 5. Confira a projeção `preparation` e o status devolvidos; preserve modo, escopo, formato e destino observado. Só após retorno validado, aplique saída resumida e leitura seletiva do resultado conforme notebook-terminal; use ctx_execute somente quando disponível/autorizado. Se espera interrompida, preserve o ID e resultado pendente, sem nova criação.
 6. Carregue os contratos condicionais de retorno; normalize pelo contrato de resposta e política de evidências; preserve transport_status, grounding, coordenadas, citações, limitações, flow e diagrama solicitado integralmente quando disponível. Leia todas as partes materiais antes de consolidar, nunca apresente fragmento como diagrama completo. Em LT, preserve extensão de retorno. Não reconsulte por formato incompleto.
-7. Retorne recibo compactado à raiz, nunca diretamente ao validador. Falha de transporte não é conclusão sobre o ecossistema.
+7. Retorne recibo diretamente à raiz como resposta do subagente, sem echo/printf ou outro comando de terminal, nunca diretamente ao validador. Falha de transporte não é conclusão sobre o ecossistema.
 
 ## Contrato de saída
 
