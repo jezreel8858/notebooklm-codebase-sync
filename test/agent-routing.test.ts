@@ -528,6 +528,7 @@ test('catalog covers every workspace agent exactly once with real profile and co
 });
 
 test('every profile has exactly its authorized tools; new capabilities require an explicit test change', () => {
+    const shared = ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume'];
     const expected: Record<string, string[]> = {
         'agent-root': ['read_file', 'run_subagent', 'workflow-contract/check_workflow'],
         'agent-router': ['read_file'],
@@ -543,7 +544,6 @@ test('every profile has exactly its authorized tools; new capabilities require a
         ],
         'lt-code-validator': [
             'context-mode/ctx_execute',
-            'context-mode/ctx_search',
             'create_file',
             'file_search',
             'grep_search',
@@ -572,7 +572,7 @@ test('every profile has exactly its authorized tools; new capabilities require a
     };
     assert.deepEqual(Object.keys(catalog.agents).sort(), Object.keys(expected).sort());
     for (const [id, entry] of Object.entries(catalog.agents)) {
-        assert.deepEqual([...readProfile(entry.profile).tools].sort(), expected[id], id);
+        assert.deepEqual([...readProfile(entry.profile).tools].sort(), [...expected[id]!, ...shared].sort(), id);
     }
     assert.deepEqual(
         Object.keys(catalog.agents).filter((id) => catalog.agents[id]?.role === 'orchestrator'),
@@ -868,6 +868,7 @@ test('every agent declares essential and phase-specific instructions with existi
                 '.github/skills/agent-orchestration/SKILL.md',
                 '.github/skills/agent-orchestration/references/handoff.md',
                 '.github/skills/agent-orchestration/references/routing.md',
+                '.github/skills/context-mode-usage/SKILL.md',
                 'AGENTS.md',
             ]);
             assert.deepEqual(conditional, []);
@@ -881,19 +882,11 @@ test('every agent declares essential and phase-specific instructions with existi
     assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
 });
 
-test('only Context Mode consumers load its policy before choosing the relevant operation', () => {
+test('every agent loads the common reading policy before role-specific instructions', () => {
     const policy = '.github/skills/context-mode-usage/SKILL.md';
     for (const [id, entry] of Object.entries(catalog.agents)) {
-        const tools = readProfile(entry.profile).tools;
-        const { essential, conditional } = prefetchPaths(entry.profile);
-        const enabled = tools.some((tool) => tool.startsWith('context-mode/'));
-        assert.equal(enabled, [...essential, ...conditional].includes(policy), id);
-        if (id === 'lt-code-validator') {
-            assert(essential.includes(policy), id);
-        } else if (id === 'notebooklm-consultant' || id === 'prompt-engineer') {
-            assert(conditional.includes(policy), id);
-            assert(!essential.includes(policy), id);
-        }
+        const { essential } = prefetchPaths(entry.profile);
+        assert.deepEqual(essential.slice(0, 2), ['AGENTS.md', policy], id);
     }
 });
 

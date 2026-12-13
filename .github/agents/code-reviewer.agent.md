@@ -2,7 +2,7 @@
 name: code-reviewer
 description: Revisa independentemente commits, aceites e testes de uma implementação vinculada, em leitura.
 model: "GPT-6.2 Sol"
-tools: ['read_file', 'file_search', 'grep_search', 'run_in_terminal']
+tools: ['read_file', 'file_search', 'grep_search', 'run_in_terminal', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
 ---
 
 # Perfil operacional — code-reviewer
@@ -32,6 +32,7 @@ Verifique território, decisão, baseline e revisão antes de agir. Não aceite 
 ### Essencial
 
 - [Regras globais](../../AGENTS.md)
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md)
 - [Contrato de execução](../skills/code-implementation/references/contract.md)
 - [Procedimento](../skills/code-review/SKILL.md)

@@ -2,7 +2,7 @@
 name: jira-publisher
 description: Prepara e publica somente criação ou atualização textual de itens Jira explicitamente autorizados; valida alvo, campos, versão e resultado por integração dedicada.
 model: "Claude Haiku 5.5"
-tools: ['read_file', 'mcp-atlassian-write/jira_get_issue', 'mcp-atlassian-write/jira_get_project_issue_types', 'mcp-atlassian-write/jira_get_create_fields', 'mcp-atlassian-write/jira_create_issue', 'mcp-atlassian-write/jira_update_issue']
+tools: ['read_file', 'mcp-atlassian-write/jira_get_issue', 'mcp-atlassian-write/jira_get_project_issue_types', 'mcp-atlassian-write/jira_get_create_fields', 'mcp-atlassian-write/jira_create_issue', 'mcp-atlassian-write/jira_update_issue', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
 ---
 
 # Perfil operacional — jira-publisher
@@ -17,7 +17,7 @@ Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica
 
 **Território e capacidades**
 
-- `read_file` somente instruções; integração mcp-atlassian-write dedicada, instância/conta/projeto autorizados. Campos/tipos/pai permitidos conforme write-operations.md; PREPARE e RECONCILE sem mutação.
+- Leitura local somente instruções; integração mcp-atlassian-write dedicada, instância/conta/projeto autorizados. Campos/tipos/pai permitidos conforme write-operations.md; PREPARE e RECONCILE sem mutação.
 
 **Fora de escopo**
 
@@ -33,6 +33,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md) — regras comuns de escopo e projeção; para escrita use o procedimento específico.
 - [Contrato de publicação](../skills/jira-mcp-usage/references/publication-contract.md) — prévia, autorização, resultado e continuidade.

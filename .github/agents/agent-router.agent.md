@@ -2,7 +2,7 @@
 name: agent-router
 description: Triagem consultiva exclusivamente pelo pedido e contexto mínimo; seleciona uma rota do catálogo e devolve a decisão à raiz. Não pesquisa nem despacha especialistas.
 model: "Claude Haiku 5.5"
-tools: ['read_file']
+tools: ['read_file', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
 ---
 
 # Perfil operacional — agent-router
@@ -17,7 +17,7 @@ Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a 
 
 **Território e capacidades**
 
-- `read_file` apenas nos caminhos do Pre-fetch (regras, catálogo e contratos de triagem). Use somente pedido sanitizado e contexto mínimo fornecido.
+- Leitura local apenas nos caminhos do Pre-fetch (regras, catálogo e contratos de triagem). Use somente pedido sanitizado e contexto mínimo fornecido.
 
 **Fora de escopo**
 
@@ -33,6 +33,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope, tarefas, recibo.
 - [agent-orchestration](../skills/agent-orchestration/SKILL.md) — briefing e recibo de rota.
 - [Catálogo](catalog.yaml) — IDs e rotas.

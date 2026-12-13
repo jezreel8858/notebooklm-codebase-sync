@@ -52,7 +52,7 @@ Com um parecer atual, solicite "Gere um .md dessa solução", "Formate como hist
 
 ## Context Mode e orçamento de investigação
 
-Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validator usa processamento local focal e a skill compartilhada, sem alterar o papel do lt:evidence; o consultor reduz a saída inicial sem mudar o journal. O source-discovery faz projeção Jira na origem; a raiz recebe intake compacto, sem scripts nem respostas brutas. O router não usa Context Mode nem investiga. Não dependa de hooks automáticos no IntelliJ.
+Configure o MCP conforme [guia Context Mode](context-mode.md). O lt-code-validator usa processamento local focal e a skill compartilhada, sem alterar o papel do lt:evidence; o consultor reduz a saída inicial sem mudar o journal. O source-discovery faz projeção Jira na origem; a raiz recebe intake compacto, sem scripts nem respostas brutas. O router usa Context Mode somente no Pre-fetch e na retomada de seu próprio contexto de triagem. Não dependa de hooks automáticos no IntelliJ.
 
 ## Controle de contexto do Jira
 

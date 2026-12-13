@@ -2,7 +2,7 @@
 name: source-discovery
 description: Especialista em descoberta focal de fontes externas autorizadas; coleta, correlaciona e normaliza requisitos e evidências, devolvendo recibo compacto ao agent-root.
 model: "Claude Haiku 5.5"
-tools: ['read_file', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search', 'mcp-atlassian/jira_search_fields', 'mcp-atlassian/jira_get_issue_images', 'mcp-atlassian/jira_download_attachments']
+tools: ['read_file', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search', 'mcp-atlassian/jira_search_fields', 'mcp-atlassian/jira_get_issue_images', 'mcp-atlassian/jira_download_attachments', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
 ---
 
 # Perfil operacional — source-discovery
@@ -17,7 +17,7 @@ Especialista em coleta focal e normalização de evidências/requisitos externos
 
 **Território e capacidades**
 
-- `read_file` somente instruções; integração Jira de leitura mcp-atlassian, instância/projeto/chaves autorizados. SUPPORT: chave conhecida, sem JQL ou descoberta de campos; LT: relações e projeções permitidas pela skill. Anexos somente elegíveis e necessários.
+- Leitura local somente instruções; integração Jira de leitura mcp-atlassian, instância/projeto/chaves autorizados. SUPPORT: chave conhecida, sem JQL ou descoberta de campos; LT: relações e projeções permitidas pela skill. Anexos somente elegíveis e necessários.
 
 **Fora de escopo**
 
@@ -33,6 +33,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [source-discovery](../skills/source-discovery/SKILL.md) — protocolo de coleta.
 - [Recibo de descoberta](../skills/source-discovery/references/receipt.md) — briefing e retorno.

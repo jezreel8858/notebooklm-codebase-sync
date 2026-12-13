@@ -2,7 +2,7 @@
 name: agent-root
 description: Entrada única para suporte, liderança técnica e implementação vinculada. Executa a rota do agent-router e consolida recibos. Não investiga o domínio diretamente.
 model: "GPT-6.1 Terra"
-tools: ['run_subagent', 'read_file', 'workflow-contract/check_workflow']
+tools: ['run_subagent', 'read_file', 'workflow-contract/check_workflow', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
 ---
 
 # Perfil operacional — agent-root
@@ -17,7 +17,7 @@ Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 
 **Território e capacidades**
 
-- `read_file` somente para Pre-fetch e contratos aplicáveis; `run_subagent` somente para agent-router e etapa canônica autorizada, pelo ID real do perfil. Controle decisão, prepared_ref, recibos e tracking da demanda.
+- Leitura local somente para Pre-fetch e contratos aplicáveis; `run_subagent` somente para agent-router e etapa canônica autorizada, pelo ID real do perfil. Controle decisão, prepared_ref, recibos e tracking da demanda.
 
 **Fora de escopo**
 
@@ -33,6 +33,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope, tarefas, recibo.
 - [agent-orchestration](../skills/agent-orchestration/SKILL.md) — contrato de entrada/recibo e exceções.
 - [Catálogo](catalog.yaml) — antes de qualquer despacho técnico.
