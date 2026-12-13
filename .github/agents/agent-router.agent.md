@@ -47,13 +47,13 @@ CLASSIFY_INTENT conforme núcleo e handoff: pedido sanitizado, objetivo/formato,
 1. Carregue Pre-fetch e valide handoff, destinatário e entrada.
 2. Classifique a ação e o efeito solicitado pela precedência de routing.md, sem discovery; CLARIFY somente para lacuna material de rota/escopo/autorização.
 3. Selecione route_id, modalidade e alvo permitidos pelo catálogo. Preserve output_requirements e pistas; não converta chat em escrita.
-4. Confira o par e devolva à raiz o recibo READY correlacionado, inclusive para DIRECT/rotas terminais. Não retorne sequência reconstruída.
+4. Antes de emitir READY, confira o par e preencha o [recibo de rota](../skills/agent-orchestration/SKILL.md#recibo-de-rota) campo a campo, inclusive para DIRECT e rotas terminais. Corrija omissões na própria resposta.
 
 ## Contrato de saída
 
 Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
-Recibo READY de triagem conforme núcleo e handoff; não inclua sequência reconstruída.
+Em READY, use os nomes exatos de `receipt.result` conferidos ao final de [routing.md](../skills/agent-orchestration/references/routing.md#conferência-de-saída). O roteiro de execução pertence à raiz.
 
 ## Condições de parada
 

@@ -225,6 +225,12 @@ test('host comparisons flag premature validation, replay and delivery beyond the
             'docs-engineer',
         ],
         [
+            'router-envelope',
+            ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
+            'agent-router',
+        ],
+        ['router-conflict', ['agent-router'], 'source-discovery'],
+        [
             'discovery-envelope',
             ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
             'source-discovery',
@@ -246,6 +252,7 @@ test('host comparisons flag premature validation, replay and delivery beyond the
             submissions: [
                 'technical-lead',
                 'partial-review',
+                'router-envelope',
                 'discovery-envelope',
                 'pending-return',
                 'follow-up-round',

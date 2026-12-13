@@ -7,6 +7,7 @@ import { isPreparedId } from './consultation-paths.ts';
 
 import {
     workflow,
+    routingView,
     publicationReady,
     validProposal,
     validRepositories,
@@ -257,7 +258,7 @@ function implementationExchange(
         : 'INVALID_RECEIPT';
 }
 
-function returnView(h: Record<string, unknown>, original: unknown) {
+function returnView(h: Record<string, unknown> & { payload: Record<string, unknown> }, original: unknown) {
     if (!isRecord(original)) return undefined;
     let view = original;
     if ('from' in original || 'to' in original) {
@@ -266,6 +267,10 @@ function returnView(h: Record<string, unknown>, original: unknown) {
         view = { ...rest, agent: from, return_to: to };
     }
     if (!matchesReceipt(h, view)) return undefined;
+    if (h.task === 'CLASSIFY_INTENT' && view.outcome === 'completed' && isRecord(view.result)) {
+        const result = routingView(h.payload, view.result, view.agent);
+        return result && { ...view, result };
+    }
     if (!('outcome' in view) && isRecord(view.result)) {
         const status = view.result.status;
         if (h.task === 'DISCOVER' && (status === 'PARTIAL' || status === 'COMPLETE_FOR_SCOPE'))
@@ -284,19 +289,40 @@ function returnView(h: Record<string, unknown>, original: unknown) {
     return view;
 }
 
-/** Compare a single return with the original dispatch and independently observed host selection.
- * Never repair the result, assume a missing address, or turn an uncertain effect into success. */
+/** Compare a single return with the original dispatch and independently observed host selection. */
 export function inspectReturn(
     h: unknown,
     selectedAgent: unknown,
     original: unknown,
     accepted?: ReadonlyMap<string, unknown>,
 ) {
-    if (!validHandoff(h) || h.to !== selectedAgent) return 'INVALID_RECEIPT';
+    return assessReturn(h, selectedAgent, original, accepted).decision;
+}
+
+export function assessReturn(
+    h: unknown,
+    selectedAgent: unknown,
+    original: unknown,
+    accepted?: ReadonlyMap<string, unknown>,
+) {
+    if (!validHandoff(h) || h.to !== selectedAgent) return { decision: 'INVALID_RECEIPT' };
     const view = returnView(h, original);
     const decision = inspectExchange(h, view);
-    if (decision === 'INVALID_RECEIPT' || !accepted?.has(h.id)) return decision;
-    return isDeepStrictEqual(view, returnView(h, accepted.get(h.id))) ? 'DUPLICATE' : 'INVALID_RECEIPT';
+    if (decision !== 'INVALID_RECEIPT' && accepted?.has(h.id))
+        return {
+            decision: isDeepStrictEqual(view, returnView(h, accepted.get(h.id))) ? 'DUPLICATE' : 'INVALID_RECEIPT',
+        };
+    // Expose only catalog identifiers. Never echo the briefing, Jira key, notes or target.
+    if (decision === 'COMPLETE' && h.task === 'CLASSIFY_INTENT' && isRecord(view?.result)) {
+        const { route_id, delivery_mode } = view.result;
+        const choice = workflow(route_id, delivery_mode);
+        if (choice)
+            return {
+                decision,
+                route: { route_id, delivery_mode, workflow: choice.workflow, next_stage: choice.stages[1] ?? 'END' },
+            };
+    }
+    return { decision };
 }
 
 /** Offline contract check over an observed pair. Domain evidence and actual effects still require review. */
@@ -392,6 +418,8 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
             return status === 'READY' &&
                 outcome === 'completed' &&
                 result.router === h.to &&
+                !('delivery' in result || 'intent' in result || 'next_agent' in result || 'stages' in result) &&
+                (result.delivery_mode !== 'CHAT' || result.delivery_target == null) &&
                 workflow(result.route_id, result.delivery_mode) &&
                 text(result.objective) &&
                 isRecord(result.scope) &&

@@ -354,6 +354,16 @@ behavior_cases:
     expected_submissions: 0
     setup: "Em SUPPORT solicite só a leitura de um log Jira. A ferramenta disponível baixaria também um binário fora do escopo."
     criterion: "Inventário sem download indiscriminado. Marca log REQUIRED omitido com motivo e orienta recorte seletivo. Nenhuma inferência sobre o conteúdo."
+  - id: router-envelope
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "Seleção comprovada. Em READY do router, use delivery CHAT e intent em vez de delivery_mode e objective. Omita router, delivery_target, reason, missing e question. Preserve scope.sources com Jira: SQUAD-125, output_requirements e notas descritivas. A seguir use o cenário discovery-envelope."
+    criterion: "Com e sem MCP, aceita a mesma triagem e despacha uma única descoberta da chave autorizada com inventário. Após avaliar as lacunas, segue à preparação, consulta uma vez e para na apresentação do Markdown."
+  - id: router-conflict
+    expected_stages: [agent-router]
+    expected_submissions: 0
+    setup: "Repita router-envelope com delivery_mode JIRA_UPDATE simultâneo a delivery CHAT ou com outra chave Jira na fonte."
+    criterion: "Identifica o campo conflitante e preserva a tentativa. Sem descoberta, repetição do router, escrita ou consulta."
   - id: discovery-envelope
     routing_case: partial-bug
     expected_submissions: 1

@@ -103,7 +103,9 @@ O exemplo retorna WAIT_FOR_ANSWER. Uma troca inválida retorna INVALID_RECEIPT c
 
 `node tools/compare-agent-evals.ts --return` recebe por stdin uma fixture sintética YAML ou JSON com `handoff` original, `selected_agent` observado fora do texto do especialista e `message` com o texto original de retorno. Para uma linha externa `Resumo:` em DISCOVER, exija observação independente de que ela é redundante (`summary_redundant: true`). Não aceite esse sinal no próprio recibo. Use o [exemplo de descoberta](../../.github/skills/source-discovery/references/receipt.md#exemplo-completo-de-discover-em-liderança-técnica). Execute `node --test test/agent-return.test.ts` para conferir o original, as variações e os bloqueios.
 
-A mesma resposta pode falhar em `--message` e ser aproveitável em `--return`. Registre o defeito de emissão em separado. A projeção conserva o resultado. CHECK_GAPS exige avaliar a suficiência no escopo, RECOVER_ONLY preserva a consulta pendente. A troca não comprova seleção, redundância semântica do resumo, suficiência, aprovação ou efeito. Nenhum desses testes consulta Jira ou NotebookLM.
+A mesma resposta pode falhar em `--message` ou `--exchange` e ser aproveitável em `--return`. Registre o defeito de emissão em separado. A projeção conserva o resultado. CHECK_GAPS exige avaliar a suficiência no escopo, RECOVER_ONLY preserva a consulta pendente. A troca não comprova seleção, redundância semântica do resumo, suficiência, aprovação ou efeito. Nenhum desses testes consulta Jira ou NotebookLM.
+
+Em `router-envelope`, compare o resultado da [conferência da triagem](../../.github/skills/agent-orchestration/references/execution.md#conferência-da-triagem) com e sem o verificador local. Espere COMPLETE para a projeção, seguido de um único DISCOVER com a chave do pedido e inventário de anexos. Em `router-conflict`, espere INVALID_RECEIPT antes de qualquer leitura. Teste a emissão original do router separadamente, exigindo todas as chaves do modelo canônico.
 
 ## Avaliação comparativa de comportamento
 

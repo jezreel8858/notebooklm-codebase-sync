@@ -1,7 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import { isRecord } from '../src/shared/validation.ts';
 import { consultationInput, validHandoff, digestPattern } from './agent-communication.ts';
-import { checkReturnFixture } from './compare-agent-evals.ts';
+import { assessReturnMessage } from './compare-agent-evals.ts';
 import { workflow, authorizedPreview, validRepositories, verifiedTests } from './workflow-rules.ts';
 
 const operations = ['validate_route', 'validate_handoff', 'validate_receipt', 'evaluate_transition'];
@@ -45,9 +45,17 @@ function taskMatches(agent: unknown, task: unknown, route: unknown) {
 
 // The accepted prefix is supplied by the host, never by a receipt. No state is persisted here.
 export function checkWorkflow(input: unknown) {
+    return workflowResult(input).decision;
+}
+
+function workflowResult(input: unknown) {
+    if (isRecord(input) && input.operation === 'validate_receipt') return assessReturnMessage(input);
+    return { decision: checkStep(input) };
+}
+
+function checkStep(input: unknown) {
     if (!isRecord(input)) return 'INVALID_INPUT';
     const { operation, route_id, delivery_mode, handoff: h, accepted_stages: done } = input;
-    if (operation === 'validate_receipt') return checkReturnFixture(JSON.stringify(input));
     if (operation === 'validate_handoff' && validHandoff(h) && h.to === 'agent-router')
         return done === undefined || (Array.isArray(done) && !done.length) ? 'HANDOFF' : 'INVALID_TRANSITION';
     const choice = workflow(route_id, delivery_mode);
@@ -152,8 +160,11 @@ function respond(line: string) {
             case 'tools/call': {
                 if (!isRecord(req.params) || req.params.name !== tool.name || !isRecord(req.params.arguments))
                     return error(-32602, 'Invalid params');
-                const result = checkWorkflow(req.params.arguments);
-                return ok({ content: [{ type: 'text', text: result }], isError: result.startsWith('INVALID_') });
+                const result = workflowResult(req.params.arguments);
+                const content = [{ type: 'text', text: result.decision }];
+                if ('route' in result && result.route)
+                    content.push({ type: 'text', text: JSON.stringify(result.route) });
+                return ok({ content, isError: result.decision.startsWith('INVALID_') });
             }
             default:
                 return error(-32601, 'Method not found');

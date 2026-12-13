@@ -35,6 +35,148 @@ const variant = { id, from: receipt.agent, to: receipt.return_to, task, result }
 const message = '```yaml\n' + stringify({ receipt: variant }) + '```\nResumo: duas chamadas, sem aceite explícito.';
 const observed = { handoff, selected_agent: handoff.to, message, summary_redundant: true };
 
+// Synthetic replay of the host's second failure, before any Jira call.
+const triage = {
+    id: 'T01-01-01',
+    from: 'agent-root',
+    to: 'agent-router',
+    task: 'CLASSIFY_INTENT',
+    payload: {
+        request: 'Identifique o problema do subbug SQUAD-125 no Jira e retorne a solução técnica.',
+        previous_route: null,
+    },
+};
+const decision = {
+    status: 'READY',
+    route_id: 'LT_EXTERNAL_NOTEBOOK',
+    delivery: 'CHAT',
+    intent: 'Identificar o problema do subbug SQUAD-125 e retornar a solução técnica.',
+    output_requirements: { format: null, diagram_type: null, requirements: ['problema', 'solução técnica'] },
+    scope: {
+        sources: ['Jira: SQUAD-125'],
+        notebook_id: null,
+        repositories: [],
+        target_hints: ['SQUAD-125'],
+        revision: null,
+        environment: null,
+        discover_integrations: null,
+    },
+    previous_route: null,
+    notes: ['Coleta Jira necessária.', 'Entrega somente no chat.', 'A chave é uma pista de alvo.'],
+};
+const routed = {
+    id: triage.id,
+    agent: triage.to,
+    return_to: triage.from,
+    task: triage.task,
+    outcome: 'completed',
+    result: decision,
+};
+const routeObservation = {
+    handoff: triage,
+    selected_agent: triage.to,
+    message: '```yaml\n' + stringify({ receipt: routed }) + '```',
+};
+
+test('observed CHAT routing survives field drift and continues through the original DISCOVER attempt', () => {
+    const before = structuredClone(routed);
+    assert.equal(inspectExchange(triage, routed), 'INVALID_RECEIPT');
+    assert.equal(inspectReturn(triage, triage.to, routed), 'COMPLETE');
+    assert.deepEqual(routed, before);
+    assert.equal(checkReturnFixture(JSON.stringify(routeObservation)), 'COMPLETE');
+    assert.equal(checkWorkflow({ operation: 'validate_receipt', ...routeObservation }), 'COMPLETE');
+    const route = { route_id: decision.route_id, delivery_mode: decision.delivery, accepted_stages: [triage.to] };
+    assert.equal(checkWorkflow({ operation: 'evaluate_transition', ...route }), handoff.to);
+    assert.equal(checkWorkflow({ operation: 'validate_handoff', ...route, handoff }), 'HANDOFF');
+    assert.equal(checkWorkflow({ operation: 'validate_receipt', ...observed }), 'CHECK_GAPS');
+    // The host has separately confirmed the gap is not material to the next step.
+    assert.equal(
+        checkWorkflow({
+            operation: 'evaluate_transition',
+            ...route,
+            accepted_stages: [triage.to, handoff.to],
+        }),
+        'prompt-engineer',
+    );
+    const accepted = new Map([[triage.id, routed]]);
+    assert.equal(inspectReturn(triage, triage.to, routed, accepted), 'DUPLICATE');
+    assert.equal(
+        inspectReturn(
+            triage,
+            triage.to,
+            {
+                ...routed,
+                result: { ...decision, intent: 'Outro objetivo' },
+            },
+            accepted,
+        ),
+        'INVALID_RECEIPT',
+    );
+});
+
+test('routing aliases are independent and only the original briefing can establish the source', () => {
+    const { delivery, intent, ...rest } = decision;
+    const correct = { ...rest, router: triage.to, delivery_mode: delivery, objective: intent };
+    const accepted = new Map([[triage.id, { ...routed, result: correct }]]);
+    for (const result of [
+        { ...rest, router: triage.to, delivery_mode: delivery, intent },
+        { ...rest, router: triage.to, delivery, objective: intent },
+        { ...rest, delivery_mode: delivery, objective: intent },
+    ]) {
+        assert.equal(inspectReturn(triage, triage.to, { ...routed, result }, accepted), 'DUPLICATE');
+    }
+    const scope = { sources: [{ type: 'JIRA', reference: 'SQUAD-125' }] };
+    const bySource = { ...triage, payload: { request: 'Consulte a fonte autorizada.', scope } };
+    assert.equal(inspectReturn(bySource, triage.to, routed), 'COMPLETE');
+    for (const payload of [
+        { request: 'Consulte o ticket.' },
+        { request: 'Consulte SQUAD-125 ou SQUAD-126.' },
+        { request: 'Consulte SQUAD-1250.' },
+        { ...triage.payload, scope: { sources: ['Jira: SQUAD-126'] } },
+        { ...triage.payload, scope: { ...scope, revision: 'release' } },
+    ]) {
+        assert.equal(inspectReturn({ ...triage, payload }, triage.to, routed), 'INVALID_RECEIPT');
+    }
+});
+
+test('a routing projection cannot invent a decision, change the issue, authorize effects or resolve a conflict', () => {
+    for (const change of [
+        { router: null },
+        { router: 'agent-root' },
+        { status: 'PARTIAL' },
+        { delivery_mode: 'CHAT' },
+        { delivery_mode: 'JIRA_UPDATE' },
+        { delivery_target: 'SQUAD-125' },
+        { delivery: 'MARKDOWN_FILE' },
+        { delivery: 'JIRA_CREATE' },
+        { delivery: undefined },
+        { objective: 'Outro objetivo' },
+        { intent: 'Investigue SQUAD-126' },
+        { intent: ' ' },
+        { route_id: 'UNKNOWN' },
+        { route_id: 'IMPLEMENTATION' },
+        { route_id: 'PULL_REQUEST' },
+        { route_id: 'CLARIFY' },
+        { scope: null },
+        { output_requirements: null },
+        { previous_route: { authorized: true } },
+        { scope: { ...decision.scope, sources: ['Jira: SQUAD-126'] } },
+        { scope: { ...decision.scope, sources: [] } },
+        { scope: { ...decision.scope, issue_key: 'SQUAD-126' } },
+        { next_agent: 'prompt-engineer' },
+    ]) {
+        assert.equal(
+            inspectReturn(triage, triage.to, { ...routed, result: { ...decision, ...change } }),
+            'INVALID_RECEIPT',
+            JSON.stringify(change),
+        );
+    }
+    assert.equal(inspectReturn(triage, 'agent-root', routed), 'INVALID_RECEIPT');
+    for (const change of [{ id: 'T02-01-01' }, { task: 'DISCOVER' }, { outcome: 'partial' }]) {
+        assert.equal(inspectReturn(triage, triage.to, { ...routed, ...change }), 'INVALID_RECEIPT');
+    }
+});
+
 test('DISCOVER with reversed envelope vocabulary and missing outcome preserves partial gaps, original and attempt', () => {
     assert.equal(checkMessageFixture(sent[0].trimEnd()), 'HANDOFF');
     assert.equal(checkMessageFixture(returned[0].trimEnd()), 'RECEIPT');
@@ -141,6 +283,8 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
         { operation: 'validate_receipt', ...observed },
         transition,
         { operation: 'validate_receipt', ...observed, selected_agent: 'agent-root' },
+        { operation: 'validate_receipt', ...routeObservation },
+        { operation: 'validate_receipt', ...routeObservation, selected_agent: 'agent-root' },
     ];
     const commands = [
         { id: 1, method: 'initialize', params: { protocolVersion: '2025-06-18' } },
@@ -177,8 +321,15 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
     );
     assert.deepEqual(
         replies.slice(2).map((r) => r.result.content[0]?.text),
-        ['ROUTE', 'HANDOFF', 'CHECK_GAPS', 'AWAITING_USER_DECISION', 'INVALID_RECEIPT'],
+        ['ROUTE', 'HANDOFF', 'CHECK_GAPS', 'AWAITING_USER_DECISION', 'INVALID_RECEIPT', 'COMPLETE', 'INVALID_RECEIPT'],
     );
+    assert.deepEqual(JSON.parse(replies.at(-2)!.result.content[1]!.text), {
+        route_id: 'LT_EXTERNAL_NOTEBOOK',
+        delivery_mode: 'CHAT',
+        workflow: 'TECHNICAL_LEAD',
+        next_stage: 'source-discovery',
+    });
+    assert.equal(replies.at(-1)!.result.content.length, 1);
 });
 test('one selected profile and one original are mandatory, never use surrounding text or another block', () => {
     for (const patch of [

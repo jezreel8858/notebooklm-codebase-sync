@@ -4,7 +4,7 @@ import { pathToFileURL } from 'node:url';
 import { isCollection, isMap, isScalar, LineCounter, parse, parseDocument, visit } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
-import { inspectExchange, inspectReturn, validHandoff, validReceipt } from './agent-communication.ts';
+import { assessReturn, inspectExchange, validHandoff, validReceipt } from './agent-communication.ts';
 
 const optionalMetrics = ['context_mode_calls', 'tool_input_bytes', 'tool_output_bytes'] as const;
 const metrics = [
@@ -255,18 +255,25 @@ export function checkMessageFixture(input: string) {
 /** A host observation, separate from the untrusted text. No replay or authentication here. */
 export function checkReturnFixture(input: string) {
     try {
-        const observed: unknown = parse(input, { maxAliasCount: 0 });
-        if (!isRecord(observed) || typeof observed.message !== 'string' || !validHandoff(observed.handoff))
-            return 'INVALID_RECEIPT';
-        const message = observed.message.replaceAll('\r\n', '\n');
-        const block = /^```yaml\n(receipt:\n[\s\S]*?\n)```(?:\n+(Resumo: [^\n`]+))?\n?$/.exec(message);
-        if (block?.[2] && (observed.handoff.task !== 'DISCOVER' || observed.summary_redundant !== true))
-            return 'INVALID_RECEIPT';
-        const body = block?.[1] ?? message;
-        if (!body.startsWith('receipt:\n') || /^```/m.test(body)) return 'INVALID_RECEIPT';
-        return inspectReturn(observed.handoff, observed.selected_agent, readMessage(body)?.receipt);
+        return assessReturnMessage(parse(input, { maxAliasCount: 0 })).decision;
     } catch {
         return 'INVALID_RECEIPT';
+    }
+}
+
+export function assessReturnMessage(observed: unknown) {
+    const invalid = { decision: 'INVALID_RECEIPT' };
+    try {
+        if (!isRecord(observed) || typeof observed.message !== 'string' || !validHandoff(observed.handoff))
+            return invalid;
+        const message = observed.message.replaceAll('\r\n', '\n');
+        const block = /^```yaml\n(receipt:\n[\s\S]*?\n)```(?:\n+(Resumo: [^\n`]+))?\n?$/.exec(message);
+        if (block?.[2] && (observed.handoff.task !== 'DISCOVER' || observed.summary_redundant !== true)) return invalid;
+        const body = block?.[1] ?? message;
+        if (!body.startsWith('receipt:\n') || /^```/m.test(body)) return invalid;
+        return assessReturn(observed.handoff, observed.selected_agent, readMessage(body)?.receipt);
+    } catch {
+        return invalid;
     }
 }
 

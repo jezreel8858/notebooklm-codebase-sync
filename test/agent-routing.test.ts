@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { activeRoot, inspectExchange, tasks } from '../tools/agent-communication.ts';
+import { activeRoot, assessReturn, inspectExchange, tasks } from '../tools/agent-communication.ts';
 import { checkMessageFixture } from '../tools/compare-agent-evals.ts';
 import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
@@ -680,28 +680,51 @@ test('router accepts only combinations declared by the catalog for all 75 route 
     };
     let checked = 0,
         rejected = 0;
-    for (const route_id of Object.keys(catalog.routes))
+    for (const [route_id, route] of Object.entries(catalog.routes))
         for (const [delivery_mode, delivery] of Object.entries(catalog.deliveries)) {
+            const external = route.stages.includes('source-discovery');
+            const briefing = external ? { ...h, payload: { request: 'Consultar SQUAD-125 no Jira' } } : h;
             const result = {
                 status: 'READY',
                 router: h.to,
                 route_id,
                 delivery_mode,
-                scope: {},
+                scope: { sources: external ? ['Jira: SQUAD-125'] : [] },
                 output_requirements: {},
                 objective: 'teste',
                 question: route_id === 'CLARIFY' ? 'Alvo?' : null,
             };
-            const actual = inspectExchange(h, {
+            const receipt = {
                 id: h.id,
                 agent: h.to,
                 return_to: h.from,
                 task: h.task,
                 outcome: 'completed',
                 result,
-            });
+            };
+            const actual = inspectExchange(briefing, receipt);
             const allowed = delivery.allowed_routes.includes(route_id);
             assert.equal(actual, allowed ? 'COMPLETE' : 'INVALID_RECEIPT', route_id + ' ' + delivery_mode);
+            const { objective, delivery_mode: mode, ...fields } = result;
+            const drift = { ...receipt, result: { ...fields, delivery: mode, intent: objective } };
+            assert.equal(inspectExchange(briefing, drift), 'INVALID_RECEIPT');
+            const observed = assessReturn(briefing, h.to, drift);
+            const recoverable = allowed && mode === 'CHAT' && route.workflow !== 'IMPLEMENTATION';
+            assert.deepEqual(
+                observed,
+                recoverable
+                    ? {
+                          decision: 'COMPLETE',
+                          route: {
+                              route_id,
+                              delivery_mode,
+                              workflow: route.workflow,
+                              next_stage: route.stages[0] ?? 'END',
+                          },
+                      }
+                    : { decision: 'INVALID_RECEIPT' },
+                route_id + ' ' + mode,
+            );
             checked++;
             if (!allowed) rejected++;
         }

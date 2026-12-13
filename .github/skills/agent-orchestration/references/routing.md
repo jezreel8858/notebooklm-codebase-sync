@@ -30,4 +30,11 @@ Após classificar investigação, selecione exatamente uma modalidade permitida:
 
 Se faltar alvo/autorização indispensável, use CLARIFY/CHAT. Para múltiplas modalidades distintas, esclareça a sequência, sem conceder efeitos não previstos. Novo formato com evidências atuais suficientes usa DIRECT; nova exigência de análise, requisito ou revisão pode requerer LT novamente. Sem aprovação do payload final, preserve modalidade de publicação e aguarde prévia/decisão; não converta pedido em escrita imediata.
 
-Retorne o recibo do núcleo envolvido pelo handoff comum, com id/task/return_to correlacionados. Preserve pedido, escopo e formato; não repita catálogo ou sequência. Não despache agentes e não elabore solução de domínio.
+## Conferência de saída
+
+Use o [recibo de rota](../SKILL.md#recibo-de-rota) como molde obrigatório para READY. Confira o envelope e estas chaves de `receipt.result` antes de devolver o único bloco YAML.
+
+- `router` igual a `agent-router`, `status` igual a `READY`, `route_id`, `delivery_mode`, `delivery_target` (null em CHAT).
+- `objective`, `reason`, `output_requirements`, `scope`, `missing` (lista), `question` (pergunta em CLARIFY, null nos demais casos).
+
+Mantenha `previous_route` no briefing. Evite renomear campos para `delivery`, `intent` ou `notes`. Em coleta Jira, identifique a fonte em `scope.sources` como `"Jira: SQUAD-125"` com a chave real do pedido. Uma pista em `target_hints` sozinha não delimita a fonte. Não devolva sequência, despache agentes ou elabore solução.

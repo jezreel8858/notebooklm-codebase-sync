@@ -43,6 +43,68 @@ function oid(v: unknown) {
     return text(v) && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(v);
 }
 
+// A target hint may name a project or an example. Only a source can identify the issue.
+function jiraSource(source: unknown) {
+    if (isRecord(source) && source.type === 'JIRA') return source.reference;
+    if (text(source)) return source.replace(/^Jira:\s*/i, '');
+    return undefined;
+}
+
+function issueKeys(value: unknown) {
+    return text(value) ? value.split(/[^\p{L}\p{N}_-]+/u).filter((part) => jiraKey.test(part)) : [];
+}
+
+function sameDiscoveryIssue(payload: Fields, scope: Fields, objective: unknown) {
+    if (!Array.isArray(scope.sources) || scope.sources.length !== 1) return false;
+    const key = jiraSource(scope.sources[0]);
+    if (!text(key) || !jiraKey.test(key) || issueKeys(objective).some((ref) => ref !== key)) return false;
+    const original = isRecord(payload.scope) ? payload.scope : {};
+    for (const field of [payload.issue_key, original.issue_key, scope.issue_key]) {
+        if (field != null && field !== key) return false;
+    }
+    const keys = new Set(issueKeys(payload.request));
+    if (Array.isArray(original.sources)) {
+        for (const source of original.sources as unknown[]) {
+            const ref = jiraSource(source);
+            if (text(ref) && jiraKey.test(ref)) keys.add(ref);
+        }
+    }
+    return keys.size === 1 && keys.has(key);
+}
+
+/** Only for an observed, correlated CLASSIFY_INTENT. No inferred route, objective or authority. */
+export function routingView(payload: Fields, result: Fields, agent: unknown) {
+    if ('router' in result && !('delivery' in result || 'intent' in result)) return result;
+    if (('delivery' in result && 'delivery_mode' in result) || ('intent' in result && 'objective' in result))
+        return undefined;
+    const { delivery, intent, ...rest } = result;
+    const delivery_mode = 'delivery' in result ? delivery : result.delivery_mode;
+    const objective = 'intent' in result ? intent : result.objective;
+    const choice = workflow(result.route_id, delivery_mode);
+    if (
+        !choice ||
+        choice.workflow === 'IMPLEMENTATION' ||
+        delivery_mode !== 'CHAT' ||
+        result.delivery_target != null ||
+        result.previous_route != null ||
+        ('router' in result && result.router !== agent) ||
+        !isRecord(result.scope) ||
+        !isRecord(result.output_requirements) ||
+        ('notes' in result && (!Array.isArray(result.notes) || !result.notes.every(text))) ||
+        ('missing' in result && !Array.isArray(result.missing)) ||
+        (result.route_id !== 'CLARIFY' && result.question != null) ||
+        (choice.stages.includes('source-discovery') && !sameDiscoveryIssue(payload, result.scope, objective))
+    )
+        return undefined;
+    if (isRecord(payload.scope)) {
+        for (const field of ['notebook_id', 'repositories', 'revision', 'environment']) {
+            const original = payload.scope[field];
+            if (original != null && !isDeepStrictEqual(original, result.scope[field])) return undefined;
+        }
+    }
+    return { ...rest, router: agent, delivery_mode, objective };
+}
+
 export function sameFindings(a: unknown, b: unknown) {
     return (
         list(a) &&

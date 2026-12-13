@@ -52,7 +52,7 @@ Para uma nova intenção sobre uma resposta apresentada, inclua em previous_rout
 
 ## Recibo de rota
 
-O router devolve o envelope comum com a decisão em result. Alvo de 2 KiB, sem cortar condições materiais. Exemplo correspondente:
+Para READY, preencha todas as chaves do modelo abaixo, inclusive as nulas e listas vazias aplicáveis. O router confere a [saída](references/routing.md#conferência-de-saída). A raiz aplica a [conferência da triagem](references/execution.md#conferência-da-triagem) ao retorno observado antes de decidir se há bloqueio. Alvo de 2 KiB, preservando condições materiais.
 
 ```yaml
 receipt:
