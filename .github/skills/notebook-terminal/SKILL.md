@@ -23,8 +23,10 @@ Com evidências, preserve evidence_sha256, evidence_mode e review.source_cleanup
 2. Execute uma vez, em primeiro plano, com a referência exata e identidade de handoff.from. `--root-agent` recebe somente `agent-root`, jamais caminho do workspace, nome do notebook ou id do recibo. O diretório de trabalho é separado e o helper o resolve internamente. Execute a partir da raiz atual; se a ferramenta permitir cwd, use-o. Não prefixe com cd /d em Bash nem tente sintaxes de shell por tentativa e erro. Exemplo para handoff.from = agent-root:
 
 ```sh
-npm run --silent consult -- prepared <request_id> <sha256> --root-agent agent-root --source-receipt-id <source_receipt_id> --receipt-only --report
+npm run --silent consult -- prepared <request_id> <sha256> --root-agent agent-root --source-receipt-id <source_receipt_id> --receipt-yaml <handoff.id> --receipt-only --report
 ```
+
+Em ambos os comandos, `--receipt-yaml` recebe o id do handoff **atual**. Em BLOQUEADO com preparação validada, o helper devolve o recibo YAML pronto mesmo com saída 1. Confira a correlação e devolva o bloco integral, sem texto adicional. O status de transporte permanece BLOQUEADO e `submission` fica em `diagnostic.observed`. Nos demais casos, siga o contrato de JSON abaixo.
 
 Exceção de retomada em CONSULT com payload.retry_not_sent true após reconciliação pela raiz. Acrescente `--retry-not-sent` imediatamente antes de `--receipt-only --report`. A opção exige falha pré-envio elegível registrada, mesma referência e destino. Não a use por iniciativa própria, para RECOVER_CONSULTATION ou para substituir uma reserva incerta. Em PENDENTE preserve o diagnóstico disponível e aguarde a recuperação.
 
@@ -40,7 +42,7 @@ Para rejeição anterior à reserva, copie o diagnóstico conforme o [contrato d
 Em RECOVER_CONSULTATION, preserve prepared_ref e handoff.from originais, sem nova preparação. Aguarde sessão nativa existente quando disponível; caso contrário use somente:
 
 ```sh
-npm run --silent consult -- recover-prepared <request_id> <sha256> --root-agent agent-root --source-receipt-id <source_receipt_id> --receipt-only --report
+npm run --silent consult -- recover-prepared <request_id> <sha256> --root-agent agent-root --source-receipt-id <source_receipt_id> --receipt-yaml <handoff.id> --receipt-only --report
 ```
 
 No fluxo de agentes mantenha --receipt-only --report e leia o resultado conforme a seção abaixo. O operador manual pode omitir as duas opções para obter o resultado integral sanitizado. O comando valida a preparação e lê a reserva/resultado vinculados sem carregar a política de destino nem chamar provedor, inclusive se não existir reserva (PREPARATION_NOT_SUBMITTED). Uma preparação legada v1 é recuperável, mas não autoriza primeira submissão; resolved_notebook_id null nesse caso não prova alvo histórico. Preserve notebookId observado no resultado utilizável quando disponível. PENDING_OR_UNKNOWN não prova que houve ou não submissão. Sem vínculo íntegro, bloqueie; não adivinhe IDs, não remova reserva e não execute `prepared` em recuperação. Não faça polling.

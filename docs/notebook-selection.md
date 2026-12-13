@@ -12,6 +12,8 @@ Use `agent-root`. Para começar, peça “Liste os notebooks e deixe-me escolher
 - Para continuar, peça “Aprofunde a hipótese A03”. Para ampliar, peça “Inclua também o domínio comum e reavalie A03”. A [pergunta complementar](agent-orchestration.md#perguntas-complementares) mantém o notebook, a revisão e o escopo. Uma mudança de fontes pede nova decisão. Para trocar de notebook, inicie outra investigação. A seleção não vira uma preferência global do chat.
 - Com [anexos](investigation-evidence.md), o modo inline usa o catálogo comum. O modo sources exige destino dedicado, pacote e aprovação separada do operador. As fontes temporárias verificadas entram obrigatoriamente, além das permanentes escolhidas, e seguem a limpeza do pacote. Após limpeza confirmada, uma pergunta complementar pode manter só as fontes permanentes escolhidas no mesmo notebook. O helper revalida a sessão e o inventário antes de reservar. A rodada seguinte não reutiliza seus uploads.
 
+Em uma seleção parcial, “Selecionar tudo” pode ficar vazio ou com um traço. O helper confere os IDs de todas as fontes, os IDs marcados e os contadores disponíveis, inclusive antes do clique de envio. Se houver divergência, a mensagem de `BROWSER_SOURCES` indica qual verificação falhou. Preserve a referência original para a recuperação.
+
 ## Configuração pelo operador
 
 1. Autentique a CLI `nlm` do projeto e o [perfil do Chrome](notebooklm-web-parity.md#instalação-para-consultas) com acesso ao mesmo notebook. O helper fixa `fresh` na consulta preparada, independentemente de `CONSULT_BROWSER_HISTORY` no ambiente do operador.

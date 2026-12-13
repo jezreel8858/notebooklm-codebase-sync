@@ -212,30 +212,37 @@ export function sourceControls(
         const selected = await scan();
         const observed = await counts();
         const all = selected.length === plan.available.length;
-        if (
-            !sameIds(selected, plan.selected) ||
-            observed.master_matches > 1 ||
-            (observed.master_matches === 1 && observed.master_state !== (all ? 'checked' : 'mixed')) ||
-            (observed.composer_count !== null && observed.composer_count !== selected.length) ||
-            (observed.notebook_count !== null && observed.notebook_count !== plan.available.length)
-        )
-            fail();
+        if (!selected.length || !sameIds(selected, plan.selected)) throw new BrowserFailure('browser_sources_ids');
+        // A binary "select all" stays unchecked for a subset. Only the individual IDs prove which subset.
+        const masterMatches = all
+            ? observed.master_state === 'checked'
+            : observed.master_state === 'mixed' || observed.master_state === 'unchecked';
+        if (observed.master_matches > 1 || (observed.master_matches === 1 && !masterMatches))
+            throw new BrowserFailure('browser_sources_master');
+        if (observed.composer_count !== null && observed.composer_count !== selected.length)
+            throw new BrowserFailure('browser_sources_composer');
+        if (observed.notebook_count !== null && observed.notebook_count !== plan.available.length)
+            throw new BrowserFailure('browser_sources_total');
         return selected.length;
     }
     async function stable(read: () => Promise<string[]>) {
         const deadline = performance.now() + 12000;
         let last: string[] | undefined;
+        let failure: BrowserFailure | undefined;
         do {
             try {
                 const next = await read();
                 if (last && sameIds(last, next)) return next;
                 last = next;
+                failure = undefined;
             } catch (error) {
-                if (!(error instanceof BrowserFailure) || error.category !== 'browser_sources') throw error;
+                if (!(error instanceof BrowserFailure) || !error.category.startsWith('browser_sources')) throw error;
+                failure = error;
                 last = undefined;
             }
             await wait(150);
         } while (performance.now() < deadline);
+        if (failure) throw failure;
         return fail();
     }
     async function restoreSelection() {

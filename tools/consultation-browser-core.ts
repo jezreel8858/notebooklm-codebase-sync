@@ -18,6 +18,10 @@ export type BrowserFailureCode =
     | 'browser_turn_newness'
     | 'browser_chat_layout'
     | 'browser_sources'
+    | 'browser_sources_ids'
+    | 'browser_sources_master'
+    | 'browser_sources_composer'
+    | 'browser_sources_total'
     | 'browser_ui'
     | 'browser_timeout'
     | 'browser_limit';

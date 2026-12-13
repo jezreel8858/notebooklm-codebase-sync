@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { parse, stringify } from 'yaml';
-import type { prepareConsultation } from './consultation-preparation.ts';
+import type { prepareConsultation, runPreparedConsultation } from './consultation-preparation.ts';
 import { invalid } from './consultation-paths.ts';
 import { activeRoot, receiptIdPattern } from './agent-communication.ts';
 
@@ -25,9 +25,57 @@ export function preparationReceipt(
         !validPreparationReceiptId(id, original, task === 'RECOVER_PREPARATION')
     )
         return invalid('Identidade do recibo de preparação inválida.');
-    const envelope = {
+    return receiptYaml({
         receipt: { id, agent: 'prompt-engineer', return_to: activeRoot, task, outcome: 'completed', result },
-    };
+    });
+}
+
+/** Only a bound failure can be projected here. Never infer a submission state from the error code. */
+export function blockedConsultationReceipt(
+    { result, preparation }: Awaited<ReturnType<typeof runPreparedConsultation>>,
+    id: string,
+    task: 'CONSULT' | 'RECOVER_CONSULTATION',
+) {
+    const ref = preparation.prepared_ref;
+    if (
+        preparation.root_agent !== activeRoot ||
+        !receiptIdPattern.test(id) ||
+        id === ref.source_receipt_id ||
+        result.status !== 'BLOQUEADO'
+    )
+        return invalid('Recibo de bloqueio inválido.');
+    const { diagnostic, code, message, status, provider } = result;
+    const observed = diagnostic ? `phase=${diagnostic.phase} submission=${diagnostic.submission}\n${message}` : message;
+    return receiptYaml({
+        receipt: {
+            id,
+            agent: 'notebooklm-consultant',
+            return_to: activeRoot,
+            task,
+            outcome: 'blocked',
+            result: {
+                ...ref,
+                status,
+                transport_status: status,
+                code,
+                ...(provider ? { provider } : {}),
+                mode: preparation.mode,
+                preparation,
+                review: null,
+            },
+            diagnostic: {
+                code,
+                observed,
+                next_step:
+                    task === 'CONSULT'
+                        ? 'Preserve a referência e reconcilie com RECOVER_CONSULTATION antes de decidir qualquer retomada.'
+                        : 'Confira o bloqueio e a reserva com a raiz. Não reenvie automaticamente.',
+            },
+        },
+    });
+}
+
+function receiptYaml(envelope: object) {
     // Quoted JSON strings keep literal newlines, ambiguous scalars and terminal code pages safe.
     const yaml = stringify(envelope, {
         aliasDuplicateObjects: false,

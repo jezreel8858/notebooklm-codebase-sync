@@ -1,5 +1,5 @@
 import { parseArgs } from 'node:util';
-import { activeRoot } from './agent-communication.ts';
+import { activeRoot, receiptIdPattern } from './agent-communication.ts';
 import { validPreparationReceiptId } from './preparation-receipt.ts';
 import {
     PreparationError,
@@ -24,6 +24,7 @@ export type PreparedArguments =
           ref: PreparedReference;
           rootAgent: string;
           receiptOnly: boolean;
+          yamlId?: string;
           report?: true;
           retryNotSent?: true;
       }
@@ -112,8 +113,10 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             if (
                 yamlId !== undefined &&
                 (rootAgent !== activeRoot ||
-                    (command !== 'prepare' && command !== 'inspect-prepared') ||
-                    !validPreparationReceiptId(yamlId, sourceReceiptId, command === 'inspect-prepared'))
+                    (acceptsReceiptOnly
+                        ? !seen.has('report') || !receiptIdPattern.test(yamlId) || yamlId === sourceReceiptId
+                        : (command !== 'prepare' && command !== 'inspect-prepared') ||
+                          !validPreparationReceiptId(yamlId, sourceReceiptId, command === 'inspect-prepared')))
             )
                 return invalidArguments();
             receiptOnly = values['receipt-only'] === true;
@@ -179,6 +182,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         ref,
         rootAgent,
         receiptOnly,
+        ...(yamlId ? { yamlId } : {}),
         ...(report ? { report: true } : {}),
         ...(retryNotSent ? { retryNotSent: true } : {}),
     };

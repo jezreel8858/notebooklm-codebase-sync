@@ -643,7 +643,9 @@ test('review policy interrupts the single root after consultation or recovery be
             terminal
                 .split(/\r?\n/)
                 .some(
-                    (line) => line.includes('consult -- ' + command + ' ') && line.endsWith('--receipt-only --report'),
+                    (line) =>
+                        line.includes('consult -- ' + command + ' ') &&
+                        line.endsWith('--receipt-yaml <handoff.id> --receipt-only --report'),
                 ),
         );
     }

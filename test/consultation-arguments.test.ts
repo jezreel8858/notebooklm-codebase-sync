@@ -19,6 +19,23 @@ function code(expected: string) {
         error instanceof PreparationError && error.code === expected && error.diagnostic.submission === 'not_sent';
 }
 
+test('blocked receipt requires the current handoff, active root and report before any consultation', () => {
+    for (const command of ['prepared', 'recover-prepared'] as const) {
+        const base = [id, sha256, ...named('agent-root'), '--receipt-only', '--receipt-yaml'];
+        const args = [...base, 'T01-03-01', '--report'];
+        const parsed = parsePreparedArguments(command, args);
+        assert('yamlId' in parsed && parsed.yamlId === 'T01-03-01');
+        for (const invalid of [
+            [...base, 'T01-03-01'],
+            [...base, sourceReceiptId, '--report'],
+            [...base, 'wrong', '--report'],
+            args.map((a) => (a === 'agent-root' ? 'lt-root' : a)),
+        ]) {
+            assert.throws(() => parsePreparedArguments(command, invalid), code('INVALID_PREPARATION_ARGUMENTS'));
+        }
+    }
+});
+
 test('only local reads and recovery accept the retired root in named and positional syntax', () => {
     for (const rootAgent of ['agent-root', 'lt-root']) {
         const ref = { request_id: id, sha256, source_receipt_id: sourceReceiptId };

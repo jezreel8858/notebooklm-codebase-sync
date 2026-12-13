@@ -31,7 +31,7 @@ import { browserSettings, browserWorkerEnvironment, type BrowserSettings } from 
 import { preflightBrowser } from './consultation-browser-preflight.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
-import { preparationReceipt } from './preparation-receipt.ts';
+import { blockedConsultationReceipt, preparationReceipt } from './preparation-receipt.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -131,6 +131,7 @@ async function main(): Promise<void> {
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
                 'Para prepare e inspect-prepared, --receipt-yaml <id-handoff-atual> emite o recibo pronto.',
+                'Em prepared e recover-prepared com --receipt-only --report, a mesma opção emite YAML para bloqueio vinculado.',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
                 'Conferência local: consult -- check-review <root-agent> <checkpoint>',
                 'Rodadas verificadas: consult -- review-history agent-root <checkpoint>',
@@ -255,6 +256,12 @@ async function main(): Promise<void> {
                 ...(parsed.report ? { sanitizeReportQuestion } : {}),
             },
         );
+        if (parsed.yamlId && consultation.result.status === 'BLOQUEADO') {
+            const task = parsed.command === 'prepared' ? 'CONSULT' : 'RECOVER_CONSULTATION';
+            process.stdout.write(blockedConsultationReceipt(consultation, parsed.yamlId, task));
+            process.exitCode = 1;
+            return;
+        }
         output(consultation.result, parsed.receiptOnly, consultation.preparation, consultation.review);
         return;
     }

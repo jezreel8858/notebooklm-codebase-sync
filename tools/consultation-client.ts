@@ -165,8 +165,15 @@ export const browserErrors: Readonly<Record<string, readonly [string, string]>> 
     browser_chat_layout: ['BROWSER_CHAT_LAYOUT', 'DOM do chat não reconhecido ou ambíguo. Operador: execute check.'],
     browser_sources: [
         'BROWSER_SOURCES',
-        'Seleção das fontes autorizadas não comprovada antes do envio web. Operador: execute o diagnóstico check.',
+        'Inventário ou controles das fontes não confirmados antes do envio web. Operador: execute o diagnóstico check.',
     ],
+    browser_sources_ids: ['BROWSER_SOURCES', 'Os IDs marcados no painel divergem da seleção autorizada.'],
+    browser_sources_master: [
+        'BROWSER_SOURCES',
+        'Controle “Selecionar tudo” ambíguo ou incompatível com as fontes marcadas.',
+    ],
+    browser_sources_composer: ['BROWSER_SOURCES', 'O contador da caixa de pergunta diverge das fontes marcadas.'],
+    browser_sources_total: ['BROWSER_SOURCES', 'O total exibido no notebook diverge do inventário autorizado.'],
     browser_ui: ['BROWSER_UI', 'Interface web incompatível ou efeito incerto; preserve a reserva.'],
     browser_timeout: ['BROWSER_TIMEOUT', 'Prazo da consulta web excedido sem conclusão comprovada.'],
     browser_limit: ['OUTPUT_LIMIT', 'Resposta web acima de 8 MiB; resultado recusado.'],

@@ -194,7 +194,7 @@ async function verifySubmitSelection(page: SmokePage) {
 async function verifyGroupedSources(page: SmokePage) {
     const notebookId = '11111111-2222-3333-4444-555555555555';
     const available = Array.from({ length: 43 }, (_, i) => '11111111-2222-4333-8444-' + String(i).padStart(12, '0'));
-    const selected = available.slice(4, 26);
+    const selected = available.slice(4, 18);
     const request = {
         notebookId,
         question: 'Teste de grupos',
@@ -266,7 +266,8 @@ async function verifyGroupedSources(page: SmokePage) {
                                 }
                                 row.onchange = () => {
                                     const count = panel.querySelectorAll('[data-test-key] input:checked').length;
-                                    master.indeterminate = count > 0 && count < ids.length;
+                                    // A binary "select all" is empty for a subset.
+                                    master.checked = count === ids.length;
                                     document.querySelector('#selected')!.textContent = count + ' fontes';
                                 };
                                 list.append(owner);
@@ -315,7 +316,8 @@ async function verifyGroupedSources(page: SmokePage) {
         },
     };
     const chat = browserChat(partial, request, 'fresh');
-    assert.equal(await chat.prepare(), 22);
+    assert.equal(await chat.prepare(), 14);
+    assert.equal(await page.locator('#master:checked').count(), 0);
     assert.equal(await open(), 9);
     assert.deepEqual(
         await page

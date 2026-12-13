@@ -22,6 +22,7 @@ import {
     type BrowserSourceObservation,
 } from '../tools/consultation-browser-core.ts';
 import { isNotebookTarget } from '../tools/consultation-browser-ui.ts';
+import { sourceControls } from '../tools/consultation-browser-sources.ts';
 import { browserReadiness, preflightBrowser } from '../tools/consultation-browser-preflight.ts';
 import { browserSettings, browserWorkerEnvironment } from '../tools/consultation-browser-settings.ts';
 import { normalizeReply } from '../tools/consultation-client.ts';
@@ -303,6 +304,38 @@ const allSources: BrowserSourceObservation = {
     composer_count: 43,
     notebook_count: 43,
 };
+
+test('partial selection accepts binary or mixed Select all only with the exact source IDs and consistent counts', async () => {
+    const available = Array.from({ length: 43 }, (_, i) => 'source-' + i);
+    const selected = available.slice(0, 14);
+    const partial: BrowserSourceObservation = {
+        ...allSources,
+        master_state: 'unchecked',
+        rows_checked: 14,
+        rows_unchecked: 29,
+        composer_count: 14,
+    };
+    const verify = (changes: Partial<BrowserSourceObservation>, marked = selected, expected = selected) =>
+        sourceControls(
+            { evaluateAll: async <T>() => ({ ids: available, selected: marked }) as T },
+            { available, selected: expected, temporary: [] },
+            () => {},
+            async () => ({ ...partial, ...changes }),
+        ).verify();
+    assert.equal(await verify({}), 14);
+    assert.equal(await verify({ master_state: 'mixed' }), 14);
+    await assert.rejects(verify({}, available.slice(1, 15)), /browser_sources_ids/);
+    await assert.rejects(verify({ master_state: 'checked' }), /browser_sources_master/);
+    await assert.rejects(verify({ master_state: 'unknown' }), /browser_sources_master/);
+    await assert.rejects(verify({ master_matches: 2 }), /browser_sources_master/);
+    await assert.rejects(verify({ composer_count: 13 }), /browser_sources_composer/);
+    await assert.rejects(verify({ notebook_count: 42 }), /browser_sources_total/);
+    await assert.rejects(
+        verify({ ...allSources, master_state: 'unchecked' }, available, available),
+        /browser_sources_master/,
+    );
+    assert.equal(verifyBrowserSources(partial).selected_sources, null);
+});
 
 test('source guard accepts independently corroborated counts in collapsed and virtualized layouts', () => {
     const collapsed: BrowserSourceObservation = {

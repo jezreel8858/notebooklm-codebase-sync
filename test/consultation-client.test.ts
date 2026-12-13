@@ -66,6 +66,10 @@ test('receipt-only output preserves status and omissions without returning the s
 test('browser failures expose only known diagnostics and never fabricate an answer', () => {
     for (const [category, code] of [
         ['browser_auth', 'BROWSER_AUTH_REQUIRED'],
+        ['browser_sources_ids', 'BROWSER_SOURCES'],
+        ['browser_sources_master', 'BROWSER_SOURCES'],
+        ['browser_sources_composer', 'BROWSER_SOURCES'],
+        ['browser_sources_total', 'BROWSER_SOURCES'],
         ['browser_limit', 'OUTPUT_LIMIT'],
         ['__proto__', 'BROWSER_UI'],
         ['private-token', 'BROWSER_UI'],

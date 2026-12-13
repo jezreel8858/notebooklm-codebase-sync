@@ -391,6 +391,27 @@ else if (cmd === 'source list ${id} --json')
     );
     assert.equal(recovered.status, 0, recovered.stdout);
     assert.deepEqual(decode(recovered.stdout), { ...prepared, id: 'T01-02-02', task: 'RECOVER_PREPARATION' });
+    const blocked = catalog(
+        'recover-prepared',
+        request_id,
+        prepared.result.prepared_ref.sha256,
+        ...args,
+        'T01-03-02',
+        '--receipt-only',
+        '--report',
+    );
+    assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+    const recovery = {
+        id: 'T01-03-02',
+        from: root,
+        to: 'notebooklm-consultant',
+        task: 'RECOVER_CONSULTATION',
+        payload: { prepared_ref: prepared.result.prepared_ref },
+    };
+    const checked = assessReturnMessage({ handoff: recovery, selected_agent: recovery.to, message: blocked.stdout });
+    assert.equal(checked.decision, 'STOP');
+    assert.equal(decode(blocked.stdout).diagnostic.code, 'PREPARATION_NOT_SUBMITTED');
+    assert(!blocked.stdout.includes('emitir esta'));
     const failure = catalog('list-notebooks');
     assert.equal(failure.status, 1);
     assert.equal(JSON.parse(failure.stdout).code, 'CATALOG_STARTUP');

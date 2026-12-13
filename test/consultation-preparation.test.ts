@@ -6,6 +6,9 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { inspectExchange, inspectReturn } from '../tools/agent-communication.ts';
+import { blockedConsultationReceipt } from '../tools/preparation-receipt.ts';
+import { workflowResult } from '../tools/workflow-mcp.ts';
+import { parse } from 'yaml';
 import { fingerprint, saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { consultNotebook, parseRequest } from '../tools/consultation-client.ts';
 import type { ConsultationRequest, ConsultationResult } from '../tools/consultation-client.ts';
@@ -147,6 +150,43 @@ test('an unspecified format is normalized and an external Jira key must agree wi
     assert.throws(() => publish(null), /chave Jira/);
     assert.throws(() => publish('DEMO-10'), /chave Jira/);
     assert.equal(publish('DEMO-1').output_requirements.format, 'texto');
+});
+
+test('source block and read-only recovery produce correlated STOP receipts without retrying', async (t) => {
+    const dir = workspace(t);
+    const ref = prepare(dir);
+    let calls = 0;
+    const submit = async (): Promise<ConsultationResult> => {
+        calls++;
+        return {
+            status: 'BLOQUEADO',
+            code: 'BROWSER_SOURCES',
+            message: 'Seleção não confirmada: "fontes".',
+            diagnostic: { phase: 'query', submission: 'not_sent' },
+        };
+    };
+    for (const task of ['CONSULT', 'RECOVER_CONSULTATION'] as const) {
+        const recoverOnly = task === 'RECOVER_CONSULTATION';
+        const bound = await executePreparation(dir, ref, root, submit, { ...linkedOptions, recoverOnly });
+        const id = recoverOnly ? 'T01-03-02' : 'T01-03-01';
+        const message = blockedConsultationReceipt(bound, id, task);
+        const handoff = { id, from: root, to: 'notebooklm-consultant', task, payload: { prepared_ref: ref } };
+        const decision = workflowResult({
+            operation: 'validate_receipt',
+            handoff,
+            selected_agent: handoff.to,
+            message,
+        });
+        assert.equal(decision.decision, 'STOP');
+        assert('code' in decision);
+        assert.equal(decision.code, 'STAGE_BLOCKED');
+        const { receipt } = parse(message.trim().split('\n').slice(1, -1).join('\n'));
+        assert.equal(receipt.result.transport_status, 'BLOQUEADO');
+        assert.deepEqual(receipt.result.preparation.prepared_ref, ref);
+        assert.equal(receipt.diagnostic.observed, 'phase=query submission=not_sent\nSeleção não confirmada: "fontes".');
+        assert(!message.includes('Rastreie'));
+    }
+    assert.equal(calls, 1);
 });
 
 test('one explicit recovery of a proven pre-send failure keeps both results and excludes concurrent submissions', async (t) => {
