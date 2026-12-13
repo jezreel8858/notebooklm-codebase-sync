@@ -1,6 +1,6 @@
 import path from 'node:path';
 import fs from 'node:fs';
-import { catalogCommand, catalogCommands, suggestNotebookPolicy } from './consultation-catalog.ts';
+import { catalogCommand, catalogCommands, prepareContext, suggestNotebookPolicy } from './consultation-catalog.ts';
 import { consultationNlm, isolated } from './evidence-sources.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
@@ -123,6 +123,7 @@ async function main(): Promise<void> {
     if (name === '--help' && !args.length) {
         console.log(
             [
+                'Contexto comum sem destino indicado: prepare-context [--build <id> agent-root] inclui preflight se houver um único notebook.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
                 'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
@@ -147,19 +148,25 @@ async function main(): Promise<void> {
         const env = loadEnvFile(path.join(projectRoot, '.env'));
         return suggestNotebookPolicy(consultationNlm(), createDiagnosticSanitizer(env.secrets));
     }
-    if (name && catalogCommands.includes(name)) {
+    if (name && (name === 'prepare-context' || catalogCommands.includes(name))) {
         const env = loadEnvFile(path.join(projectRoot, '.env'));
-        emit(
-            await catalogCommand(name, args, {
-                directory: consultationsDirectory(projectRoot, name !== 'catalog-page'),
-                policy: consultationTargetPolicy(process.env),
-                run: consultationNlm(),
-                sanitize: createDiagnosticSanitizer(env.secrets),
-                stateFile: path.resolve(projectRoot, process.env.CONSULT_STATE_FILE || '.pipeline-state.json'),
-                descriptions: process.env.CONSULT_NOTEBOOK_DESCRIPTIONS,
-                preflight: preflightBrowser,
-            }),
-        );
+        const options = {
+            directory: consultationsDirectory(
+                projectRoot,
+                name !== 'catalog-page' && (name !== 'prepare-context' || !args.length),
+            ),
+            policy: consultationTargetPolicy(process.env),
+            run: consultationNlm(),
+            sanitize: createDiagnosticSanitizer(env.secrets),
+            stateFile: path.resolve(projectRoot, process.env.CONSULT_STATE_FILE || '.pipeline-state.json'),
+            descriptions: process.env.CONSULT_NOTEBOOK_DESCRIPTIONS,
+            preflight: preflightBrowser,
+        };
+        const result =
+            name === 'prepare-context'
+                ? await prepareContext(args, options)
+                : await catalogCommand(name, args, options);
+        emit(result, 'status' in result && result.status === 'BLOQUEADO' ? 1 : 0);
         return;
     }
     if (name === 'check-review' || name === 'review-history') {

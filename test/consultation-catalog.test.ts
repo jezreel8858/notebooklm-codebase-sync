@@ -4,7 +4,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import test, { type TestContext } from 'node:test';
 import type { CommandResult } from '../src/domain/ports.ts';
-import { catalogCommand } from '../tools/consultation-catalog.ts';
+import { catalogCommand, prepareContext } from '../tools/consultation-catalog.ts';
+import { evidenceInbox, loadPack } from '../tools/evidence-pack.ts';
 import {
     bindChoice,
     saveCatalog,
@@ -134,6 +135,130 @@ test('preflight checks the authorized source inventory once and never runs durin
     const plain = await catalogCommand('list-sources', args.slice(0, 2), withCheck);
     assert('catalog_sha256' in plain && plain.catalog_sha256 === sources.catalog_sha256);
     assert.equal(inspected, 1);
+});
+
+function contextInventory(directory: string, item: object = { required: false, omit: 'Sem imagem' }) {
+    const request = 'prep-11111111-1111-4111-8111-111111111111';
+    const inbox = evidenceInbox(directory, request, true);
+    fs.writeFileSync(
+        path.join(inbox, '..', 'inventory.json'),
+        JSON.stringify({
+            issue: 'DEMO-1',
+            request: 'Analisar falha',
+            context: 'Ao salvar',
+            items: [{ id: 'ATT01', origin: 'jira', attachment: '43', ...item }],
+        }),
+    );
+    return ['--build', request, 'agent-root'];
+}
+
+test('prepare-context combines the text-only receipt and the first project page with one browser check', async (t) => {
+    const { options, directory, calls, cmd } = setup(t);
+    const args = contextInventory(directory);
+    let checks = 0;
+    const result = await prepareContext(args, {
+        ...options,
+        preflight: async (target, ids) => {
+            checks++;
+            assert.equal(target, id);
+            assert.deepEqual(
+                ids,
+                rows.map((r) => r.id),
+            );
+            return { query_submitted: false };
+        },
+    });
+    assert(result.evidence?.text_only && result.notebooks && result.sources && 'preflight' in result.sources);
+    assert.equal(result.evidence.request_id, args[1]);
+    assert.equal(result.evidence.items[0]?.coverage, 'OMITIDO');
+    assert(result.evidence.maxInlineQuestionChars > 0);
+    assert.equal(checks, 1);
+    assert.deepEqual(calls, [
+        ['notebook', 'list', '--json'],
+        ['source', 'list', id, '--json'],
+    ]);
+    const { preflight, ...projects } = result.sources;
+    assert.deepEqual(preflight, { query_submitted: false });
+    assert.deepEqual(projects, await cmd('catalog-page', projects.catalog_sha256, '0', '--projects'));
+    assert.deepEqual(result.notebooks, await cmd('catalog-page', result.notebooks.catalog_sha256, '0'));
+    assert.doesNotMatch(JSON.stringify(result), /Ao salvar|secret|Particular|Isolado/);
+    assert.equal(calls.length, 2);
+});
+
+test('prepare-context stops before ambiguous, isolated or unconfirmed selection and rejects malformed builds', async (t) => {
+    const { options, calls, directory } = setup(t);
+    const args = contextInventory(directory, { description: 'Observação autorizada' });
+    for (const invalid of [
+        ['--isolated'],
+        ['--build', '../bad', 'agent-root'],
+        ['--build', args[1]!, 'lt-root'],
+        [...args, 'extra'],
+    ])
+        await assert.rejects(prepareContext(invalid, options), { code: 'INVALID_PREPARATION' });
+    const built = await prepareContext(args, options);
+    assert(built.evidence && !built.notebooks && !built.sources);
+    const empty = await prepareContext([], { ...options, policy: consultationTargetPolicy({}) });
+    assert.equal(empty.notebooks?.total, 0);
+    assert.equal(calls.length, 0);
+    const several = await prepareContext([], {
+        ...options,
+        policy: consultationTargetPolicy({ NOTEBOOK_ID: id, CONSULT_ALLOWED_NOTEBOOK_IDS: outsider }),
+    });
+    assert.equal(several.notebooks?.total, 2);
+    assert.equal(several.sources, undefined);
+    assert.deepEqual(calls, [['notebook', 'list', '--json']]);
+});
+
+test('prepare-context preserves completed receipts and reports the failed stage without a fallback', async (t) => {
+    const { options, directory, calls } = setup(t);
+    const args = contextInventory(directory);
+    const result = await prepareContext(args, {
+        ...options,
+        preflight: async () => {
+            throw new PreparationError('BROWSER_SOURCES', 'Verifique as fontes.');
+        },
+    });
+    assert(result.evidence && result.notebooks && result.status === 'BLOQUEADO');
+    assert.equal(result.stage, 'list-sources');
+    assert.equal(result.code, 'BROWSER_SOURCES');
+    assert.equal(result.diagnostic.submission, 'not_sent');
+    assert.equal(result.sources, undefined);
+    loadPack(directory, result.evidence.request_id, 'agent-root', result.evidence.sha256);
+    loadCatalog(directory, result.notebooks.catalog_sha256);
+    assert.equal(calls.length, 2);
+});
+
+test('prepare-context without a build returns a single source without changing its group format', async (t) => {
+    const { options } = setup(t);
+    const result = await prepareContext([], {
+        ...options,
+        run: async (args) => ({
+            code: 0,
+            stdout: JSON.stringify(args[0] === 'source' ? rows.slice(0, 1) : [{ id, title: 'Main', source_count: 1 }]),
+        }),
+        preflight: async () => ({ query_submitted: false }),
+    });
+    assert(!result.evidence && result.sources && 'preflight' in result.sources);
+    assert.equal(result.sources.kind, 'sources');
+    assert.equal(result.sources.source_count, 1);
+    assert.deepEqual(result.sources.items, [{ group: 1, title: rows[0]!.title, count: 1 }]);
+});
+
+test('prepare-context never lists after a failed build or discards a receipt on a failed notebook list', async (t) => {
+    const { options, directory, calls } = setup(t);
+    const invalid = await prepareContext(contextInventory(directory, { required: true, omit: 'inválido' }), options);
+    assert.equal(invalid.stage, 'build');
+    assert.equal(invalid.status, 'BLOQUEADO');
+    assert.equal(calls.length, 0);
+    const next = setup(t);
+    const result = await prepareContext(contextInventory(next.directory), {
+        ...next.options,
+        run: async () => ({ code: 0, stdout: 'not-json-secret' }),
+    });
+    assert(result.evidence?.sha256 && !result.notebooks && !result.sources);
+    assert.equal(result.stage, 'list-notebooks');
+    assert.equal(result.code, 'CATALOG_FORMAT');
+    assert.doesNotMatch(JSON.stringify(result), /not-json-secret/);
 });
 
 test('groups require the same current notebook, confirmed IDs and titles, with individual fallback', async (t) => {

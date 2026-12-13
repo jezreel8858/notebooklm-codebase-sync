@@ -25,7 +25,7 @@ Antes de imprimir, confira Buffer.byteLength(JSON.stringify(projection), 'utf8')
 
 ## Catálogo local de fontes
 
-Somente prompt-engineer, após list-sources pelo terminal. Para agrupar partes ou navegar, prefira ctx_execute (JavaScript, 30 s, sem background, resumo ou intent). Substitua os marcadores apenas pelo workspace confirmado, hash de fontes e offset numérico observado (0 no início). Confira as restrições de armazenamento. Para busca use um único termo validado, para fontes individuais remova somente `--projects`. Não interpole texto livre no script. Não combine páginas nem abra arquivos de dados.
+Somente prompt-engineer, após list-sources ou prepare-context com sources pelo terminal. Reutilize a página recebida antes de pedir outra. Para agrupar partes ou navegar, prefira ctx_execute (JavaScript, 30 s, sem background, resumo ou intent). Substitua os marcadores apenas pelo workspace confirmado, hash de fontes e offset numérico observado (0 no início). Confira as restrições de armazenamento. Para busca use um único termo validado, para fontes individuais remova somente `--projects`. Não interpole texto livre no script. Não combine páginas nem abra arquivos de dados.
 
 ```javascript
 const fs = require('node:fs'), path = require('node:path');

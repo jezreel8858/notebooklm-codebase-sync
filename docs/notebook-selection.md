@@ -54,13 +54,16 @@ Na raiz, use `npm run --silent consult --` seguido de um dos comandos.
 
 | Comando | Retorno |
 |---|---|
+| `prepare-context [--build <id> agent-root]` | Lote para nova consulta comum sem alvo indicado. Inclui o catálogo de fontes com preflight se houver um único destino elegível. |
 | `list-notebooks` | Primeira página de destinos comuns com hash |
 | `list-notebooks --isolated` | Destinos dedicados |
 | `list-sources <hash-dos-notebooks> <uuid> [--preflight]` | Novo hash, total de fontes e grupos numerados. A opção verifica o navegador para a consulta preparada. |
 | `catalog-page <hash> <offset> [filtro]` | Página local de até 12 itens, busca por trecho de título |
 | `catalog-page <hash> <offset> [filtro] --projects` | Atalhos por título e grupos originais do catálogo de fontes |
 
-O prompt-engineer prioriza [ctx_execute](../.github/skills/context-mode-usage/references/tool-routing.md#catálogo-local-de-fontes) para a projeção dessas páginas locais. A leitura remota ocorre em list-sources. O filtro da visão de projetos considera o nome do atalho. O campo `by_title` indica agrupamento visual e `groups` contém os números a usar no draft. O preparador aceita uma lista ou `all`. Escolha uma única modalidade por vez.
+O lote roda pelo terminal. Use `--build` apenas para o inventário novo com omissão de todos os anexos já aceita. O recibo fica em `evidence`. Se o pacote exigir avaliação do modo, o lote para após o build. Com vários notebooks, escolha a partir de `notebooks` antes de listar fontes. Com um único notebook e várias fontes, `sources` traz a primeira página de projetos e o hash a usar na seleção. Em falha, preserve os recibos e retome somente a etapa indicada por `stage` após correção.
+
+O prompt-engineer prioriza [ctx_execute](../.github/skills/context-mode-usage/references/tool-routing.md#catálogo-local-de-fontes) para filtros e páginas locais ainda necessários. Reutilize a página já recebida pelo terminal. O filtro da visão de projetos considera o nome do atalho. O campo `by_title` indica agrupamento visual e `groups` contém os números a usar no draft. O preparador aceita uma lista ou `all`. Escolha uma única modalidade por vez.
 
 Cada atualização explícita gera uma nova leitura. O filtro de um termo admite até 64 letras, números, pontos, hífens ou sublinhados. Não use valores externos em comandos de shell. O limite é de 1.000 fontes permanentes e 512 KiB por catálogo. A seleção utiliza o hash das **fontes**. O [contrato do agente](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md#seleção-de-contexto) define os campos do draft e o caminho de mediação.
 

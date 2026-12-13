@@ -9,7 +9,9 @@ import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import type { ConsultationTargetPolicy } from './consultation-preparation.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
-import { invalid, PreparationError, runtimeDirectory } from './consultation-paths.ts';
+import { invalid, isPreparedId, PreparationError, runtimeDirectory } from './consultation-paths.ts';
+import { activeRoot } from './agent-communication.ts';
+import { buildPack } from './evidence-pack.ts';
 import { readLocalJson } from './consultation-journal.ts';
 import { loadCatalog, readSourceCatalog, saveCatalog, sourceCatalog } from './consultation-selection.ts';
 
@@ -189,7 +191,57 @@ function page(
     };
 }
 
-export async function catalogCommand(name: string, args: string[], options: Options) {
+/** Stop at the first human decision. Keep completed receipts if a later read fails. */
+export async function prepareContext(args: string[], options: Options) {
+    const [flag, id, root] = args;
+    if (args.length && (args.length !== 3 || flag !== '--build' || !id || !isPreparedId(id) || root !== activeRoot))
+        return invalid('Use prepare-context [--build <id> agent-root].');
+
+    let stage = 'build';
+    let evidence: ReturnType<typeof buildPack> | undefined;
+    let notebooks: ReturnType<typeof page> | undefined;
+    try {
+        if (id) {
+            evidence = buildPack(options.directory, id, activeRoot, options.sanitize);
+            // Only a report with all attachments omitted is guaranteed to stay inline.
+            if (!evidence.text_only) return { evidence };
+        }
+        stage = 'list-notebooks';
+        const list = await catalogCommand(stage, [], options);
+        if (!('catalog_sha256' in list)) return invalid('Lista de notebooks inválida.');
+        notebooks = list;
+        if (list.total !== 1) return { evidence, notebooks };
+        const notebook = list.items[0];
+        if (!notebook || !('id' in notebook)) return invalid('Opção de notebook inválida.');
+        stage = 'list-sources';
+        const sources = await catalogCommand(stage, [list.catalog_sha256, notebook.id, '--preflight'], {
+            ...options,
+            projectSources: true,
+        });
+        return { evidence, notebooks, sources };
+    } catch (error) {
+        const failure =
+            error instanceof PreparationError
+                ? error
+                : new PreparationError(
+                      'EVIDENCE_BUILD',
+                      error instanceof Error && error.name === 'EvidenceError'
+                          ? error.message
+                          : 'Falha ao montar as evidências. Confira os arquivos locais.',
+                  );
+        return {
+            status: 'BLOQUEADO',
+            stage,
+            code: failure.code,
+            message: failure.message,
+            diagnostic: failure.diagnostic,
+            evidence,
+            notebooks,
+        };
+    }
+}
+
+export async function catalogCommand(name: string, args: string[], options: Options & { projectSources?: boolean }) {
     const { directory, policy, run, sanitize, stateFile } = options;
     const label = (text: string, max = 160) =>
         sanitize(text)
@@ -198,7 +250,8 @@ export async function catalogCommand(name: string, args: string[], options: Opti
             .trim()
             .slice(0, max) || 'Sem título';
     const cache = (id: string) => path.join(runtimeDirectory(directory, ['catalogs'], true), id + '.summary.json');
-    const publish = (value: object) => page(value, saveCatalog(directory, value), policy);
+    const publish = (value: object, projects = false) =>
+        page(value, saveCatalog(directory, value), policy, '0', '', projects);
     try {
         if (name === 'catalog-page') {
             const projects = args.at(-1) === '--projects';
@@ -259,7 +312,7 @@ export async function catalogCommand(name: string, args: string[], options: Opti
                 id,
                 sources.map((source) => source.id),
             );
-            return { ...publish(catalog), preflight };
+            return { ...publish(catalog, options.projectSources && sources.length > 1), preflight };
         }
         // Operator only. Never issue one AI summary request per notebook during discovery.
         if (name === 'describe-notebook' && args.length === 1) {
