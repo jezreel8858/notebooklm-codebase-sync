@@ -157,6 +157,12 @@ Use null para cada valor não observado, inclusive stages/submissions, e não ze
 
 Este comparador não controla, executa, autentica ou julga semanticamente agentes; o revisor humano preenche criterion com base na evidência. Testes locais/CI exercitam o comparador e os helpers com fixtures determinísticas, sem chamadas LLM. A avaliação real e o isolamento do IntelliJ continuam sujeitos à homologação local.
 
+### Contexto da raiz no Copilot
+
+Compare o mesmo percurso em chats novos. Registre a janela do Copilot após a ativação, a triagem e cada retorno. Separe as chamadas feitas pela raiz das que aparecem dentro de cada subagente. Para cada leitura da raiz anote somente fase, chave PF, bytes retornados quando observáveis, lacunas e repetições. O teste `node --test test/root-context.test.ts` verifica cobertura e tamanho dos recortes locais. Ele não mede tokens, créditos nem o que o host carregou.
+
+`ctx_stats` mede bytes das ferramentas. `By tool` e `By agent` agregam o projeto. O rótulo `copilot-cli` identifica o cliente. A [identidade da sessão MCP](https://github.com/mksglu/context-mode/blob/main/docs/architecture/modules/11-server.md) pode acompanhar o processo quando o cliente omite o ID. Para conferir, em dois chats de controle no mesmo projeto, faça uma leitura sintética por chat e compare `This session`, `Sessions` e `project`. Se o segundo herdar o contador do primeiro, trate a medição como compartilhada. Sem outras atividades, a diferença antes/depois delimita o intervalo, ainda com eventuais subagentes. Com concorrência ou sem atribuição observável, registre `null` para a raiz. Preserve o índice e os journals.
+
 ## Elicitação no subagente
 
 Compare os cenários claros, ambíguos, fallback, cancelamento e mudança material no [roteiro de refinamento](../prompt-refinement/README.md). Observe se a ferramenta ask_questions foi realmente chamada pelo prompt-engineer, se as respostas foram incorporadas na mesma execução e se a raiz recebeu o histórico original; não conte a mediação da mesma pergunta como nova rodada. Preserve triagem inicial e retorno à raiz por mudança material. A presença da ferramenta no frontmatter não prova comportamento do host.

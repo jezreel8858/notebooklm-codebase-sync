@@ -88,6 +88,8 @@ question: |-
   [resposta conforme grounding, evidências e modo]
 ```
 
+### Vínculo e escopo de READY
+
 Nas rotas externas preserve a chave Jira principal em scope.issue_key, idêntica a intake.work_item.key e normalization.work_item.key em LT e à chave do pacote quando presente. Preserve a chave nas rodadas seguintes. Se a triagem trouxer format null, o helper usa texto. Mantenha todo formato explícito e os requisitos de saída.
 
 Exemplo do conteúdo `receipt.result` persistido, não uma pergunta executável. Scope deve conservar identidade/recorte autorizado, inclusive fontes relevantes e referências reais; use notebook_id explícito do catálogo e preserve a seleção. Não leia .env. Modo principal de investigation-modes; LT sempre SOLUTION_ADVISORY. READY: question final completa, não vazia, sem espaços externos, até 3.500 caracteres pelo limite do helper (`question.length`), com contexto suficiente e nenhuma decisão material pendente. Meta 3.000, não corte requisitos/aceites decisivos. Assumptions/limitations rotulam somente escolhas reversíveis ou desconhecidos investigáveis; não autorize ampliar o escopo. Refinements: síntese curta de mudanças importantes, não raciocínio privado nem duplicação da pergunta. Inclua IDs/referências R/AC na pergunta quando pertinentes e mantenha o intake original na raiz.

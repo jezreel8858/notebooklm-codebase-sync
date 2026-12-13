@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — agent-root
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável, inclusive para `AGENTS.md` e Context Mode. Siga os recortes do Pre-fetch a partir da raiz do projeto. Reserve `ctx_search` para lacunas identificadas no lote e `read_file` para falha ou lacuna residual.
 
 Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 
@@ -31,25 +31,35 @@ Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 
 ## Pre-fetch
 
-Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
+Reutilize cada recorte integral já presente na mesma revisão, inclusive ao receber uma autorização. Leia **um recorte por chamada** de `ctx_batch`, por exemplo `{"commands":["node tools/root-context.ts PFcomum"],"queries":["PFcomum"]}`. Troque apenas a chave PF nos dois lugares, conforme a fase abaixo. Nunca execute o leitor no terminal, derive argumentos de recibos ou peça todos os recortes.
+
+Ordene os blocos do lote pelo número. Confira chave, origem, sequência 1/N a N/N e `FIM` correspondente em cada bloco. Completo, prossiga sem busca ou releitura do arquivo. Se o leitor estiver indisponível, use os caminhos literais abaixo e os contratos do catálogo conforme Context Mode. Se faltar seção obrigatória, houver negativa ou divergência, pare conforme G05/G06.
 
 ### Essencial
-- `AGENTS.md` — conforme G05.
-- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
-- `.github/skills/agent-orchestration/references/handoff.md` — envelope, tarefas, recibo.
-- `.github/skills/agent-orchestration/SKILL.md` — contrato de entrada/recibo e exceções.
-- `.github/agents/catalog.yaml` — antes de qualquer despacho técnico.
-- `.github/skills/agent-orchestration/references/execution.md` — antes de despachar/avançar uma rota.
+- `AGENTS.md` — se faltarem ambos os primeiros arquivos, comece por PFinicio. Se faltar só um, leia apenas o arquivo ausente por caminho literal.
+- `.github/skills/context-mode-usage/SKILL.md` — incluída em PFinicio. Aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — PFcomum inclui também a skill seguinte.
+- `.github/skills/agent-orchestration/SKILL.md` — incluída em PFcomum.
+- `.github/agents/catalog.yaml` — PFrota inclui protocolo, verificador, despacho e tracking de execution.md.
+- `.github/skills/agent-orchestration/references/execution.md` — PFretorno antes de conferir o primeiro retorno, inclusive o do router. Reuse para os seguintes.
 
 ### Condicional
 
-- `.github/skills/evidence-preparation/SKILL.md` — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
-
-- `.github/skills/agent-orchestration/references/continuity.md` — na retomada, mudança material, lacuna de estado ou alternativa manual.
+- `.github/skills/evidence-preparation/SKILL.md` — PFevidencias para anexos do chat ou Jira, pacote ou referência de evidências.
+- `.github/skills/agent-orchestration/references/continuity.md` — PFretomar na retomada ou mudança material. Acrescente somente o aplicável antes de agir. PFperda para lacuna de estado, PFdecisao após G11, PFaprofundar para pergunta complementar, PFprojecao para recuperar READY, PFcorrecao para corrigir handoff de consulta e PFmanual para alternativa manual.
 - `.github/skills/agent-orchestration/references/delivery.md` — somente modalidade diferente de CHAT, antes do despacho documental ou publicação.
 - `.github/skills/code-implementation/references/contract.md` — antes do workflow IMPLEMENTATION, incluindo revisão, correção e PR.
 
-Antes de despachar ou validar, leia o contrato da etapa indicado no catálogo. Para intake e entrega LT, siga execution.md.
+Antes de despachar ou validar, leia o recorte do contrato da etapa e de execution.md. Nas demais etapas leia o contrato indicado no catálogo. Em `INVALID_*`, `STOP`, erro RPC ou falha de despacho, leia PFfalha antes de decidir.
+
+| Fase ativa | Recorte necessário |
+|---|---|
+| TECHNICAL_LEAD ou SUPPORT | PFlt (inclui intake e contrato de demanda) ou PFsuporte, respectivamente |
+| DISCOVER | PFdescoberta |
+| SELECT_CONTEXT | PFselecao |
+| REFINE_PROMPT ou RECOVER_PREPARATION | PFselecao e PFpreparo. Em recuperação inclua PFprojecao |
+| CONSULT ou RECOVER_CONSULTATION | PFconsulta. Com resposta, inclusive parcial ou recuperada, leia PFresposta antes da conferência e apresentação G11 |
+| Síntese de SUPPORT sem consulta ou síntese posterior solicitada pelo desenvolvedor | PFsintese |
 
 ## Contrato de entrada
 

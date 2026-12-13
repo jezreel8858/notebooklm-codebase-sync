@@ -10,7 +10,7 @@ Aplique [AGENTS.md](../../../AGENTS.md), [catálogo](../../agents/catalog.yaml) 
 ## Carregamento por papel
 
 - Router: [routing.md](references/routing.md), somente triagem.
-- Raiz: [execution.md](references/execution.md) antes do despacho/avanço; [continuity.md](references/continuity.md) somente em continuidade, mudança material ou lacuna de estado; [delivery.md](references/delivery.md) antes da entrega não CHAT.
+- Raiz: aplique os recortes do seu Pre-fetch para [execution.md](references/execution.md) antes de cada despacho ou avanço e [continuity.md](references/continuity.md) somente em continuidade, mudança material ou lacuna de estado. Leia [delivery.md](references/delivery.md) antes da entrega não CHAT.
 - Especialistas: handoff comum, Pre-fetch e contrato de domínio; sem catálogo/triagem/execução da raiz.
 
 ## Router First — obrigatório

@@ -5,7 +5,7 @@
 1. Após Pre-fetch, execute Router First pelo catálogo, com handoff CLASSIFY_INTENT. Continuidade vinculada segue continuity.md; o router não é repetido em retorno interno.
 2. Faça a [conferência de retorno](#conferência-de-retorno) **também em CLASSIFY_INTENT**, incluindo a [conferência da triagem](#conferência-da-triagem) antes de avaliar campos ausentes. DIRECT usa fatos suficientes. CLARIFY pergunta o dado decisivo. MAINTENANCE_HANDOFF/OUTSIDE_SCOPE orientam o limite. Não escolha rota própria.
 3. Considere entry_stage já aceita. Execute routes[route_id].stages em ordem, uma etapa por vez. Se houver consultor, mantenha routes[route_id].after_review (padrão vazio) e deliveries[delivery_mode].stages fora da fila ativa. Sem consultor, a entrega segue a rota, observando delivery.md. Em LT_REVIEW confira a decisão e o vínculo antes do despacho. No workflow IMPLEMENTATION siga o [contrato de execução](../../code-implementation/references/contract.md) antes de despachar. Aplique seus bloqueios de escopo, testes e revisão em todas as etapas.
-4. Leia o contrato exato do catálogo antes da etapa. Envie handoff correlacionado com insumos necessários; não envie contratos integrais, dados brutos ou histórico. Registre running somente após chamada aceita; o especialista aplica seu Pre-fetch.
+4. Leia o contrato exato do catálogo antes da etapa, conforme os recortes do Pre-fetch da raiz. Envie handoff correlacionado com insumos necessários. Omita contratos integrais, dados brutos e histórico. Registre running somente após chamada aceita. O especialista aplica seu Pre-fetch.
 5. Valide o recibo e aplique a matriz abaixo antes de qualquer novo despacho. A raiz não substitui o especialista.
 6. Após etapa aceita, despache somente a próxima etapa ativa. READY de preparação exige consulta assim que os pré-requisitos estiverem satisfeitos. Divergência apenas na projeção com vínculo íntegro admite RECOVER_PREPARATION conforme continuidade.
 7. Antes de declarar conclusão, confira o pedido contra resultados observados: objetivo/formato, evidência, readiness LT e efeito. Responda em português com lacunas; não confunda etapa concluída, transporte OK ou recibo com verificação do objetivo. Em falha, identifique fronteira (triagem, preparação, transporte/consulta, normalização, validação ou entrega), código/observação sanitizada, efeito conhecido/incerto e menor próximo passo seguro. Tracking interno por padrão.
@@ -136,13 +136,27 @@ Preserve o vínculo ao retomar; novo id só para nova tentativa legítima da mes
 
 ## Handoffs de domínio
 
-Leia o contrato da etapa pelo catálogo apenas antes da fase. Preserve entrada/retorno:
+Confira a entrada e o retorno da etapa conforme o contrato indicado no catálogo. Preserve as referências originais.
+
+### Evidências
 
 - Com anexos, aplique evidence_policy em ambos os workflows. Preserve referências e autorização de envio por recorte. Modo sources exige recibo READY da publicação pelo operador para a mesma referência e destino antes de CONSULT, inclusive após RECOVER_PREPARATION. Aguarde esse retorno vinculado sem repetir triagem ou preparação. Sempre apresente o relatório recebido, informando também eventual limpeza pendente.
+
+### Descoberta
+
 - source-discovery: confira a chave principal desde sources e intake até scope.issue_key, evidências e preparação. Inventário desconhecido ou ausente em retorno PARTIAL anterior exige avaliar a lacuna. Se REQUIRED estiver omitido, suspenda a consulta e solicite somente o recorte necessário. Preserve fatos Fxx, anexos ATTxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
+
+### Catálogo
+
 - NOTEBOOK_CATALOG usa apenas SELECT_CONTEXT no prompt-engineer. Encaminhe objetivo, filtro e seleção anterior aplicável. CATALOG_READY apresenta os itens sanitizados ou a escolha no chat. Guarde o vínculo apenas para a próxima investigação indicada. Pare sem preparar ou consultar.
+
+### Preparação
+
 - Em REFINE_PROMPT encaminhe a escolha humana anterior pertinente e eventual pedido de alteração. Valide `source_selection` com o destino, o catálogo e a escolha observada. NEEDS_SELECTION exige mediação conforme continuidade. Não presuma seleção pelo padrão. A seleção e a síntese são etapas da mesma invocação.
 - prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório em recibo YAML, com prepared_ref publicada pelo helper e metadados projetados preservados por valor; ask_questions do especialista refina na mesma etapa; NEEDS_CLARIFICATION suspende e retoma conforme continuidade. BLOCKED não consulta; RETRIAGE_REQUIRED com resposta humana material observada retorna ao router antes de qualquer efeito. Compare origem (root_agent da projeção, quando presente, deve ser sua identidade), rota, workflow, modo, rodada/histórico de elicitação, escopo/alvo (incluindo resolved_notebook_id) e formato com decisão e briefing. Reconcile respostas humanas observadas no intake R/AC existente, sem perder IDs/proveniência; não considere resposta do modelo prova de nova autorização. Siga contrato de prompt para validar prefixo e correlação. Não sintetize no root.
+
+### Consulta
+
 - NotebookLM: despache o envelope completo com id, from (sua identidade canônica agent-root), to: notebooklm-consultant, task e payload. Salvo a retomada retry_not_sent prevista em continuity.md, no payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; BROWSER_AUTH_REQUIRED orienta o operador a autenticar a conta no perfil do Chrome.
   Exemplo estrutural fictício (substitua pelos IDs e hash observados; não execute os valores do exemplo):
 
@@ -161,5 +175,10 @@ Leia o contrato da etapa pelo catálogo apenas antes da fase. Preserve entrada/r
 
   Nunca substitua from pelo workspace. Em RECOVER_CONSULTATION, preserve from e prepared_ref, alterando somente task e id da tentativa.
 
+### Liderança técnica
+
 - TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Sem descoberta, normalize só texto humano; com descoberta, reutilize o intake. Entregue R/AC/lacunas ao prompt-engineer; somente READY em TECHNICAL_LEAD/SOLUTION_ADVISORY permite consulta. Lacuna material não vira requisito. Somente após escolha explícita de validação ou implementação vinculada, despache lt-code-validator com decisão e recorte, intake, recibo original, prepared_ref e review íntegros. Em LT_REVIEW reutilize a resposta já apresentada, inclusive de SUPPORT, sem preparar nem consultar. Normalize requisitos fornecidos quando aplicáveis, sem inventar R/AC. Vincule raiz, notebook, revisão, escopo e hash conforme continuidade. Exija contraprovas; se indisponível, não declare solução validada. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), preserve readiness, evidências e origens distintas Fxx/ATTxx e decisões Dxx; não renumere R/AC. Autoria reutiliza parecer, sem repetir validação.
+
+### Suporte
+
 - SUPPORT: em rota sem consulta ou após a avaliação quando solicitado, consolide conforme [contrato consultivo](../../notebook-grounding/references/response-contract.md); ajuste profundidade ao objetivo sem perder formato/evidência. Em descoberta externa isolada, não alegue consulta Gemini ou leitura de código.
