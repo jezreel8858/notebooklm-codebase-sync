@@ -193,7 +193,7 @@ async function verifySubmitSelection(page: SmokePage) {
 
 async function verifyGroupedSources(page: SmokePage) {
     const notebookId = '11111111-2222-3333-4444-555555555555';
-    const available = Array.from({ length: 43 }, (_, i) => 'id-' + i);
+    const available = Array.from({ length: 43 }, (_, i) => '11111111-2222-4333-8444-' + String(i).padStart(12, '0'));
     const selected = available.slice(4, 26);
     const request = {
         notebookId,
@@ -249,11 +249,23 @@ async function verifyGroupedSources(page: SmokePage) {
                                 row.className = i === 8 ? 'test-alternative' : 'single-source-container';
                                 // Some source components own the ID outside the clickable row.
                                 const owner = i % 2 ? document.createElement('source-item') : row;
-                                owner.dataset.sourceId = id;
+                                row.dataset.testKey = id;
                                 if (owner !== row) owner.append(row);
-                                row.innerHTML = '<input type="checkbox" checked>';
+                                if (i === 2) {
+                                    row.dataset.testid = 'source-item';
+                                    row.innerHTML =
+                                        '<div><button data-testid="source-item-more-button" aria-label="Mais" aria-haspopup="menu" aria-expanded="false" id="source-item-more-button-' +
+                                        id +
+                                        '" onclick="this.dataset.unexpected=1"></button></div>' +
+                                        '<mat-checkbox><input type="checkbox" id="mat-mdc-checkbox-' +
+                                        id.slice(-2) +
+                                        '-input" checked></mat-checkbox>';
+                                } else {
+                                    owner.dataset.sourceId = id;
+                                    row.innerHTML = '<input type="checkbox" checked>';
+                                }
                                 row.onchange = () => {
-                                    const count = panel.querySelectorAll('[data-source-id] input:checked').length;
+                                    const count = panel.querySelectorAll('[data-test-key] input:checked').length;
                                     master.indeterminate = count > 0 && count < ids.length;
                                     document.querySelector('#selected')!.textContent = count + ' fontes';
                                 };
@@ -307,9 +319,9 @@ async function verifyGroupedSources(page: SmokePage) {
     assert.equal(await open(), 9);
     assert.deepEqual(
         await page
-            .locator('[data-source-id] input:checked')
+            .locator('[data-test-key] input:checked')
             .evaluateAll(
-                (boxes) => boxes.map((box) => box.closest<HTMLElement>('[data-source-id]')!.dataset.sourceId),
+                (boxes) => boxes.map((box) => box.closest<HTMLElement>('[data-test-key]')!.dataset.testKey),
                 null,
             ),
         selected,
@@ -381,6 +393,18 @@ async function verifySelection(page: SmokePage) {
     assert.equal(scans, 3);
     assert.equal(await page.locator('input:checked').count(), 0);
     const uuid = '11111111-2222-4333-8444-555555555555';
+    const menuRow = (id: string) =>
+        row('').replace(
+            '<input',
+            '<button data-testid="source-item-more-button" id="source-item-more-button-' + id + '"></button><input',
+        );
+    const menuIds = Array.from({ length: 43 }, (_, i) => uuid.slice(0, -2) + String(i).padStart(2, '0'));
+    await page.setContent(menuIds.map(menuRow).join(''));
+    assert.deepEqual(await sourceIdentityCheck(rows, menuIds), {
+        inventory_count: 43,
+        observed_count: 43,
+        matched: true,
+    });
     for (const [content, expected] of [
         [row('').replace('<div ', '<div id="source-' + uuid + '" '), uuid],
         [row('').replace('<div ', '<div data-id="' + uuid + '" '), uuid],
@@ -403,6 +427,11 @@ async function verifySelection(page: SmokePage) {
     for (const [content, reason] of [
         ['', 'rows_missing'],
         [row(''), 'id_missing'],
+        [menuRow('source-' + uuid), 'id_missing'],
+        [menuRow(uuid + '-extra'), 'id_missing'],
+        [menuRow(uuid).replace('data-testid="source-item-more-button"', 'data-testid="other"'), 'id_missing'],
+        [menuRow(uuid).replace('<input', '<input source-id="other"'), 'id_ambiguous'],
+        [menuRow(uuid) + menuRow(uuid), 'id_duplicate'],
         ['<section data-source-id="one">' + row('') + row('two') + '</section>', 'id_missing'],
         ['<section data-source-id="one"><input type="checkbox">' + row('') + '</section>', 'id_missing'],
         ['<source-item data-source-id="two">' + row('one') + '</source-item>', 'id_ambiguous'],

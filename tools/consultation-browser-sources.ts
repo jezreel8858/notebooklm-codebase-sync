@@ -33,7 +33,7 @@ async function scanRows(
     const before = new Set(change?.before);
     const deadline = performance.now() + Math.min(budgetMs, 10000);
     const explicit = '[data-source-id],[source-id],[data-source-uuid]';
-    const uuid = /^(?:source-)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i;
+    const uuid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
     function identify(row: HTMLElement) {
         const identifiers = new Set<string>();
         const nodes = [row, ...row.querySelectorAll<HTMLElement>(explicit)];
@@ -56,9 +56,16 @@ async function scanRows(
         // Only complete UUIDs on the row or its checkbox, never a label or title.
         for (const node of [row, ...row.querySelectorAll('input[type=checkbox],[role=checkbox]')]) {
             for (const key of ['id', 'data-id', 'value']) {
-                const id = uuid.exec(node.getAttribute(key) ?? '')?.[1];
-                if (id) identifiers.add(id);
+                const id = node.getAttribute(key)?.replace(/^source-/i, '');
+                if (id && uuid.test(id)) identifiers.add(id);
             }
+        }
+        // In grouped sources the menu trigger can be the only element carrying the source UUID.
+        for (const button of row.querySelectorAll('button[data-testid="source-item-more-button"]')) {
+            const prefix = 'source-item-more-button-';
+            if (!button.id.startsWith(prefix)) continue;
+            const id = button.id.slice(prefix.length);
+            if (uuid.test(id)) identifiers.add(id);
         }
         for (const link of row.querySelectorAll<HTMLAnchorElement>('a[href]')) {
             const url = new URL(link.href, document.baseURI);
