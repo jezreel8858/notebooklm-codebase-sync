@@ -30,7 +30,7 @@ export function browserReadiness(result: Observation, history: BrowserSettings['
     else if ((linked && history !== 'fresh') || (history === 'fresh' && !fresh)) failure = 'browser_fresh_chat';
     else if (linked ? !result.source_identity?.matched : !result.selected_sources) failure = 'browser_sources';
     else if (!result.composer_idle || result.previous_answer?.complete === false) failure = 'browser_ui';
-    return { fresh: failure ? null : fresh, failure };
+    return { fresh: failure ? null : fresh, failure, source_identity: result.source_identity };
 }
 
 export async function inspectBrowser(notebook: string, settings: BrowserSettings, ids?: string[]) {
@@ -43,12 +43,25 @@ export async function inspectBrowser(notebook: string, settings: BrowserSettings
             undefined,
             ids,
         );
-        const { fresh, failure } = browserReadiness(observation, settings.history, ids !== undefined);
-        return { observation, fresh, failure };
+        return { observation, ...browserReadiness(observation, settings.history, ids !== undefined) };
     } finally {
         await context.close();
     }
 }
+
+const sourceHints = {
+    rows_missing: 'Nenhuma linha de fonte encontrada. Confira se o painel está aberto.',
+    scan_timeout: 'O painel não terminou de carregar durante a leitura.',
+    scroll_stalled: 'A rolagem do painel parou antes do fim.',
+    id_missing: 'Uma linha não expõe ID reconhecido. Confira o layout do painel.',
+    id_ambiguous: 'Uma linha expõe IDs conflitantes.',
+    id_duplicate: 'Um ID aparece em várias linhas simultaneamente.',
+    checkbox_unavailable: 'Controle de seleção ausente, duplicado ou indisponível.',
+    checkbox_unstable: 'Estado da seleção indeterminado ou alterado durante a leitura.',
+    inventory_unstable: 'O inventário não se confirmou em duas leituras consecutivas.',
+    count_mismatch: 'Quantidade divergente. Confira o painel e o perfil dedicado.',
+    inventory_mismatch: 'Inventários com IDs diferentes. Confira o perfil e a atualização das fontes.',
+};
 
 /** Called only after authorization and catalog validation. No question or evidence enters Chrome. */
 export async function preflightBrowser(
@@ -61,16 +74,35 @@ export async function preflightBrowser(
     ) => Promise<ReturnType<typeof browserReadiness>> = inspectBrowser,
 ) {
     const settings = browserSettings(process.env, 'prepared');
+    let readiness: ReturnType<typeof browserReadiness>;
     try {
-        const { fresh, failure } = await inspect(notebook, settings, ids);
-        if (failure) throw new BrowserFailure(failure);
-        return { history_policy: settings.history, fresh_chat: fresh, query_submitted: false };
+        readiness = await inspect(notebook, settings, ids);
     } catch (error) {
-        const category = error instanceof BrowserFailure ? error.category : 'browser_ui';
-        const [code, message] = (category !== 'browser_ui' && browserErrors[category]) || [
+        readiness = {
+            failure: error instanceof BrowserFailure ? error.category : 'browser_ui',
+            fresh: null,
+            source_identity: undefined,
+        };
+    }
+    const { fresh, failure, source_identity } = readiness;
+    if (
+        failure === 'browser_sources' &&
+        source_identity?.reason &&
+        Object.hasOwn(sourceHints, source_identity.reason)
+    ) {
+        const { reason, observed_count } = source_identity;
+        const count = Number.isSafeInteger(observed_count) ? observed_count : 'indeterminado';
+        throw new PreparationError(
+            'BROWSER_SOURCES',
+            `Fontes da CLI = ${ids.length}, inventário web = ${count} (${reason}). ${sourceHints[reason]}`,
+        );
+    }
+    if (failure) {
+        const [code, message] = (failure !== 'browser_ui' && browserErrors[failure]) || [
             'BROWSER_UI',
             'Não foi possível confirmar a interface no perfil dedicado. Confira o navegador com check <uuid>.',
         ];
         throw new PreparationError(code, message);
     }
+    return { history_policy: settings.history, fresh_chat: fresh, query_submitted: false };
 }

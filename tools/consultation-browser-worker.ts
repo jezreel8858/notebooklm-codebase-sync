@@ -121,7 +121,14 @@ async function check(): Promise<void> {
     const settings = browserSettings(process.env, requested ? 'prepared' : 'manual');
     const ids = requested ? (await evidenceClient().list(requested, 30000)).map((s) => s.id) : undefined;
     const { observation, fresh, failure } = await inspectBrowser(notebookId, settings, ids);
-    console.log(JSON.stringify({ headless: settings.headless, ...observation, fresh_chat: fresh, failure }, null, 2));
+    const { source_identity, source_selection, ...details } = observation;
+    console.log(
+        JSON.stringify(
+            { failure, source_identity, source_selection, headless: settings.headless, ...details, fresh_chat: fresh },
+            null,
+            2,
+        ),
+    );
     if (failure) process.exitCode = 1;
 }
 

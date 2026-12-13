@@ -7,6 +7,7 @@ import { projectRoot } from '../src/shared/project-root.ts';
 import {
     BrowserFailure,
     isComposerIdle,
+    verifyBrowserSources,
     waitForBrowserSources,
     waitForBrowserHistory,
     sameTurnCounts,
@@ -527,8 +528,11 @@ export async function checkBrowserNotebook(
     checkTarget(page, notebookId);
     const question = page.locator(ui.question);
     await uniqueVisible(question);
-    const sourceDiagnostics = await sourceSelection(page);
-    const identity = expectedSources ? await sourceIdentityCheck(page.locator(ui.sources), expectedSources) : undefined;
+    // A linked check needs the inventory, even when the user has only a subset checked.
+    const identity = expectedSources
+        ? await sourceIdentityCheck(page.locator(ui.sources), expectedSources, 12000)
+        : undefined;
+    const sourceDiagnostics = identity ? verifyBrowserSources(await observeSources(page)) : await sourceSelection(page);
     checkTarget(page, notebookId);
     const newChat = page.getByRole('button', { name: ui.newChat });
     const history = page.getByRole('button', { name: ui.history });

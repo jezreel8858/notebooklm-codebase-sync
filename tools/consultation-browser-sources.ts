@@ -10,7 +10,7 @@ interface Rows {
 type Change = { available: string[]; selected: string[]; before: string[] } | null;
 
 /** Serialized into the page. Never identify a source by position, filename or a checkbox count. */
-async function scanRows(initial: HTMLElement[], change: Change) {
+async function scanRows(initial: HTMLElement[], { change, budgetMs = 10000 }: { change: Change; budgetMs?: number }) {
     const viewport = initial[0]?.closest<HTMLElement>('cdk-virtual-scroll-viewport, .cdk-virtual-scroll-viewport');
     const top = viewport?.scrollTop ?? 0;
     const pause = () => new Promise((resolve) => setTimeout(resolve, 70));
@@ -18,7 +18,7 @@ async function scanRows(initial: HTMLElement[], change: Change) {
     const available = new Set(change?.available);
     const desired = new Set(change?.selected);
     const before = new Set(change?.before);
-    const deadline = performance.now() + 10000;
+    const deadline = performance.now() + Math.min(budgetMs, 10000);
     const scroll = async (offset: number) => {
         if (!viewport || viewport.scrollTop === offset) return;
         viewport.scrollTop = offset;
@@ -28,7 +28,8 @@ async function scanRows(initial: HTMLElement[], change: Change) {
         if (viewport) await scroll(0);
         for (;;) {
             const rows = viewport ? [...viewport.querySelectorAll<HTMLElement>('.single-source-container')] : initial;
-            if (!rows.length || performance.now() > deadline) return null;
+            if (!rows.length) return 'rows_missing' as const;
+            if (performance.now() > deadline) return 'scan_timeout' as const;
             const frame = new Set<string>();
             for (const row of rows) {
                 const identifiers = new Set<string>();
@@ -46,12 +47,15 @@ async function scanRows(initial: HTMLElement[], change: Change) {
                     }
                 }
                 const id = [...identifiers][0];
-                if (!id || identifiers.size !== 1 || frame.has(id) || (change && !available.has(id))) return null;
+                if (!id) return 'id_missing' as const;
+                if (identifiers.size !== 1) return 'id_ambiguous' as const;
+                if (frame.has(id)) return 'id_duplicate' as const;
+                if (change && !available.has(id)) return 'inventory_mismatch' as const;
                 frame.add(id);
                 const native = row.querySelectorAll<HTMLInputElement>('input[type=checkbox]');
                 const boxes = native.length ? native : row.querySelectorAll<HTMLElement>('[role=checkbox]');
                 const box = boxes[0];
-                if (!box || boxes.length !== 1 || !box.isConnected) return null;
+                if (!box || boxes.length !== 1 || !box.isConnected) return 'checkbox_unavailable' as const;
                 const aria = box.getAttribute('aria-checked');
                 const checked =
                     box instanceof HTMLInputElement
@@ -63,10 +67,10 @@ async function scanRows(initial: HTMLElement[], change: Change) {
                           : aria === 'false'
                             ? false
                             : null;
-                if (checked === null || (seen.has(id) && seen.get(id) !== checked)) return null;
+                if (checked === null || (seen.has(id) && seen.get(id) !== checked)) return 'checkbox_unstable' as const;
                 if (change && checked !== desired.has(id)) {
                     if (seen.has(id) || checked !== before.has(id) || box.matches(':disabled,[aria-disabled=true]'))
-                        return null;
+                        return 'checkbox_unavailable' as const;
                     box.click();
                     seen.set(id, !checked);
                 } else seen.set(id, checked);
@@ -74,7 +78,7 @@ async function scanRows(initial: HTMLElement[], change: Change) {
             if (!viewport || viewport.scrollTop + viewport.clientHeight >= viewport.scrollHeight - 1) break;
             const previous = viewport.scrollTop;
             await scroll(previous + Math.max(1, Math.floor(viewport.clientHeight * 0.75)));
-            if (viewport.scrollTop <= previous) return null;
+            if (viewport.scrollTop <= previous) return 'scroll_stalled' as const;
         }
         return { ids: [...seen.keys()], selected: [...seen].filter(([, v]) => v).map(([id]) => id) };
     } finally {
@@ -82,14 +86,38 @@ async function scanRows(initial: HTMLElement[], change: Change) {
     }
 }
 
-/** Project only the comparison, never source names or identifiers. */
-export async function sourceIdentityCheck(rows: Rows, expected: string[]) {
-    const observed = await rows.evaluateAll(scanRows, null);
-    return {
-        inventory_count: expected.length,
-        observed_count: observed?.ids.length ?? null,
-        matched: !!observed && expected.length > 0 && sameIds(observed.ids, expected),
-    };
+type SourceIdentity = {
+    inventory_count: number;
+    observed_count: number | null;
+    matched: boolean;
+    reason?: Extract<Awaited<ReturnType<typeof scanRows>>, string> | 'inventory_unstable' | 'count_mismatch';
+};
+
+/** Re-read only the DOM while the list loads. Counts alone never establish identity. */
+export async function sourceIdentityCheck(rows: Rows, expected: string[], timeoutMs = 0): Promise<SourceIdentity> {
+    const deadline = performance.now() + timeoutMs;
+    const inventory_count = expected.length;
+    let matchedOnce = false;
+    for (;;) {
+        const budgetMs = timeoutMs ? Math.max(0, deadline - performance.now()) : 10000;
+        const observed = await rows.evaluateAll(scanRows, { change: null, budgetMs });
+        const observed_count = typeof observed === 'string' ? null : observed.ids.length;
+        const matched = typeof observed !== 'string' && inventory_count > 0 && sameIds(observed.ids, expected);
+        const remaining = deadline - performance.now();
+        if (matched && (!timeoutMs || (matchedOnce && remaining > 0)))
+            return { inventory_count, observed_count, matched };
+        const reason =
+            typeof observed === 'string'
+                ? observed
+                : matched
+                  ? 'inventory_unstable'
+                  : observed_count !== inventory_count
+                    ? 'count_mismatch'
+                    : 'inventory_mismatch';
+        if (remaining <= 250 || !inventory_count) return { inventory_count, observed_count, matched: false, reason };
+        matchedOnce = matched;
+        await wait(250);
+    }
 }
 
 export function sourceControls(
@@ -105,9 +133,9 @@ export function sourceControls(
     };
     async function scan(change: Change = null) {
         assertTarget();
-        const current = await rows.evaluateAll(scanRows, change);
+        const current = await rows.evaluateAll(scanRows, { change });
         assertTarget();
-        if (!current || !sameIds(current.ids, plan.available)) return fail();
+        if (typeof current === 'string' || !sameIds(current.ids, plan.available)) return fail();
         return current.selected;
     }
     async function verify() {

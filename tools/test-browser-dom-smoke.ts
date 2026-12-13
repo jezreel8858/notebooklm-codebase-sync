@@ -219,7 +219,33 @@ async function verifySelection(page: SmokePage) {
         observed_count: 3,
         matched: true,
     });
-    assert.equal((await sourceIdentityCheck(rows, ['one', 'two', 'different'])).matched, false);
+    assert.equal((await sourceIdentityCheck(rows, ['one', 'two', 'different'])).reason, 'inventory_mismatch');
+    const ids = Array.from({ length: 43 }, (_, index) => 'sample-' + index);
+    const partial = ids
+        .slice(0, 12)
+        .map((id) => row(id))
+        .join('');
+    await page.setContent(partial);
+    assert.equal((await sourceIdentityCheck(rows, ids)).reason, 'count_mismatch');
+    let scans = 0;
+    const loading: SmokeLocator['evaluateAll'] = async (fn, arg) => {
+        if (++scans === 2) await page.setContent(ids.map((id) => row(id, false)).join(''));
+        return rows.evaluateAll(fn, arg);
+    };
+    assert.equal((await sourceIdentityCheck({ evaluateAll: loading }, ids, 5000)).matched, true);
+    assert.equal(scans, 3);
+    assert.equal(await page.locator('input:checked').count(), 0);
+    for (const [content, reason] of [
+        ['', 'rows_missing'],
+        [row(''), 'id_missing'],
+        [row('one') + row('one'), 'id_duplicate'],
+        [row('one').replace('<input', '<input source-id="two"'), 'id_ambiguous'],
+        [row('one').replace('checkbox', 'text'), 'checkbox_unavailable'],
+    ] as const) {
+        await page.setContent(content);
+        assert.equal((await sourceIdentityCheck(rows, plan.available)).reason, reason);
+    }
+    await page.setContent(row('one') + row('two') + row('attachment'));
     const controls = sourceControls(
         rows,
         plan,

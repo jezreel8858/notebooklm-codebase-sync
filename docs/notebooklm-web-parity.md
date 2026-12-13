@@ -58,7 +58,13 @@ Compare a consulta Playwright com o cenário manual na mesma conta e com as mesm
 
 ### BROWSER_SOURCES durante a homologação
 
-**Preparação com [seleção vinculada](notebook-selection.md).** O operador pode comparar os IDs da CLI com os IDs observados no navegador por `node tools/consultation-browser-worker.ts check <uuid>`. O diagnóstico com UUID exige destino autorizado e usa a mesma política `fresh` das consultas preparadas. Em `fresh_chat`, `empty` indica conversa vazia, `new_chat` indica o controle visível e `menu` indica somente a possibilidade de acesso pelo histórico. O envio exige comprovação de conversa vazia mesmo nesses dois últimos casos. O helper preserva o histórico e a configuração manual. O campo source_identity projeta apenas contagens e igualdade do conjunto. A conferência não altera a seleção. A listagem da CLI e o perfil web precisam enxergar o mesmo inventário.
+**Preparação com [seleção vinculada](notebook-selection.md).** O operador pode comparar os IDs da CLI com os IDs observados no navegador por `node tools/consultation-browser-worker.ts check <uuid>`. O diagnóstico com UUID exige destino autorizado e usa a mesma política `fresh` das consultas preparadas. Em `fresh_chat`, `empty` indica conversa vazia, `new_chat` indica o controle visível e `menu` indica somente a possibilidade de acesso pelo histórico. O envio exige comprovação de conversa vazia mesmo nesses dois últimos casos. O helper preserva o histórico e a configuração manual.
+
+O diagnóstico e o `--preflight` aguardam duas leituras consecutivas com os mesmos IDs do catálogo, com orçamento de 12 s. Só a leitura do painel se repete. A seleção inicial pode ser parcial. Confira `source_identity.matched` e, em caso de falha, `source_identity.reason`. O valor null em `observed_count` indica leitura inconclusiva. O diagnóstico omite nomes e IDs.
+
+- `rows_missing`, `scroll_stalled` ou `scan_timeout` orientam a conferir se o painel está aberto, carregado e acessível.
+- `id_missing`, `id_ambiguous`, `id_duplicate` ou `checkbox_*` indicam que o adaptador não conseguiu verificar uma linha. Verifique a compatibilidade do layout.
+- `count_mismatch` indica totais diferentes. Em `inventory_mismatch` as quantidades coincidem e os IDs divergem. Confira o perfil dedicado e o inventário atual. Em `inventory_unstable` faltou confirmar a segunda leitura.
 
 Na consulta, o adaptador observa o estado inicial, aplica os checkboxes individuais e verifica os IDs do conjunto antes de preencher e novamente antes do clique. Reconhece identificadores de fonte em atributos data-source-id, source-id ou data-source-uuid e parâmetros sourceId/source_id de links da mesma origem. Em listas virtuais CDK percorre a área rolável e repõe a posição. Não deduz IDs por título, ordem ou quantidade. Faltando identidade, abra o painel, confira o perfil e homologue o layout. Divergência impede envio, inclusive quando só um ID muda e a quantidade continua igual.
 
