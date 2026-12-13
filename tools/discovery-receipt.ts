@@ -23,7 +23,8 @@ function hasOrigin(value: unknown, keys: ReadonlySet<string>) {
     return !named || keys.has(named);
 }
 
-function findings(value: unknown, keys: ReadonlySet<string>) {
+type Finding = { origin_ref: string; attachment_ref?: string | null };
+function findings(value: unknown, keys: ReadonlySet<string>): value is Finding[] {
     if (!Array.isArray(value)) return false;
     const ids = new Set<string>();
     for (const item of value as unknown[]) {
@@ -79,14 +80,18 @@ function imageObservation(item: Fields) {
         : visual === 'TRUNCATED' || visual === 'UNAVAILABLE' || visual === 'UNREADABLE';
 }
 
-function inventoryProblem(payload: Fields, result: Fields, keys: ReadonlySet<string>): Problem | undefined {
+function inventoryProblem(
+    payload: Fields,
+    result: Fields,
+    keys: ReadonlySet<string>,
+    facts: Finding[],
+): Problem | undefined {
     const data = result.attachments;
-    const facts: unknown[] = Array.isArray(result.findings) ? result.findings : [];
     // Old partial returns may describe a gap, never attest a file without an inventory.
     if (data === undefined)
         return !('attachment_inventory' in payload) &&
             result.status === 'PARTIAL' &&
-            facts.every((f) => isRecord(f) && f.attachment_ref == null)
+            facts.every((f) => f.attachment_ref == null)
             ? undefined
             : 'DISCOVERY_ATTACHMENTS';
     if (!isRecord(data) || !Array.isArray(data.items)) return 'DISCOVERY_ATTACHMENTS';
@@ -118,9 +123,8 @@ function inventoryProblem(payload: Fields, result: Fields, keys: ReadonlySet<str
     if (data.analyzed !== read.size) return 'ATTACHMENT_ANALYZED';
     if (data.omitted !== items.length - read.size) return 'ATTACHMENT_OMITTED';
     for (const fact of facts) {
-        if (!isRecord(fact)) return 'DISCOVERY_FINDINGS';
         if (fact.attachment_ref == null) continue;
-        const key = text(fact.attachment_ref) ? read.get(fact.attachment_ref) : undefined;
+        const key = read.get(fact.attachment_ref);
         if (!key || !hasOrigin(fact.origin_ref, new Set([key]))) return 'ATTACHMENT_LINK';
     }
     return undefined;
@@ -226,14 +230,15 @@ export function discoveryProblem(payload: Fields, result: Fields): Problem | und
             return 'DISCOVERY_SOURCES';
         keys.add(source.reference);
     }
-    if (!findings(result.findings === undefined ? [] : result.findings, keys)) return 'DISCOVERY_FINDINGS';
-    const issue = inventoryProblem(payload, result, keys);
+    const facts = result.findings === undefined ? [] : result.findings;
+    if (!findings(facts, keys)) return 'DISCOVERY_FINDINGS';
+    const issue = inventoryProblem(payload, result, keys, facts);
     if (issue) return issue;
     const first: unknown = requested[0];
     const principal = payload.issue_key ?? (isRecord(first) ? first.reference : null);
     if (!text(principal) || !keys.has(principal) || (keys.size !== requested.length && result.status !== 'PARTIAL'))
         return 'DISCOVERY_SOURCES';
-    const hasFindings = Array.isArray(result.findings) && result.findings.length > 0;
+    const hasFindings = facts.length > 0;
     const hasLimits = limitations.some(text);
     if (workflow === 'SUPPORT') {
         const entries = result.coverage;

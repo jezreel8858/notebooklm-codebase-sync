@@ -129,6 +129,10 @@ Confira a exposição de `workflow-contract/check_workflow` somente à raiz. A o
 
 O [catálogo de diagnósticos](../tools/workflow-diagnostics.ts) define os códigos estáveis, caminhos de campo, regras e ações das quatro operações. Para cada rejeição, o servidor retorna a primeira falha em `structuredContent` e repete o detalhe no segundo texto JSON. `INVALID_*` mantém `isError: true`. `STOP` é uma decisão de bloqueio válida. Erros de protocolo mantêm o código JSON-RPC e incluem o detalhe em `error.data`. O diagnóstico contém apenas metadados fixos, sem dados da solicitação. O [protocolo da raiz](../.github/skills/agent-orchestration/references/execution.md#rejeições-do-verificador) define quem pode corrigir, quando solicitar retificação e quando suspender. Reinicie o servidor stdio após atualizar o checkout configurado.
 
+O servidor confere também os tipos e campos declarados em `inputSchema`, inclusive quando o cliente não faz essa verificação. A raiz deve distinguir erros em `handoff.payload` de erros em `receipt.result`. Quando o vínculo original é inválido, confira a tentativa preservada antes de solicitar qualquer retificação.
+
+A [matriz de rejeições](../test/workflow-diagnostics.test.ts) exige um cenário executável por código. Rode `node --test test/workflow-diagnostics.test.ts` para conferir a decisão, o campo, o responsável e a ação. O teste usa o servidor stdio para chamadas e erros JSON-RPC. A comparação com recibos já aceitos pertence ao host, que mantém esse histórico. A matriz cobre o vocabulário versionado e não mede a execução de cada cliente na IDE.
+
 Por exemplo, um estado de descoberta desconhecido com cobertura válida produz o seguinte retorno estruturado.
 
 ```json

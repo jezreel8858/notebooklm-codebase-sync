@@ -3,9 +3,11 @@ import { isRecord } from '../src/shared/validation.ts';
 import { diagnostic, problem, type Problem } from './workflow-diagnostics.ts';
 import { consultationProblem, handoffProblem, validHandoff, digestPattern } from './agent-communication.ts';
 import { assessReturnMessage } from './compare-agent-evals.ts';
+import { jiraKey } from './evidence-jira.ts';
 import { workflow, routeProblem, previewProblem, validRepositories, verifiedTests } from './workflow-rules.ts';
 
 const operations = ['validate_route', 'validate_handoff', 'validate_receipt', 'evaluate_transition'];
+const reviewDecisions = ['VALIDATE', 'DELIVER'];
 const tool = {
     name: 'check_workflow',
     description:
@@ -24,7 +26,7 @@ const tool = {
             selected_agent: { type: 'string' },
             summary_redundant: { type: 'boolean' },
             accepted_stages: { type: 'array', items: { type: 'string' } },
-            review_decision: { type: 'string', enum: ['VALIDATE', 'DELIVER'] },
+            review_decision: { type: 'string', enum: reviewDecisions },
         },
     },
 };
@@ -50,8 +52,7 @@ export function checkWorkflow(input: unknown) {
 }
 
 export function workflowResult(input: unknown) {
-    const result =
-        isRecord(input) && input.operation === 'validate_receipt' ? assessReturnMessage(input) : checkStep(input);
+    const result = evaluate(input);
     if (typeof result === 'string') return { decision: result };
     if ('code' in result && result.code) return { ...result, ...diagnostic(result.code) };
     return result;
@@ -60,11 +61,30 @@ export function workflowResult(input: unknown) {
 const invalidHandoff = (code: Problem) => problem('INVALID_HANDOFF', code);
 const transition = (code: Problem) => problem('INVALID_TRANSITION', code);
 
-function checkStep(input: unknown) {
-    if (!isRecord(input)) return problem('INVALID_INPUT', 'INPUT_SHAPE');
+// Some stdio clients call the tool without checking its advertised schema.
+function evaluate(input: unknown) {
+    if (!isRecord(input) || Object.keys(input).some((k) => !Object.hasOwn(tool.inputSchema.properties, k)))
+        return problem('INVALID_INPUT', 'INPUT_SHAPE');
     const { operation, route_id, delivery_mode, handoff: h, accepted_stages: done } = input;
-    if (operation !== 'validate_route' && operation !== 'validate_handoff' && operation !== 'evaluate_transition')
+    if (typeof operation !== 'string' || !operations.includes(operation))
         return problem('INVALID_INPUT', 'OPERATION_UNKNOWN');
+    if ('summary_redundant' in input && typeof input.summary_redundant !== 'boolean')
+        return problem('INVALID_INPUT', 'SUMMARY_REDUNDANT');
+    if ('accepted_stages' in input && (!Array.isArray(done) || !done.every((s) => typeof s === 'string')))
+        return transition('STAGES_ORDER');
+    if (
+        'review_decision' in input &&
+        (typeof input.review_decision !== 'string' || !reviewDecisions.includes(input.review_decision))
+    )
+        return transition('REVIEW_DECISION');
+    if ('route_id' in input && typeof route_id !== 'string') return problem('INVALID_ROUTE', 'ROUTE_UNKNOWN');
+    if ('delivery_mode' in input && typeof delivery_mode !== 'string')
+        return problem('INVALID_ROUTE', 'DELIVERY_UNKNOWN');
+    if (operation === 'validate_receipt') return assessReturnMessage(input);
+    if ('handoff' in input && !isRecord(h)) return invalidHandoff('HANDOFF_SHAPE');
+    if ('selected_agent' in input && typeof input.selected_agent !== 'string')
+        return problem('INVALID_INPUT', 'SELECTED_AGENT');
+    if ('message' in input && typeof input.message !== 'string') return problem('INVALID_INPUT', 'MESSAGE_REQUIRED');
     if (operation === 'validate_handoff' && isRecord(h) && h.to === 'agent-router') {
         const issue = handoffProblem(h);
         if (issue) return invalidHandoff(issue);
@@ -107,7 +127,7 @@ function checkStep(input: unknown) {
     if ('delivery_mode' in p && p.delivery_mode !== delivery_mode) return invalidHandoff('HANDOFF_DELIVERY');
     if (h.task === 'DISCOVER') {
         if (p.attachment_inventory !== true) return invalidHandoff('HANDOFF_INVENTORY');
-        if (typeof p.issue_key !== 'string') return invalidHandoff('HANDOFF_KEY');
+        if (typeof p.issue_key !== 'string' || !jiraKey.test(p.issue_key)) return invalidHandoff('HANDOFF_KEY');
         if (
             !Array.isArray(p.sources) ||
             !p.sources.some((e: unknown) => isRecord(e) && e.type === 'JIRA' && e.reference === p.issue_key)

@@ -25,7 +25,12 @@ const actions = {
 } as const;
 
 export const workflowProblems = {
-    INPUT_SHAPE: ['input', 'Objeto com operação e argumentos do check_workflow.', 'CORRECT_INPUT'],
+    INPUT_SHAPE: ['input', 'Objeto com apenas os argumentos declarados de check_workflow.', 'CORRECT_INPUT'],
+    SUMMARY_REDUNDANT: [
+        'summary_redundant',
+        'Booleano opcional. Use true somente após confirmar que o resumo não acrescenta informação.',
+        'CORRECT_INPUT',
+    ],
     OPERATION_UNKNOWN: [
         'operation',
         'validate_route, validate_handoff, validate_receipt ou evaluate_transition.',
@@ -93,6 +98,18 @@ export const workflowProblems = {
         'VERIFY_BINDING',
     ],
     HANDOFF_REQUEST: ['handoff.payload.prepared_ref.request_id', 'Identificador prep-UUID original.', 'VERIFY_BINDING'],
+    HANDOFF_REVIEW: ['handoff.payload.review', 'Revisão com o request_id da preparação original.', 'VERIFY_BINDING'],
+    HANDOFF_CHECKPOINT: [
+        'handoff.payload.checkpoint',
+        'Checkpoint original iniciado pelo prep-UUID.',
+        'VERIFY_BINDING',
+    ],
+    HANDOFF_VALIDATION_ID: ['handoff.payload.request_id', 'Identificador prep-UUID da validação.', 'VERIFY_BINDING'],
+    HANDOFF_VALIDATION_LINK: [
+        'handoff.payload',
+        'Vínculo da validação por request_id, prepared_ref, review ou checkpoint.',
+        'VERIFY_BINDING',
+    ],
     HANDOFF_HASH: ['handoff.payload.prepared_ref.sha256', 'SHA-256 da preparação original.', 'VERIFY_BINDING'],
     HANDOFF_SOURCE: [
         'handoff.payload.prepared_ref.source_receipt_id',

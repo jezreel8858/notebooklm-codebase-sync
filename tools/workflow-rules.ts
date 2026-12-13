@@ -82,7 +82,9 @@ export function routingView(payload: Fields, result: Fields, agent: unknown): Fi
     const delivery_mode = 'delivery' in result ? delivery : result.delivery_mode;
     const objective = 'intent' in result ? intent : result.objective;
     const choice = workflow(result.route_id, delivery_mode);
-    if (!choice || choice.workflow === 'IMPLEMENTATION') return 'RESULT_ROUTE';
+    if (!choice)
+        return routeProblem(result.route_id, delivery_mode) === 'ROUTE_UNKNOWN' ? 'RESULT_ROUTE' : 'RESULT_MODE';
+    if (choice.workflow === 'IMPLEMENTATION') return 'RESULT_ROUTE';
     if (delivery_mode !== 'CHAT') return 'RESULT_MODE';
     if (result.delivery_target != null) return 'RESULT_TARGET';
     if (result.previous_route != null) return 'RESULT_PREVIOUS';
@@ -114,24 +116,26 @@ export function sameFindings(a: unknown, b: unknown) {
     );
 }
 export function validationProblem(payload: Fields, result: Fields): Problem | undefined {
-    const ids: unknown[] = [];
+    const ids: string[] = [];
     for (const key of ['prepared_ref', 'review']) {
         if (!(key in payload)) continue;
         const source = payload[key];
-        if (!isRecord(source)) return 'RESULT_REQUEST';
+        if (!isRecord(source)) return key === 'review' ? 'HANDOFF_REVIEW' : 'HANDOFF_REF';
+        if (!text(source.request_id) || !isPreparedId(source.request_id))
+            return key === 'review' ? 'HANDOFF_REVIEW' : 'HANDOFF_REQUEST';
         ids.push(source.request_id);
     }
-    if ('request_id' in payload) ids.push(payload.request_id);
-    if ('checkpoint' in payload) {
-        if (!text(payload.checkpoint)) return 'VALIDATION_CHECKPOINT';
-        ids.push(payload.checkpoint.split(':')[0]);
+    if ('request_id' in payload) {
+        if (!text(payload.request_id) || !isPreparedId(payload.request_id)) return 'HANDOFF_VALIDATION_ID';
+        ids.push(payload.request_id);
     }
-    if (
-        !text(result.request_id) ||
-        !isPreparedId(result.request_id) ||
-        !ids.length ||
-        ids.some((id) => id !== result.request_id)
-    )
+    if ('checkpoint' in payload) {
+        const id = text(payload.checkpoint) && payload.checkpoint.split(':')[0];
+        if (!id || !isPreparedId(id)) return 'HANDOFF_CHECKPOINT';
+        ids.push(id);
+    }
+    if (!ids.length) return 'HANDOFF_VALIDATION_LINK';
+    if (!text(result.request_id) || !isPreparedId(result.request_id) || ids.some((id) => id !== result.request_id))
         return 'RESULT_REQUEST';
     if ('rounds' in payload) {
         if (!list(payload.rounds)) return 'HANDOFF_ROUNDS';
@@ -289,9 +293,10 @@ export function previewProblem(payload: Fields): Problem | undefined {
 }
 
 export function publicationProblem(task: unknown, p: Fields, r: Fields): Problem | undefined {
-    if ((p.operation !== 'UPDATE' && p.operation !== 'CREATE') || r.operation !== p.operation)
-        return 'PUBLICATION_OPERATION';
-    if (!text(p.target) || !isDeepStrictEqual(r.target, p.target)) return 'PUBLICATION_TARGET';
+    if (p.operation !== 'UPDATE' && p.operation !== 'CREATE') return 'HANDOFF_OPERATION';
+    if (r.operation !== p.operation) return 'PUBLICATION_OPERATION';
+    if (!text(p.target)) return 'HANDOFF_TARGET';
+    if (!isDeepStrictEqual(r.target, p.target)) return 'PUBLICATION_TARGET';
     if (task === 'PREPARE') {
         if (!validProposal('JIRA_' + p.operation, p.operation === 'CREATE' ? { items: r.fields } : r))
             return 'PUBLICATION_FIELDS';

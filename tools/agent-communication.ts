@@ -92,7 +92,7 @@ export function handoffProblem(h: unknown): Problem | undefined {
 
 export function validHandoff(
     h: unknown,
-): h is Record<string, unknown> & { id: string; payload: Record<string, unknown> } {
+): h is Record<string, unknown> & { id: string; to: keyof typeof tasks; payload: Record<string, unknown> } {
     return !handoffProblem(h);
 }
 
@@ -120,7 +120,14 @@ function envelopeProblem(r: unknown): Problem | undefined {
     return Object.keys(r).length === 6 ? undefined : 'RECEIPT_SHAPE';
 }
 
-export function validReceipt(r: unknown): r is Record<string, unknown> {
+type CheckedReceipt = Record<string, unknown> &
+    (
+        | { outcome: 'blocked'; result: Record<string, unknown> | null }
+        | { outcome: 'failed'; result: Record<string, unknown> | null }
+        | { outcome: 'completed' | 'pending' | 'partial'; result: Record<string, unknown> }
+    );
+
+export function validReceipt(r: unknown): r is CheckedReceipt {
     return !envelopeProblem(r);
 }
 
@@ -480,13 +487,13 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
     if (!matchesReceipt(h, r)) return invalidReceipt('RECEIPT_ADDRESS');
     if (accepted?.has(h.id))
         return isDeepStrictEqual(accepted.get(h.id), r) ? 'DUPLICATE' : invalidReceipt('RECEIPT_CONFLICT');
+    if (r.outcome === 'blocked' && reconcilePreparation(h, r)) return 'RECOVER_ONLY';
+    if (r.outcome === 'blocked' || r.outcome === 'failed')
+        return problem('STOP', r.outcome === 'blocked' ? 'STAGE_BLOCKED' : 'STAGE_FAILED');
     const { outcome, result } = r;
-    if (outcome === 'blocked' && reconcilePreparation(h, r)) return 'RECOVER_ONLY';
-    if (outcome === 'blocked' || outcome === 'failed')
-        return problem('STOP', outcome === 'blocked' ? 'STAGE_BLOCKED' : 'STAGE_FAILED');
-    if (!isRecord(result)) return invalidReceipt('RECEIPT_RESULT');
     const { status } = result;
     const p = h.payload;
+    // validHandoff restricts to the task registry. Keep this switch exhaustive when adding an agent.
     switch (h.to) {
         case 'notebooklm-consultant': {
             const issue = consultationProblem(h);
@@ -643,7 +650,5 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 return invalidReceipt(text(result.title) ? 'DOCUMENT_DRAFT' : 'DOCUMENT_TITLE');
             if (result.delivery_mode === 'JIRA_UPDATE') return invalidReceipt('DOCUMENT_FIELDS');
             return invalidReceipt(result.delivery_mode === 'JIRA_CREATE' ? 'DOCUMENT_ITEMS' : 'RESULT_MODE');
-        default:
-            return invalidReceipt('RECEIPT_AGENT');
     }
 }
