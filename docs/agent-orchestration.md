@@ -125,7 +125,24 @@ O `agent-root` pode usar uma ferramenta local de leitura para conferir o mesmo c
 }
 ```
 
-Confira a exposição de `workflow-contract/check_workflow` somente à raiz. A operação validate_route recebe route_id e delivery_mode. Para validate_handoff, validate_receipt e evaluate_transition siga o [protocolo](../.github/skills/agent-orchestration/references/execution.md#verificação-local-pela-raiz). Use apenas conteúdo sanitizado, até 256 KiB por requisição. O servidor lê o catálogo local e devolve um código ou o próximo perfil, sem executar comandos, consultar integrações ou armazenar a conversa. Em CLASSIFY_INTENT aceito, validate_receipt acrescenta um segundo item com `route_id`, `delivery_mode`, `workflow` e `next_stage` do catálogo. Em DISCOVER, `projection` identifica a [equivalência verificada](../.github/skills/agent-orchestration/references/execution.md#cobertura-de-discover). Em erro de descoberta ou preparação, o segundo item pode trazer `field`, um caminho fixo de diagnóstico sem valores do recibo. A raiz preserva o vínculo e aplica a [recuperação da projeção](../.github/skills/agent-orchestration/references/continuity.md#recuperação-focal-da-projeção-ready) somente antes de CONSULT. END indica fila vazia. A autenticação do perfil, a conferência do escopo e as decisões humanas continuam sob responsabilidade do host. Sem configuração, aplique a mesma [conferência da triagem](../.github/skills/agent-orchestration/references/execution.md#conferência-da-triagem) manualmente.
+Confira a exposição de `workflow-contract/check_workflow` somente à raiz. A operação validate_route recebe route_id e delivery_mode. Para validate_handoff, validate_receipt e evaluate_transition siga o [protocolo](../.github/skills/agent-orchestration/references/execution.md#verificação-local-pela-raiz). Use apenas conteúdo sanitizado, até 256 KiB por requisição. O servidor lê o catálogo local e devolve um código ou o próximo perfil, sem executar comandos, consultar integrações ou armazenar a conversa. Em CLASSIFY_INTENT aceito, validate_receipt acrescenta um segundo item com `route_id`, `delivery_mode`, `workflow` e `next_stage` do catálogo. Em DISCOVER, `projection` identifica a [equivalência verificada](../.github/skills/agent-orchestration/references/execution.md#cobertura-de-discover). O primeiro texto mantém a decisão original. A raiz preserva o vínculo e aplica a [recuperação da projeção](../.github/skills/agent-orchestration/references/continuity.md#recuperação-focal-da-projeção-ready) somente antes de CONSULT. END indica fila vazia. A autenticação do perfil, a conferência do escopo e as decisões humanas continuam sob responsabilidade do host. Sem configuração, aplique a mesma [conferência da triagem](../.github/skills/agent-orchestration/references/execution.md#conferência-da-triagem) manualmente.
+
+O [catálogo de diagnósticos](../tools/workflow-diagnostics.ts) define os códigos estáveis, caminhos de campo, regras e ações das quatro operações. Para cada rejeição, o servidor retorna a primeira falha em `structuredContent` e repete o detalhe no segundo texto JSON. `INVALID_*` mantém `isError: true`. `STOP` é uma decisão de bloqueio válida. Erros de protocolo mantêm o código JSON-RPC e incluem o detalhe em `error.data`. O diagnóstico contém apenas metadados fixos, sem dados da solicitação. O [protocolo da raiz](../.github/skills/agent-orchestration/references/execution.md#rejeições-do-verificador) define quem pode corrigir, quando solicitar retificação e quando suspender. Reinicie o servidor stdio após atualizar o checkout configurado.
+
+Por exemplo, um estado de descoberta desconhecido com cobertura válida produz o seguinte retorno estruturado.
+
+```json
+{
+  "decision": "INVALID_RECEIPT",
+  "version": 1,
+  "code": "DISCOVERY_STATUS",
+  "field": "receipt.result.status",
+  "expected": "COMPLETE_FOR_SCOPE com completed ou PARTIAL com partial. Em bloqueio, informe o diagnóstico.",
+  "owner": "producer",
+  "action": "REQUEST_CORRECTION",
+  "next_step": "Solicite ao emissor a correção do campo no mesmo retorno, uma vez, sem reexecutar a etapa. Revalide o recibo íntegro."
+}
+```
 
 ### Mensagens entre agentes
 

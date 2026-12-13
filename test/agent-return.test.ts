@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { spawnSync } from 'node:child_process';
 import { checkWorkflow } from '../tools/workflow-mcp.ts';
+import { diagnostic } from '../tools/workflow-diagnostics.ts';
 import path from 'node:path';
 import test from 'node:test';
 import { parse, stringify } from 'yaml';
@@ -370,20 +371,23 @@ test('DISCOVER projects COMPLETED only when the original LT receipt establishes 
     assert.deepEqual(original, completedDiscovery);
     const request = discoveryRequest(original);
     const check = (message: string) => assessReturnMessage({ ...request, message });
-    const invalid = (field: string) => ({ decision: 'INVALID_RECEIPT', field });
+    const invalid = (field: string, code: string) => ({ decision: 'INVALID_RECEIPT', field, code });
     assert.deepEqual(
         check(request.message.replace('status: COMPLETED', 'status: UNKNOWN')),
-        invalid('receipt.result.status'),
+        invalid('receipt.result.status', 'DISCOVERY_STATUS'),
     );
     assert.deepEqual(
         check(request.message.replace('visual: TRUNCATED', 'visual: VERIFIED')),
-        invalid('receipt.result.attachments'),
+        invalid('receipt.result.attachments.items[].image', 'ATTACHMENT_IMAGE'),
     );
     assert.deepEqual(
         check(request.message.replace('calls: 2', 'calls: 0')),
-        invalid('receipt.result.intake.jira_retrieval'),
+        invalid('receipt.result.intake.jira_retrieval', 'DISCOVERY_JIRA'),
     );
-    assert.deepEqual(check(request.message.replace('  outcome: completed\n', '')), invalid('receipt.outcome'));
+    assert.deepEqual(
+        check(request.message.replace('  outcome: completed\n', '')),
+        invalid('receipt.outcome', 'RECEIPT_OUTCOME'),
+    );
     const noRead = structuredClone(original);
     Object.assign(noRead.result.intake.jira_retrieval, { status: 'NOT_NEEDED', calls: 0, items_read: [] });
     assert.equal(inspectReturn(handoff, handoff.to, noRead), 'INVALID_RECEIPT');
@@ -501,14 +505,14 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
     );
     assert.deepEqual(JSON.parse(replies[5]!.result.content[1]!.text), { projection: 'DESCRIPTION_ONLY' });
     assert.deepEqual(JSON.parse(replies.at(-4)!.result.content[1]!.text), { projection: 'COMPLETE_FOR_SCOPE' });
-    assert.deepEqual(JSON.parse(replies.at(-3)!.result.content[1]!.text), { field: 'receipt.result.status' });
+    assert.deepEqual(JSON.parse(replies.at(-3)!.result.content[1]!.text), diagnostic('DISCOVERY_STATUS'));
     assert.deepEqual(JSON.parse(replies.at(-2)!.result.content[1]!.text), {
         route_id: 'LT_EXTERNAL_NOTEBOOK',
         delivery_mode: 'CHAT',
         workflow: 'TECHNICAL_LEAD',
         next_stage: 'source-discovery',
     });
-    assert.deepEqual(JSON.parse(replies.at(-1)!.result.content[1]!.text), { field: 'selected_agent' });
+    assert.deepEqual(JSON.parse(replies.at(-1)!.result.content[1]!.text), diagnostic('SELECTED_AGENT'));
 });
 test('one selected profile and one original are mandatory, never use surrounding text or another block', () => {
     for (const patch of [

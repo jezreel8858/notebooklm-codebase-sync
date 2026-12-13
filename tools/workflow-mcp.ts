@@ -1,14 +1,15 @@
 import { pathToFileURL } from 'node:url';
 import { isRecord } from '../src/shared/validation.ts';
-import { consultationInput, validHandoff, digestPattern } from './agent-communication.ts';
+import { diagnostic, problem, type Problem } from './workflow-diagnostics.ts';
+import { consultationProblem, handoffProblem, validHandoff, digestPattern } from './agent-communication.ts';
 import { assessReturnMessage } from './compare-agent-evals.ts';
-import { workflow, authorizedPreview, validRepositories, verifiedTests } from './workflow-rules.ts';
+import { workflow, routeProblem, previewProblem, validRepositories, verifiedTests } from './workflow-rules.ts';
 
 const operations = ['validate_route', 'validate_handoff', 'validate_receipt', 'evaluate_transition'];
 const tool = {
     name: 'check_workflow',
     description:
-        'Confere rota, próximo despacho ou retorno de uma etapa. Não concede autorização. Use somente projeções sanitizadas.',
+        'Confere rota, despacho, transição ou recibo sanitizado. Em rejeição, leia o diagnóstico v1 (code, field, expected, owner, action, next_step). Não concede autorização.',
     annotations: { readOnlyHint: true, openWorldHint: false },
     inputSchema: {
         type: 'object',
@@ -48,102 +49,122 @@ export function checkWorkflow(input: unknown) {
     return workflowResult(input).decision;
 }
 
-function workflowResult(input: unknown) {
-    if (isRecord(input) && input.operation === 'validate_receipt') return assessReturnMessage(input);
-    return { decision: checkStep(input) };
+export function workflowResult(input: unknown) {
+    const result =
+        isRecord(input) && input.operation === 'validate_receipt' ? assessReturnMessage(input) : checkStep(input);
+    if (typeof result === 'string') return { decision: result };
+    if ('code' in result && result.code) return { ...result, ...diagnostic(result.code) };
+    return result;
 }
 
+const invalidHandoff = (code: Problem) => problem('INVALID_HANDOFF', code);
+const transition = (code: Problem) => problem('INVALID_TRANSITION', code);
+
 function checkStep(input: unknown) {
-    if (!isRecord(input)) return 'INVALID_INPUT';
+    if (!isRecord(input)) return problem('INVALID_INPUT', 'INPUT_SHAPE');
     const { operation, route_id, delivery_mode, handoff: h, accepted_stages: done } = input;
-    if (operation === 'validate_handoff' && validHandoff(h) && h.to === 'agent-router')
-        return done === undefined || (Array.isArray(done) && !done.length) ? 'HANDOFF' : 'INVALID_TRANSITION';
+    if (operation !== 'validate_route' && operation !== 'validate_handoff' && operation !== 'evaluate_transition')
+        return problem('INVALID_INPUT', 'OPERATION_UNKNOWN');
+    if (operation === 'validate_handoff' && isRecord(h) && h.to === 'agent-router') {
+        const issue = handoffProblem(h);
+        if (issue) return invalidHandoff(issue);
+        return done === undefined || (Array.isArray(done) && !done.length)
+            ? 'HANDOFF'
+            : transition('STAGES_BEFORE_ROUTER');
+    }
     const choice = workflow(route_id, delivery_mode);
-    if (!choice) return 'INVALID_ROUTE';
+    if (!choice) return problem('INVALID_ROUTE', routeProblem(route_id, delivery_mode) ?? 'ROUTE_UNKNOWN');
     if (operation === 'validate_route') return 'ROUTE';
-    if (operation !== 'evaluate_transition' && operation !== 'validate_handoff') return 'INVALID_INPUT';
-    if (!Array.isArray(done) || !done.length) return 'INVALID_TRANSITION';
+    if (!Array.isArray(done) || !done.length) return transition('STAGES_REQUIRED');
     const stages = choice.stages;
-    const consult = stages.includes('notebooklm-consultant');
-    if (consult && done.length >= stages.length) {
-        if (!stages.every((agent, i) => agent === done[i])) return 'INVALID_TRANSITION';
+    if (stages.includes('notebooklm-consultant') && done.length >= stages.length) {
+        if (!stages.every((agent, i) => agent === done[i])) return transition('STAGES_ORDER');
         if (!input.review_decision)
-            return done.length === stages.length ? 'AWAITING_USER_DECISION' : 'INVALID_TRANSITION';
+            return done.length === stages.length ? 'AWAITING_USER_DECISION' : transition('REVIEW_DECISION');
         if (input.review_decision === 'VALIDATE' && choice.after_review.includes('lt-code-validator'))
             stages.push('lt-code-validator');
-        else if (
-            input.review_decision === 'DELIVER' &&
-            (!choice.after_review.includes('lt-code-validator') || done[stages.length] === 'lt-code-validator')
-        )
+        else if (input.review_decision === 'DELIVER') {
+            if (choice.after_review.includes('lt-code-validator') && done[stages.length] !== 'lt-code-validator')
+                return transition('REVIEW_PREREQUISITE');
             stages.push(...choice.after_review);
-        else return 'INVALID_TRANSITION';
+        } else return transition('REVIEW_DECISION');
     }
     if (done.length > stages.length || !done.every((agent: unknown, i: number) => agent === stages[i]))
-        return 'INVALID_TRANSITION';
+        return transition('STAGES_ORDER');
     const next = stages[done.length];
     if (operation === 'evaluate_transition') return next ?? 'END';
-    if (!validHandoff(h) || h.to !== next || !taskMatches(h.to, h.task, route_id)) return 'INVALID_HANDOFF';
+    if (!validHandoff(h)) return invalidHandoff(handoffProblem(h) ?? 'HANDOFF_SHAPE');
+    if (!next) return invalidHandoff('STAGES_FINISHED');
+    if (h.to !== next) return invalidHandoff('HANDOFF_STAGE');
+    if (!taskMatches(h.to, h.task, route_id)) return invalidHandoff('HANDOFF_TASK');
     const p = h.payload;
-    if (
-        (h.to === 'code-implementer' || h.to === 'code-reviewer') &&
-        h.task !== 'RECONCILE_PR' &&
-        p.baseline_status === 'REVALIDATION_REQUIRED'
-    )
-        return 'STOP';
-    if (
-        ('workflow' in p && p.workflow !== choice.workflow) ||
-        ('route_id' in p && p.route_id !== route_id) ||
-        ('delivery_mode' in p && p.delivery_mode !== delivery_mode)
-    )
-        return 'INVALID_HANDOFF';
-    if (
-        h.task === 'DISCOVER' &&
-        (p.attachment_inventory !== true ||
-            p.workflow !== choice.workflow ||
-            typeof p.issue_key !== 'string' ||
+    const codeAgent = h.to === 'code-implementer' || h.to === 'code-reviewer';
+    if (codeAgent && h.task !== 'RECONCILE_PR' && p.baseline_status === 'REVALIDATION_REQUIRED')
+        return problem('STOP', 'BASELINE_STALE');
+    if (('workflow' in p || h.task === 'DISCOVER') && p.workflow !== choice.workflow)
+        return invalidHandoff('HANDOFF_WORKFLOW');
+    if ('route_id' in p && p.route_id !== route_id) return invalidHandoff('HANDOFF_ROUTE');
+    if ('delivery_mode' in p && p.delivery_mode !== delivery_mode) return invalidHandoff('HANDOFF_DELIVERY');
+    if (h.task === 'DISCOVER') {
+        if (p.attachment_inventory !== true) return invalidHandoff('HANDOFF_INVENTORY');
+        if (typeof p.issue_key !== 'string') return invalidHandoff('HANDOFF_KEY');
+        if (
             !Array.isArray(p.sources) ||
-            !p.sources.some((e: unknown) => isRecord(e) && e.type === 'JIRA' && e.reference === p.issue_key))
-    )
-        return 'INVALID_HANDOFF';
-    if (h.to === 'jira-publisher' && delivery_mode !== 'JIRA_' + String(p.operation)) return 'INVALID_HANDOFF';
+            !p.sources.some((e: unknown) => isRecord(e) && e.type === 'JIRA' && e.reference === p.issue_key)
+        )
+            return invalidHandoff('HANDOFF_SOURCES');
+    }
+    if (h.to === 'jira-publisher' && (typeof p.operation !== 'string' || delivery_mode !== 'JIRA_' + p.operation))
+        return invalidHandoff('HANDOFF_OPERATION');
     if (h.task === 'VALIDATE_CODE' && (route_id === 'IMPLEMENTATION') !== (p.intent === 'IMPLEMENT'))
-        return 'INVALID_HANDOFF';
+        return invalidHandoff('HANDOFF_INTENT');
+    if (codeAgent) {
+        if (typeof p.plan_sha256 !== 'string' || !digestPattern.test(p.plan_sha256))
+            return invalidHandoff('HANDOFF_PLAN');
+        if (h.task !== 'IMPLEMENT' && (typeof p.revision_sha256 !== 'string' || !digestPattern.test(p.revision_sha256)))
+            return invalidHandoff('HANDOFF_REVISION');
+    }
     if (
-        (h.to === 'code-reviewer' || h.to === 'code-implementer') &&
-        (typeof p.plan_sha256 !== 'string' ||
-            !digestPattern.test(p.plan_sha256) ||
-            (h.task !== 'IMPLEMENT' &&
-                (typeof p.revision_sha256 !== 'string' || !digestPattern.test(p.revision_sha256))))
+        (h.task === 'PUBLISH_PR' || h.task === 'RECONCILE_PR' || h.task === 'REVIEW_IMPLEMENTATION') &&
+        !validRepositories(p.repositories)
     )
-        return 'INVALID_HANDOFF';
-    if ((h.task === 'PUBLISH_PR' || h.task === 'RECONCILE_PR') && !validRepositories(p.repositories))
-        return 'INVALID_HANDOFF';
-    if (h.task === 'REVIEW_IMPLEMENTATION' && !verifiedTests(p, true)) return 'INVALID_HANDOFF';
-    if (h.to === 'notebooklm-consultant' && !consultationInput(h)) return 'INVALID_HANDOFF';
-    if (h.task === 'APPLY' && !authorizedPreview(p)) return 'INVALID_HANDOFF';
-    if (
-        h.task === 'PUBLISH_PR' &&
-        (p.pr_authorized !== true || !p.revision_sha256 || p.revision_sha256 !== p.reviewed_revision)
-    )
-        return 'INVALID_HANDOFF';
-    if (
-        (h.task === 'IMPLEMENT' || h.task === 'FIX_IMPLEMENTATION') &&
-        (p.implementation_authorized !== true || p.unchanged !== true)
-    )
-        return 'INVALID_HANDOFF';
+        return invalidHandoff('HANDOFF_REPOS');
+    if (h.task === 'REVIEW_IMPLEMENTATION') {
+        if (p.tests_passed !== true) return invalidHandoff('HANDOFF_PASSED');
+        if (!verifiedTests(p, true)) return invalidHandoff('HANDOFF_TESTS');
+    }
+    const issue =
+        h.to === 'notebooklm-consultant' ? consultationProblem(h) : h.task === 'APPLY' ? previewProblem(p) : undefined;
+    if (issue) return invalidHandoff(issue);
+    if (h.task === 'PUBLISH_PR') {
+        if (p.pr_authorized !== true) return invalidHandoff('PR_AUTHORIZATION');
+        if (p.revision_sha256 !== p.reviewed_revision) return invalidHandoff('HANDOFF_REVIEWED');
+    }
+    if (h.task === 'IMPLEMENT' || h.task === 'FIX_IMPLEMENTATION') {
+        if (p.implementation_authorized !== true) return invalidHandoff('IMPLEMENT_AUTHORIZATION');
+        if (p.unchanged !== true) return invalidHandoff('HANDOFF_UNCHANGED');
+    }
     return 'HANDOFF';
 }
 
 const protocolVersion = '2025-06-18';
-function respond(line: string) {
+function respond(line: string, oversized = false) {
     let id: unknown = null;
-    const error = (code: number, message: string) => ({ jsonrpc: '2.0', id, error: { code, message } });
+    const error = (code: number, message: string, reason: Problem) => ({
+        jsonrpc: '2.0',
+        id,
+        error: { code, message, data: diagnostic(reason) },
+    });
+    if (oversized) return error(-32600, 'Invalid Request', 'RPC_SIZE');
+    let parsed = false;
     try {
         const req: unknown = JSON.parse(line);
+        parsed = true;
         if (!isRecord(req) || req.jsonrpc !== '2.0' || typeof req.method !== 'string')
-            return error(-32600, 'Invalid Request');
+            return error(-32600, 'Invalid Request', 'RPC_REQUEST');
         if (!('id' in req)) return;
-        if (typeof req.id !== 'string' && !Number.isSafeInteger(req.id)) return error(-32600, 'Invalid Request');
+        if (typeof req.id !== 'string' && !Number.isSafeInteger(req.id))
+            return error(-32600, 'Invalid Request', 'RPC_REQUEST');
         id = req.id;
         const ok = (result: unknown) => ({ jsonrpc: '2.0', id, result });
         switch (req.method) {
@@ -151,7 +172,7 @@ function respond(line: string) {
                 return ok({
                     protocolVersion,
                     capabilities: { tools: {} },
-                    serverInfo: { name: 'workflow-contract', version: '1.0.0' },
+                    serverInfo: { name: 'workflow-contract', version: '1.1.0' },
                 });
             case 'ping':
                 return ok({});
@@ -159,28 +180,24 @@ function respond(line: string) {
                 return ok({ tools: [tool] });
             case 'tools/call': {
                 if (!isRecord(req.params) || req.params.name !== tool.name || !isRecord(req.params.arguments))
-                    return error(-32602, 'Invalid params');
+                    return error(-32602, 'Invalid params', 'RPC_PARAMS');
                 const result = workflowResult(req.params.arguments);
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)
                     content.push({ type: 'text', text: JSON.stringify(result.route) });
                 if ('projection' in result && result.projection)
                     content.push({ type: 'text', text: JSON.stringify({ projection: result.projection }) });
-                if ('field' in result && result.field)
-                    content.push({
-                        type: 'text',
-                        text: JSON.stringify({
-                            field: result.field,
-                            ...('next_task' in result ? { next_task: result.next_task } : {}),
-                        }),
-                    });
-                return ok({ content, isError: result.decision.startsWith('INVALID_') });
+                if ('code' in result && result.code) {
+                    const { decision: _, ...detail } = result;
+                    content.push({ type: 'text', text: JSON.stringify(detail) });
+                }
+                return ok({ content, structuredContent: result, isError: result.decision.startsWith('INVALID_') });
             }
             default:
-                return error(-32601, 'Method not found');
+                return error(-32601, 'Method not found', 'RPC_METHOD');
         }
     } catch {
-        return error(id === null ? -32700 : -32603, id === null ? 'Parse error' : 'Internal error');
+        return parsed ? error(-32603, 'Internal error', 'INTERNAL_FAILURE') : error(-32700, 'Parse error', 'RPC_PARSE');
     }
 }
 
@@ -194,7 +211,7 @@ async function serve() {
             if (!oversized) line += part;
             if (Buffer.byteLength(line) > 256 * 1024) oversized = true;
             if (i === parts.length - 1) break;
-            const answer = respond(oversized ? '' : line);
+            const answer = respond(line, oversized);
             if (answer) process.stdout.write(JSON.stringify(answer) + '\n');
             oversized = false;
             line = '';

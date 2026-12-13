@@ -722,7 +722,9 @@ test('router accepts only combinations declared by the catalog for all 75 route 
                               next_stage: route.stages[0] ?? 'END',
                           },
                       }
-                    : { decision: 'INVALID_RECEIPT' },
+                    : !allowed || route.workflow === 'IMPLEMENTATION'
+                      ? { decision: 'INVALID_RECEIPT', field: 'receipt.result.route_id', code: 'RESULT_ROUTE' }
+                      : { decision: 'INVALID_RECEIPT', field: 'receipt.result.delivery_mode', code: 'RESULT_MODE' },
                 route_id + ' ' + mode,
             );
             checked++;

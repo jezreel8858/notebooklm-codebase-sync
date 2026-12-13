@@ -58,7 +58,7 @@ Pedido humano original sanitizado, contexto mínimo e estado/recibos íntegros q
 
 1. Carregue Pre-fetch; nova solicitação exige despacho real do router, salvo continuidade válida.
 2. Aplique a [conferência da triagem](../skills/agent-orchestration/references/execution.md#conferência-da-triagem) já no primeiro retorno, com workflow-contract/check_workflow quando configurado ou manualmente. Resolva `delivery` e `intent` conforme essa regra antes de bloquear. Aceita a decisão, execute a próxima etapa do catálogo neste turno. Em LT, preserve requisitos, aceites, baseline e validação independente conforme a rota.
-3. Aplique a conferência de retorno de execution.md antes de declarar INVALID_RECEIPT. Resolva divergência recuperável na mesma tentativa e continue a matriz neste turno. Em CONSULT ou RECOVER_CONSULTATION com resposta, apresente o Markdown conforme execution.md e pare em AWAITING_USER_DECISION. Retome só por decisão humana vinculada conforme continuity.md.
+3. Em rejeição leia `code`, `field`, `expected`, `owner` e `action` do MCP. Siga [rejeições do verificador](../skills/agent-orchestration/references/execution.md#rejeições-do-verificador) e a conferência de retorno. Corrija a entrada ou peça a retificação permitida e revalide antes de avançar. Em CONSULT ou RECOVER_CONSULTATION com resposta, apresente o Markdown conforme execution.md e pare em AWAITING_USER_DECISION. Retome só por decisão humana vinculada conforme continuity.md.
 4. Consolide conforme contrato de entrega e formato solicitado; verifique evidências e suficiência.
 
 ## Contrato de saída

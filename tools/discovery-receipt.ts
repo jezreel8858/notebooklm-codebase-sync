@@ -1,3 +1,4 @@
+import type { Problem } from './workflow-diagnostics.ts';
 import { jiraKey } from './evidence-jira.ts';
 import { isRecord } from '../src/shared/validation.ts';
 
@@ -78,57 +79,51 @@ function imageObservation(item: Fields) {
         : visual === 'TRUNCATED' || visual === 'UNAVAILABLE' || visual === 'UNREADABLE';
 }
 
-function inventory(payload: Fields, result: Fields, keys: ReadonlySet<string>) {
+function inventoryProblem(payload: Fields, result: Fields, keys: ReadonlySet<string>): Problem | undefined {
     const data = result.attachments;
     const facts: unknown[] = Array.isArray(result.findings) ? result.findings : [];
     // Old partial returns may describe a gap, never attest a file without an inventory.
     if (data === undefined)
-        return (
-            !('attachment_inventory' in payload) &&
+        return !('attachment_inventory' in payload) &&
             result.status === 'PARTIAL' &&
             facts.every((f) => isRecord(f) && f.attachment_ref == null)
-        );
-    if (!isRecord(data) || !Array.isArray(data.items)) return false;
+            ? undefined
+            : 'DISCOVERY_ATTACHMENTS';
+    if (!isRecord(data) || !Array.isArray(data.items)) return 'DISCOVERY_ATTACHMENTS';
     const { items, discovered } = data;
-    if (discovered === null ? result.status !== 'PARTIAL' : discovered !== items.length) return false;
+    if (discovered === null ? result.status !== 'PARTIAL' : discovered !== items.length) return 'ATTACHMENT_COUNT';
     const seen = new Set<string>(),
         read = new Map<string, string>();
     const ids = new Set<string>();
     for (const item of items as unknown[]) {
-        if (
-            !isRecord(item) ||
-            !text(item.id) ||
-            !/^ATT\d{2,5}$/.test(item.id) ||
-            ids.has(item.id) ||
-            !text(item.issue) ||
-            !keys.has(item.issue) ||
-            !text(item.attachment_id) ||
-            !imageObservation(item) ||
-            (item.materiality !== 'OPTIONAL' && item.materiality !== 'REQUIRED')
-        )
-            return false;
+        if (!isRecord(item)) return 'DISCOVERY_ATTACHMENTS';
+        if (!text(item.id) || !/^ATT\d{2,5}$/.test(item.id) || ids.has(item.id)) return 'ATTACHMENT_ID';
+        if (!text(item.issue) || !keys.has(item.issue)) return 'ATTACHMENT_ISSUE';
+        if (!text(item.attachment_id)) return 'ATTACHMENT_SOURCE';
+        if (item.materiality !== 'OPTIONAL' && item.materiality !== 'REQUIRED') return 'ATTACHMENT_MATERIALITY';
+        if (item.status !== 'ANALYZED' && item.status !== 'OMITTED') return 'ATTACHMENT_STATUS';
+        if (!imageObservation(item)) return 'ATTACHMENT_IMAGE';
         const key = item.issue + ':' + item.attachment_id;
-        if (seen.has(key)) return false;
+        if (seen.has(key)) return 'ATTACHMENT_SOURCE';
         seen.add(key);
         ids.add(item.id);
-        if (item.status === 'ANALYZED' && text(item.observation)) read.set(item.id, item.issue);
-        else if (
-            item.status !== 'OMITTED' ||
-            !text(item.reason) ||
-            (item.materiality === 'REQUIRED' && result.status !== 'PARTIAL')
-        )
-            return false;
+        if (item.status === 'ANALYZED') {
+            if (!text(item.observation)) return 'ATTACHMENT_OBSERVATION';
+            read.set(item.id, item.issue);
+        } else {
+            if (!text(item.reason)) return 'ATTACHMENT_REASON';
+            if (item.materiality === 'REQUIRED' && result.status !== 'PARTIAL') return 'REQUIRED_ATTACHMENT';
+        }
     }
-    return (
-        data.analyzed === read.size &&
-        data.omitted === items.length - read.size &&
-        facts.every((f) => {
-            if (!isRecord(f)) return false;
-            if (f.attachment_ref == null) return true;
-            const key = text(f.attachment_ref) ? read.get(f.attachment_ref) : undefined;
-            return !!key && hasOrigin(f.origin_ref, new Set([key]));
-        })
-    );
+    if (data.analyzed !== read.size) return 'ATTACHMENT_ANALYZED';
+    if (data.omitted !== items.length - read.size) return 'ATTACHMENT_OMITTED';
+    for (const fact of facts) {
+        if (!isRecord(fact)) return 'DISCOVERY_FINDINGS';
+        if (fact.attachment_ref == null) continue;
+        const key = text(fact.attachment_ref) ? read.get(fact.attachment_ref) : undefined;
+        if (!key || !hasOrigin(fact.origin_ref, new Set([key]))) return 'ATTACHMENT_LINK';
+    }
+    return undefined;
 }
 
 // Project presentation drift only. The full result must still pass the strict exchange checks.
@@ -203,13 +198,13 @@ export function missingRequiredAttachment(result: Fields) {
 }
 
 /** Return fixed field paths only. The root still assesses authority and material gaps. */
-export function discoveryProblem(payload: Fields, result: Fields) {
+export function discoveryProblem(payload: Fields, result: Fields): Problem | undefined {
     const { workflow, sources, intake, limitations } = result;
-    if (workflow !== payload.workflow) return 'receipt.result.workflow';
-    if (!text(result.objective)) return 'receipt.result.objective';
-    if (!Array.isArray(limitations)) return 'receipt.result.limitations';
-    if (!Array.isArray(payload.sources) || !payload.sources.length) return 'handoff.payload.sources';
-    if (!Array.isArray(sources) || !sources.length) return 'receipt.result.sources';
+    if (workflow !== payload.workflow) return 'RECEIPT_WORKFLOW';
+    if (!text(result.objective)) return 'RECEIPT_OBJECTIVE';
+    if (!Array.isArray(limitations)) return 'RECEIPT_LIMITS';
+    if (!Array.isArray(payload.sources) || !payload.sources.length) return 'HANDOFF_SOURCES';
+    if (!Array.isArray(sources) || !sources.length) return 'DISCOVERY_SOURCES';
 
     const requested = payload.sources;
     const keys = new Set<string>();
@@ -228,20 +223,21 @@ export function discoveryProblem(payload: Fields, result: Fields) {
                     (source.instance ?? null) === (entry.instance ?? null),
             )
         )
-            return 'receipt.result.sources';
+            return 'DISCOVERY_SOURCES';
         keys.add(source.reference);
     }
-    if (!findings(result.findings === undefined ? [] : result.findings, keys)) return 'receipt.result.findings';
-    if (!inventory(payload, result, keys)) return 'receipt.result.attachments';
+    if (!findings(result.findings === undefined ? [] : result.findings, keys)) return 'DISCOVERY_FINDINGS';
+    const issue = inventoryProblem(payload, result, keys);
+    if (issue) return issue;
     const first: unknown = requested[0];
     const principal = payload.issue_key ?? (isRecord(first) ? first.reference : null);
     if (!text(principal) || !keys.has(principal) || (keys.size !== requested.length && result.status !== 'PARTIAL'))
-        return 'receipt.result.sources';
+        return 'DISCOVERY_SOURCES';
     const hasFindings = Array.isArray(result.findings) && result.findings.length > 0;
     const hasLimits = limitations.some(text);
     if (workflow === 'SUPPORT') {
         const entries = result.coverage;
-        if (!hasFindings) return 'receipt.result.findings';
+        if (!hasFindings) return 'DISCOVERY_FINDINGS';
         const covered =
             Array.isArray(entries) &&
             [...keys].every((key) =>
@@ -255,33 +251,32 @@ export function discoveryProblem(payload: Fields, result: Fields) {
                         Array.isArray(entry.missing_or_omitted) &&
                         entry.missing_or_omitted.some(text),
                 ));
-        return covered ? undefined : 'receipt.result.coverage';
+        return covered ? undefined : 'DISCOVERY_COVERAGE';
     }
-    if (workflow !== 'TECHNICAL_LEAD') return 'receipt.result.workflow';
-    if (!isRecord(intake) || intake.workflow !== workflow) return 'receipt.result.intake';
+    if (workflow !== 'TECHNICAL_LEAD') return 'RECEIPT_WORKFLOW';
+    if (!isRecord(intake) || intake.workflow !== workflow) return 'DISCOVERY_INTAKE';
     if (
         !isRecord(intake.work_item) ||
         intake.work_item.source !== 'JIRA' ||
         !text(intake.work_item.key) ||
         intake.work_item.key !== principal
     )
-        return 'receipt.result.intake.work_item';
-    if (!text(intake.objective)) return 'receipt.result.intake.objective';
-    if (!requirements(intake.requirements, /^R\d{2,5}$/, keys)) return 'receipt.result.intake.requirements';
-    if (!requirements(intake.acceptance, /^AC\d{2,5}$/, keys)) return 'receipt.result.intake.acceptance';
+        return 'DISCOVERY_WORK';
+    if (!text(intake.objective)) return 'DISCOVERY_OBJECTIVE';
+    if (!requirements(intake.requirements, /^R\d{2,5}$/, keys)) return 'DISCOVERY_REQUIREMENTS';
+    if (!requirements(intake.acceptance, /^AC\d{2,5}$/, keys)) return 'DISCOVERY_ACCEPTANCE';
     const jira = intake.jira_retrieval;
     if (!isRecord(jira) || !coverage(jira, intake.work_item.key) || !Array.isArray(jira.missing_or_omitted))
-        return 'receipt.result.intake.jira_retrieval';
+        return 'DISCOVERY_JIRA';
     if (
         jira.status === 'NOT_NEEDED'
             ? jira.calls !== 0
             : !jira.calls || (jira.status !== 'COMPLETE_FOR_SCOPE' && jira.status !== 'PARTIAL')
     )
-        return 'receipt.result.intake.jira_retrieval.status';
-    if (jira.status === 'PARTIAL' && result.status !== 'PARTIAL') return 'receipt.result.status';
-    if (result.status === 'PARTIAL' && !hasLimits && !jira.missing_or_omitted.some(text))
-        return 'receipt.result.limitations';
-    if (!hasFindings && !intake.requirements.length && !intake.acceptance.length) return 'receipt.result.findings';
+        return 'DISCOVERY_JIRA_STATUS';
+    if (jira.status === 'PARTIAL' && result.status !== 'PARTIAL') return 'RECEIPT_STATUS';
+    if (result.status === 'PARTIAL' && !hasLimits && !jira.missing_or_omitted.some(text)) return 'RECEIPT_LIMITS';
+    if (!hasFindings && !intake.requirements.length && !intake.acceptance.length) return 'DISCOVERY_FINDINGS';
     return undefined;
 }
 

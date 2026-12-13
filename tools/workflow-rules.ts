@@ -1,3 +1,4 @@
+import type { Problem } from './workflow-diagnostics.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
@@ -14,18 +15,18 @@ type Catalog = {
     deliveries: Record<string, { allowed_routes: string[]; stages: string[] }>;
 };
 let catalog: Catalog | undefined;
-export function workflow(route: unknown, delivery: unknown) {
+export function routeProblem(route: unknown, delivery: unknown) {
     catalog ??= parse(fs.readFileSync(path.join(projectRoot, '.github/agents/catalog.yaml'), 'utf8')) as Catalog;
-    if (
-        !text(route) ||
-        !text(delivery) ||
-        !Object.hasOwn(catalog.routes, route) ||
-        !Object.hasOwn(catalog.deliveries, delivery)
-    )
-        return undefined;
+    if (!text(route) || !Object.hasOwn(catalog.routes, route)) return 'ROUTE_UNKNOWN';
+    if (!text(delivery) || !Object.hasOwn(catalog.deliveries, delivery)) return 'DELIVERY_UNKNOWN';
+    if (!catalog.deliveries[delivery]!.allowed_routes.includes(route)) return 'DELIVERY_INCOMPATIBLE';
+    return undefined;
+}
+
+export function workflow(route: unknown, delivery: unknown) {
+    if (routeProblem(route, delivery) || !catalog || !text(route) || !text(delivery)) return undefined;
     const choice = catalog.routes[route]!,
         mode = catalog.deliveries[delivery]!;
-    if (!mode.allowed_routes.includes(route)) return undefined;
     const consult = choice.stages.includes('notebooklm-consultant');
     return {
         workflow: choice.workflow,
@@ -73,33 +74,30 @@ function sameDiscoveryIssue(payload: Fields, scope: Fields, objective: unknown) 
 }
 
 /** Only for an observed, correlated CLASSIFY_INTENT. No inferred route, objective or authority. */
-export function routingView(payload: Fields, result: Fields, agent: unknown) {
+export function routingView(payload: Fields, result: Fields, agent: unknown): Fields | Problem {
     if ('router' in result && !('delivery' in result || 'intent' in result)) return result;
     if (('delivery' in result && 'delivery_mode' in result) || ('intent' in result && 'objective' in result))
-        return undefined;
+        return 'ROUTER_FIELDS';
     const { delivery, intent, ...rest } = result;
     const delivery_mode = 'delivery' in result ? delivery : result.delivery_mode;
     const objective = 'intent' in result ? intent : result.objective;
     const choice = workflow(result.route_id, delivery_mode);
-    if (
-        !choice ||
-        choice.workflow === 'IMPLEMENTATION' ||
-        delivery_mode !== 'CHAT' ||
-        result.delivery_target != null ||
-        result.previous_route != null ||
-        ('router' in result && result.router !== agent) ||
-        !isRecord(result.scope) ||
-        !isRecord(result.output_requirements) ||
-        ('notes' in result && (!Array.isArray(result.notes) || !result.notes.every(text))) ||
-        ('missing' in result && !Array.isArray(result.missing)) ||
-        (result.route_id !== 'CLARIFY' && result.question != null) ||
-        (choice.stages.includes('source-discovery') && !sameDiscoveryIssue(payload, result.scope, objective))
-    )
-        return undefined;
+    if (!choice || choice.workflow === 'IMPLEMENTATION') return 'RESULT_ROUTE';
+    if (delivery_mode !== 'CHAT') return 'RESULT_MODE';
+    if (result.delivery_target != null) return 'RESULT_TARGET';
+    if (result.previous_route != null) return 'RESULT_PREVIOUS';
+    if ('router' in result && result.router !== agent) return 'ROUTER_PROFILE';
+    if (!isRecord(result.scope)) return 'RESULT_SCOPE';
+    if (!isRecord(result.output_requirements)) return 'ROUTER_OUTPUT';
+    if ('notes' in result && (!Array.isArray(result.notes) || !result.notes.every(text))) return 'ROUTER_NOTES';
+    if ('missing' in result && !Array.isArray(result.missing)) return 'ROUTER_MISSING';
+    if (result.route_id !== 'CLARIFY' && result.question != null) return 'RESULT_QUESTION';
+    if (choice.stages.includes('source-discovery') && !sameDiscoveryIssue(payload, result.scope, objective))
+        return 'RESULT_SCOPE';
     if (isRecord(payload.scope)) {
         for (const field of ['notebook_id', 'repositories', 'revision', 'environment']) {
             const original = payload.scope[field];
-            if (original != null && !isDeepStrictEqual(original, result.scope[field])) return undefined;
+            if (original != null && !isDeepStrictEqual(original, result.scope[field])) return 'RESULT_SCOPE';
         }
     }
     return { ...rest, router: agent, delivery_mode, objective };
@@ -115,17 +113,17 @@ export function sameFindings(a: unknown, b: unknown) {
         a.every((id) => text(id) && /^A\d{1,6}$/.test(id) && b.includes(id))
     );
 }
-export function validationOrigin(payload: Fields, result: Fields) {
+export function validationProblem(payload: Fields, result: Fields): Problem | undefined {
     const ids: unknown[] = [];
     for (const key of ['prepared_ref', 'review']) {
         if (!(key in payload)) continue;
         const source = payload[key];
-        if (!isRecord(source)) return false;
+        if (!isRecord(source)) return 'RESULT_REQUEST';
         ids.push(source.request_id);
     }
     if ('request_id' in payload) ids.push(payload.request_id);
     if ('checkpoint' in payload) {
-        if (!text(payload.checkpoint)) return false;
+        if (!text(payload.checkpoint)) return 'VALIDATION_CHECKPOINT';
         ids.push(payload.checkpoint.split(':')[0]);
     }
     if (
@@ -134,9 +132,10 @@ export function validationOrigin(payload: Fields, result: Fields) {
         !ids.length ||
         ids.some((id) => id !== result.request_id)
     )
-        return false;
+        return 'RESULT_REQUEST';
     if ('rounds' in payload) {
-        if (!list(payload.rounds) || !list(result.request_ids)) return false;
+        if (!list(payload.rounds)) return 'HANDOFF_ROUNDS';
+        if (!list(result.request_ids)) return 'VALIDATION_REQUESTS';
         const requests: string[] = [];
         for (const item of payload.rounds) {
             if (
@@ -147,17 +146,14 @@ export function validationOrigin(payload: Fields, result: Fields) {
                 !isPreparedId(item.review.request_id) ||
                 item.review.request_id !== item.prepared_ref.request_id
             )
-                return false;
+                return 'HANDOFF_ROUNDS';
             requests.push(item.review.request_id);
         }
-        if (
-            new Set(requests).size !== requests.length ||
-            requests.at(-1) !== result.request_id ||
-            !isDeepStrictEqual(requests, result.request_ids)
-        )
-            return false;
+        if (new Set(requests).size !== requests.length || requests.at(-1) !== result.request_id)
+            return 'HANDOFF_ROUNDS';
+        if (!isDeepStrictEqual(requests, result.request_ids)) return 'VALIDATION_REQUESTS';
     }
-    return true;
+    return undefined;
 }
 export function validRepositories(value: unknown): value is Fields[] {
     return (
@@ -281,53 +277,53 @@ export function validPreview(preview: Fields) {
         Object.keys(fields).every((k) => Object.hasOwn(previous, k))
     );
 }
-export function authorizedPreview(payload: Fields) {
+export function previewProblem(payload: Fields): Problem | undefined {
     const { preview } = payload;
-    return (
-        payload.authorized === true &&
-        isRecord(preview) &&
-        validPreview(preview) &&
-        payload.operation === preview.operation &&
-        payload.target === preview.target &&
-        isDeepStrictEqual(payload.baseline, preview.baseline) &&
-        (!('fields' in payload) || isDeepStrictEqual(payload.fields, preview.fields))
-    );
+    if (payload.authorized !== true) return 'JIRA_AUTHORIZATION';
+    if (!isRecord(preview) || !validPreview(preview)) return 'HANDOFF_PREVIEW';
+    if (payload.operation !== preview.operation) return 'HANDOFF_OPERATION';
+    if (payload.target !== preview.target) return 'HANDOFF_TARGET';
+    if (!isDeepStrictEqual(payload.baseline, preview.baseline)) return 'HANDOFF_BASELINE';
+    if ('fields' in payload && !isDeepStrictEqual(payload.fields, preview.fields)) return 'HANDOFF_FIELDS';
+    return undefined;
 }
-export function publicationReady(task: unknown, p: Fields, r: Fields) {
-    if (
-        !['UPDATE', 'CREATE'].includes(String(p.operation)) ||
-        r.operation !== p.operation ||
-        !text(p.target) ||
-        !isDeepStrictEqual(r.target, p.target)
-    )
-        return false;
+
+export function publicationProblem(task: unknown, p: Fields, r: Fields): Problem | undefined {
+    if ((p.operation !== 'UPDATE' && p.operation !== 'CREATE') || r.operation !== p.operation)
+        return 'PUBLICATION_OPERATION';
+    if (!text(p.target) || !isDeepStrictEqual(r.target, p.target)) return 'PUBLICATION_TARGET';
     if (task === 'PREPARE') {
-        if (!validPreview(r)) return false;
-        if (p.strategy === 'FOCAL')
-            return (
-                p.operation === 'UPDATE' &&
-                isDeepStrictEqual(p.fields, r.proposed_fields) &&
-                validProposal('JIRA_UPDATE', p) &&
-                isRecord(p.fields) &&
-                isRecord(r.fields) &&
-                isDeepStrictEqual(Object.keys(p.fields).sort(), Object.keys(r.fields).sort())
-            );
-        return isDeepStrictEqual(p.fields, r.fields);
+        if (!validProposal('JIRA_' + p.operation, p.operation === 'CREATE' ? { items: r.fields } : r))
+            return 'PUBLICATION_FIELDS';
+        if (!validPreview(r)) return 'PUBLICATION_BASELINE';
+        if (p.strategy === 'FOCAL') {
+            if (p.operation !== 'UPDATE' || !validProposal('JIRA_UPDATE', p)) return 'HANDOFF_FIELDS';
+            if (
+                !isDeepStrictEqual(p.fields, r.proposed_fields) ||
+                !isRecord(p.fields) ||
+                !isRecord(r.fields) ||
+                !isDeepStrictEqual(Object.keys(p.fields).sort(), Object.keys(r.fields).sort())
+            )
+                return 'PUBLICATION_FIELDS';
+        } else if (!isDeepStrictEqual(p.fields, r.fields)) return 'PUBLICATION_FIELDS';
+        return undefined;
     }
     const preview = p.preview;
     if (
         !isRecord(preview) ||
         preview.operation !== p.operation ||
         !isDeepStrictEqual(preview.target, p.target) ||
-        !validPreview(preview) ||
-        !isDeepStrictEqual(preview.fields, r.fields)
+        !validPreview(preview)
     )
-        return false;
-    if (task === 'APPLY' && !authorizedPreview(p)) return false;
-    if (!list(r.read_back)) return false;
+        return 'HANDOFF_PREVIEW';
+    if (!isDeepStrictEqual(preview.fields, r.fields)) return 'PUBLICATION_FIELDS';
+    if (task === 'APPLY') {
+        const issue = previewProblem(p);
+        if (issue) return issue;
+    }
+    if (!list(r.read_back)) return 'PUBLICATION_READ_BACK';
     const fields = Array.isArray(preview.fields) ? preview.fields : [preview.fields];
-    return (
-        fields.length === r.read_back.length &&
+    return fields.length === r.read_back.length &&
         r.read_back.every(
             (entry, i) =>
                 isRecord(entry) &&
@@ -339,5 +335,6 @@ export function publicationReady(task: unknown, p: Fields, r: Fields) {
                 isDeepStrictEqual(entry.fields, fields[i]),
         ) &&
         new Set((r.read_back as Fields[]).map((e) => e.key)).size === fields.length
-    );
+        ? undefined
+        : 'PUBLICATION_READ_BACK';
 }

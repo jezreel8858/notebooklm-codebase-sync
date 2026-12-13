@@ -306,14 +306,17 @@ test('published and recovered YAML pass the host boundary, including all, withou
         assert.deepEqual(changed(message.replace('groups: "all"', 'groups: [1, 1]')), {
             decision: 'INVALID_RECEIPT',
             field: 'receipt.result.source_selection.groups',
+            code: 'SELECTION_GROUPS',
         });
         assert.deepEqual(changed(message.replace('outcome: "completed"', 'omitted: true')), {
             decision: 'INVALID_RECEIPT',
             field: 'receipt.outcome',
+            code: 'RECEIPT_OUTCOME',
         });
         assert.deepEqual(changed(message + 'Resumo: x'), {
             decision: 'INVALID_RECEIPT',
             field: 'message.trailing_text',
+            code: 'READY_TRAILING',
             next_task: 'RECOVER_PREPARATION',
         });
         assert(!('next_task' in changed(message.replace(ref.sha256, 'oops') + 'Resumo: x')));
@@ -326,6 +329,7 @@ test('published and recovered YAML pass the host boundary, including all, withou
         assert.deepEqual(changed(message.replace(ref.sha256, 'oops')), {
             decision: 'INVALID_RECEIPT',
             field: 'receipt.result.prepared_ref.sha256',
+            code: 'PREPARED_HASH',
         });
         fs.unlinkSync(path.join(base, id + '.draft.json'));
         const recovered = inspectPreparedConsultation(base, ref, root);
