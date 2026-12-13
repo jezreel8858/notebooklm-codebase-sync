@@ -827,24 +827,25 @@ function prefetchPaths(profilePath: string): { essential: string[]; conditional:
     assert(essential, `Missing essential instructions in ${profilePath}`);
     const groups = essential.split('\n### Condicional\n');
 
-    function links(markdown: string): string[] {
-        return [...markdown.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)].map((match) => {
-            const target = match[1];
-            assert(target, profilePath);
-            assert(!target.includes('*') && !target.includes('#') && !target.includes('\\'), target);
-            const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(profilePath), target));
-            assert(
-                resolved === 'AGENTS.md' ||
-                    resolved === '.github/agents/catalog.yaml' ||
-                    /^\.github\/skills\/[a-z0-9-]+\/(?:SKILL\.md|references\/[a-z0-9-]+\.md)$/.test(resolved),
-                `Invalid Pre-fetch destination: ${resolved}`,
-            );
-            assert(read(resolved).trim(), resolved);
-            return resolved;
-        });
+    function paths(markdown: string): string[] {
+        return markdown
+            .split('\n')
+            .filter((line) => line.startsWith('- '))
+            .map((line) => {
+                const target = /^- `([^`]+)`(?: — |$)/.exec(line)?.[1];
+                assert(target, `Expected a literal workspace path in ${profilePath}: ${line}`);
+                assert(
+                    target === 'AGENTS.md' ||
+                        target === '.github/agents/catalog.yaml' ||
+                        /^\.github\/skills\/[a-z0-9-]+\/(?:SKILL\.md|references\/[a-z0-9-]+\.md)$/.test(target),
+                    `Invalid Pre-fetch destination: ${target}`,
+                );
+                assert(read(target).trim(), target);
+                return target;
+            });
     }
 
-    return { essential: links(groups[0] ?? ''), conditional: links(groups[1] ?? '') };
+    return { essential: paths(groups[0] ?? ''), conditional: paths(groups[1] ?? '') };
 }
 
 test('every agent declares essential and phase-specific instructions with existing canonical paths', () => {
@@ -904,6 +905,14 @@ test('Copilot starts with literal content reads of the two common prerequisites 
         const { essential } = prefetchPaths(entry.profile);
         assert.deepEqual(essential.slice(0, 2), paths, id);
     }
+});
+
+test('DISCOVER can read its prerequisites from the workspace without a profile base directory', () => {
+    const { essential, conditional } = prefetchPaths(catalog.agents['source-discovery']!.profile);
+    assert(essential.includes('.github/skills/source-discovery/SKILL.md'));
+    assert(essential.includes('.github/skills/source-discovery/references/receipt.md'));
+    assert(conditional.includes('.github/skills/jira-mcp-usage/SKILL.md'));
+    assert(conditional.includes('.github/skills/lt-demand-analysis/references/work-item-contract.md'));
 });
 
 test('both hosts and evidence specialists load the attachment contract without widening agent access', () => {

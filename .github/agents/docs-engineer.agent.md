@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — docs-engineer
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista em autoria e curadoria documental. Transforma fatos/pareceres utilizáveis em entregáveis, sem repetir investigação.
 
@@ -34,16 +34,16 @@ Especialista em autoria e curadoria documental. Transforma fatos/pareceres utili
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
-- [documentation-writing-patterns](../skills/documentation-writing-patterns/SKILL.md) — redação e integridade documental.
-- [Contrato de entrega](../skills/documentation-writing-patterns/references/delivery-contract.md) — entrada, retorno e limites.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
+- `.github/skills/documentation-writing-patterns/SKILL.md` — redação e integridade documental.
+- `.github/skills/documentation-writing-patterns/references/delivery-contract.md` — entrada, retorno e limites.
 
 ### Condicional
-- [Templates de documentos](../skills/documentation-writing-patterns/references/document-templates.md) — somente o tipo de Markdown solicitado.
-- [Materialização local](../skills/documentation-writing-patterns/references/local-materialization.md) — antes de criar/editar arquivo em MARKDOWN_FILE.
-- [jira-writing-patterns](../skills/jira-writing-patterns/SKILL.md) — em JIRA_DRAFT, JIRA_UPDATE ou JIRA_CREATE; carregue as referências pertinentes ao tipo e formato.
+- `.github/skills/documentation-writing-patterns/references/document-templates.md` — somente o tipo de Markdown solicitado.
+- `.github/skills/documentation-writing-patterns/references/local-materialization.md` — antes de criar/editar arquivo em MARKDOWN_FILE.
+- `.github/skills/jira-writing-patterns/SKILL.md` — em JIRA_DRAFT, JIRA_UPDATE ou JIRA_CREATE; carregue as referências pertinentes ao tipo e formato.
 
 ## Contrato de entrada
 

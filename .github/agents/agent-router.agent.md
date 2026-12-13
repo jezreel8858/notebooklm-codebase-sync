@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — agent-router
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a rota.
 
@@ -34,12 +34,12 @@ Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a 
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope, tarefas, recibo.
-- [agent-orchestration](../skills/agent-orchestration/SKILL.md) — briefing e recibo de rota.
-- [Catálogo](catalog.yaml) — IDs e rotas.
-- [Triagem](../skills/agent-orchestration/references/routing.md) — critérios de seleção.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope, tarefas, recibo.
+- `.github/skills/agent-orchestration/SKILL.md` — briefing e recibo de rota.
+- `.github/agents/catalog.yaml` — IDs e rotas.
+- `.github/skills/agent-orchestration/references/routing.md` — critérios de seleção.
 
 ## Contrato de entrada
 

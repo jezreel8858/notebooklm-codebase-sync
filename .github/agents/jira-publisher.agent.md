@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — jira-publisher
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica alterações autorizadas pela integração dedicada, sem alterar decisões técnicas.
 
@@ -34,15 +34,15 @@ Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
-- [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md) — regras comuns de escopo e projeção; para escrita use o procedimento específico.
-- [Contrato de publicação](../skills/jira-mcp-usage/references/publication-contract.md) — prévia, autorização, resultado e continuidade.
-- [Operações de escrita](../skills/jira-mcp-usage/references/write-operations.md) — preflight e ferramentas autorizadas.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
+- `.github/skills/jira-mcp-usage/SKILL.md` — regras comuns de escopo e projeção; para escrita use o procedimento específico.
+- `.github/skills/jira-mcp-usage/references/publication-contract.md` — prévia, autorização, resultado e continuidade.
+- `.github/skills/jira-mcp-usage/references/write-operations.md` — preflight e ferramentas autorizadas.
 
 ### Condicional
-- [Formatação Jira](../skills/jira-writing-patterns/references/formatting.md) — quando houver descrição para converter/verificar; somente formato instalado.
+- `.github/skills/jira-writing-patterns/references/formatting.md` — quando houver descrição para converter/verificar; somente formato instalado.
 
 ## Contrato de entrada
 

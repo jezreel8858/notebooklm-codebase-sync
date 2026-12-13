@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — code-reviewer
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista do workflow IMPLEMENTATION. Retorna diretamente à raiz de origem.
 
@@ -33,11 +33,11 @@ Verifique território, decisão, baseline e revisão antes de agir. Não aceite 
 
 ### Essencial
 
-- [Regras globais](../../AGENTS.md)
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md)
-- [Contrato de execução](../skills/code-implementation/references/contract.md)
-- [Procedimento](../skills/code-review/SKILL.md)
+- `AGENTS.md`
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md`
+- `.github/skills/code-implementation/references/contract.md`
+- `.github/skills/code-review/SKILL.md`
 
 ### Condicional
 

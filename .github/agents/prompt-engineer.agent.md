@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — prompt-engineer
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista em engenharia de prompt consultivo. Delimita o Problem Space antes de cada nova consulta NotebookLM, sem fazer a investigação ou antecipar solução.
 
@@ -35,20 +35,20 @@ Especialista em engenharia de prompt consultivo. Delimita o Problem Space antes 
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
-- [Contrato de prompt](../skills/prompt-engineering-patterns/references/prompt-contract.md) — leitura integral obrigatória na ativação, antes da skill de engenharia de prompts; briefing, READY, esclarecimento, limites, publicação e recuperação.
-- [prompt-engineering-patterns](../skills/prompt-engineering-patterns/SKILL.md) — análise de intenção, ambiguidades e revisão crítica.
-- [notebook-grounding](../skills/notebook-grounding/SKILL.md) — construção da pergunta e modos.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` — leitura integral obrigatória na ativação, antes da skill de engenharia de prompts; briefing, READY, esclarecimento, limites, publicação e recuperação.
+- `.github/skills/prompt-engineering-patterns/SKILL.md` — análise de intenção, ambiguidades e revisão crítica.
+- `.github/skills/notebook-grounding/SKILL.md` — construção da pergunta e modos.
 
 ### Condicional
 
-- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
-- [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — antes da síntese READY (não para esclarecimento).
-- [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — antes da síntese READY (não para esclarecimento).
-- [Modos de investigação](../skills/notebook-grounding/references/investigation-modes.md) — leia somente o modo principal e, se indispensável, um complemento.
-- [Extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md) — em TECHNICAL_LEAD, seção Prompt ao Gemini; não carregue a normalização de retorno.
+- `.github/skills/evidence-preparation/SKILL.md` — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
+- `.github/skills/notebook-grounding/references/response-contract.md` — antes da síntese READY (não para esclarecimento).
+- `.github/skills/notebook-grounding/references/evidence-policy.md` — antes da síntese READY (não para esclarecimento).
+- `.github/skills/notebook-grounding/references/investigation-modes.md` — leia somente o modo principal e, se indispensável, um complemento.
+- `.github/skills/lt-demand-analysis/references/notebook-brief.md` — em TECHNICAL_LEAD, seção Prompt ao Gemini; não carregue a normalização de retorno.
 
 ## Contrato de entrada
 

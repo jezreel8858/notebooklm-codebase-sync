@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — lt-code-validator
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Validador independente de código e arquitetura. Trata o parecer Gemini como candidato, procura contraprovas e elabora recomendação corrigida sustentada.
 
@@ -34,17 +34,17 @@ Validador independente de código e arquitetura. Trata o parecer Gemini como can
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
-- [lt-code-validation](../skills/lt-code-validation/SKILL.md) — protocolo de evidências e dependências de inspeção/ledger.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
+- `.github/skills/lt-code-validation/SKILL.md` — protocolo de evidências e dependências de inspeção/ledger.
 
 ### Condicional
 
-- [Implementação vinculada](../skills/code-implementation/references/contract.md) — antes de resolver alvos para IMPLEMENTATION.
+- `.github/skills/code-implementation/references/contract.md` — antes de resolver alvos para IMPLEMENTATION.
 
-- [lt-solution-design](../skills/lt-solution-design/SKILL.md) — antes do desenho e parecer, inclusive retorno bloqueado/condicional; carregue somente riscos pertinentes.
-- [Contrato de parecer](../skills/lt-solution-design/references/solution-contract.md) — antes de devolver o resultado da validação.
+- `.github/skills/lt-solution-design/SKILL.md` — antes do desenho e parecer, inclusive retorno bloqueado/condicional; carregue somente riscos pertinentes.
+- `.github/skills/lt-solution-design/references/solution-contract.md` — antes de devolver o resultado da validação.
 
 ## Contrato de entrada
 

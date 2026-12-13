@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — agent-root
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 
@@ -34,21 +34,22 @@ Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope, tarefas, recibo.
-- [agent-orchestration](../skills/agent-orchestration/SKILL.md) — contrato de entrada/recibo e exceções.
-- [Catálogo](catalog.yaml) — antes de qualquer despacho técnico.
-- [Execução](../skills/agent-orchestration/references/execution.md) — antes de despachar/avançar uma rota.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope, tarefas, recibo.
+- `.github/skills/agent-orchestration/SKILL.md` — contrato de entrada/recibo e exceções.
+- `.github/agents/catalog.yaml` — antes de qualquer despacho técnico.
+- `.github/skills/agent-orchestration/references/execution.md` — antes de despachar/avançar uma rota.
 
 ### Condicional
 
-- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
+- `.github/skills/evidence-preparation/SKILL.md` — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
 
-- [Continuidade](../skills/agent-orchestration/references/continuity.md) — na retomada, mudança material, lacuna de estado ou alternativa manual.
-- [Entrega](../skills/agent-orchestration/references/delivery.md) — somente modalidade diferente de CHAT, antes do despacho documental ou publicação.
-- [Implementação](../skills/code-implementation/references/contract.md) — antes do workflow IMPLEMENTATION, incluindo revisão, correção e PR.
-- Contrato da etapa no catálogo antes de despachar/validar; intake e entrega LT conforme execution.md.
+- `.github/skills/agent-orchestration/references/continuity.md` — na retomada, mudança material, lacuna de estado ou alternativa manual.
+- `.github/skills/agent-orchestration/references/delivery.md` — somente modalidade diferente de CHAT, antes do despacho documental ou publicação.
+- `.github/skills/code-implementation/references/contract.md` — antes do workflow IMPLEMENTATION, incluindo revisão, correção e PR.
+
+Antes de despachar ou validar, leia o contrato da etapa indicado no catálogo. Para intake e entrega LT, siga execution.md.
 
 ## Contrato de entrada
 

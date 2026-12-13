@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — source-discovery
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista em coleta focal e normalização de evidências/requisitos externos. A integração atual é Jira. Retorna somente à raiz.
 
@@ -34,18 +34,18 @@ Especialista em coleta focal e normalização de evidências/requisitos externos
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
-- [source-discovery](../skills/source-discovery/SKILL.md) — protocolo de coleta.
-- [Recibo de descoberta](../skills/source-discovery/references/receipt.md) — briefing e retorno.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
+- `.github/skills/source-discovery/SKILL.md` — protocolo de coleta.
+- `.github/skills/source-discovery/references/receipt.md` — briefing e retorno.
 
 ### Condicional
 
-- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
+- `.github/skills/evidence-preparation/SKILL.md` — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
 
-- [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md) — antes de qualquer leitura Jira; use somente as referências de consulta/anexos exigidas pela operação.
-- [Contrato de demanda LT](../skills/lt-demand-analysis/references/work-item-contract.md) — antes de normalizar intake TECHNICAL_LEAD.
+- `.github/skills/jira-mcp-usage/SKILL.md` — antes de qualquer leitura Jira; use somente as referências de consulta/anexos exigidas pela operação.
+- `.github/skills/lt-demand-analysis/references/work-item-contract.md` — antes de normalizar intake TECHNICAL_LEAD.
 
 ## Contrato de entrada
 

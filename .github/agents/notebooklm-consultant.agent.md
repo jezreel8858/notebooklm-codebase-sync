@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — notebooklm-consultant
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista consultivo de submissão única ao NotebookLM, espera/recuperação e normalização de evidências. A autoria da pergunta pertence ao prompt-engineer.
 
@@ -34,18 +34,18 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
 
 ### Essencial
-- [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
-- [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
-- [notebook-terminal](../skills/notebook-terminal/SKILL.md) — procedimento de consulta/recuperação antes de qualquer operação.
+- `AGENTS.md` — conforme G05.
+- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
+- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
+- `.github/skills/notebook-terminal/SKILL.md` — procedimento de consulta/recuperação antes de qualquer operação.
 
 ### Condicional
 
-- [Preparação de evidências](../skills/evidence-preparation/SKILL.md) — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
+- `.github/skills/evidence-preparation/SKILL.md` — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
 
-- [Contrato de resposta](../skills/notebook-grounding/references/response-contract.md) — antes de normalizar resultado ou diagnóstico de retorno.
-- [Política de evidências](../skills/notebook-grounding/references/evidence-policy.md) — antes de normalizar resultado ou diagnóstico de retorno.
-- [Extensão de consulta LT](../skills/lt-demand-analysis/references/notebook-brief.md) — em TECHNICAL_LEAD, somente o contrato de retorno (seção Retorno à raiz de origem), inclusive em recuperação.
+- `.github/skills/notebook-grounding/references/response-contract.md` — antes de normalizar resultado ou diagnóstico de retorno.
+- `.github/skills/notebook-grounding/references/evidence-policy.md` — antes de normalizar resultado ou diagnóstico de retorno.
+- `.github/skills/lt-demand-analysis/references/notebook-brief.md` — em TECHNICAL_LEAD, somente o contrato de retorno (seção Retorno à raiz de origem), inclusive em recuperação.
 
 ## Contrato de entrada
 
