@@ -247,14 +247,17 @@ async function verifyGroupedSources(page: SmokePage) {
                             for (const id of ids.slice(i * 5, i * 5 + 5)) {
                                 const row = document.createElement('div');
                                 row.className = i === 8 ? 'test-alternative' : 'single-source-container';
-                                row.dataset.sourceId = id;
+                                // Some source components own the ID outside the clickable row.
+                                const owner = i % 2 ? document.createElement('source-item') : row;
+                                owner.dataset.sourceId = id;
+                                if (owner !== row) owner.append(row);
                                 row.innerHTML = '<input type="checkbox" checked>';
                                 row.onchange = () => {
                                     const count = panel.querySelectorAll('[data-source-id] input:checked').length;
                                     master.indeterminate = count > 0 && count < ids.length;
                                     document.querySelector('#selected')!.textContent = count + ' fontes';
                                 };
-                                list.append(row);
+                                list.append(owner);
                             }
                         }, 45);
                     };
@@ -305,7 +308,10 @@ async function verifyGroupedSources(page: SmokePage) {
     assert.deepEqual(
         await page
             .locator('[data-source-id] input:checked')
-            .evaluateAll((boxes) => boxes.map((box) => box.parentElement!.dataset.sourceId), null),
+            .evaluateAll(
+                (boxes) => boxes.map((box) => box.closest<HTMLElement>('[data-source-id]')!.dataset.sourceId),
+                null,
+            ),
         selected,
     );
     await chat.submit();
@@ -374,9 +380,33 @@ async function verifySelection(page: SmokePage) {
     assert.equal((await sourceIdentityCheck({ evaluateAll: loading }, ids, 5000)).matched, true);
     assert.equal(scans, 3);
     assert.equal(await page.locator('input:checked').count(), 0);
+    const uuid = '11111111-2222-4333-8444-555555555555';
+    for (const [content, expected] of [
+        [row('').replace('<div ', '<div id="source-' + uuid + '" '), uuid],
+        [row('').replace('<div ', '<div data-id="' + uuid + '" '), uuid],
+        [row('').replace('<input ', '<input value="' + uuid + '" '), uuid],
+        ['<source-item data-source-id="one">' + row('') + '</source-item>', 'one'],
+    ] as const) {
+        await page.setContent(content);
+        assert.equal((await sourceIdentityCheck(rows, [expected])).matched, true);
+        assert.equal((await sourceIdentityCheck(rows, ['different'])).reason, 'inventory_mismatch');
+    }
+    await page.setContent(row('one') + row('').replace('<input ', '<input aria-label="' + uuid + '" '));
+    assert.deepEqual(await sourceIdentityCheck(rows, ['one', uuid]), {
+        inventory_count: 2,
+        observed_count: null,
+        matched: false,
+        reason: 'id_missing',
+        frame_rows: 2,
+        missing_ids: 1,
+    });
     for (const [content, reason] of [
         ['', 'rows_missing'],
         [row(''), 'id_missing'],
+        ['<section data-source-id="one">' + row('') + row('two') + '</section>', 'id_missing'],
+        ['<section data-source-id="one"><input type="checkbox">' + row('') + '</section>', 'id_missing'],
+        ['<source-item data-source-id="two">' + row('one') + '</source-item>', 'id_ambiguous'],
+        [row('one').replace('<input ', '<input value="' + uuid + '" '), 'id_ambiguous'],
         [row('one') + row('one'), 'id_duplicate'],
         [row('one').replace('<input', '<input source-id="two"'), 'id_ambiguous'],
         [row('one').replace('checkbox', 'text'), 'checkbox_unavailable'],

@@ -190,7 +190,18 @@ test('browser preflight distinguishes history capability, identity, layout and d
         await assert.rejects(
             preflightBrowser('notebook', ids, async () =>
                 browserReadiness(
-                    { ...ready, source_identity: { inventory_count: 43, observed_count, matched: false, reason } },
+                    {
+                        ...ready,
+                        source_identity: {
+                            inventory_count: 43,
+                            observed_count,
+                            matched: false,
+                            reason,
+                            groups_opened: 9,
+                            missing_ids: 41,
+                            frame_rows: 43,
+                        },
+                    },
                     'fresh',
                     true,
                 ),
@@ -198,6 +209,7 @@ test('browser preflight distinguishes history capability, identity, layout and d
             (error: Error) => {
                 assert.match(error.message, new RegExp('43.*' + (observed_count ?? 'indeterminado') + '.*' + reason));
                 assert.doesNotMatch(error.message, /private/);
+                assert.equal(error.message.includes('41 de 43'), reason === 'id_missing');
                 return 'code' in error && error.code === 'BROWSER_SOURCES';
             },
         );

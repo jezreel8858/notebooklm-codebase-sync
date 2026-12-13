@@ -54,7 +54,7 @@ const sourceHints = {
     group_restore_failed: 'Não foi possível confirmar a restauração dos grupos. Confira o painel de fontes.',
     scan_timeout: 'O painel não terminou de carregar durante a leitura.',
     scroll_stalled: 'A rolagem do painel parou antes do fim.',
-    id_missing: 'Uma linha não expõe ID reconhecido. Confira o layout do painel.',
+    id_missing: 'Confira os identificadores das linhas de fonte e dos checkboxes no painel.',
     id_ambiguous: 'Uma linha expõe IDs conflitantes.',
     id_duplicate: 'Um ID aparece em várias linhas simultaneamente.',
     checkbox_unavailable: 'Controle de seleção ausente, duplicado ou indisponível.',
@@ -93,9 +93,14 @@ export async function preflightBrowser(
     ) {
         const { reason, observed_count } = source_identity;
         const count = Number.isSafeInteger(observed_count) ? observed_count : 'indeterminado';
+        const { missing_ids, frame_rows } = source_identity;
+        const missing =
+            reason === 'id_missing' && Number.isSafeInteger(missing_ids) && Number.isSafeInteger(frame_rows)
+                ? `Linhas sem ID reconhecido na leitura atual = ${missing_ids} de ${frame_rows}. `
+                : '';
         throw new PreparationError(
             'BROWSER_SOURCES',
-            `Fontes da CLI = ${ids.length}, inventário web = ${count} (${reason}). Grupos abertos pelo adaptador = ${source_identity.groups_opened ?? 'indeterminado'}. ${sourceHints[reason]}`,
+            `Fontes da CLI = ${ids.length}, inventário web = ${count} (${reason}). Grupos abertos pelo adaptador = ${source_identity.groups_opened ?? 'indeterminado'}. ${missing}${sourceHints[reason]}`,
         );
     }
     if (failure) {

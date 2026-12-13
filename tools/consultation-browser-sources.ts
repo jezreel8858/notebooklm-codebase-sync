@@ -13,7 +13,10 @@ type Change = { available: string[]; selected: string[]; before: string[] } | nu
 type Groups = ReturnType<typeof sourceGroups>;
 
 function incomplete(observed: Awaited<ReturnType<typeof scanRows>>, count: number) {
-    return observed === 'rows_missing' || (typeof observed !== 'string' && observed.ids.length < count);
+    return (
+        observed === 'rows_missing' ||
+        (typeof observed !== 'string' && 'ids' in observed && observed.ids.length < count)
+    );
 }
 
 /** Serialized into the page. Never identify a source by position, filename or a checkbox count. */
@@ -29,6 +32,44 @@ async function scanRows(
     const desired = new Set(change?.selected);
     const before = new Set(change?.before);
     const deadline = performance.now() + Math.min(budgetMs, 10000);
+    const explicit = '[data-source-id],[source-id],[data-source-uuid]';
+    const uuid = /^(?:source-)?([0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12})$/i;
+    function identify(row: HTMLElement) {
+        const identifiers = new Set<string>();
+        const nodes = [row, ...row.querySelectorAll<HTMLElement>(explicit)];
+        // A component may wrap the legacy row. Never borrow an ID shared
+        // with another row or with a separate group checkbox.
+        const owner = row.parentElement?.closest<HTMLElement>(explicit);
+        if (
+            owner &&
+            row.matches('.single-source-container') &&
+            owner.querySelectorAll('.single-source-container').length === 1 &&
+            [...owner.querySelectorAll('input[type=checkbox],[role=checkbox]')].every((box) => row.contains(box))
+        )
+            nodes.push(owner);
+        for (const node of nodes) {
+            for (const key of ['data-source-id', 'source-id', 'data-source-uuid']) {
+                const id = node.getAttribute(key);
+                if (id) identifiers.add(id);
+            }
+        }
+        // Only complete UUIDs on the row or its checkbox, never a label or title.
+        for (const node of [row, ...row.querySelectorAll('input[type=checkbox],[role=checkbox]')]) {
+            for (const key of ['id', 'data-id', 'value']) {
+                const id = uuid.exec(node.getAttribute(key) ?? '')?.[1];
+                if (id) identifiers.add(id);
+            }
+        }
+        for (const link of row.querySelectorAll<HTMLAnchorElement>('a[href]')) {
+            const url = new URL(link.href, document.baseURI);
+            if (url.origin === location.origin) {
+                for (const key of ['sourceId', 'source_id'])
+                    for (const id of url.searchParams.getAll(key)) identifiers.add(id);
+            }
+        }
+        if (identifiers.size === 1) identifiers.delete('');
+        return identifiers;
+    }
     const scroll = async (offset: number) => {
         if (!viewport || viewport.scrollTop === offset) return;
         viewport.scrollTop = offset;
@@ -42,23 +83,13 @@ async function scanRows(
             if (performance.now() > deadline) return 'scan_timeout' as const;
             const frame = new Set<string>();
             for (const row of rows) {
-                const identifiers = new Set<string>();
-                for (const node of [row, ...row.querySelectorAll('[data-source-id],[source-id],[data-source-uuid]')]) {
-                    for (const key of ['data-source-id', 'source-id', 'data-source-uuid']) {
-                        const id = node.getAttribute(key);
-                        if (id) identifiers.add(id);
-                    }
+                const identifiers = identify(row);
+                if (identifiers.size > 1) return 'id_ambiguous' as const;
+                const [id] = identifiers;
+                if (!id) {
+                    const missing_ids = rows.filter((item) => !identify(item).size).length;
+                    return { reason: 'id_missing' as const, frame_rows: rows.length, missing_ids };
                 }
-                for (const link of row.querySelectorAll<HTMLAnchorElement>('a[href]')) {
-                    const url = new URL(link.href, document.baseURI);
-                    if (url.origin === location.origin) {
-                        for (const key of ['sourceId', 'source_id'])
-                            for (const id of url.searchParams.getAll(key)) identifiers.add(id);
-                    }
-                }
-                const id = [...identifiers][0];
-                if (!id) return 'id_missing' as const;
-                if (identifiers.size !== 1) return 'id_ambiguous' as const;
                 if (frame.has(id)) return 'id_duplicate' as const;
                 if (change && !available.has(id)) return 'inventory_mismatch' as const;
                 frame.add(id);
@@ -102,10 +133,13 @@ type SourceIdentity = {
     matched: boolean;
     reason?:
         | Extract<Awaited<ReturnType<typeof scanRows>>, string>
+        | 'id_missing'
         | 'inventory_unstable'
         | 'count_mismatch'
         | 'group_restore_failed';
     groups_opened?: number | null;
+    frame_rows?: number;
+    missing_ids?: number;
 };
 
 /** Re-read only the DOM while the list loads. Counts alone never establish identity. */
@@ -121,20 +155,26 @@ export async function sourceIdentityCheck(
     for (;;) {
         const budgetMs = timeoutMs ? Math.max(0, deadline - performance.now()) : 10000;
         const observed = await rows.evaluateAll(scanRows, { change: null, budgetMs, selector: sourceRows });
-        const observed_count = typeof observed === 'string' ? null : observed.ids.length;
-        const matched = typeof observed !== 'string' && inventory_count > 0 && sameIds(observed.ids, expected);
+        const ids = typeof observed === 'string' ? undefined : observed.ids;
+        const observed_count = ids?.length ?? null;
+        const matched = !!ids && inventory_count > 0 && sameIds(ids, expected);
         const remaining = deadline - performance.now();
         if (matched && (!timeoutMs || (matchedOnce && remaining > 0)))
             return { inventory_count, observed_count, matched };
-        const reason =
-            typeof observed === 'string'
-                ? observed
-                : matched
-                  ? 'inventory_unstable'
-                  : observed_count !== inventory_count
-                    ? 'count_mismatch'
-                    : 'inventory_mismatch';
-        if (remaining <= 250 || !inventory_count) return { inventory_count, observed_count, matched: false, reason };
+        if (remaining <= 250 || !inventory_count) {
+            const failure = { inventory_count, observed_count, matched: false };
+            if (typeof observed === 'string') return { ...failure, reason: observed };
+            if (observed.reason) {
+                const { reason, frame_rows, missing_ids } = observed;
+                return { ...failure, reason, frame_rows, missing_ids };
+            }
+            const reason = matched
+                ? 'inventory_unstable'
+                : observed_count !== inventory_count
+                  ? 'count_mismatch'
+                  : 'inventory_mismatch';
+            return { ...failure, reason };
+        }
         if (incomplete(observed, inventory_count)) await groups?.expand();
         matchedOnce = matched;
         await wait(250);
@@ -158,7 +198,7 @@ export function sourceControls(
         const current = await rows.evaluateAll(scanRows, { change, selector: sourceRows });
         assertTarget();
         if (!original && !change && incomplete(current, plan.available.length)) await groups?.expand();
-        if (typeof current === 'string' || !sameIds(current.ids, plan.available)) return fail();
+        if (typeof current === 'string' || !current.ids || !sameIds(current.ids, plan.available)) return fail();
         return current.selected;
     }
     async function verify() {
