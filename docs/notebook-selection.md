@@ -22,6 +22,25 @@ Use `agent-root`. Para começar, peça “Liste os notebooks e deixe-me escolher
 
 Não publique configurações, títulos reais, catálogos ou respostas em issues e PRs. Proteja `.pipeline-runtime/consultations/`. Os catálogos locais contêm metadados sanitizados. As preparações publicadas incluem sua própria cópia dos grupos para conferência offline. Para cada ID com publicação confirmada, o catálogo sela a associação à tarefa, geração e snapshot. Só a [implementação vinculada](implementation.md) exige esse vínculo adicional, sem autorizar escrita pela seleção.
 
+## Falha na listagem
+
+Login e catálogo usam o mesmo resolvedor de executável do projeto e o mesmo armazenamento da CLI. Mantenha a configuração local confiável. Quando existe `pipeline.config.ts`, o helper carrega `runtime.binaries.nlm` relativo ao `baseDir` como no login. Sem esse arquivo, usa `NLM_BIN` ou `nlm`. Um caminho personalizado inválido interrompe a operação. O login pode validar a conta mesmo quando uma chamada posterior falha ou a política local permite menos notebooks.
+
+As listagens admitem uma segunda tentativa apenas para falha transitória reconhecida, dentro dos mesmos 30 segundos no total. O helper não repete a geração de resumos. Preserve o código e a fase, sem compartilhar saída bruta, títulos ou dados da conta.
+
+| Código | Ação do operador |
+|---|---|
+| `CATALOG_AUTH` ou `CATALOG_PROFILE` | Confira perfil e diretório de dados. Para falha de autenticação, use `npm run nlm:login` no terminal do projeto. |
+| `CATALOG_FORBIDDEN` | Confira o acesso da conta ao serviço. |
+| `CATALOG_STARTUP`, `CATALOG_LOCAL`, `CATALOG_CLI` ou `CATALOG_FORMAT` | Confira configuração, permissões e `npm run --silent nlm -- notebook list --help`. |
+| `CATALOG_NETWORK`, `CATALOG_TLS` ou `CATALOG_TIMEOUT` | Confira rede, proxy, certificado e disponibilidade. |
+| `CATALOG_RATE_LIMIT` ou `CATALOG_SERVICE` | Aguarde a normalização do serviço. |
+| `CATALOG_UNAVAILABLE` | Confira os metadados e as permissões dos arquivos do catálogo. |
+| `CATALOG_CANCELLED` | Retome somente a pedido do desenvolvedor. |
+| `CATALOG_UNKNOWN` | Preserve o código de saída. Confira a instalação com `npm run doctor`. A causa continua indeterminada. |
+
+Se a falha ocorreu em `list-notebooks` ou `list-sources` antes do draft, com `submission: not_sent`, peça a retomada da seleção na mesma conversa após a correção. Preserve a escolha sobre os anexos e, se já houver pacote, seu identificador e hash. A preparação confere os arquivos originais antes da consulta.
+
 ## Inspeção do catálogo
 
 Na raiz, use `npm run --silent consult --` seguido de um dos comandos.

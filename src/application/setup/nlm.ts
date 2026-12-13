@@ -13,10 +13,8 @@ import { createDiagnosticSanitizer, formatProcessFailure } from '../../infrastru
 import { projectRoot } from '../../shared/project-root.ts';
 import { prepareNlmStorage, resolveNlmStorage } from '../../infrastructure/runtime/nlm-storage.ts';
 
-/** Stable entrypoint for the publication CLI and its portable auth profile. */
-export async function runNlmCli(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
-    const envResult = loadEnvFile(path.join(projectRoot, '.env'));
-    const sanitize = createDiagnosticSanitizer(envResult.secrets);
+/** Both callers load the operator environment first. Never fall back from a configured binary. */
+export async function resolveProjectNlmExecutable(): Promise<string> {
     const configPath = path.join(projectRoot, 'pipeline.config.ts');
     let baseDir = projectRoot;
     let bin = process.env.NLM_BIN || 'nlm';
@@ -31,6 +29,14 @@ export async function runNlmCli(argv: readonly string[] = process.argv.slice(2))
             'Executável nlm não encontrado. Execute npm run setup ou configure NLM_BIN / runtime.binaries.nlm.',
         );
     }
+    return executable;
+}
+
+/** Stable entrypoint for the publication CLI and its portable auth profile. */
+export async function runNlmCli(argv: readonly string[] = process.argv.slice(2)): Promise<number> {
+    const envResult = loadEnvFile(path.join(projectRoot, '.env'));
+    const sanitize = createDiagnosticSanitizer(envResult.secrets);
+    const executable = await resolveProjectNlmExecutable();
     const storage = resolveNlmStorage({ projectRoot });
     prepareNlmStorage(storage);
     for (const warning of storage.warnings) console.error(sanitize(`[AVISO] ${warning}`));

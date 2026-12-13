@@ -3,11 +3,12 @@ import { activeRoot } from './agent-communication.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import type { NotebookClient } from '../src/domain/ports.ts';
+import type { NlmCommandRunner, NotebookClient } from '../src/domain/ports.ts';
+import { resolveProjectNlmExecutable } from '../src/application/setup/nlm.ts';
 import { validId } from '../src/domain/publication.ts';
 import { isProcessAlive } from '../src/shared/time.ts';
-import { acquireLock, writeJsonAtomic, resolvePipelineExecutable } from '../src/infrastructure/runtime/runtime.ts';
-import { createCommandRunner } from '../src/infrastructure/runtime/command-runner.ts';
+import { acquireLock, writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
+import { createCommandRunner, type ProcessRunner } from '../src/infrastructure/runtime/command-runner.ts';
 import { notebookClient } from '../src/infrastructure/notebooklm/client.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { check, sha } from './evidence-content.ts';
@@ -18,10 +19,9 @@ import type { PreparedReference } from './consultation-preparation.ts';
 import type { EvidencePack } from './evidence-pack.ts';
 import { saveOnce } from './evidence-jira.ts';
 
-export function consultationNlm() {
-    const nlm = resolvePipelineExecutable('nlm', 'nlm', projectRoot);
-    check(nlm, 'Cliente nlm indisponível.');
-    const run = createCommandRunner({
+async function projectRunner() {
+    const nlm = await resolveProjectNlmExecutable();
+    return createCommandRunner({
         baseDir: projectRoot,
         executables: { nlm, git: null, codegraph: null, repomix: null },
         signal: new AbortController().signal,
@@ -30,7 +30,17 @@ export function consultationNlm() {
         sanitizeLog: () => '',
         verbose: false,
     });
-    return (args: string[], budget = 120000) => run('nlm', args, { quiet: true, timeout: budget });
+}
+
+export function consultationNlm(): NlmCommandRunner {
+    // Offline pages, empty policies and journal recovery must not load the pipeline configuration.
+    let runner: Promise<ProcessRunner | undefined> | undefined;
+    return async (args, budget = 120000) => {
+        runner ??= projectRunner().catch(() => undefined);
+        const run = await runner;
+        if (!run) return { code: 1, stdout: '', notStarted: true };
+        return run('nlm', args, { quiet: true, timeout: budget });
+    };
 }
 
 export function evidenceClient() {

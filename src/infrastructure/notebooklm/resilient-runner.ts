@@ -15,12 +15,13 @@ interface NlmRunnerOptions {
     random?: (() => number) | undefined;
 }
 
-type TransientFailure =
-    | 'tempo limite'
-    | 'limite de requisições'
-    | 'serviço indisponível'
-    | 'conexão transitória'
-    | 'conteúdo remoto vazio';
+const transient = {
+    TIMEOUT: 'tempo limite',
+    RATE_LIMIT: 'limite de requisições',
+    SERVICE: 'serviço indisponível',
+    NETWORK: 'conexão transitória',
+} as const;
+type TransientFailure = (typeof transient)[keyof typeof transient] | 'conteúdo remoto vazio';
 
 /** NLM fulltext can report success with an empty indexed body while the source is becoming readable. */
 function emptyFulltext(result: CommandResult): boolean {
@@ -49,7 +50,7 @@ function diagnostics(result: CommandResult): string {
             cliError = output
                 .split(/\r?\n/)
                 .filter((line) =>
-                    /^\s*(?:Error:|\w+(?:Error|Timeout):|Authentication (?:Error|expired|required)|Profile .*not found\b)/i.test(
+                    /^\s*(?:Error:|\w+(?:Error|Timeout):|Authentication (?:Error|expired|required)|Profile .*not found\b|Usage:|No such (?:command|option)\b)/i.test(
                         line,
                     ),
                 )
@@ -68,42 +69,55 @@ function hasHttpStatus(text: string, status: number): boolean {
     ).test(text);
 }
 
-function retryReason(result: CommandResult): TransientFailure | null {
-    if (result.code === 0 || result.aborted || result.code === 130 || result.notStarted) return null;
+/** Only the category may leave the runner. Neither CLI stream is safe for chat. */
+export function classifyNlmFailure(result: CommandResult) {
+    if (result.aborted || result.code === 130) return 'CANCELLED';
+    if (result.notStarted) return 'STARTUP';
+    if (result.code === 0) return null;
     const text = diagnostics(result);
     // Access, authentication and local configuration failures are not repaired by repeating a read.
+    if (hasHttpStatus(text, 403) || /\bForbidden\b/i.test(text)) return 'FORBIDDEN';
+    if (/\bProfile\b[^\r\n]*\bnot found\b/i.test(text)) return 'PROFILE';
+    if (/\b(?:CERTIFICATE_VERIFY_FAILED|SSLError)\b/i.test(text)) return 'TLS';
+    if (/\b(?:No such command|No such option|unrecognized arguments|UsageError)\b/i.test(text)) return 'CLI';
     if (
-        hasHttpStatus(text, 401) ||
-        hasHttpStatus(text, 403) ||
-        /\b(?:Authentication(?:Error| Error| expired| required| failed)|Unauthorized|Forbidden|not authenticated|not logged in|login required|invalid credentials|session expired|token expired)\b/i.test(
-            text,
-        ) ||
-        /\bProfile\b[^\r\n]*\bnot found\b/i.test(text) ||
-        /\b(?:PermissionError|Permission denied|Access(?: is)? denied|EACCES|EPERM|EROFS|ConfigurationError|InvalidConfig|FileNotFoundError|ModuleNotFoundError|ImportError|ENOENT|No such command|No such option|unrecognized arguments|UsageError|CERTIFICATE_VERIFY_FAILED|SSLError)\b/i.test(
+        /\b(?:PermissionError|Permission denied|Access(?: is)? denied|EACCES|EPERM|EROFS|ConfigurationError|InvalidConfig|FileNotFoundError|ModuleNotFoundError|ImportError|ENOENT)\b/i.test(
             text,
         ) ||
         /\bWinError\s*(?:5|123)\b/i.test(text)
     )
-        return null;
-    if (result.timedOut) return 'tempo limite';
+        return 'LOCAL';
+    if (
+        hasHttpStatus(text, 401) ||
+        /\b(?:Authentication(?:Error| Error| expired| required| failed)|Unauthorized|not authenticated|not logged in|login required|invalid credentials|session expired|token expired)\b/i.test(
+            text,
+        )
+    )
+        return 'AUTH';
+    if (result.timedOut) return 'TIMEOUT';
     if (
         hasHttpStatus(text, 429) ||
         /\b(?:RateLimitError|ResourceExhaustedError|Too Many Requests)\b/i.test(text) ||
         /(?:^|\n)\s*(?:Error:\s*)?API error \(code 8\)(?::|$)/i.test(text) ||
         /(?:^|\n)\s*(?:Error:\s*)?Rate limit exceeded(?:[.!:\r\n]|$)/i.test(text)
     ) {
-        return 'limite de requisições';
+        return 'RATE_LIMIT';
     }
-    if ([500, 502, 503, 504].some((status) => hasHttpStatus(text, status))) return 'serviço indisponível';
-    if (/\b(?:ConnectTimeout|ReadTimeout|WriteTimeout|PoolTimeout|ETIMEDOUT)\b/.test(text)) return 'tempo limite';
+    if ([500, 502, 503, 504].some((status) => hasHttpStatus(text, status))) return 'SERVICE';
+    if (/\b(?:ConnectTimeout|ReadTimeout|WriteTimeout|PoolTimeout|ETIMEDOUT)\b/.test(text)) return 'TIMEOUT';
     if (
         /\b(?:ConnectError|NetworkError|RemoteProtocolError|ConnectionResetError|ECONNRESET|EAI_AGAIN|ECONNABORTED|TransientBackendError)\b/.test(
             text,
         ) ||
         /Could not reach NotebookLM while verifying the session\./i.test(text)
     )
-        return 'conexão transitória';
-    return null;
+        return 'NETWORK';
+    return 'UNKNOWN';
+}
+
+function retryReason(result: CommandResult): TransientFailure | null {
+    const failure = classifyNlmFailure(result);
+    return failure && failure in transient ? transient[failure as keyof typeof transient] : null;
 }
 
 function retryDelay(policy: NlmReadPolicy, attempt: number, random: () => number): number {
@@ -123,8 +137,8 @@ function exhausted(
 ): CommandResult {
     const detail = result?.failure || result?.stderr;
     const explanation = budget
-        ? `NLM source ${operation}: orçamento total de leitura insuficiente após ${attempts} tentativa(s).`
-        : `NLM source ${operation}: limite de ${attempts} tentativa(s) atingido (${reason}).`;
+        ? `NLM ${operation}: orçamento total de leitura insuficiente após ${attempts} tentativa(s).`
+        : `NLM ${operation}: limite de ${attempts} tentativa(s) atingido (${reason}).`;
     return {
         ...result,
         code: result?.code && result.code !== 0 ? result.code : 1,
@@ -145,11 +159,13 @@ export function createNlmCommandRunner({
     random = Math.random,
 }: NlmRunnerOptions): NlmCommandRunner {
     return async (args, readBudgetMs, mode) => {
-        const operation = args[1];
-        if (args[0] !== 'source' || (operation !== 'list' && operation !== 'get')) {
+        const sourceRead = args[0] === 'source' && (args[1] === 'list' || args[1] === 'get');
+        const notebookList = args[0] === 'notebook' && args[1] === 'list';
+        if (!sourceRead && !notebookList) {
             // In particular, preserve notStarted on an already-aborted upload launcher.
-            return run(args, args[0] === 'source' && operation === 'add' ? 600_000 : 30_000);
+            return run(args, args[0] === 'source' && args[1] === 'add' ? 600_000 : 30_000);
         }
+        const operation = args[0] + ' ' + args[1];
         const deadline = now() + Math.min(policy.readTotalTimeoutMs, readBudgetMs ?? policy.readTotalTimeoutMs);
         let last: CommandResult | undefined;
         let attempts = 0;
@@ -165,7 +181,7 @@ export function createNlmCommandRunner({
             if (last.aborted || last.code === 130) return last;
             if (now() >= deadline) return exhausted(operation, last, attempts, true);
             const reason =
-                operation === 'get' && mode !== 'probe' && emptyFulltext(last)
+                operation === 'source get' && mode !== 'probe' && emptyFulltext(last)
                     ? 'conteúdo remoto vazio'
                     : retryReason(last);
             if (!reason) return last;
@@ -174,7 +190,7 @@ export function createNlmCommandRunner({
             const budget = Math.floor(deadline - now());
             if (pause >= budget) return exhausted(operation, last, attempts, true);
             log(
-                `NLM source ${operation}: tentativa ${attempt}/${policy.readMaxAttempts} falhou (${reason}); ` +
+                `NLM ${operation}: tentativa ${attempt}/${policy.readMaxAttempts} falhou (${reason}); ` +
                     `nova tentativa em ${pause} ms; limite por tentativa=${Math.min(policy.readTimeoutMs, budget - pause)} ms; orçamento restante=${budget} ms.`,
             );
             await wait(pause, undefined, { signal });

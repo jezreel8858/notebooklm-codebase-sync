@@ -3,6 +3,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import os from 'node:os';
 import test, { type TestContext } from 'node:test';
+import type { CommandResult } from '../src/domain/ports.ts';
 import { catalogCommand } from '../tools/consultation-catalog.ts';
 import {
     bindChoice,
@@ -13,7 +14,7 @@ import {
     loadCatalog,
 } from '../tools/consultation-selection.ts';
 import { parseRequest, normalizeReply } from '../tools/consultation-client.ts';
-import { consultationTargetPolicy } from '../tools/consultation-preparation.ts';
+import { consultationTargetPolicy, PreparationError } from '../tools/consultation-preparation.ts';
 
 const id = '11111111-2222-3333-4444-555555555555';
 const dedicated = '22222222-2222-3333-4444-555555555555';
@@ -151,6 +152,77 @@ test('worker validates subset and mandatory temporary sources before touching th
     assert.deepEqual(parseRequest({ ...request, sourcePlan }).sourcePlan, sourcePlan);
     for (const selected of [[], ['a'], ['a', 'c', 'c'], ['d', 'c'], ['a', 'bad id']])
         assert.throws(() => parseRequest({ ...request, sourcePlan: { ...sourcePlan, selected } }));
+});
+
+test('catalog identifies the failed boundary without leaking the CLI or inferring expired credentials', async (t) => {
+    const { options, cmd } = setup(t);
+    const list = await cmd('list-notebooks');
+    assert('catalog_sha256' in list);
+    const cases: [string, Partial<CommandResult>][] = [
+        ['STARTUP', { notStarted: true }],
+        ['AUTH', { stdout: JSON.stringify({ status: 'error', error: 'Authentication expired private-value' }) }],
+        ['PROFILE', { stdout: "Error: Profile 'private-value' not found. Run nlm login." }],
+        ['FORBIDDEN', { stderr: 'HTTP 403 Forbidden' }],
+        ['CLI', { stderr: 'No such option: --json' }],
+        ['LOCAL', { stderr: 'PermissionError: [WinError 5]' }],
+        ['TLS', { stderr: 'httpx.ConnectError: CERTIFICATE_VERIFY_FAILED' }],
+        ['CANCELLED', { code: 130 }],
+        ['UNKNOWN', { stdout: JSON.stringify({ title: 'Authentication expired', id }) }],
+        ['FORMAT', { code: 0, stdout: 'invalid private-value' }],
+    ];
+    for (const [name, args] of [
+        ['list-notebooks', []],
+        ['list-sources', [list.catalog_sha256, id]],
+    ] as const) {
+        for (const [reason, failure] of cases) {
+            let attempts = 0;
+            await assert.rejects(
+                catalogCommand(name, [...args], {
+                    ...options,
+                    run: async () => {
+                        attempts++;
+                        return { code: 7, stdout: 'private-value', failure: 'private-value', ...failure };
+                    },
+                }),
+                (error: unknown) => {
+                    assert(error instanceof PreparationError);
+                    assert.equal(error.code, 'CATALOG_' + reason);
+                    assert.deepEqual(error.diagnostic, { phase: 'preparation', submission: 'not_sent' });
+                    assert.doesNotMatch(error.message, /private-value/);
+                    assert.equal(error.message.includes('nlm:login'), reason === 'AUTH');
+                    return true;
+                },
+            );
+            assert.equal(attempts, 1);
+        }
+    }
+});
+
+test('only catalog lists recover from transient failures once within the original budget', async (t) => {
+    const { options } = setup(t);
+    const attempts: number[] = [];
+    const list = await catalogCommand('list-notebooks', [], {
+        ...options,
+        run: async (args, budget) => {
+            attempts.push(budget!);
+            if (attempts.length === 1) return { code: 1, stdout: '', stderr: 'httpx.ConnectError' };
+            return options.run(args);
+        },
+    });
+    assert('catalog_sha256' in list);
+    assert.equal(attempts.length, 2);
+    assert(attempts[0]! <= 30000 && attempts[1]! < attempts[0]!);
+    let calls = 0;
+    const run = async () => {
+        calls++;
+        return { code: 1, stdout: '', timedOut: true };
+    };
+    await assert.rejects(catalogCommand('list-sources', [list.catalog_sha256, id], { ...options, run }), {
+        code: 'CATALOG_TIMEOUT',
+    });
+    assert.equal(calls, 2);
+    await assert.rejects(catalogCommand('describe-notebook', [id], { ...options, run }), { code: 'CATALOG_TIMEOUT' });
+    assert.equal(calls, 3);
 });
 
 test('no eligible notebooks avoids the provider and a failed source list never echoes remote diagnostics', async (t) => {

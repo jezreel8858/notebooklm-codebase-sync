@@ -273,6 +273,65 @@ for (const terminal of terminals) {
     });
 }
 
+test('login e catálogo usam a mesma CLI e o mesmo perfil mesmo com outro nlm gerenciado', (t) => {
+    const app = fixture(t);
+    const configured = fakeCli(path.join(app.root, 'ferramentas ação'), 'nlm teste', 'configured');
+    const managed = path.join(app.root, '.pipeline-tools', 'bin');
+    fakeCli(managed, 'nlm', 'managed');
+    fs.writeFileSync(path.join(managed, 'capture.cjs'), 'process.exitCode = 7;');
+    fs.writeFileSync(
+        path.join(app.root, 'pipeline.config.ts'),
+        `export default ${JSON.stringify({
+            baseDir: 'ferramentas ação',
+            runtime: { binaries: { nlm: './' + path.basename(configured) } },
+            groups: [{ id: 'fixture', repos: [] }],
+        })};`,
+    );
+    const id = '11111111-2222-3333-4444-555555555555';
+    app.env.NOTEBOOK_ID = id;
+    app.env.CONSULT_ALLOWED_NOTEBOOK_IDS = '';
+    app.env.EVIDENCE_ISOLATED_NOTEBOOK_IDS = '';
+    app.env.CONSULT_NOTEBOOK_DESCRIPTIONS = '';
+    fs.writeFileSync(
+        path.join(path.dirname(configured), 'capture.cjs'),
+        `const fs = require('node:fs');
+        const mark = require('node:path').join(process.env.NOTEBOOKLM_MCP_CLI_PATH, 'fixture-login');
+        const cmd = process.argv.slice(2).join(' ');
+        if (cmd === 'login') fs.writeFileSync(mark, 'ok');
+        else if (cmd === 'notebook list --json' && fs.existsSync(mark))
+            console.log(JSON.stringify([{id: '${id}', title:'Teste'}]));
+        else process.exitCode = 1;`,
+    );
+    const login = runWrapper(app, ['login']);
+    assert.equal(login.status, 0, login.stderr);
+    for (const dir of ['tools', 'node_modules/yaml']) {
+        fs.cpSync(path.join(projectRoot, dir), path.join(app.root, dir), {
+            recursive: true,
+            filter: (file) => dir !== 'tools' || file === path.join(projectRoot, dir) || file.endsWith('.ts'),
+        });
+    }
+    const catalog = (...args: string[]) =>
+        spawnSync(process.execPath, ['tools/consult-notebook.ts', ...args], {
+            cwd: app.root,
+            env: app.env,
+            encoding: 'utf8',
+            timeout: 30000,
+            windowsHide: true,
+        });
+    const result = catalog('list-notebooks');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const page = JSON.parse(result.stdout);
+    assert.equal(page.items[0].id, id);
+    fs.writeFileSync(path.join(app.root, 'pipeline.config.ts'), "throw new Error('private-value');");
+    const cached = catalog('catalog-page', page.catalog_sha256, '0');
+    assert.equal(cached.status, 0, cached.stdout + cached.stderr);
+    assert.deepEqual(JSON.parse(cached.stdout), page);
+    const failure = catalog('list-notebooks');
+    assert.equal(failure.status, 1);
+    assert.equal(JSON.parse(failure.stdout).code, 'CATALOG_STARTUP');
+    assert.doesNotMatch(failure.stdout + failure.stderr, /private-value/);
+});
+
 test('NLM configurado inexistente falha sem substituir a escolha por .env, managed ou PATH', (t) => {
     const app = fixture(t);
     const managedDirectory = path.join(app.root, '.pipeline-tools', 'bin');

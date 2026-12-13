@@ -2,7 +2,9 @@ import { existsSync } from 'node:fs';
 import { createInterface } from 'node:readline/promises';
 import path from 'node:path';
 import type { NlmCommandRunner } from '../src/domain/ports.ts';
-import { notebookClient } from '../src/infrastructure/notebooklm/client.ts';
+import { DEFAULT_NLM_READ_POLICY } from '../src/domain/nlm.ts';
+import { parseSourcesJson } from '../src/infrastructure/notebooklm/client.ts';
+import { classifyNlmFailure, createNlmCommandRunner } from '../src/infrastructure/notebooklm/resilient-runner.ts';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import type { ConsultationTargetPolicy } from './consultation-preparation.ts';
@@ -13,6 +15,45 @@ import { loadCatalog, readSourceCatalog, saveCatalog, sourceCatalog } from './co
 
 export const catalogCommands = ['list-notebooks', 'list-sources', 'catalog-page', 'describe-notebook'];
 
+const failures = {
+    STARTUP: 'Não foi possível iniciar a CLI. Confira a configuração do projeto, o executável e o diretório de dados.',
+    CLI: 'A CLI recusou o comando ou opção. Confira a versão do nlm selecionado pelo projeto.',
+    PROFILE: 'Perfil nlm não encontrado. Confira o perfil e o diretório de dados usados pelo login.',
+    AUTH: 'A CLI indicou falha de autenticação. Confira o perfil e a sessão com npm run nlm:login.',
+    FORBIDDEN: 'Acesso negado pelo serviço. Confira as permissões da conta.',
+    LOCAL: 'Falha local da CLI. Confira a instalação e as permissões de arquivos.',
+    TLS: 'Falha na conexão TLS. Confira o certificado e o proxy com a equipe responsável.',
+    NETWORK: 'Falha de conexão. Confira a rede e o proxy.',
+    RATE_LIMIT: 'Limite de requisições atingido. Aguarde a liberação do serviço.',
+    SERVICE: 'O serviço está indisponível. Retome quando ele se restabelecer.',
+    TIMEOUT: 'O tempo de leitura se esgotou. Confira a conexão e a disponibilidade do serviço.',
+    CANCELLED: 'Leitura cancelada.',
+    UNKNOWN: 'A CLI falhou sem indicar uma causa reconhecida. Confira a instalação com npm run doctor.',
+};
+
+async function readCatalog<T>(run: NlmCommandRunner, args: string[], parse: (stdout: string) => T): Promise<T> {
+    const read = createNlmCommandRunner({
+        run,
+        policy: { ...DEFAULT_NLM_READ_POLICY, readMaxAttempts: 2, readTotalTimeoutMs: 30_000 },
+    });
+    const result = await read(args);
+    const reason = classifyNlmFailure(result);
+    if (reason) {
+        const exit = Number.isSafeInteger(result.code) && !result.notStarted ? ` (exit ${result.code})` : '';
+        throw new PreparationError('CATALOG_' + reason, `Catálogo nlm${exit}. ${failures[reason]}`);
+    }
+    try {
+        return parse(result.stdout);
+    } catch {
+        throw new PreparationError(
+            'CATALOG_FORMAT',
+            'Catálogo incompatível. Confira a saída JSON da CLI em terminal privado.',
+        );
+    }
+}
+
+const parseJson = (stdout: string): unknown => JSON.parse(stdout);
+
 /** Interactive operator onboarding only. No automatic policy changes or account inventory in chat. */
 export async function suggestNotebookPolicy(run: NlmCommandRunner, sanitize: (s: string) => string) {
     if (!process.stdin.isTTY || !process.stdout.isTTY) return invalid('Use um terminal interativo privado.');
@@ -20,9 +61,7 @@ export async function suggestNotebookPolicy(run: NlmCommandRunner, sanitize: (s:
     try {
         const consent = await terminal.question('Exibir títulos da conta neste terminal privado? [s/N] ');
         if (consent.trim().toLowerCase() !== 's') return;
-        const response = await run(['notebook', 'list', '--json'], 30000);
-        if (response.code !== 0) return invalid('Confira a sessão nlm.');
-        const rows: unknown = JSON.parse(response.stdout);
+        const rows = await readCatalog(run, ['notebook', 'list', '--json'], parseJson);
         if (!Array.isArray(rows) || !rows.length) return invalid('Nenhum notebook disponível.');
         const ids = rows.map((item: unknown, i) => {
             if (!isRecord(item) || !isConsultationNotebookId(item.id) || typeof item.title !== 'string')
@@ -120,11 +159,6 @@ export async function catalogCommand(name: string, args: string[], options: Opti
             .slice(0, max) || 'Sem título';
     const cache = (id: string) => path.join(runtimeDirectory(directory, ['catalogs'], true), id + '.summary.json');
     const publish = (value: object) => page(value, saveCatalog(directory, value), policy);
-    const json = async (params: string[]): Promise<unknown> => {
-        const result = await run(params, 30000);
-        if (result.code !== 0) return invalid('Falha na leitura do catálogo. Confira a sessão nlm.');
-        return JSON.parse(result.stdout);
-    };
     try {
         if (name === 'catalog-page' && args.length >= 2 && args.length <= 3) {
             const hash = args[0]!;
@@ -137,8 +171,8 @@ export async function catalogCommand(name: string, args: string[], options: Opti
             );
             const descriptions: unknown = JSON.parse(options.descriptions?.trim() || '{}');
             if (!isRecord(descriptions)) return invalid('Descrições locais inválidas.');
-            const rows = eligible.length ? await json(['notebook', 'list', '--json']) : [];
-            if (!Array.isArray(rows)) return invalid('Lista de notebooks incompatível.');
+            const rows = eligible.length ? await readCatalog(run, ['notebook', 'list', '--json'], parseJson) : [];
+            if (!Array.isArray(rows)) throw new PreparationError('CATALOG_FORMAT', 'Lista de notebooks incompatível.');
             const seen = new Set<string>();
             const notebooks = rows.flatMap((row: unknown) => {
                 if (!isRecord(row) || !isConsultationNotebookId(row.id) || !eligible.includes(row.id.toLowerCase()))
@@ -171,7 +205,7 @@ export async function catalogCommand(name: string, args: string[], options: Opti
             const id = allow(args[1], policy);
             const notebook = notebookRows(loadCatalog(directory, args[0]), policy).find((n) => n.id === id);
             if (!notebook) return invalid('Notebook ausente da lista apresentada.');
-            const sources = await notebookClient(run).list(id, 30000);
+            const sources = await readCatalog(run, ['source', 'list', id, '--json'], parseSourcesJson);
             if (sources.some((s) => /^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title)))
                 return invalid('Há fontes de investigação no destino. Confira a limpeza antes de escolher.');
             return publish(sourceCatalog(id, notebook.title, sources, optionalFile(stateFile), label));
@@ -179,7 +213,7 @@ export async function catalogCommand(name: string, args: string[], options: Opti
         // Operator only. Never issue one AI summary request per notebook during discovery.
         if (name === 'describe-notebook' && args.length === 1) {
             const id = allow(args[0], policy);
-            const data = await json(['notebook', 'describe', id, '--json']);
+            const data = await readCatalog(run, ['notebook', 'describe', id, '--json'], parseJson);
             if (!isRecord(data) || typeof data.summary !== 'string' || !data.summary.trim())
                 return invalid('Resumo indisponível.');
             const result = { id, summary: label(data.summary, 280), description_source: 'cached_ai' };
