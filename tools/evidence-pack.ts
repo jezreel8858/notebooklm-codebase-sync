@@ -117,9 +117,11 @@ export function buildPack(
     }
     const index = path.join(inbox, 'jira.json');
     const jira = new Map<string, Record<string, unknown>>();
+    let recovered = false;
     if (fs.existsSync(index)) {
         const meta = readLocalJson(index, 128 * 1024);
         check(isRecord(meta) && issue && meta.issue === issue && Array.isArray(meta.items));
+        recovered = meta.ocr === true;
         for (const v of meta.items) {
             check(isRecord(v) && typeof v.id === 'string' && jiraId.test(v.id) && !jira.has(v.id));
             jira.set(v.id, v);
@@ -212,7 +214,13 @@ export function buildPack(
             entry.reason = clean(omit);
             continue;
         }
-        if (receipt) check(receipt.selected && file === receipt.file, 'Anexo Jira não coletado.');
+        if (receipt && recovered && receipt.selected)
+            check(ocrSha256 && ocrSha256 === receipt.sha256, 'Imagem recuperada exige OCR local vinculado ao hash.');
+        if (receipt)
+            check(
+                receipt.selected ? file === receipt.file : recovered && !file && !reviewedImage && description,
+                'Anexo Jira não coletado.',
+            );
         check(file || description, 'Evidência sem conteúdo.');
         check(description === undefined || (typeof description === 'string' && description.trim()));
         const parts: string[] = [];

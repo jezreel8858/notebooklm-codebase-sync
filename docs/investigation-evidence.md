@@ -90,7 +90,15 @@ Se uma preparação anterior parou no build com todos os itens opcionais já inv
 
 ### Recuperação de texto em imagem
 
-Se o transporte visual falhar, use primeiro a cópia já disponível e autorizada para aquela investigação. Sem bytes locais, um contador de download do MCP não permite executar OCR. Não repita o download. Se a imagem for indispensável, aguarde um recorte verificável. Se o usuário decidiu excluir a imagem, mantenha a omissão.
+Se o transporte visual falhar, use primeiro a cópia já disponível e autorizada. Um contador de download do MCP não fornece os bytes. Se a imagem for indispensável, aguarde um recorte verificável. Uma decisão de prosseguir sem imagem exclui também a recuperação e o OCR.
+
+Para imagem opcional do Jira cujo conteúdo ficou inacessível no host por resumo ou truncamento, há uma recuperação focal no Windows. Exige a configuração Jira do operador indicada acima, a mesma conta e autorização explícita do desenvolvedor para os IDs exatos. Na alocação inicial, `npm run --silent evidence -- init DEMO-1` devolve também `image_recovery`. Esse indicador verifica o sistema e a configuração local do projeto sem testar a credencial. Se for verdadeiro e houver autorização, use uma única vez antes do inventário no mesmo pedido.
+
+```sh
+npm run --silent evidence -- recover-images <request_id> DEMO-1 43 --local-ocr
+```
+
+O helper registra a tentativa, confere os IDs no inventário atual do card e recebe até três imagens (2 MiB somados) por ID com `redirect=false`. Confere tamanho, extensão, MIME e assinatura. O recibo traz somente metadados dos IDs escolhidos. Para cada item use o `file` e o `sha256` devolvidos com `ocrSha256` no inventário. Mantenha os demais itens e observações. O pacote aceita apenas o texto tratado dessa recuperação. A tentativa não autoriza o envio desse texto ao notebook. Não use após negativa, timeout, se já houver bytes disponíveis ou para corrigir uma limitação do OCR. Se falhar, preserve o estado e a limitação. Não repita o download.
 
 Para extrair localmente o texto de uma imagem **opcional** no Windows, o operador pode indicar o campo `ocrSha256` com o hash real, conferido antes do build. Use no item o nome exato na inbox. Para Jira preserve a chave, origem e ID reais. O exemplo usa hash fictício.
 

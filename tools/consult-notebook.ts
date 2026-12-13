@@ -31,6 +31,7 @@ import { asciiJson, consultationPage } from './consultation-output.ts';
 import { parseBrowserHeadless, parseBrowserHistory } from './consultation-browser-core.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
+import { preparationReceipt } from './preparation-receipt.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -141,12 +142,13 @@ async function main(): Promise<void> {
     if (name === '--help' && !args.length) {
         console.log(
             [
-                'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> | catalog-page <hash> <offset> [filtro]',
+                'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
                 'Manual: npm run --silent consult -- <pedido> [--receipt-only [--report]]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
+                'Para prepare e inspect-prepared, --receipt-yaml <id-handoff-atual> emite o recibo pronto.',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
                 'Conferência local: consult -- check-review <root-agent> <checkpoint>',
                 'Rodadas verificadas: consult -- review-history agent-root <checkpoint>',
@@ -168,7 +170,7 @@ async function main(): Promise<void> {
         const env = loadEnvFile(path.join(projectRoot, '.env'));
         emit(
             await catalogCommand(name, args, {
-                directory: consultationsDirectory(projectRoot),
+                directory: consultationsDirectory(projectRoot, name !== 'catalog-page'),
                 policy: consultationTargetPolicy(process.env),
                 run: consultationNlm(),
                 sanitize: createDiagnosticSanitizer(env.secrets),
@@ -205,21 +207,23 @@ async function main(): Promise<void> {
         }
         const directory = consultationsDirectory(projectRoot, false);
         if (parsed.command === 'prepare') {
-            emit(
-                prepareConsultation(
-                    directory,
-                    parsed.requestId,
-                    parsed.rootAgent,
-                    parsed.sourceReceiptId,
-                    targetPolicy(),
-                    sanitizeReportQuestion,
-                ),
+            const ready = prepareConsultation(
+                directory,
+                parsed.requestId,
+                parsed.rootAgent,
+                parsed.sourceReceiptId,
+                targetPolicy(),
+                sanitizeReportQuestion,
             );
+            if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'REFINE_PROMPT'));
+            else emit(ready);
             return;
         }
         const { ref, rootAgent } = parsed;
         if (parsed.command === 'inspect-prepared') {
-            emit(inspectPreparedConsultation(directory, ref, rootAgent));
+            const ready = inspectPreparedConsultation(directory, ref, rootAgent);
+            if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'RECOVER_PREPARATION'));
+            else emit(ready);
             return;
         }
         if (parsed.command === 'read-prepared') {

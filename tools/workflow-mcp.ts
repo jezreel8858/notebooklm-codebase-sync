@@ -164,6 +164,14 @@ function respond(line: string) {
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)
                     content.push({ type: 'text', text: JSON.stringify(result.route) });
+                if ('field' in result && result.field)
+                    content.push({
+                        type: 'text',
+                        text: JSON.stringify({
+                            field: result.field,
+                            ...('next_task' in result ? { next_task: result.next_task } : {}),
+                        }),
+                    });
                 return ok({ content, isError: result.decision.startsWith('INVALID_') });
             }
             default:

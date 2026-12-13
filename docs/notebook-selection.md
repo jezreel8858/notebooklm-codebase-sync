@@ -6,6 +6,7 @@ Use `agent-root`. Para começar, peça “Liste os notebooks e deixe-me escolher
 
 - Escolha o notebook pelo título. Se houver homônimos, confira o identificador. Uma indicação inequívoca ou um único destino elegível dispensa a pergunta de notebook. Um destino explícito indisponível bloqueia a investigação.
 - Escolha um ou mais grupos no seletor de fontes. Quando houver só uma fonte, o agente a informa e seleciona. Você pode escolher todas, procurar por título ou navegar pelas páginas. O número do grupo é estável no catálogo apresentado. Em caso de empate de nomes, identifique o grupo pelo número. “Todas” inclui os grupos de todas as páginas.
+- Para títulos como `portal parte a` e `portal parte b`, o atalho por projeto reúne as partes disponíveis e informa a quantidade. A seleção avançada mantém os grupos originais. Esses atalhos são sugestões de leitura. O vínculo com o repositório para implementação continua dependendo da publicação confirmada.
 - O agente pode sugerir projetos a partir do pedido e do ticket. Por exemplo, um erro ao salvar pode envolver tanto a interface quanto a API. Se não conhecer o serviço responsável, considere também as bibliotecas e integrações. A sugestão depende da decisão do desenvolvedor.
 - Sem `ask_questions` ou multisseleção no host, a raiz apresenta opções numeradas no chat. Essas escolhas ficam fora do limite de esclarecimentos técnicos. Se cancelar, não há envio.
 - Para continuar, peça “Aprofunde a hipótese A03”. Para ampliar, peça “Inclua também o domínio comum e reavalie A03”. A [pergunta complementar](agent-orchestration.md#perguntas-complementares) mantém o notebook, a revisão e o escopo. Uma mudança de fontes pede nova decisão. Para trocar de notebook, inicie outra investigação. A seleção não vira uma preferência global do chat.
@@ -51,6 +52,9 @@ Na raiz, use `npm run --silent consult --` seguido de um dos comandos.
 | `list-notebooks --isolated` | Destinos dedicados |
 | `list-sources <hash-dos-notebooks> <uuid>` | Novo hash, total de fontes e grupos numerados |
 | `catalog-page <hash> <offset> [filtro]` | Página local de até 12 itens, busca por trecho de título |
+| `catalog-page <hash> <offset> [filtro] --projects` | Atalhos por título e grupos originais do catálogo de fontes |
+
+O prompt-engineer prioriza [ctx_execute](../.github/skills/context-mode-usage/references/tool-routing.md#catálogo-local-de-fontes) para a projeção dessas páginas locais. A leitura remota ocorre em list-sources. O filtro da visão de projetos considera o nome do atalho. O campo `by_title` indica agrupamento visual e `groups` contém os números a usar no draft. O preparador aceita uma lista ou `all`. Escolha uma única modalidade por vez.
 
 Cada atualização explícita gera uma nova leitura. O filtro de um termo admite até 64 letras, números, pontos, hífens ou sublinhados. Não use valores externos em comandos de shell. O limite é de 1.000 fontes permanentes e 512 KiB por catálogo. A seleção utiliza o hash das **fontes**. O [contrato do agente](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md#seleção-de-contexto) define os campos do draft e o caminho de mediação.
 

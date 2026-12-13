@@ -11,6 +11,7 @@ import {
     prepareConsultation,
     runPreparedConsultation,
     loadPreparedConsultation,
+    inspectPreparedConsultation,
     consultationTargetPolicy,
 } from '../tools/consultation-preparation.ts';
 import {
@@ -24,7 +25,11 @@ import {
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
 import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
-import { collectJira } from '../tools/evidence-jira.ts';
+import { collectJira, jiraConfigured } from '../tools/evidence-jira.ts';
+import { preparationReceipt } from '../tools/preparation-receipt.ts';
+import { assessReturnMessage } from '../tools/compare-agent-evals.ts';
+import { checkWorkflow } from '../tools/workflow-mcp.ts';
+import { parsePreparedArguments } from '../tools/consultation-arguments.ts';
 import { extractText, sanitizer, sha } from '../tools/evidence-content.ts';
 
 const notebook = '11111111-2222-3333-4444-555555555555';
@@ -259,6 +264,90 @@ test('accepted omission of the only image keeps the textual Jira case, selection
         const md = fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8');
         assert.match(md, /ATT01 .*OMITIDO .*não enviado .*truncado/);
         assert.match(md, /Hipótese baseada apenas no relato/);
+    }
+});
+
+test('published and recovered YAML pass the host boundary, including all, without reading a draft or submitting', (t) => {
+    for (const workflow of ['SUPPORT', 'TECHNICAL_LEAD'] as const) {
+        const { base, id, root, ref, prepared } = prepare(t, false, true, workflow);
+        const agent = 'prompt-engineer';
+        const attempt = 'T01-02-02';
+        const flags = ['--root-agent', root, '--source-receipt-id', receipt, '--receipt-yaml'];
+        assert.doesNotThrow(() => parsePreparedArguments('prepare', [id, ...flags, receipt]));
+        assert.throws(() => parsePreparedArguments('prepare', [id, ...flags, attempt]));
+        assert.doesNotThrow(() => parsePreparedArguments('inspect-prepared', [id, ref.sha256, ...flags, attempt]));
+        for (const bad of [receipt, 'T02-02-02', 'bad'])
+            assert.throws(() => parsePreparedArguments('inspect-prepared', [id, ref.sha256, ...flags, bad]));
+        assert.throws(() => parsePreparedArguments('prepared', [id, ref.sha256, ...flags, attempt]));
+        const { route_id, scope } = prepared;
+        const handoff = {
+            id: receipt,
+            from: root,
+            to: agent,
+            task: 'REFINE_PROMPT',
+            payload: { route_id, scope, workflow },
+        };
+        const message = preparationReceipt(prepared, receipt, 'REFINE_PROMPT');
+        assert.match(message, /groups: "all"/);
+        assert(!message.includes('Analise.'));
+        assert(!/[^\x00-\x7f]/.test(message));
+        const observed = { handoff, message, selected_agent: agent };
+        assert.equal(assessReturnMessage(observed).decision, 'COMPLETE');
+        const changed = (source: string) => assessReturnMessage({ ...observed, message: source });
+        assert.deepEqual(changed(message.replace('groups: "all"', 'groups: [1, 1]')), {
+            decision: 'INVALID_RECEIPT',
+            field: 'receipt.result.source_selection.groups',
+        });
+        assert.deepEqual(changed(message.replace('outcome: "completed"', 'omitted: true')), {
+            decision: 'INVALID_RECEIPT',
+            field: 'receipt.outcome',
+        });
+        assert.deepEqual(changed(message + 'Resumo: x'), {
+            decision: 'INVALID_RECEIPT',
+            field: 'message.trailing_text',
+            next_task: 'RECOVER_PREPARATION',
+        });
+        assert(!('next_task' in changed(message.replace(ref.sha256, 'oops') + 'Resumo: x')));
+        assert(
+            !(
+                'next_task' in
+                assessReturnMessage({ ...observed, selected_agent: 'agent-root', message: message + 'Resumo: x' })
+            ),
+        );
+        assert.deepEqual(changed(message.replace(ref.sha256, 'oops')), {
+            decision: 'INVALID_RECEIPT',
+            field: 'receipt.result.prepared_ref.sha256',
+        });
+        fs.unlinkSync(path.join(base, id + '.draft.json'));
+        const recovered = inspectPreparedConsultation(base, ref, root);
+        assert.deepEqual(recovered, prepared);
+        const recovery = {
+            id: attempt,
+            from: root,
+            to: agent,
+            task: 'RECOVER_PREPARATION',
+            payload: { prepared_ref: ref },
+        };
+        const recoveredMessage = preparationReceipt(recovered, attempt, 'RECOVER_PREPARATION');
+        assert.equal(
+            checkWorkflow({
+                operation: 'validate_receipt',
+                handoff: recovery,
+                selected_agent: agent,
+                message: recoveredMessage,
+            }),
+            'COMPLETE',
+        );
+        assert.equal(
+            checkWorkflow({
+                operation: 'evaluate_transition',
+                accepted_stages: ['agent-router', 'source-discovery', agent],
+                delivery_mode: 'CHAT',
+                route_id,
+            }),
+            'notebooklm-consultant',
+        );
+        assert(!fs.existsSync(path.join(base, id + '.started')));
     }
 });
 
@@ -639,6 +728,60 @@ test('image requires description and separate reviewed copy. Original bytes stay
     assert.equal(composeEvidence(pack, 'teste').mode, 'sources');
     assert.equal(pack.manifest.assets[0]?.bytes, sig.length);
     assert(!pack.markdown.includes('secret'));
+});
+
+test('selective image recovery is bounded, once per request and limited to hash-bound OCR', async (t) => {
+    const env = {
+        EVIDENCE_JIRA_ORIGIN: 'https://jira.example.org',
+        EVIDENCE_JIRA_PROJECTS: 'DEMO',
+        EVIDENCE_JIRA_AUTHORIZATION: 'Bearer test',
+    };
+    const png = Buffer.from('89504e470d0a1a0a01020304', 'hex');
+    assert(jiraConfigured('DEMO-1', env));
+    assert(!jiraConfigured('OUTSIDE-1', env));
+    assert(!jiraConfigured('DEMO-1', { ...env, EVIDENCE_JIRA_AUTHORIZATION: '' }));
+    const photo = { id: '43', filename: 'photo.png', mimeType: 'image/png', size: png.length };
+    const makeRequest = (metadata = photo, status = 200) => {
+        const routes: string[] = [];
+        const request: typeof fetch = async (url, options) => {
+            routes.push(String(url).split('/3/')[1]!);
+            assert.equal(options?.redirect, 'error');
+            return routes.length === 1
+                ? Response.json({ key: 'DEMO-1', fields: { attachment: [metadata, { id: '44' }] } })
+                : new Response(png, { status });
+        };
+        return { request, routes };
+    };
+    const { base, id, inbox, plan } = workspace(t);
+    const { request, routes } = makeRequest();
+    const recover = () => collectJira(inbox, 'DEMO-1', ['43'], env, request, 'ocr');
+    assert.equal((await recover()).items.length, 1);
+    await assert.rejects(recover());
+    assert.deepEqual(routes, ['issue/DEMO-1?fields=attachment', 'attachment/content/43?redirect=false']);
+    const image = { id: 'ATT01', origin: 'jira', attachment: '43', file: 'jira-43.png', required: false };
+    const other = { id: 'ATT02', origin: 'jira', attachment: '44', description: 'Observação do MCP' };
+    plan([{ ...image, description: 'inventada' }, other]);
+    assert.throws(() => buildPack(base, id, 'agent-root', identity), /OCR local/);
+    plan([{ ...image, ocrSha256: sha(png) }, other]);
+    const pack = buildPack(base, id, 'agent-root', identity, () => ({ text: 'Total 12' }));
+    assert.equal(pack.items[0]?.coverage, 'OCR PARCIAL');
+    const existing = workspace(t);
+    existing.plan([optionalImage]);
+    await assert.rejects(collectJira(existing.inbox, 'DEMO-1', ['43'], env, request, 'ocr'));
+    assert.equal(routes.length, 2);
+    for (const fake of [
+        makeRequest({ ...photo, size: 2097153 }),
+        makeRequest({ ...photo, mimeType: 'text/plain' }),
+        makeRequest(photo, 403),
+    ]) {
+        const w = workspace(t);
+        const retry = () => collectJira(w.inbox, 'DEMO-1', ['43'], env, fake.request, 'ocr');
+        await assert.rejects(retry());
+        const n = fake.routes.length;
+        await assert.rejects(retry());
+        assert.equal(fake.routes.length, n);
+        assert.deepEqual(fs.readdirSync(w.inbox), []);
+    }
 });
 
 test('OCR uses only the authorized local image and labels extracted text separately from visual review', (t) => {

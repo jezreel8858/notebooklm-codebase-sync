@@ -268,10 +268,21 @@ export function assessReturnMessage(observed: unknown) {
             return invalid;
         const message = observed.message.replaceAll('\r\n', '\n');
         const block = /^```yaml\n(receipt:\n[\s\S]*?\n)```(?:\n+(Resumo: [^\n`]+))?\n?$/.exec(message);
-        if (block?.[2] && (observed.handoff.task !== 'DISCOVER' || observed.summary_redundant !== true)) return invalid;
         const body = block?.[1] ?? message;
-        if (!body.startsWith('receipt:\n') || /^```/m.test(body)) return invalid;
-        return assessReturn(observed.handoff, observed.selected_agent, readMessage(body)?.receipt);
+        if (!body.startsWith('receipt:\n') || /^```/m.test(body)) return { ...invalid, field: 'message.envelope' };
+        const original = readMessage(body)?.receipt;
+        if (!isRecord(original)) return { ...invalid, field: 'message.yaml' };
+        const checked = assessReturn(observed.handoff, observed.selected_agent, original);
+        if (block?.[2] && (observed.handoff.task !== 'DISCOVER' || observed.summary_redundant !== true)) {
+            // An intact READY with extraneous prose can be reprojected once, never accepted as-is.
+            const recover = observed.handoff.task === 'REFINE_PROMPT' && checked.decision === 'COMPLETE';
+            return {
+                ...invalid,
+                field: 'message.trailing_text',
+                ...(recover ? { next_task: 'RECOVER_PREPARATION' } : {}),
+            };
+        }
+        return checked;
     } catch {
         return invalid;
     }

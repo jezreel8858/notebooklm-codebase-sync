@@ -1,6 +1,6 @@
 ---
 name: context-mode-usage
-description: "Use nos papéis autorizados antes de escolher leitura/processamento de resultados NotebookLM ou investigação local; priorize processamento focal volumoso, não leituras simples."
+description: "Use nos papéis autorizados antes de escolher páginas do catálogo de fontes, leitura/processamento de resultados NotebookLM ou investigação local; priorize processamento focal volumoso, não leituras simples."
 ---
 
 # Context Mode — execução seletiva e evidência mínima
@@ -22,7 +22,8 @@ Para volume, considere o retorno esperado (não o tamanho do comando), necessida
 
 - notebooklm-consultant: consulta/recuperação pelo terminal com --receipt-only --report. Após retorno validado/utilizável, carregue esta skill antes de escolher a leitura. Use uma projeção index de project-prepared para validar o resultado; para volume/incerteza ou correlação prefira ctx_execute chamando o helper, para resultado curto ou fallback técnico confirmado use o mesmo comando no terminal. Reutilize índices/unidades e offsets; não reimplemente parsing pelo LLM. read-prepared permanece compatível para leitura focal legada. Preserve diagrama e evidências materiais completos. Nunca abra journal/draft/prepared diretamente, consulte Gemini pelo Context Mode ou leia outros pedidos.
 - lt-code-validator: fixe identidade/revisão com lt:evidence antes de expandir código. Use ctx_execute para descoberta dirigida, correlação e projeção de lotes do helper quando volumosos; use leitura nativa para trechos curtos. ctx_search somente para fonte atual já indexada, escopo restrito e proveniência comprovada; hits são candidatos, não verificação mecânica. Confirme pelo helper. Não execute código de clone.
-- Demais papéis não têm Context Mode: raiz e router preservam recibos/triagem sem discovery; prompt-engineer refina insumos normalizados; source-discovery e jira-publisher projetam no MCP Jira autorizado; docs-engineer usa fatos/pareceres e leitura/edição focal. Tool herdada não muda território.
+- prompt-engineer: em SELECT_CONTEXT ou REFINE_PROMPT, priorize ctx_execute para `catalog-page` de fontes. Use a [projeção local](references/tool-routing.md#catálogo-local-de-fontes) com o hash já observado. Nunca use Context Mode para listar remotamente, acessar Jira, preparar, inspecionar ou enviar a consulta.
+- Demais papéis não têm Context Mode: raiz e router preservam recibos/triagem sem discovery; source-discovery e jira-publisher projetam no MCP Jira autorizado; docs-engineer usa fatos/pareceres e leitura/edição focal. Tool herdada não muda território.
 - Manutenção autorizada: esta skill não concede permissão de editar, executar testes, instalar ou acessar rede; use as capacidades do mandato e as ferramentas nativas adequadas.
 
 ## Execução, orçamento e parada

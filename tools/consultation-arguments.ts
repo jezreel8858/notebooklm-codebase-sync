@@ -1,4 +1,6 @@
 import { parseArgs } from 'node:util';
+import { activeRoot } from './agent-communication.ts';
+import { validPreparationReceiptId } from './preparation-receipt.ts';
 import {
     PreparationError,
     validatePreparationIdentity,
@@ -15,8 +17,8 @@ export type PreparedCommand =
     | 'project-prepared';
 
 export type PreparedArguments =
-    | { command: 'prepare'; requestId: string; rootAgent: string; sourceReceiptId: string }
-    | { command: 'inspect-prepared'; ref: PreparedReference; rootAgent: string }
+    | { command: 'prepare'; requestId: string; rootAgent: string; sourceReceiptId: string; yamlId?: string }
+    | { command: 'inspect-prepared'; ref: PreparedReference; rootAgent: string; yamlId?: string }
     | {
           command: 'prepared' | 'recover-prepared';
           ref: PreparedReference;
@@ -65,6 +67,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
     let receiptOnly = false;
     let report = false;
     let retryNotSent = false;
+    let yamlId: string | undefined;
     let field: string | undefined;
     let offset: string | undefined;
     let unit: string | undefined;
@@ -77,6 +80,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
                     'root-agent': { type: 'string' },
                     'source-receipt-id': { type: 'string' },
                     'receipt-only': { type: 'boolean' },
+                    'receipt-yaml': { type: 'string' },
                     report: { type: 'boolean' },
                     'retry-not-sent': { type: 'boolean' },
                     field: { type: 'string' },
@@ -104,6 +108,14 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             }
             rootAgent = typeof values['root-agent'] === 'string' ? values['root-agent'] : '';
             sourceReceiptId = typeof values['source-receipt-id'] === 'string' ? values['source-receipt-id'] : '';
+            yamlId = values['receipt-yaml'];
+            if (
+                yamlId !== undefined &&
+                (rootAgent !== activeRoot ||
+                    (command !== 'prepare' && command !== 'inspect-prepared') ||
+                    !validPreparationReceiptId(yamlId, sourceReceiptId, command === 'inspect-prepared'))
+            )
+                return invalidArguments();
             receiptOnly = values['receipt-only'] === true;
             report = values.report === true;
             retryNotSent = values['retry-not-sent'] === true;
@@ -133,7 +145,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
 
     if (command === 'prepare') {
         validatePreparationIdentity(requestId, rootAgent, sourceReceiptId);
-        return { command, requestId, rootAgent, sourceReceiptId };
+        return { command, requestId, rootAgent, sourceReceiptId, ...(yamlId ? { yamlId } : {}) };
     }
     const ref = { request_id: requestId, sha256, source_receipt_id: sourceReceiptId };
     validatePreparedReference(ref, rootAgent, command === 'prepared' ? 'active' : 'stored');
@@ -161,7 +173,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         }
         return { command, ref, rootAgent, unit: selected, offset: Number(start) };
     }
-    if (command === 'inspect-prepared') return { command, ref, rootAgent };
+    if (command === 'inspect-prepared') return { command, ref, rootAgent, ...(yamlId ? { yamlId } : {}) };
     return {
         command,
         ref,

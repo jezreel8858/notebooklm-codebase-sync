@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { STATE_VERSION, validId, type NotebookSource } from '../src/domain/publication.ts';
 import { isRecord } from '../src/shared/validation.ts';
-import { digestPattern } from './agent-communication.ts';
+import { digestPattern, validSourceGroups } from './agent-communication.ts';
 import { invalid, runtimeDirectory } from './consultation-paths.ts';
 import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
 
@@ -243,14 +243,7 @@ export function resolveChoice(catalog: SourceCatalog, choice: unknown, stored = 
         return invalid('Informe método, catálogo e grupos selecionados.');
     const groups = choice.groups;
     const available = catalog.groups.flatMap((g) => g.ids);
-    if (
-        (choice.method === 'single' && available.length !== 1) ||
-        (groups !== 'all' &&
-            (!Array.isArray(groups) ||
-                !groups.length ||
-                new Set(groups).size !== groups.length ||
-                groups.some((i) => !Number.isSafeInteger(i) || i < 1 || i > catalog.groups.length)))
-    )
+    if ((choice.method === 'single' && available.length !== 1) || !validSourceGroups(groups, catalog.groups.length))
         return invalid('Selecione grupos distintos do catálogo ou todas as fontes.');
     const indexes: 'all' | number[] = groups === 'all' ? groups : [...groups].sort((a, b) => a - b);
     const picked = catalog.groups.filter((_, i) => indexes === 'all' || indexes.includes(i + 1));

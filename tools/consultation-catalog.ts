@@ -123,7 +123,46 @@ function notebookRows(value: unknown, policy: ConsultationTargetPolicy) {
     });
 }
 
-function page(value: unknown, hash: string, policy: ConsultationTargetPolicy, offset = '0', search = '') {
+// Display shortcuts only. Never change group numbers, ownership, publication pins or the catalog hash.
+function projectRows(groups: { group: number; title: string; count: number }[]) {
+    const sets = new Map<string, Map<string, number>>();
+    const ambiguous = new Set(groups.map((g) => g.title.toLowerCase()));
+    for (const { title, count, group } of groups) {
+        const parts = /^(.+?)(?:-| +)parte(?:-| +)([a-z]{1,3})(?:\.md)?$/i.exec(title);
+        if (!parts || count !== 1) continue;
+        const name = parts[1]!,
+            key = parts[2]!.toLowerCase();
+        const set = sets.get(name) ?? new Map<string, number>();
+        if (set.has(key)) ambiguous.add(name.toLowerCase());
+        set.set(key, group);
+        sets.set(name, set);
+    }
+    const shortcuts = new Map<number, { title: string; groups: number[] }>();
+    const hidden = new Set<number>();
+    for (const [title, parts] of sets) {
+        if (ambiguous.has(title.toLowerCase()) || parts.size < 2) continue;
+        const numbers = [...parts.values()];
+        shortcuts.set(numbers[0]!, { title, groups: numbers });
+        for (const n of numbers.slice(1)) hidden.add(n);
+    }
+    return groups
+        .filter((g) => !hidden.has(g.group))
+        .map((g) => {
+            const set = shortcuts.get(g.group);
+            return set
+                ? { ...set, count: set.groups.length, by_title: true }
+                : { title: g.title, groups: [g.group], count: g.count };
+        });
+}
+
+function page(
+    value: unknown,
+    hash: string,
+    policy: ConsultationTargetPolicy,
+    offset = '0',
+    search = '',
+    projects = false,
+) {
     if (!/^(0|[1-9]\d{0,5})$/.test(offset) || !/^[\p{L}\p{N}_.-]{0,64}$/u.test(search))
         return invalid('Informe offset numérico e filtro simples de título.');
     const start = Number(offset);
@@ -131,13 +170,13 @@ function page(value: unknown, hash: string, policy: ConsultationTargetPolicy, of
         isRecord(value) && value.kind === 'sources'
             ? readSourceCatalog(value, allow(value.notebook_id, policy))
             : undefined;
-    const items = sources
-        ? sources.groups.map((g, i) => ({ group: i + 1, title: g.title, count: g.ids.length }))
-        : notebookRows(value, policy);
+    if (projects && !sources) return invalid('Projetos exigem o catálogo de fontes.');
+    const rows = sources?.groups.map((g, i) => ({ group: i + 1, title: g.title, count: g.ids.length }));
+    const items = rows ? (projects ? projectRows(rows) : rows) : notebookRows(value, policy);
     const matching = items.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()));
     const next = start + 12;
     return {
-        kind: sources ? 'sources' : 'notebooks',
+        kind: projects ? 'projects' : sources ? 'sources' : 'notebooks',
         catalog_sha256: hash,
         total: items.length,
         matching: matching.length,
@@ -160,9 +199,13 @@ export async function catalogCommand(name: string, args: string[], options: Opti
     const cache = (id: string) => path.join(runtimeDirectory(directory, ['catalogs'], true), id + '.summary.json');
     const publish = (value: object) => page(value, saveCatalog(directory, value), policy);
     try {
-        if (name === 'catalog-page' && args.length >= 2 && args.length <= 3) {
-            const hash = args[0]!;
-            return page(loadCatalog(directory, hash), hash, policy, args[1], args[2]);
+        if (name === 'catalog-page') {
+            const projects = args.at(-1) === '--projects';
+            const fields = projects ? args.slice(0, -1) : args;
+            if (fields.length < 2 || fields.length > 3 || fields.includes('--projects'))
+                return invalid('Página de catálogo inválida.');
+            const hash = fields[0]!;
+            return page(loadCatalog(directory, hash), hash, policy, fields[1], fields[2], projects);
         }
         if (name === 'list-notebooks' && (args.length === 0 || (args.length === 1 && args[0] === '--isolated'))) {
             const isolated = args.length === 1;

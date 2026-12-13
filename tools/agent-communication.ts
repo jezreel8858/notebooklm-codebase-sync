@@ -21,6 +21,16 @@ export const activeRoot = 'agent-root';
 export const historicalRoot = 'lt-root';
 export const receiptIdPattern = /^T\d{1,8}-\d{1,8}-\d{1,8}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
+/** Shared by the producer (exact catalog size) and the host (upper bound on group numbers). */
+export function validSourceGroups(groups: unknown, limit: number): groups is 'all' | number[] {
+    return (
+        groups === 'all' ||
+        (Array.isArray(groups) &&
+            groups.length > 0 &&
+            new Set(groups).size === groups.length &&
+            groups.every((n) => Number.isSafeInteger(n) && n > 0 && n <= limit))
+    );
+}
 export const tasks = {
     'agent-router': ['CLASSIFY_INTENT'],
     'source-discovery': ['DISCOVER'],
@@ -305,9 +315,22 @@ export function assessReturn(
     original: unknown,
     accepted?: ReadonlyMap<string, unknown>,
 ) {
-    if (!validHandoff(h) || h.to !== selectedAgent) return { decision: 'INVALID_RECEIPT' };
+    if (!validHandoff(h)) return { decision: 'INVALID_RECEIPT', field: 'handoff' };
+    if (h.to !== selectedAgent) return { decision: 'INVALID_RECEIPT', field: 'selected_agent' };
     const view = returnView(h, original);
     const decision = inspectExchange(h, view);
+    if (decision === 'INVALID_RECEIPT' && h.to === 'prompt-engineer') {
+        const field = !view
+            ? 'receipt.identity'
+            : !('outcome' in view)
+              ? 'receipt.outcome'
+              : !validReceipt(view)
+                ? 'receipt'
+                : isRecord(view.result) && view.result.status === 'READY' && h.task !== 'SELECT_CONTEXT'
+                  ? preparationProblem(h, view.result, view.outcome)
+                  : 'receipt.result.status';
+        return { decision, field };
+    }
     if (decision !== 'INVALID_RECEIPT' && accepted?.has(h.id))
         return {
             decision: isDeepStrictEqual(view, returnView(h, accepted.get(h.id))) ? 'DUPLICATE' : 'INVALID_RECEIPT',
@@ -323,6 +346,65 @@ export function assessReturn(
             };
     }
     return { decision };
+}
+
+// Return only static paths. Never interpolate a key, text or diagnostic from the untrusted message.
+function preparationProblem(
+    h: Record<string, unknown> & { payload: Record<string, unknown> },
+    result: Record<string, unknown>,
+    outcome: unknown,
+) {
+    if (result.status !== 'READY') return 'receipt.result.status';
+    if (outcome !== 'completed') return 'receipt.outcome';
+    if ('question' in result) return 'receipt.result.question';
+    const choice = result.source_selection;
+    if (!isRecord(choice)) return 'receipt.result.source_selection';
+    if (!digest(choice.catalog_sha256)) return 'receipt.result.source_selection.catalog_sha256';
+    if (!digest(choice.selected_sha256)) return 'receipt.result.source_selection.selected_sha256';
+    const { available, selected, groups } = choice;
+    if (!Number.isSafeInteger(available) || Number(available) < 1) return 'receipt.result.source_selection.available';
+    if (!Number.isSafeInteger(selected) || Number(selected) < 1 || Number(selected) > Number(available))
+        return 'receipt.result.source_selection.selected';
+    if (
+        !validSourceGroups(groups, Number(available)) ||
+        (groups === 'all' ? selected !== available : groups.length > Number(selected))
+    )
+        return 'receipt.result.source_selection.groups';
+    if (!isConsultationNotebookId(result.notebook_id)) return 'receipt.result.notebook_id';
+    if (result.notebook_id.toLowerCase() !== result.resolved_notebook_id) return 'receipt.result.resolved_notebook_id';
+    const route = workflow(result.route_id, 'CHAT');
+    if (
+        !route?.stages.includes('notebooklm-consultant') ||
+        ('route_id' in h.payload && result.route_id !== h.payload.route_id)
+    )
+        return 'receipt.result.route_id';
+    if (result.workflow !== route.workflow || ('workflow' in h.payload && result.workflow !== h.payload.workflow))
+        return 'receipt.result.workflow';
+    const issue = isRecord(result.scope) ? result.scope.issue_key : undefined;
+    if (
+        ((result.route_id === 'SUPPORT_EXTERNAL_NOTEBOOK' || result.route_id === 'LT_EXTERNAL_NOTEBOOK') &&
+            (!text(issue) || !jiraKey.test(issue))) ||
+        (isRecord(h.payload.scope) && h.payload.scope.issue_key != null && issue !== h.payload.scope.issue_key)
+    )
+        return 'receipt.result.scope.issue_key';
+    if (result.root_agent !== undefined && result.root_agent !== h.from) return 'receipt.result.root_agent';
+    const ref = result.prepared_ref;
+    if (!isRecord(ref)) return 'receipt.result.prepared_ref';
+    if (!text(ref.request_id) || !isPreparedId(ref.request_id)) return 'receipt.result.prepared_ref.request_id';
+    if (!digest(ref.sha256)) return 'receipt.result.prepared_ref.sha256';
+    if (
+        !text(ref.source_receipt_id) ||
+        !receiptIdPattern.test(ref.source_receipt_id) ||
+        (h.task === 'REFINE_PROMPT' && ref.source_receipt_id !== h.id)
+    )
+        return 'receipt.result.prepared_ref.source_receipt_id';
+    if (
+        Object.keys(ref).length !== 3 ||
+        (h.task === 'RECOVER_PREPARATION' &&
+            (!hasReference(h.payload) || !isDeepStrictEqual(ref, h.payload.prepared_ref)))
+    )
+        return 'receipt.result.prepared_ref';
+    return undefined;
 }
 
 /** Offline contract check over an observed pair. Domain evidence and actual effects still require review. */
@@ -457,44 +539,7 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
                     result.question === null
                     ? 'WAIT_FOR_ANSWER'
                     : 'INVALID_RECEIPT';
-            if (
-                status !== 'READY' ||
-                outcome !== 'completed' ||
-                'question' in result ||
-                !isRecord(result.source_selection) ||
-                !digest(result.source_selection.catalog_sha256) ||
-                !digest(result.source_selection.selected_sha256) ||
-                !isConsultationNotebookId(result.notebook_id) ||
-                result.notebook_id.toLowerCase() !== result.resolved_notebook_id ||
-                !Array.isArray(result.source_selection.groups) ||
-                !result.source_selection.groups.length ||
-                !Number.isSafeInteger(result.source_selection.selected) ||
-                !Number.isSafeInteger(result.source_selection.available) ||
-                Number(result.source_selection.selected) < 1 ||
-                Number(result.source_selection.selected) > Number(result.source_selection.available) ||
-                ((result.route_id === 'SUPPORT_EXTERNAL_NOTEBOOK' || result.route_id === 'LT_EXTERNAL_NOTEBOOK') &&
-                    (!isRecord(result.scope) ||
-                        !text(result.scope.issue_key) ||
-                        !jiraKey.test(result.scope.issue_key))) ||
-                !workflow(result.route_id, 'CHAT')?.stages.includes('notebooklm-consultant') ||
-                result.workflow !== workflow(result.route_id, 'CHAT')?.workflow ||
-                ('route_id' in h.payload && result.route_id !== h.payload.route_id) ||
-                ('workflow' in h.payload && result.workflow !== h.payload.workflow) ||
-                (isRecord(h.payload.scope) &&
-                    h.payload.scope.issue_key != null &&
-                    (!isRecord(result.scope) || result.scope.issue_key !== h.payload.scope.issue_key)) ||
-                !isRecord(result.prepared_ref) ||
-                !hasReference({ prepared_ref: result.prepared_ref }) ||
-                (result.root_agent !== undefined && result.root_agent !== h.from)
-            )
-                return 'INVALID_RECEIPT';
-            return (
-                h.task === 'REFINE_PROMPT'
-                    ? result.prepared_ref.source_receipt_id === h.id
-                    : hasReference(h.payload) && isDeepStrictEqual(result.prepared_ref, h.payload.prepared_ref)
-            )
-                ? 'COMPLETE'
-                : 'INVALID_RECEIPT';
+            return preparationProblem(h, result, outcome) ? 'INVALID_RECEIPT' : 'COMPLETE';
         case 'source-discovery':
             if (!validDiscovery(h.payload, result)) return 'INVALID_RECEIPT';
             if (status === 'PARTIAL' && outcome === 'partial' && missingRequiredAttachment(result)) return 'STOP';

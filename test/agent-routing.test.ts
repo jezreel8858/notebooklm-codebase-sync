@@ -531,7 +531,7 @@ test('every profile has exactly its authorized tools; new capabilities require a
     const expected: Record<string, string[]> = {
         'agent-root': ['read_file', 'run_subagent', 'workflow-contract/check_workflow'],
         'agent-router': ['read_file'],
-        'prompt-engineer': ['ask_questions', 'create_file', 'read_file', 'run_in_terminal'],
+        'prompt-engineer': ['ask_questions', 'context-mode/ctx_execute', 'create_file', 'read_file', 'run_in_terminal'],
         'notebooklm-consultant': ['context-mode/ctx_execute', 'read_file', 'run_in_terminal'],
         'source-discovery': [
             'mcp-atlassian/jira_download_attachments',
@@ -890,7 +890,7 @@ test('only Context Mode consumers load its policy before choosing the relevant o
         assert.equal(enabled, [...essential, ...conditional].includes(policy), id);
         if (id === 'lt-code-validator') {
             assert(essential.includes(policy), id);
-        } else if (id === 'notebooklm-consultant') {
+        } else if (id === 'notebooklm-consultant' || id === 'prompt-engineer') {
             assert(conditional.includes(policy), id);
             assert(!essential.includes(policy), id);
         }

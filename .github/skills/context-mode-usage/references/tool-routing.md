@@ -11,13 +11,43 @@ Contratos upstream verificados: [v2.2.13 — ferramentas](https://github.com/mks
 
 Na v2.2.13, execute tem teto de resposta de 16.384 B e pode indexar a saída que não couber; search usa worktree por padrão e retorna hits paginados. A v2 aceita file em execute (CTX_FILE); não suponha ctx_execute_file/FILE_CONTENT ou parâmetros da v1. Use somente argumentos expostos; na v2, language javascript, timeoutMs 30000, background false, summary false quando suportados. Intent curto sem dados sensíveis. Não invente limit, concurrency ou timeout. Não use file para apontar a draft, prepared ou journal.
 
-O consultor só possui ctx_execute; o validador possui ctx_execute/ctx_search. ctx_batch executa comandos em sequência e indexa saídas; ctx_index persiste conteúdo. Não habilite essas ferramentas nem wildcard neste projeto consultivo. Diagnóstico, retenção e atualização cabem ao mantenedor fora da rota.
+O consultor e o prompt-engineer possuem somente ctx_execute do Context Mode. O validador possui ctx_execute/ctx_search. ctx_batch executa comandos em sequência e indexa saídas. ctx_index persiste conteúdo. Não habilite essas ferramentas nem wildcard neste projeto consultivo. Diagnóstico, retenção e atualização cabem ao mantenedor fora da rota.
 
 ## Code Mode em Windows e Linux
 
 Use JavaScript/Node (fs, path, url, child_process apenas para helpers aprovados). Confirme cwd/workspace e caminhos reais; não monte comandos com shell ou dados externos. Se cwd não coincidir com o workspace confirmado, não procure outra raiz nem tente escapar da contenção. Use caminho absoluto observado quando permitido pelo host. Não dependa de perfil do shell, disco C: ou variáveis de credenciais.
 
 Antes de imprimir, confira Buffer.byteLength(JSON.stringify(projection), 'utf8') contra a meta da skill; se exceder, selecione menos unidades ou intervalos exatos, preserve contagens/continuidade. Não corte o JSON, não imprima raw stack/stderr, e não confunda o teto de saída com autorização para indexar. Evite chamadas que retornam só metadados sem necessidade: uma projeção suficiente para o pedido é preferível a índice + busca redundantes.
+
+## Catálogo local de fontes
+
+Somente prompt-engineer, após list-sources pelo terminal. Para agrupar partes ou navegar, prefira ctx_execute (JavaScript, 30 s, sem background, resumo ou intent). Substitua os marcadores apenas pelo workspace confirmado, hash de fontes e offset numérico observado (0 no início). Confira as restrições de armazenamento. Para busca use um único termo validado, para fontes individuais remova somente `--projects`. Não interpole texto livre no script. Não combine páginas nem abra arquivos de dados.
+
+```javascript
+const fs = require('node:fs'), path = require('node:path');
+const {spawnSync} = require('node:child_process');
+const hash = '<hash de fontes>', offset = '0', filter = '';
+try {
+    const root = fs.realpathSync.native('<workspace confirmado>');
+    const file = path.join(root, 'tools', 'consult-notebook.ts');
+    if (path.relative(root, fs.realpathSync.native(process.cwd())) ||
+        !fs.lstatSync(file).isFile() || path.relative(file, fs.realpathSync.native(file)) ||
+        !/^[a-f0-9]{64}$/.test(hash) || !/^(0|[1-9]\d{0,5})$/.test(offset) ||
+        !/^[\p{L}\p{N}_.-]{0,64}$/u.test(filter)) throw Error();
+    const out = spawnSync(process.execPath, [file, 'catalog-page', hash, offset,
+        ...(filter ? [filter] : []), '--projects'], {
+        cwd: root, shell: false, windowsHide: true, encoding: 'utf8', timeout: 28000, maxBuffer: 65536
+    });
+    if (out.error || out.status !== 0) throw Error();
+    const {kind, catalog_sha256, total, matching, source_count, items, next_offset} = JSON.parse(out.stdout);
+    if (hash !== catalog_sha256 || !['sources','projects'].includes(kind) ||
+        !Array.isArray(items) || items.length > 12) throw Error();
+    const view = JSON.stringify({kind, catalog_sha256, total, matching, source_count, items, next_offset});
+    console.log(Buffer.byteLength(view) <= 4096 ? view : 'PAGE_TOO_LARGE');
+} catch { console.log('CATALOG_PAGE_BLOCKED'); }
+```
+
+Reutilize a projeção íntegra. Em PAGE_TOO_LARGE, refine o filtro ou use a mesma página limitada pelo terminal autorizado. Em CATALOG_PAGE_BLOCKED pare e confira a causa. Só use fallback para indisponibilidade técnica confirmada. Nunca contorne negativa, hash divergente ou workspace incorreto. Sem ctx_execute disponível, use o mesmo `catalog-page` por terminal. Mantenha hash, seleção e offset.
 
 ## Resultado local NotebookLM — somente consultor
 

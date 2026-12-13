@@ -13,20 +13,28 @@ import {
 } from './consultation-preparation.ts';
 import { check } from './evidence-content.ts';
 import { buildPack, importChat, evidenceInbox, loadPack } from './evidence-pack.ts';
-import { collectJira } from './evidence-jira.ts';
+import { collectJira, jiraConfigured, jiraKey } from './evidence-jira.ts';
 import { evidenceClient, sourceSession } from './evidence-sources.ts';
 import { asciiJson } from './consultation-output.ts';
 
 async function main([command, id, root, receipt, hash, consent, ...extra]: string[]) {
-    if (command === 'init' && !id) {
+    if (command === 'init' && root === undefined) {
+        if (id !== undefined) {
+            check(jiraKey.test(id), 'Chave Jira inválida.');
+            loadEnvFile(path.join(projectRoot, '.env'));
+        }
         const base = consultationsDirectory(projectRoot);
         const result = allocatePreparation(base);
         evidenceInbox(base, result.request_id, true);
-        return { ...result, inbox: '.pipeline-runtime/consultations/evidence/' + result.request_id + '/inbox' };
+        return {
+            ...result,
+            inbox: '.pipeline-runtime/consultations/evidence/' + result.request_id + '/inbox',
+            ...(id ? { image_recovery: process.platform === 'win32' && jiraConfigured(id, process.env) } : {}),
+        };
     }
     check(
         id && isPreparedId(id) && root && !extra.length,
-        'Use init, chat, jira, build, publish ou cleanup. Consulte docs/investigation-evidence.md.',
+        'Use init, chat, jira, recover-images, build, publish ou cleanup. Consulte docs/investigation-evidence.md.',
     );
     if (command === 'publish' || command === 'build')
         check(root === activeRoot, 'Use agent-root para novas evidências.');
@@ -37,6 +45,10 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
     }
     if (command === 'jira' && receipt && hash === undefined) {
         return collectJira(evidenceInbox(base, id), root, receipt.split(','), process.env);
+    }
+    if (command === 'recover-images' && receipt && hash === '--local-ocr' && consent === undefined) {
+        check(process.platform === 'win32', 'OCR local indisponível neste sistema.');
+        return collectJira(evidenceInbox(base, id), root, receipt.split(','), process.env, fetch, 'ocr');
     }
     if (command === 'build' && receipt === undefined) {
         return buildPack(base, id, root, createDiagnosticSanitizer(env.secrets));

@@ -118,6 +118,54 @@ test('groups require the same current notebook, confirmed IDs and titles, with i
     await assert.rejects(cmd('catalog-page', '../../bad', '0'));
 });
 
+test('catalog-page --projects groups titles for display only, without renumbering, new reads or ownership', async (t) => {
+    const { directory, cmd, calls } = setup(t);
+    const parts = (prefix: string, n: number) =>
+        Array.from({ length: n }, (_, i) => prefix + String.fromCharCode(97 + i));
+    const data = [
+        ...parts('backend vistoria parte ', 9),
+        'extract.txt',
+        ...parts('frontend ui-parte-', 13).map((s) => s + '.md'),
+        'independente.md',
+        'portal-parte-a.md',
+        'portal parte a',
+        'portal parte b',
+    ];
+    const catalog = sourceCatalog(
+        id,
+        'Main',
+        data.map((title, i) => ({ title, id: 's' + i, status: 2 })),
+        null,
+        identity,
+    );
+    const hash = saveCatalog(directory, catalog);
+    const view = await cmd('catalog-page', hash, '0', '--projects');
+    assert('items' in view);
+    assert.equal(view.catalog_sha256, hash);
+    assert.equal(view.total, 7);
+    const groups = [...Array.from({ length: 9 }, (_, i) => i + 1), ...Array.from({ length: 13 }, (_, i) => i + 11)];
+    assert.deepEqual(view.items[0], {
+        title: 'backend vistoria',
+        groups: groups.slice(0, 9),
+        count: 9,
+        by_title: true,
+    });
+    const search = await cmd('catalog-page', hash, '0', 'front', '--projects');
+    assert('items' in search);
+    assert.deepEqual(search.items, [{ title: 'frontend ui', groups: groups.slice(9), count: 13, by_title: true }]);
+    const chosen = bindChoice(directory, id, { catalog_sha256: hash, groups, method: 'ask_questions' });
+    assert.equal(chosen.ids.length, 22);
+    assert(!chosen.ids.includes('s9'));
+    assert.equal(catalog.groups.length, data.length);
+    assert.deepEqual(catalog.publications ?? {}, {});
+    await assert.rejects(cmd('catalog-page', hash, '0', '--projects', '--projects'));
+    await assert.rejects(cmd('catalog-page', hash, '0', ';', '--projects'));
+    assert.equal(calls.length, 0);
+    const list = await cmd('list-notebooks');
+    assert('catalog_sha256' in list);
+    await assert.rejects(cmd('catalog-page', list.catalog_sha256, '0', '--projects'));
+});
+
 test('pagination keeps indices, binds all pages to one hash and rejects changed inventory even at equal counts', async (t) => {
     const { directory, cmd } = setup(t);
     const data = Array.from({ length: 30 }, (_, i) => ({ id: 'n' + i, title: 'same.md', status: 2 }));

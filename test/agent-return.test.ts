@@ -344,7 +344,7 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
         workflow: 'TECHNICAL_LEAD',
         next_stage: 'source-discovery',
     });
-    assert.equal(replies.at(-1)!.result.content.length, 1);
+    assert.deepEqual(JSON.parse(replies.at(-1)!.result.content[1]!.text), { field: 'selected_agent' });
 });
 test('one selected profile and one original are mandatory, never use surrounding text or another block', () => {
     for (const patch of [
