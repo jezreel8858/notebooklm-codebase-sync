@@ -178,7 +178,13 @@ test('browser preflight distinguishes history capability, identity, layout and d
     assert.equal(browserReadiness({ ...prior, fresh_chat_control: true }, 'fresh', true).fresh, 'new_chat');
     assert.equal(browserReadiness({ ...prior, selected_sources: 3 }, 'continue', false).failure, undefined);
     assert.equal(browserReadiness(ready, 'continue', true).failure, 'browser_fresh_chat');
-    for (const reason of ['count_mismatch', 'inventory_mismatch', 'id_missing', 'rows_missing'] as const) {
+    for (const reason of [
+        'count_mismatch',
+        'inventory_mismatch',
+        'id_missing',
+        'rows_missing',
+        'group_restore_failed',
+    ] as const) {
         const observed_count = reason === 'count_mismatch' ? 12 : reason === 'inventory_mismatch' ? 43 : null;
         const ids = Array.from({ length: 43 }, (_, i) => 'private-' + i);
         await assert.rejects(

@@ -1,4 +1,5 @@
 import { sourceControls, sourceIdentityCheck } from './consultation-browser-sources.ts';
+import { sourceGroups, sourceRows, type GroupMaster } from './consultation-browser-groups.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
@@ -35,7 +36,7 @@ import {
 
 // Optional, locally installed Playwright: keep the regular pipeline and CI dependency graph unchanged.
 // These are the only operations used from its public API.
-interface Locator {
+interface Locator extends GroupMaster {
     count(): Promise<number>;
     nth(index: number): Locator;
     locator(selector: string): Locator;
@@ -88,7 +89,7 @@ const ui = {
     question: 'textarea.query-box-input',
     answers: browserChatDom.answer,
     userTurns: browserChatDom.user,
-    sources: '.single-source-container',
+    sources: sourceRows,
     sourceTotal: '.cover-subtitle-source-count',
     newChat: /^(new chat|new conversation|nova conversa|novo chat|iniciar nova conversa)$/i,
     history: /^(chat history|conversation history|histórico de chat|histórico de conversas|histórico da conversa)$/i,
@@ -329,6 +330,29 @@ function sourceSelection(page: Page) {
     return waitForBrowserSources(() => observeSources(page), 12000);
 }
 
+function notebookGroups(page: Page, notebookId: string) {
+    return sourceGroups(page.getByRole('checkbox', { name: ui.allSources, includeHidden: true }), () =>
+        checkTarget(page, notebookId),
+    );
+}
+
+async function linkedSources(page: Page, notebookId: string, expected: string[]) {
+    const groups = notebookGroups(page, notebookId);
+    let identity, selection, restored;
+    try {
+        identity = await sourceIdentityCheck(page.locator(ui.sources), expected, 12000, groups);
+        selection = verifyBrowserSources(await observeSources(page));
+    } finally {
+        restored = await groups.restore();
+    }
+    identity.groups_opened = restored.opened;
+    if (!restored.ok) {
+        identity.matched = false;
+        identity.reason = 'group_restore_failed';
+    }
+    return { identity, selection };
+}
+
 async function selectedSourceCount(page: Page): Promise<number> {
     const selection = await sourceSelection(page);
     if (selection.selected_sources === null) throw new BrowserFailure('browser_sources');
@@ -529,10 +553,9 @@ export async function checkBrowserNotebook(
     const question = page.locator(ui.question);
     await uniqueVisible(question);
     // A linked check needs the inventory, even when the user has only a subset checked.
-    const identity = expectedSources
-        ? await sourceIdentityCheck(page.locator(ui.sources), expectedSources, 12000)
-        : undefined;
-    const sourceDiagnostics = identity ? verifyBrowserSources(await observeSources(page)) : await sourceSelection(page);
+    const linked = expectedSources ? await linkedSources(page, notebookId, expectedSources) : undefined;
+    const identity = linked?.identity;
+    const sourceDiagnostics = linked?.selection ?? (await sourceSelection(page));
     checkTarget(page, notebookId);
     const newChat = page.getByRole('button', { name: ui.newChat });
     const history = page.getByRole('button', { name: ui.history });
@@ -612,6 +635,7 @@ export function browserChat(
               request.sourcePlan,
               () => checkTarget(page, request.notebookId),
               () => observeSources(page),
+              notebookGroups(page, request.notebookId),
           )
         : undefined;
     const question = page.locator(ui.question);

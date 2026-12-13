@@ -29,7 +29,7 @@ Login e catálogo usam o mesmo resolvedor de executável do projeto e o mesmo ar
 
 As listagens admitem uma segunda tentativa apenas para falha transitória reconhecida, dentro dos mesmos 30 segundos no total. O helper não repete a geração de resumos. Preserve o código e a fase, sem compartilhar saída bruta, títulos ou dados da conta.
 
-Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` compara os IDs dessa mesma listagem com os do perfil do Chrome antes de apresentar as opções. O diagnóstico é somente leitura. Fecha o navegador sem alterar fontes, conversa ou rascunhos. A listagem simples e a paginação local dispensam o navegador. O helper de consulta reconfere o inventário e exige conversa vazia antes do envio.
+Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` compara os IDs dessa mesma listagem com os do perfil do Chrome antes de apresentar as opções. Se faltarem linhas, o diagnóstico expande temporariamente grupos de fontes reconhecidos e depois restaura a visualização. Fecha o navegador sem alterar fontes, conversa ou rascunhos. A listagem simples e a paginação local dispensam o navegador. O helper de consulta reconfere o inventário e exige conversa vazia antes do envio.
 
 | Código | Ação do operador |
 |---|---|

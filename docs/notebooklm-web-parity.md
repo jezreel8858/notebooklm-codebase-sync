@@ -60,9 +60,13 @@ Compare a consulta Playwright com o cenário manual na mesma conta e com as mesm
 
 **Preparação com [seleção vinculada](notebook-selection.md).** O operador pode comparar os IDs da CLI com os IDs observados no navegador por `node tools/consultation-browser-worker.ts check <uuid>`. O diagnóstico com UUID exige destino autorizado e usa a mesma política `fresh` das consultas preparadas. Em `fresh_chat`, `empty` indica conversa vazia, `new_chat` indica o controle visível e `menu` indica somente a possibilidade de acesso pelo histórico. O envio exige comprovação de conversa vazia mesmo nesses dois últimos casos. O helper preserva o histórico e a configuração manual.
 
-O diagnóstico e o `--preflight` aguardam duas leituras consecutivas com os mesmos IDs do catálogo, com orçamento de 12 s. Só a leitura do painel se repete. A seleção inicial pode ser parcial. Confira `source_identity.matched` e, em caso de falha, `source_identity.reason`. O valor null em `observed_count` indica leitura inconclusiva. O diagnóstico omite nomes e IDs.
+O diagnóstico e o `--preflight` aguardam duas leituras consecutivas com os mesmos IDs do catálogo, com orçamento de 12 s. A seleção inicial pode ser parcial. Confira `source_identity.matched` e, em caso de falha, `source_identity.reason`. O valor null em `observed_count` indica leitura inconclusiva. O diagnóstico omite nomes e IDs.
 
-- `rows_missing`, `scroll_stalled` ou `scan_timeout` orientam a conferir se o painel está aberto, carregado e acessível.
+Quando faltam linhas individuais, o adaptador procura o seletor global único e expande os grupos recolhidos reconhecidos por controle de expansão e checkbox de grupo. Não marca fontes durante o diagnóstico. Lê as linhas após a renderização, inclusive linhas com ID explícito e checkbox próprio em layouts alternativos. Ao terminar, recolhe somente os grupos que abriu. Na consulta, restaura a seleção individual antes de recolhê-los. Se a interface substituir os controles e impedir a restauração, confira o painel dedicado antes de repetir a operação.
+
+- Em `rows_missing`, confira `source_identity.groups_opened` no `check <uuid>`. Zero indica que o adaptador não abriu grupos. Com o painel visível, expanda manualmente os grupos pelas setas durante o diagnóstico e compare `observed_count` com `inventory_count`. O total em `master_and_total` não identifica as fontes individuais.
+- `group_restore_failed` bloqueia a preparação se o adaptador não confirmar a restauração do painel. Na consulta, confira a indicação `CHECK_REQUIRED` sem reenviar perguntas.
+- Em `scroll_stalled` ou `scan_timeout`, confira se o painel terminou de carregar e permite rolagem.
 - `id_missing`, `id_ambiguous`, `id_duplicate` ou `checkbox_*` indicam que o adaptador não conseguiu verificar uma linha. Verifique a compatibilidade do layout.
 - `count_mismatch` indica totais diferentes. Em `inventory_mismatch` as quantidades coincidem e os IDs divergem. Confira o perfil dedicado e o inventário atual. Em `inventory_unstable` faltou confirmar a segunda leitura.
 

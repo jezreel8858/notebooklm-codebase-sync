@@ -69,6 +69,7 @@ test('Chromium DOM smoke: exact source selection and submit guard, cards, unique
         const page = await browser.newPage();
         await verifySelection(page);
         await verifySubmitSelection(page);
+        await verifyGroupedSources(page);
         await page.setContent('<textarea></textarea>');
         const field = page.locator('textarea');
         const windowsQuestion = '## Tarefa\r\n    A -> B\r\n\r\nFim';
@@ -188,6 +189,144 @@ async function verifySubmitSelection(page: SmokePage) {
     await assert.rejects(changed.submit(), /browser_sources/);
     assert.equal(await submitted(), 0);
     assert.equal(await changed.restoreSources?.(), 'CHECK_REQUIRED');
+}
+
+async function verifyGroupedSources(page: SmokePage) {
+    const notebookId = '11111111-2222-3333-4444-555555555555';
+    const available = Array.from({ length: 43 }, (_, i) => 'id-' + i);
+    const selected = available.slice(4, 26);
+    const request = {
+        notebookId,
+        question: 'Teste de grupos',
+        timeoutSeconds: 30,
+        sourcePlan: { available, selected, temporary: [] },
+    };
+    type Page = Parameters<typeof browserChat>[0];
+    const chromium = page as Page & SmokePage;
+    const local: Page = {
+        url: () => 'https://notebook.google.com/notebook/' + notebookId,
+        locator: (selector) => chromium.locator(selector),
+        getByRole: (role, options) => chromium.getByRole(role, options),
+        goto: async () => {
+            await page.setContent(
+                '<aside><input id="master" type="checkbox" aria-label="Selecionar tudo" checked>' +
+                    '<button aria-haspopup="menu" aria-expanded="false" onclick="this.dataset.unexpected=1">Menu</button></aside>' +
+                    '<div><button aria-expanded="false" onclick="this.dataset.unexpected=1">Outro</button><input type="checkbox"></div>' +
+                    '<div class="cover-subtitle-source-count">43 fontes</div>' +
+                    '<div><textarea class="query-box-input" placeholder="Faça uma pergunta ou crie algo"></textarea><span id="selected">43 fontes</span>' +
+                    '<button class="submit-button" aria-label="Enviar" onclick="this.dataset.submitted=1">Enviar</button></div>',
+            );
+            await page.locator('aside').evaluate((panel, ids) => {
+                const master = panel.querySelector<HTMLInputElement>('#master')!;
+                for (let i = 0; i < 9; i++) {
+                    const group = document.createElement('section');
+                    group.innerHTML =
+                        '<button aria-expanded="false">Grupo</button><input type="checkbox" checked><div></div>';
+                    const button = group.querySelector('button')!;
+                    if (i === 8) {
+                        button.removeAttribute('aria-expanded');
+                        button.innerHTML = '<mat-icon>chevron_right</mat-icon>';
+                    }
+                    const list = group.querySelector('div')!;
+                    group.querySelector('input')!.onclick = () => {
+                        group.dataset.unexpected = '1';
+                    };
+                    button.onclick = () => {
+                        const icon = button.querySelector('mat-icon');
+                        const open = icon
+                            ? icon.textContent === 'chevron_right'
+                            : button.getAttribute('aria-expanded') === 'false';
+                        if (icon) icon.textContent = open ? 'expand_more' : 'chevron_right';
+                        else button.setAttribute('aria-expanded', String(open));
+                        if (!open) {
+                            if (list.querySelector('input:not(:checked)')) group.dataset.unexpected = '1';
+                            list.replaceChildren();
+                            return;
+                        }
+                        setTimeout(() => {
+                            for (const id of ids.slice(i * 5, i * 5 + 5)) {
+                                const row = document.createElement('div');
+                                row.className = i === 8 ? 'test-alternative' : 'single-source-container';
+                                row.dataset.sourceId = id;
+                                row.innerHTML = '<input type="checkbox" checked>';
+                                row.onchange = () => {
+                                    const count = panel.querySelectorAll('[data-source-id] input:checked').length;
+                                    master.indeterminate = count > 0 && count < ids.length;
+                                    document.querySelector('#selected')!.textContent = count + ' fontes';
+                                };
+                                list.append(row);
+                            }
+                        }, 45);
+                    };
+                    panel.append(group);
+                }
+            }, available);
+        },
+    };
+    const open = () =>
+        page.locator('aside section button[aria-expanded=true], mat-icon:text-is("expand_more")').count();
+    const check = await checkBrowserNotebook(local, notebookId, 'fresh', undefined, available);
+    assert.deepEqual(check.source_identity, {
+        inventory_count: 43,
+        observed_count: 43,
+        matched: true,
+        groups_opened: 9,
+    });
+    assert.equal(check.source_selection.rows_checked, 43);
+    assert.equal(check.query_submitted, false);
+    assert.equal(await open(), 0);
+    assert.equal(await page.locator('[data-unexpected],[data-submitted]').count(), 0);
+
+    const interrupted = {
+        ...local,
+        goto: async () => {
+            await local.goto(local.url(), { waitUntil: 'domcontentloaded', timeout: 1000 });
+            await page.locator('section:first-of-type button').evaluate((button) => {
+                button.addEventListener('click', () => button.replaceWith(button.cloneNode(true)), { once: true });
+            }, null);
+        },
+    };
+    const failed = await checkBrowserNotebook(interrupted, notebookId, 'fresh', undefined, available);
+    assert.equal(failed.source_identity?.reason, 'group_restore_failed');
+    assert.equal(browserReadiness(failed, 'fresh', true).failure, 'browser_sources');
+    assert.equal(await open(), 1);
+    assert.equal(await page.locator('[data-unexpected],[data-submitted]').count(), 0);
+
+    const partial = {
+        ...local,
+        goto: async () => {
+            await local.goto(local.url(), { waitUntil: 'domcontentloaded', timeout: 1000 });
+            await page.locator('section:first-of-type button').evaluate((button) => button.click(), null);
+        },
+    };
+    const chat = browserChat(partial, request, 'fresh');
+    assert.equal(await chat.prepare(), 22);
+    assert.equal(await open(), 9);
+    assert.deepEqual(
+        await page
+            .locator('[data-source-id] input:checked')
+            .evaluateAll((boxes) => boxes.map((box) => box.parentElement!.dataset.sourceId), null),
+        selected,
+    );
+    await chat.submit();
+    assert.equal(await page.locator('[data-submitted]').count(), 1);
+    assert.equal(await chat.restoreSources?.(), 'RESTORED');
+    assert.equal(await open(), 1);
+    assert.equal(await page.locator('section:first-of-type button[aria-expanded=true]').count(), 1);
+    assert.equal(await page.locator('[data-unexpected]').count(), 0);
+
+    const changed = browserChat(
+        local,
+        { ...request, sourcePlan: { ...request.sourcePlan, selected: available } },
+        'fresh',
+    );
+    assert.equal(await changed.prepare(), 43);
+    await page
+        .locator('section:first-of-type button')
+        .evaluate((button) => button.replaceWith(button.cloneNode(true)), null);
+    assert.equal(await changed.restoreSources?.(), 'CHECK_REQUIRED');
+    assert.equal(await open(), 1);
+    assert.equal(await page.locator('[data-unexpected],[data-submitted]').count(), 0);
 }
 
 async function verifySelection(page: SmokePage) {

@@ -50,7 +50,8 @@ export async function inspectBrowser(notebook: string, settings: BrowserSettings
 }
 
 const sourceHints = {
-    rows_missing: 'Nenhuma linha de fonte encontrada. Confira se o painel está aberto.',
+    rows_missing: 'Nenhuma linha individual reconhecida. Confira os grupos e o layout do painel de fontes.',
+    group_restore_failed: 'Não foi possível confirmar a restauração dos grupos. Confira o painel de fontes.',
     scan_timeout: 'O painel não terminou de carregar durante a leitura.',
     scroll_stalled: 'A rolagem do painel parou antes do fim.',
     id_missing: 'Uma linha não expõe ID reconhecido. Confira o layout do painel.',
@@ -94,7 +95,7 @@ export async function preflightBrowser(
         const count = Number.isSafeInteger(observed_count) ? observed_count : 'indeterminado';
         throw new PreparationError(
             'BROWSER_SOURCES',
-            `Fontes da CLI = ${ids.length}, inventário web = ${count} (${reason}). ${sourceHints[reason]}`,
+            `Fontes da CLI = ${ids.length}, inventário web = ${count} (${reason}). Grupos abertos pelo adaptador = ${source_identity.groups_opened ?? 'indeterminado'}. ${sourceHints[reason]}`,
         );
     }
     if (failure) {
