@@ -16,6 +16,7 @@ import {
     sha,
 } from './evidence-content.ts';
 import { jiraId, jiraKey, saveOnce } from './evidence-jira.ts';
+import { recognizeImageText } from './evidence-ocr.ts';
 
 interface Entry {
     id: string;
@@ -84,7 +85,13 @@ export function importChat(inbox: string, folder: string | undefined, file: unkn
     return { sha256: expected, bytes: bytes.length };
 }
 
-export function buildPack(base: string, id: string, root: string, mask: (text: string) => string) {
+export function buildPack(
+    base: string,
+    id: string,
+    root: string,
+    mask: (text: string) => string,
+    recognize = recognizeImageText,
+) {
     check(root === activeRoot, 'A montagem de evidências exige agent-root.');
     const directory = evidenceDirectory(base, id);
     const inbox = evidenceInbox(base, id);
@@ -97,8 +104,10 @@ export function buildPack(base: string, id: string, root: string, mask: (text: s
     const items: Entry[] = [];
     const assets: Asset[] = [];
     const sections: string[] = [];
+    const ocrFailures = new Map<string, string>();
     const timeline: { time: string; at: string; trace: string }[] = [];
-    let total = 0,
+    let attempts = 0,
+        total = 0,
         events = 0,
         rendered = 0;
     function asset(name: string, bytes: Buffer) {
@@ -126,12 +135,25 @@ export function buildPack(base: string, id: string, root: string, mask: (text: s
             'file',
             'description',
             'reviewedImage',
+            'ocrSha256',
             'lines',
             'omit',
             'required',
             'name',
         ]);
-        const { id: key, origin, attachment, file, description, reviewedImage, lines, omit, required, name } = row;
+        const {
+            id: key,
+            origin,
+            attachment,
+            file,
+            description,
+            reviewedImage,
+            lines,
+            omit,
+            required,
+            name,
+            ocrSha256,
+        } = row;
         check(
             typeof key === 'string' &&
                 /^ATT\d{2,5}$/.test(key) &&
@@ -142,6 +164,20 @@ export function buildPack(base: string, id: string, root: string, mask: (text: s
         check(required === undefined || typeof required === 'boolean');
         check(name === undefined || (typeof name === 'string' && name.length <= 160 && !/[\r\n]/.test(name)));
         check(typeof file === 'string' || file === undefined);
+        if (ocrSha256 !== undefined) {
+            check(
+                typeof ocrSha256 === 'string' &&
+                    /^[a-f0-9]{64}$/.test(ocrSha256) &&
+                    file &&
+                    /\.(?:png|jpe?g|webp)$/i.test(file) &&
+                    required === false &&
+                    omit === undefined &&
+                    description === undefined &&
+                    reviewedImage === undefined &&
+                    lines === undefined,
+                'OCR local exige imagem opcional com hash, sem descrição, cópia revisada ou omissão.',
+            );
+        }
         let source: string = origin;
         let receipt: Record<string, unknown> | undefined;
         if (origin === 'jira') {
@@ -198,9 +234,25 @@ export function buildPack(base: string, id: string, root: string, mask: (text: s
             if (receipt) check(receipt.sha256 === entry.sha256 && receipt.size === entry.bytes, 'Anexo Jira alterado.');
             if (/^(?:png|jpe?g|webp)$/.test(ext)) {
                 check(
-                    imageType(bytes) === ext.replace('jpeg', 'jpg') && description && !lines,
-                    'Imagem exige descrição e tipo compatível.',
+                    imageType(bytes) === ext.replace('jpeg', 'jpg') && (description || ocrSha256) && !lines,
+                    'Imagem exige tipo compatível e descrição ou OCR autorizado.',
                 );
+                if (ocrSha256) {
+                    check(ocrSha256 === entry.sha256, 'Imagem divergente do hash autorizado para OCR.');
+                    check(++attempts <= 3, 'Limite de três imagens por investigação para OCR local.');
+                    const result = recognize(bytes);
+                    if (result.text === null) {
+                        entry.coverage = 'OMITIDO';
+                        entry.reason = result.reason;
+                        ocrFailures.set(key, result.reason);
+                        continue;
+                    }
+                    entry.coverage = 'OCR PARCIAL';
+                    parts.push(
+                        'Texto extraído por OCR local. Pode conter erros. Não confirma o aspecto visual.\n' +
+                            literal(clean(result.text)),
+                    );
+                }
                 if (reviewedImage !== undefined) {
                     check(
                         typeof reviewedImage === 'string' &&
@@ -229,21 +281,27 @@ export function buildPack(base: string, id: string, root: string, mask: (text: s
         check(rendered <= maxTotal, 'Texto renderizado excessivo. Recorte os eventos.');
         sections.push(section);
     }
-    check(
-        !unaccounted.size && !jira.size && sections.length,
-        'Relacione todos os anexos inventariados, mesmo os omitidos.',
-    );
+    check(!unaccounted.size && !jira.size, 'Relacione todos os anexos inventariados, mesmo os omitidos.');
     check(
         typeof plan.request === 'string' &&
             plan.request.trim() &&
             (plan.context === undefined || typeof plan.context === 'string'),
+    );
+    const textOnly = sections.length === 0;
+    const context = plan.context && clean(plan.context);
+    check(
+        !textOnly || context?.trim(),
+        'Sem anexo analisado, informe em context os fatos textuais que sustentam a investigação.',
     );
     const excluded = items.filter((i) => i.reason).map((i) => i.id + ' ' + i.reason);
     const markdown = [
         '# Investigação ' + (issue ?? 'do chat'),
         '## Solicitação',
         literal(clean(plan.request)),
-        ...(plan.context ? ['## Contexto', literal(clean(plan.context))] : []),
+        ...(context ? ['## Contexto', literal(context)] : []),
+        ...(textOnly
+            ? ['Somente relato textual. Nenhum anexo foi analisado. Não infira o conteúdo dos anexos omitidos.']
+            : []),
         ...sections,
         ...(events
             ? [
@@ -258,6 +316,10 @@ export function buildPack(base: string, id: string, root: string, mask: (text: s
             : []),
         ...(excluded.length ? ['## Lacunas', literal(excluded.join('\n'))] : []),
     ].join('\n\n');
+    check(
+        !textOnly || markdown.length + evidenceNotice.length < 3500,
+        'Resuma o relato textual e as lacunas para a consulta inline. Nenhum anexo será publicado.',
+    );
     // Split only the transport copy. The report and inline mode reassemble the exact Markdown.
     for (let offset = 0, part = 1; offset < markdown.length; part++) {
         let end = Math.min(markdown.length, offset + 350000);
@@ -274,7 +336,12 @@ export function buildPack(base: string, id: string, root: string, mask: (text: s
         request_id: id,
         root_agent: root,
         sha256: sha(bytes),
-        items: items.map(({ id, coverage }) => ({ id, coverage })),
+        ...(textOnly ? { text_only: true } : {}),
+        items: items.map(({ id, coverage }) => ({
+            id,
+            coverage,
+            ...(ocrFailures.has(id) ? { ocr_failure: ocrFailures.get(id) } : {}),
+        })),
         sources: assets.length,
         maxInlineQuestionChars: assets.length === 1 ? Math.max(0, 3500 - markdown.length - evidenceNotice.length) : 0,
     };
@@ -322,6 +389,10 @@ export function composeEvidence(pack: EvidencePack, question: string) {
     const prompt = question + (legacy ? evidenceNotice.replace('IDs ATT', 'IDs D') : evidenceNotice);
     const inline = prompt + pack.markdown;
     const sources = pack.manifest.assets.length !== 1 || inline.length > 3500;
+    check(
+        !sources || !pack.manifest.items.every((i) => i.coverage === 'OMITIDO'),
+        'Reduza a pergunta para manter o relato sem anexos em modo inline.',
+    );
     const text = sources
         ? prompt + 'Use as fontes da investigação ' + pack.manifest.request + ' junto às fontes de código.'
         : inline;

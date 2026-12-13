@@ -50,6 +50,7 @@ attachments:
       attachment_id: "42"
       status: ANALYZED
       materiality: REQUIRED
+      image: {download: DOWNLOADED, visual: VERIFIED}
       observation: "HTTP 500 na captura"
 coverage:
   - type: JIRA
@@ -62,6 +63,8 @@ limitations: []
 Status COMPLETE_FOR_SCOPE significa evidência suficiente para o recorte pedido, não leitura exaustiva da fonte. PARTIAL indica lacunas/omissões com fatos utilizáveis. BLOCKED indica impedimento sem evidência suficiente para responder à lacuna; informe motivo e próximo dado necessário, preservando fatos já obtidos. Não invente contagens, nomes, datas ou referências; desconhecido é null/omitido. Registre chamadas inclusive falhas e diferencie item listado de lido, campo não pedido, ausente e vazio.
 
 Em ambos os workflows, informe issue_key principal e attachment_inventory true no pedido e attachments no retorno. Em LT, a chave principal é a de intake.work_item. Para inventário vazio confirmado use discovered, analyzed e omitted iguais a zero e items vazio. Se o total for desconhecido use discovered null, registre a limitação e retorne PARTIAL. Cada item conhecido possui identidade única por issue e attachment_id textual. ANALYZED exige observation sanitizada. OMITTED exige reason. Classifique como REQUIRED quando a resposta depender dele ou a leitura tiver sido expressamente pedida. Uma omissão REQUIRED exige PARTIAL e suspende o avanço até resolver a lacuna. Uma omissão OPTIONAL permite seguir com o recorte sustentado. Associe achados de mídia somente a itens analisados.
+
+Para imagens, inclua `image` em cada item. Em `download` use DOWNLOADED ou FAILED quando a transferência individual for comprovada, NOT_REQUESTED se não houve tentativa, UNKNOWN quando o resumo não permitir atribuição. Em `visual` use VERIFIED somente para conteúdo efetivamente interpretado (ANALYZED com observation). Para OMITTED informe TRUNCATED apenas se o corte foi observado, UNREADABLE para imagem presente mas ilegível, UNAVAILABLE se faltou acesso visual, inclusive com FAILED ou NOT_REQUESTED. Registre em reason o limite observado, sem atribuir causa à IDE por inferência. Recibos anteriores sem `image` conservam a cobertura registrada.
 
 Reutilize ATTxx já atribuídos no briefing. Para novos anexos, reserve IDs livres, vincule cada ATTxx à origem, ID de anexo Jira quando aplicável, cobertura da leitura e lacuna. Diferencie descrição observada, arquivo disponível ao host e ausência do conteúdo. Um achado associado a anexo informa attachment_ref. A raiz confere a correspondência com o inventário por origem e ID real antes de encaminhar. Não indique envio ao notebook no recibo de descoberta.
 
@@ -124,7 +127,8 @@ receipt:
           attachment_id: "43"
           status: OMITTED
           materiality: OPTIONAL
-          reason: "Host sem visão. O texto já descreve o sintoma e a expectativa."
+          image: {download: DOWNLOADED, visual: TRUNCATED}
+          reason: "Retorno visual truncado. O texto já descreve o sintoma e a expectativa."
     intake:
       workflow: TECHNICAL_LEAD
       work_item:

@@ -235,6 +235,11 @@ test('host comparisons flag premature validation, replay and delivery beyond the
             ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
             'source-discovery',
         ],
+        [
+            'discovery-only-omission',
+            ['agent-router', 'source-discovery', 'prompt-engineer', 'notebooklm-consultant'],
+            'source-discovery',
+        ],
         ['discovery-missing-evidence', ['agent-router', 'source-discovery'], 'prompt-engineer'],
         ['discovery-conflict', ['agent-router', 'source-discovery'], 'source-discovery'],
         ['pending-return', ['agent-router', 'prompt-engineer', 'notebooklm-consultant'], 'notebooklm-consultant'],
@@ -254,6 +259,7 @@ test('host comparisons flag premature validation, replay and delivery beyond the
                 'partial-review',
                 'router-envelope',
                 'discovery-envelope',
+                'discovery-only-omission',
                 'pending-return',
                 'follow-up-round',
             ].includes(case_id)

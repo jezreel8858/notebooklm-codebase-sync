@@ -64,6 +64,20 @@ function requirements(items: unknown, pattern: RegExp, keys: ReadonlySet<string>
 }
 
 type Fields = Record<string, unknown>;
+
+// Older observations have just a reason. A transfer counter never proves visual access.
+function imageObservation(item: Fields) {
+    if (!('image' in item)) return true;
+    if (!isRecord(item.image)) return false;
+    const { download, visual } = item.image;
+    if (download === 'FAILED' || download === 'NOT_REQUESTED')
+        return item.status === 'OMITTED' && visual === 'UNAVAILABLE';
+    if (download !== 'DOWNLOADED' && download !== 'UNKNOWN') return false;
+    return item.status === 'ANALYZED'
+        ? visual === 'VERIFIED'
+        : visual === 'TRUNCATED' || visual === 'UNAVAILABLE' || visual === 'UNREADABLE';
+}
+
 function inventory(payload: Fields, result: Fields, keys: ReadonlySet<string>) {
     const data = result.attachments;
     const facts: unknown[] = Array.isArray(result.findings) ? result.findings : [];
@@ -89,6 +103,7 @@ function inventory(payload: Fields, result: Fields, keys: ReadonlySet<string>) {
             !text(item.issue) ||
             !keys.has(item.issue) ||
             !text(item.attachment_id) ||
+            !imageObservation(item) ||
             (item.materiality !== 'OPTIONAL' && item.materiality !== 'REQUIRED')
         )
             return false;

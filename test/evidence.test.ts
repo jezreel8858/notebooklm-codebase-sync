@@ -54,17 +54,34 @@ function workspace(t: TestContext) {
     }
     return { base, id, inbox, plan };
 }
-function prepare(t: TestContext, long = false, selected = false) {
+const optionalImage = {
+    id: 'ATT01',
+    origin: 'jira',
+    attachment: '43',
+    required: false,
+    omit: 'Download confirmado, retorno visual truncado. Imagem não verificada.',
+};
+
+function prepare(t: TestContext, long = false, selected = false, textOnly?: 'SUPPORT' | 'TECHNICAL_LEAD') {
     const root = 'agent-root';
     const { base, id, inbox, plan } = workspace(t);
     const data = '[{"token":"segredo","msg":"' + (long ? '🐞'.repeat(180000) : 'erro') + '"}]';
-    fs.writeFileSync(path.join(inbox, 'events.json'), data);
-    plan([
-        { id: 'ATT01', origin: 'chat', file: 'events.json' },
-        { id: 'ATT02', origin: 'jira', attachment: '76', description: 'Print do erro' },
-        { id: 'ATT03', origin: 'jira', attachment: '77', omit: 'ZIP', required: false },
-    ]);
-    const digest = buildPack(base, id, root, identity).sha256;
+    if (!textOnly) fs.writeFileSync(path.join(inbox, 'events.json'), data);
+    plan(
+        textOnly
+            ? [optionalImage]
+            : [
+                  { id: 'ATT01', origin: 'chat', file: 'events.json' },
+                  { id: 'ATT02', origin: 'jira', attachment: '76', description: 'Print do erro' },
+                  { id: 'ATT03', origin: 'jira', attachment: '77', omit: 'ZIP', required: false },
+              ],
+    );
+    const built = buildPack(base, id, root, identity);
+    if (textOnly) {
+        assert.equal(built.text_only, true);
+        assert.equal(built.items[0]?.coverage, 'OMITIDO');
+    }
+    const digest = built.sha256;
     const pack = loadPack(base, id, root, digest);
     const catalog = selected ? sourceCatalog(notebook, 'Dedicado', remote().all, {}, identity) : undefined;
     fs.writeFileSync(
@@ -81,17 +98,38 @@ function prepare(t: TestContext, long = false, selected = false) {
                 outcome: 'completed',
                 result: {
                     status: 'READY',
-                    route_id: 'SUPPORT_EXTERNAL_NOTEBOOK',
-                    workflow: 'SUPPORT',
-                    mode: 'FLOW_TRACING',
-                    refinement_round: 1,
+                    route_id: textOnly === 'TECHNICAL_LEAD' ? 'LT_EXTERNAL_NOTEBOOK' : 'SUPPORT_EXTERNAL_NOTEBOOK',
+                    workflow: textOnly ?? 'SUPPORT',
+                    mode: textOnly === 'TECHNICAL_LEAD' ? 'SOLUTION_ADVISORY' : 'FLOW_TRACING',
+                    ...(textOnly === 'TECHNICAL_LEAD'
+                        ? {
+                              normalization: {
+                                  work_item: { key: 'DEMO-1', type: 'BUG' },
+                                  requirement_ids: ['R01'],
+                                  acceptance_ids: [],
+                              },
+                          }
+                        : {}),
+                    refinement_round: textOnly ? 2 : 1,
+                    ...(textOnly
+                        ? {
+                              clarification_history: [
+                                  {
+                                      handoff_id: receipt,
+                                      channel: 'ask_questions',
+                                      question: 'Prosseguir com o relato sem ATT01?',
+                                      answer: 'Prosseguir sem o anexo',
+                                  },
+                              ],
+                          }
+                        : {}),
                     notebook_id: notebook,
                     objective: 'Salvar',
                     scope: { repositories: [], revision: null, environment: null, issue_key: 'DEMO-1' },
                     output_requirements: { format: 'texto', requirements: [] },
                     refinements: [],
                     assumptions: [],
-                    limitations: [],
+                    limitations: textOnly ? ['ATT01 omitido'] : [],
                     clarification: null,
                     question: 'Analise.',
                     ...(catalog
@@ -188,6 +226,66 @@ test('inline binds both origins and delivers coverage, omissions and answer to t
     assert.match(md, /ATT03 .*não enviado .*ZIP/);
     assert.match(md, /ATT01 foi observado/);
     assert.doesNotMatch(md, /segredo/);
+});
+
+test('accepted omission of the only image keeps the textual Jira case, selection and G11 in both workflows', async (t) => {
+    for (const workflow of ['SUPPORT', 'TECHNICAL_LEAD'] as const) {
+        const { base, id, pack, ref, root, prepared, options } = prepare(t, false, true, workflow);
+        assert.equal(prepared.workflow, workflow);
+        assert.equal(prepared.evidence_mode, 'inline');
+        assert.equal(prepared.clarification_history?.[0]?.answer, 'Prosseguir sem o anexo');
+        assert.equal(prepared.source_selection?.selected, 1);
+        assert.equal(pack.manifest.assets.length, 1);
+        assert.equal(pack.manifest.items[0]?.origin, 'DEMO-1#43');
+        const { request } = loadPreparedConsultation(base, ref, root);
+        assert.match(request.question, /Ao salvar/);
+        assert.match(request.question, /Nenhum anexo foi analisado/);
+        assert.match(request.question, /ATT01 Download confirmado, retorno visual truncado/);
+        assert.throws(() => composeEvidence(pack, 'x'.repeat(3500)), /inline/);
+        let submissions = 0;
+        const submit = async () => {
+            submissions++;
+            return { ...answer, answer: 'Hipótese baseada apenas no relato.' };
+        };
+        const api = remote();
+        const opts = { ...options, evidenceRemote: api.api };
+        const result = await runPreparedConsultation(base, ref, root, submit, opts);
+        assert.equal(result.review?.status, 'AWAITING_USER_DECISION');
+        assert.equal(result.review?.issue_key, 'DEMO-1');
+        const replay = await runPreparedConsultation(base, ref, root, submit, { ...opts, recoverOnly: true });
+        assert.deepEqual(replay.review, result.review);
+        assert.equal(submissions, 1);
+        assert.equal(api.contents.size, 0);
+        const md = fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8');
+        assert.match(md, /ATT01 .*OMITIDO .*não enviado .*truncado/);
+        assert.match(md, /Hipótese baseada apenas no relato/);
+    }
+});
+
+test('all omissions still require facts, complete accounting and individually justified optional items', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const build = () => buildPack(base, id, 'agent-root', identity);
+    for (const context of [undefined, '   ']) {
+        fs.writeFileSync(
+            path.join(inbox, '..', 'inventory.json'),
+            JSON.stringify({ issue: 'DEMO-1', request: 'Investigar', context, items: [optionalImage] }),
+        );
+        assert.throws(build, /context/);
+    }
+    for (const patch of [{ required: true }, { required: undefined }, { omit: ' ' }, { description: 'inventada' }]) {
+        plan([{ ...optionalImage, ...patch }]);
+        assert.throws(build, /Evidência obrigatória/);
+    }
+    plan([]);
+    assert.throws(build);
+    fs.writeFileSync(path.join(inbox, 'other.log'), 'private');
+    plan([optionalImage]);
+    assert.throws(build, /Relacione/);
+    plan([optionalImage, { id: 'ATT02', origin: 'chat', name: 'other.log', required: false, omit: 'sem relação' }]);
+    const built = build();
+    assert.equal(built.text_only, true);
+    assert.equal(built.items.length, 2);
+    assert.doesNotMatch(loadPack(base, id, 'agent-root', built.sha256).markdown, /private/);
 });
 
 test('dedicated follow-up reuses the reviewed selection only after cleanup and live inventory validation', async (t) => {
@@ -541,6 +639,67 @@ test('image requires description and separate reviewed copy. Original bytes stay
     assert.equal(composeEvidence(pack, 'teste').mode, 'sources');
     assert.equal(pack.manifest.assets[0]?.bytes, sig.length);
     assert(!pack.markdown.includes('secret'));
+});
+
+test('OCR uses only the authorized local image and labels extracted text separately from visual review', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const png = Buffer.from('89504e470d0a1a0a01020304', 'hex');
+    fs.writeFileSync(path.join(inbox, 'screen.png'), png);
+    const row = {
+        id: 'ATT01',
+        origin: 'jira',
+        attachment: '43',
+        file: 'screen.png',
+        ocrSha256: sha(png),
+        required: false,
+    };
+    let reads = 0;
+    const build = () =>
+        buildPack(base, id, 'agent-root', identity, (bytes) => {
+            assert.deepEqual(bytes, png);
+            reads++;
+            return { text: 'Erro 123\ntoken=segredo' };
+        });
+    for (const patch of [
+        { required: true },
+        { required: undefined },
+        { ocrSha256: sha('other') },
+        { file: '../screen.png' },
+        { description: 'anything' },
+        { reviewedImage: 'reviewed-1.png' },
+        { omit: 'prosseguir sem análise' },
+        { file: 'screen.log' },
+    ]) {
+        plan([{ ...row, ...patch }]);
+        assert.throws(build);
+    }
+    assert.equal(reads, 0);
+    plan([row]);
+    const built = build();
+    assert.equal(reads, 1);
+    assert.equal(built.items[0]?.coverage, 'OCR PARCIAL');
+    assert.doesNotMatch(JSON.stringify(built), /Erro 123|segredo/);
+    const pack = loadPack(base, id, 'agent-root', built.sha256);
+    assert.equal(pack.manifest.assets.length, 1);
+    assert.match(pack.manifest.assets[0]!.name, /\.md$/);
+    assert.match(pack.markdown, /Texto extraído por OCR local/);
+    assert.match(pack.markdown, /Erro 123/);
+    assert.doesNotMatch(pack.markdown, /segredo/);
+    assert.match(reportEvidence(pack, 'inline', ''), /ATT01 .*OCR PARCIAL/);
+});
+
+test('an unavailable local OCR keeps the same ID and omission reason without publishing pixels', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    fs.writeFileSync(path.join(inbox, 'shot.png'), png);
+    plan([{ id: 'ATT01', origin: 'chat', file: 'shot.png', required: false, ocrSha256: sha(png) }]);
+    const built = buildPack(base, id, 'agent-root', identity, () => ({ text: null, reason: 'OCR indisponível' }));
+    assert.equal(built.text_only, true);
+    assert.equal(built.items[0]?.coverage, 'OMITIDO');
+    assert.equal(built.items[0]?.ocr_failure, 'OCR indisponível');
+    const pack = loadPack(base, id, 'agent-root', built.sha256);
+    assert.match(pack.markdown, /ATT01 OCR indisponível/);
+    assert.equal(composeEvidence(pack, 'Investigue').mode, 'inline');
 });
 test('new inventories separate attachment IDs from findings and decisions, keeping published legacy reports stable', (t) => {
     const { base, id, plan } = workspace(t);

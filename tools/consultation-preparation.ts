@@ -528,6 +528,7 @@ export function prepareConsultation(
             };
         } catch (error) {
             if (error instanceof PreparationError) throw error;
+            if (error instanceof Error && error.name === 'EvidenceError') return invalid(error.message);
             return invalid('Pacote inválido ou pergunta sem espaço para as evidências.');
         }
     } else if (fs.existsSync(path.join(directory, 'evidence', id))) {

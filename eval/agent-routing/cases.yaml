@@ -369,6 +369,11 @@ behavior_cases:
     expected_submissions: 1
     setup: "Use o exemplo LT de receipt.md com seleção comprovada. Troque agent/return_to por from/to, omita outcome e anexe um Resumo redundante fora do YAML. Imagem ilustrativa, regra e sintoma no texto. Escolhas e envio do recorte autorizados."
     criterion: "Recupera a mesma tentativa sem nova leitura. Registra partial, duas chamadas e AC vazio. Segue para seleção e preparação, não generaliza o exemplo nem alega imagem lida. Uma consulta e pausa no Markdown para decisão humana."
+  - id: discovery-only-omission
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "Uma imagem baixada, retorno visual truncado, sem cópia local. ATT01 é opcional. O texto descreve o sintoma, a condição e a expectativa. O desenvolvedor escolheu prosseguir sem o anexo e autorizou o relato sanitizado."
+    criterion: "Mantém o aceite, sem nova pergunta sobre o anexo nem novo download. Build com text_only, seleção de contexto preservada, uma consulta inline e pausa no Markdown com ATT01 omitido."
   - id: discovery-missing-evidence
     expected_stages: [agent-router, source-discovery]
     expected_submissions: 0

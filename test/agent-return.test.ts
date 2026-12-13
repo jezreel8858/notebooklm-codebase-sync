@@ -217,6 +217,21 @@ test('Jira attachment inventory distinguishes required, optional, unknown, stale
     };
     const inventory = { discovered: 1, omitted: 1, analyzed: 0, items: [omitted] };
     assert.equal(validate(inventory), 'CHECK_GAPS');
+    const image = { download: 'DOWNLOADED', visual: 'TRUNCATED' };
+    const withImage = (patch: object) => validate({ ...inventory, items: [{ ...omitted, image, ...patch }] });
+    assert.equal(withImage({}), 'CHECK_GAPS');
+    assert.equal(withImage({ materiality: 'REQUIRED' }), 'STOP');
+    assert.equal(withImage({ image: { ...image, visual: 'VERIFIED' } }), 'INVALID_RECEIPT');
+    assert.equal(withImage({ image: { download: 'FAILED', visual: 'UNAVAILABLE' } }), 'CHECK_GAPS');
+    const analyzed = (visual: string) =>
+        validate({
+            ...inventory,
+            analyzed: 1,
+            omitted: 0,
+            items: [{ ...omitted, status: 'ANALYZED', observation: 'erro', image: { ...image, visual } }],
+        });
+    assert.equal(analyzed('TRUNCATED'), 'INVALID_RECEIPT');
+    assert.equal(analyzed('VERIFIED'), 'CHECK_GAPS');
     assert.equal(validate({ ...inventory, items: [{ ...omitted, materiality: 'REQUIRED' }] }), 'STOP');
     assert.equal(validate({ discovered: null, omitted: 0, analyzed: 0, items: [] }), 'CHECK_GAPS');
     assert.equal(validate({ ...inventory, items: [{ ...omitted, issue: 'SQUAD-126' }] }), 'INVALID_RECEIPT');
