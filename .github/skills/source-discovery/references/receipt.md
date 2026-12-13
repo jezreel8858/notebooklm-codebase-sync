@@ -66,9 +66,9 @@ Em ambos os workflows, informe issue_key principal e attachment_inventory true n
 
 Para imagens, inclua `image` em cada item. Em `download` use DOWNLOADED ou FAILED quando a transferência individual for comprovada, NOT_REQUESTED se não houve tentativa, UNKNOWN quando o resumo não permitir atribuição. Em `visual` use VERIFIED somente para conteúdo efetivamente interpretado (ANALYZED com observation). Para OMITTED informe TRUNCATED apenas se o corte foi observado, UNREADABLE para imagem presente mas ilegível, UNAVAILABLE se faltou acesso visual, inclusive com FAILED ou NOT_REQUESTED. Registre em reason o limite observado, sem atribuir causa à IDE por inferência. Recibos anteriores sem `image` conservam a cobertura registrada.
 
-Reutilize ATTxx já atribuídos no briefing. Para novos anexos, reserve IDs livres, vincule cada ATTxx à origem, ID de anexo Jira quando aplicável, cobertura da leitura e lacuna. Diferencie descrição observada, arquivo disponível ao host e ausência do conteúdo. Um achado associado a anexo informa attachment_ref. A raiz confere a correspondência com o inventário por origem e ID real antes de encaminhar. Não indique envio ao notebook no recibo de descoberta.
+Reutilize ATTxx já atribuídos no briefing. Para novos anexos, reserve IDs livres e registre origem, ID do Jira, cobertura e lacuna. Antes de devolver o recibo, confira cada `findings[].attachment_ref`. Use ATTxx somente para achado sustentado pelo conteúdo de um item ANALYZED da mesma issue. Se a descrição relata o exemplo e menciona uma ilustração, use `kind: REPORTED`, `origin_ref: "<chave>:description"` e `attachment_ref: null`. Mantenha a imagem omitida apenas no inventário e nas limitações. A raiz confere origem e ID real antes de encaminhar. Não indique envio ao notebook no recibo de descoberta.
 
-Tipos de achado: OBSERVED (texto/valor efetivamente lido, inclusive mídia legível), REPORTED (afirmação de pessoa/ticket sem confirmação independente), INFERRED (interpretação com suporte e limite), CONFLICT (fontes discordantes, preserve ambas). Use IDs F01... para achados, referência à chave/campo, comentário ou nome/ID de anexo e coordenada temporal quando observada. Identidade de componente não é prova de implementação. Não converta inferência em fato observado.
+Use OBSERVED para texto ou valor efetivamente lido, inclusive mídia legível, REPORTED para relato sem confirmação independente e INFERRED para interpretação com suporte e limite. Reserve CONFLICT para afirmações incompatíveis e preserve ambas. Se o texto repetir a mesma condição, registre uma vez. Use IDs F01... para achados, referência à chave/campo, comentário ou nome/ID de anexo e coordenada temporal quando observada. Identidade de componente não é prova de implementação. Não converta inferência em fato observado.
 
 ## Extensão TECHNICAL_LEAD
 
@@ -114,7 +114,7 @@ receipt:
     findings:
       - id: F01
         kind: REPORTED
-        statement: "Com a regra ativa o desconto exibido é zero."
+        statement: "Com a regra ativa, a descrição relata desconto zero e cita um percentual esperado como exemplo."
         origin_ref: "SQUAD-125:description"
         attachment_ref: null
     attachments:

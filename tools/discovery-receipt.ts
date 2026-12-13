@@ -131,6 +131,55 @@ function inventory(payload: Fields, result: Fields, keys: ReadonlySet<string>) {
     );
 }
 
+// Some hosts link a reported example in the Jira description to its omitted illustration.
+// Project only the contextual pointer. inventory() still validates every item and count.
+export function discoveryView(payload: Fields, result: Fields): Fields {
+    const { attachments, findings, intake } = result;
+    const key = payload.issue_key;
+    if (
+        result.workflow !== 'TECHNICAL_LEAD' ||
+        result.status !== 'PARTIAL' ||
+        !text(key) ||
+        !isRecord(intake) ||
+        !isRecord(intake.jira_retrieval) ||
+        !intake.jira_retrieval.calls ||
+        !isRecord(attachments) ||
+        !Array.isArray(attachments.items) ||
+        !Array.isArray(findings)
+    )
+        return result;
+    const illustrations = new Set<string>();
+    for (const item of attachments.items as unknown[]) {
+        if (
+            isRecord(item) &&
+            text(item.id) &&
+            item.issue === key &&
+            item.status === 'OMITTED' &&
+            item.materiality === 'OPTIONAL' &&
+            item.observation == null &&
+            isRecord(item.image) &&
+            item.image.download === 'DOWNLOADED' &&
+            imageObservation(item)
+        )
+            illustrations.add(item.id);
+    }
+    if (!illustrations.size) return result;
+    let changed = false;
+    const projected = (findings as unknown[]).map((fact) => {
+        if (
+            !isRecord(fact) ||
+            fact.kind !== 'REPORTED' ||
+            fact.origin_ref !== key + ':description' ||
+            !text(fact.attachment_ref) ||
+            !illustrations.has(fact.attachment_ref)
+        )
+            return fact;
+        changed = true;
+        return { ...fact, attachment_ref: null };
+    });
+    return changed ? { ...result, findings: projected } : result;
+}
+
 export function missingRequiredAttachment(result: Fields) {
     return (
         isRecord(result.attachments) &&

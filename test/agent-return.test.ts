@@ -7,7 +7,7 @@ import test from 'node:test';
 import { parse, stringify } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { inspectExchange, inspectReturn, tasks } from '../tools/agent-communication.ts';
-import { checkMessageFixture, checkReturnFixture } from '../tools/compare-agent-evals.ts';
+import { assessReturnMessage, checkMessageFixture, checkReturnFixture } from '../tools/compare-agent-evals.ts';
 
 const contract = fs.readFileSync(
     path.join(projectRoot, '.github/skills/source-discovery/references/receipt.md'),
@@ -262,6 +262,76 @@ test('Jira attachment inventory distinguishes required, optional, unknown, stale
         'CHECK_GAPS',
     );
 });
+test('DISCOVER keeps a Jira description as reported text when its illustration was omitted', () => {
+    const example = {
+        id: 'F02',
+        kind: 'REPORTED',
+        statement: 'O desconto esperado no exemplo era 44%.',
+        origin_ref: 'SQUAD-125:description',
+        attachment_ref: 'ATT01',
+    };
+    const image = { download: 'DOWNLOADED', visual: 'UNAVAILABLE' };
+    const item = {
+        id: 'ATT01',
+        issue: 'SQUAD-125',
+        attachment_id: '43',
+        status: 'OMITTED',
+        materiality: 'OPTIONAL',
+        image,
+        reason: 'Base64 truncado, sem confirmação visual.',
+    };
+    const replay = (fact = {}, file = {}, extra = {}) => ({
+        ...receipt,
+        result: {
+            ...result,
+            findings: [...(result.findings as unknown[]), { ...example, ...fact }],
+            attachments: { discovered: 1, analyzed: 0, omitted: 1, items: [{ ...item, ...file }] },
+            ...extra,
+        },
+    });
+    const original = replay();
+    const before = structuredClone(original);
+    const check = (value: unknown) =>
+        assessReturnMessage({
+            operation: 'validate_receipt',
+            handoff,
+            selected_agent: handoff.to,
+            message: '```yaml\n' + stringify({ receipt: value }) + '```',
+        });
+    assert.equal(inspectExchange(handoff, original), 'INVALID_RECEIPT');
+    assert.deepEqual(check(original), { decision: 'CHECK_GAPS', projection: 'DESCRIPTION_ONLY' });
+    const canonical = replay({ attachment_ref: null });
+    assert.deepEqual(check(canonical), { decision: 'CHECK_GAPS' });
+    assert.equal(inspectReturn(handoff, handoff.to, original, new Map([[id, canonical]])), 'DUPLICATE');
+    assert.deepEqual(original, before);
+    assert.equal(check(replay({}, { image: { ...image, visual: 'TRUNCATED' } })).decision, 'CHECK_GAPS');
+    for (const invalid of [
+        replay({ kind: 'OBSERVED' }),
+        replay({ kind: 'INFERRED' }),
+        replay({ kind: 'CONFLICT' }),
+        replay({ origin_ref: 'SQUAD-125:file' }),
+        replay({ origin_ref: 'SQUAD-126:description' }),
+        replay({ attachment_ref: 'ATT02' }),
+        replay({}, { issue: 'SQUAD-126' }),
+        replay({}, { materiality: 'REQUIRED' }),
+        replay({}, { observation: 'desconto visível' }),
+        replay({}, { image: { download: 'FAILED', visual: 'UNAVAILABLE' } }),
+        replay({}, { image: { ...image, visual: 'VERIFIED' } }),
+        replay(
+            {},
+            {},
+            {
+                intake: {
+                    ...result.intake,
+                    jira_retrieval: { ...result.intake.jira_retrieval, status: 'NOT_NEEDED', calls: 0, items_read: [] },
+                },
+            },
+        ),
+        replay({}, {}, { status: 'COMPLETE_FOR_SCOPE' }),
+    ])
+        assert.equal(check(invalid).decision, 'INVALID_RECEIPT');
+});
+
 test('local workflow verifier enforces the catalog prefix, human pause and host selection over stdio', () => {
     const route = { route_id: 'LT_EXTERNAL_NOTEBOOK', delivery_mode: 'MARKDOWN_FILE' };
     const before = { ...route, accepted_stages: ['agent-router'] };
@@ -296,6 +366,11 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
         { operation: 'validate_route', ...route },
         { operation: 'validate_handoff', ...before, handoff },
         { operation: 'validate_receipt', ...observed },
+        {
+            operation: 'validate_receipt',
+            ...observed,
+            message: returned[0].trimEnd().replace('attachment_ref: null', 'attachment_ref: ATT01'),
+        },
         transition,
         { operation: 'validate_receipt', ...observed, selected_agent: 'agent-root' },
         { operation: 'validate_receipt', ...routeObservation },
@@ -336,8 +411,18 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
     );
     assert.deepEqual(
         replies.slice(2).map((r) => r.result.content[0]?.text),
-        ['ROUTE', 'HANDOFF', 'CHECK_GAPS', 'AWAITING_USER_DECISION', 'INVALID_RECEIPT', 'COMPLETE', 'INVALID_RECEIPT'],
+        [
+            'ROUTE',
+            'HANDOFF',
+            'CHECK_GAPS',
+            'CHECK_GAPS',
+            'AWAITING_USER_DECISION',
+            'INVALID_RECEIPT',
+            'COMPLETE',
+            'INVALID_RECEIPT',
+        ],
     );
+    assert.deepEqual(JSON.parse(replies[5]!.result.content[1]!.text), { projection: 'DESCRIPTION_ONLY' });
     assert.deepEqual(JSON.parse(replies.at(-2)!.result.content[1]!.text), {
         route_id: 'LT_EXTERNAL_NOTEBOOK',
         delivery_mode: 'CHAT',

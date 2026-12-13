@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
-import { missingRequiredAttachment, validDiscovery } from './discovery-receipt.ts';
+import { discoveryView, missingRequiredAttachment, validDiscovery } from './discovery-receipt.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
 import { jiraKey } from './evidence-jira.ts';
 import { isPreparedId } from './consultation-paths.ts';
@@ -349,6 +349,8 @@ function returnView(h: Record<string, unknown> & { payload: Record<string, unkno
         )
             view = { ...view, outcome: 'pending' };
     }
+    if (h.task === 'DISCOVER' && view.outcome === 'partial' && isRecord(view.result))
+        return { ...view, result: discoveryView(h.payload, view.result) };
     return view;
 }
 
@@ -388,6 +390,8 @@ export function assessReturn(
         return {
             decision: isDeepStrictEqual(view, returnView(h, accepted.get(h.id))) ? 'DUPLICATE' : 'INVALID_RECEIPT',
         };
+    if (decision === 'CHECK_GAPS' && h.task === 'DISCOVER' && isRecord(original) && view?.result !== original.result)
+        return { decision, projection: 'DESCRIPTION_ONLY' };
     // Expose only catalog identifiers. Never echo the briefing, Jira key, notes or target.
     if (decision === 'COMPLETE' && h.task === 'CLASSIFY_INTENT' && isRecord(view?.result)) {
         const { route_id, delivery_mode } = view.result;

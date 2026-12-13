@@ -164,6 +164,8 @@ function respond(line: string) {
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)
                     content.push({ type: 'text', text: JSON.stringify(result.route) });
+                if ('projection' in result && result.projection)
+                    content.push({ type: 'text', text: JSON.stringify({ projection: result.projection }) });
                 if ('field' in result && result.field)
                     content.push({
                         type: 'text',
