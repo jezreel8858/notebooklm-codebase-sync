@@ -64,7 +64,7 @@ Handoff DISCOVER da raiz, com workflow SUPPORT ou TECHNICAL_LEAD, objetivo, font
 
 Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
-Em DISCOVER confira o exemplo completo de receipt.md. Use `agent: source-discovery`, `return_to: agent-root` e `outcome` correspondente ao status de result, inclusive em PARTIAL. Inclua intake LT quando aplicável. Registre attachments mesmo vazio ou desconhecido. Preserve Fxx, ATTxx e R/AC, sem payload bruto, anexos, Base64 ou logs integrais.
+Em DISCOVER confira o exemplo completo de receipt.md. Use `agent: source-discovery` e `return_to: agent-root`. Para coleta completa no recorte, emita `outcome: completed` com `result.status: COMPLETE_FOR_SCOPE`. Inclua intake LT quando aplicável. Registre attachments mesmo vazio ou desconhecido. Preserve Fxx, ATTxx e R/AC, sem payload bruto, anexos, Base64 ou logs integrais.
 
 ## Condições de parada
 

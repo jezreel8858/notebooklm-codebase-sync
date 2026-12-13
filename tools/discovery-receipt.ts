@@ -43,7 +43,7 @@ function findings(value: unknown, keys: ReadonlySet<string>) {
     return true;
 }
 
-function requirements(items: unknown, pattern: RegExp, keys: ReadonlySet<string>) {
+function requirements(items: unknown, pattern: RegExp, keys: ReadonlySet<string>): items is unknown[] {
     if (!Array.isArray(items)) return false;
     const ids = new Set<string>();
     for (const item of items as unknown[]) {
@@ -131,18 +131,30 @@ function inventory(payload: Fields, result: Fields, keys: ReadonlySet<string>) {
     );
 }
 
-// Some hosts link a reported example in the Jira description to its omitted illustration.
-// Project only the contextual pointer. inventory() still validates every item and count.
-export function discoveryView(payload: Fields, result: Fields): Fields {
+// Project presentation drift only. The full result must still pass the strict exchange checks.
+export function discoveryView(payload: Fields, result: Fields, outcome: unknown): Fields {
     const { attachments, findings, intake } = result;
     const key = payload.issue_key;
     if (
         result.workflow !== 'TECHNICAL_LEAD' ||
-        result.status !== 'PARTIAL' ||
         !text(key) ||
         !isRecord(intake) ||
         !isRecord(intake.jira_retrieval) ||
-        !intake.jira_retrieval.calls ||
+        !intake.jira_retrieval.calls
+    )
+        return result;
+    // An explicit scope assessment must corroborate the envelope. Never infer it from completion alone.
+    if (
+        outcome === 'completed' &&
+        result.status === 'COMPLETED' &&
+        payload.attachment_inventory === true &&
+        intake.jira_retrieval.status === 'COMPLETE_FOR_SCOPE'
+    )
+        return { ...result, status: 'COMPLETE_FOR_SCOPE' };
+    // Some hosts link a reported example in the Jira description to its omitted illustration.
+    if (
+        outcome !== 'partial' ||
+        result.status !== 'PARTIAL' ||
         !isRecord(attachments) ||
         !Array.isArray(attachments.items) ||
         !Array.isArray(findings)
@@ -190,19 +202,14 @@ export function missingRequiredAttachment(result: Fields) {
     );
 }
 
-/** Check only observable invariants. The root still assesses authority and material gaps. */
-export function validDiscovery(payload: Record<string, unknown>, result: Record<string, unknown>) {
+/** Return fixed field paths only. The root still assesses authority and material gaps. */
+export function discoveryProblem(payload: Fields, result: Fields) {
     const { workflow, sources, intake, limitations } = result;
-    if (
-        workflow !== payload.workflow ||
-        !text(result.objective) ||
-        !Array.isArray(limitations) ||
-        !Array.isArray(payload.sources) ||
-        !payload.sources.length ||
-        !Array.isArray(sources) ||
-        !sources.length
-    )
-        return false;
+    if (workflow !== payload.workflow) return 'receipt.result.workflow';
+    if (!text(result.objective)) return 'receipt.result.objective';
+    if (!Array.isArray(limitations)) return 'receipt.result.limitations';
+    if (!Array.isArray(payload.sources) || !payload.sources.length) return 'handoff.payload.sources';
+    if (!Array.isArray(sources) || !sources.length) return 'receipt.result.sources';
 
     const requested = payload.sources;
     const keys = new Set<string>();
@@ -221,21 +228,21 @@ export function validDiscovery(payload: Record<string, unknown>, result: Record<
                     (source.instance ?? null) === (entry.instance ?? null),
             )
         )
-            return false;
+            return 'receipt.result.sources';
         keys.add(source.reference);
     }
-    if (!findings(result.findings === undefined ? [] : result.findings, keys) || !inventory(payload, result, keys))
-        return false;
+    if (!findings(result.findings === undefined ? [] : result.findings, keys)) return 'receipt.result.findings';
+    if (!inventory(payload, result, keys)) return 'receipt.result.attachments';
     const first: unknown = requested[0];
     const principal = payload.issue_key ?? (isRecord(first) ? first.reference : null);
     if (!text(principal) || !keys.has(principal) || (keys.size !== requested.length && result.status !== 'PARTIAL'))
-        return false;
+        return 'receipt.result.sources';
     const hasFindings = Array.isArray(result.findings) && result.findings.length > 0;
     const hasLimits = limitations.some(text);
     if (workflow === 'SUPPORT') {
         const entries = result.coverage;
-        return (
-            hasFindings &&
+        if (!hasFindings) return 'receipt.result.findings';
+        const covered =
             Array.isArray(entries) &&
             [...keys].every((key) =>
                 entries.some((entry: unknown) => isRecord(entry) && entry.type === 'JIRA' && coverage(entry, key)),
@@ -247,36 +254,37 @@ export function validDiscovery(payload: Record<string, unknown>, result: Record<
                         isRecord(entry) &&
                         Array.isArray(entry.missing_or_omitted) &&
                         entry.missing_or_omitted.some(text),
-                ))
-        );
+                ));
+        return covered ? undefined : 'receipt.result.coverage';
     }
+    if (workflow !== 'TECHNICAL_LEAD') return 'receipt.result.workflow';
+    if (!isRecord(intake) || intake.workflow !== workflow) return 'receipt.result.intake';
     if (
-        workflow !== 'TECHNICAL_LEAD' ||
-        !isRecord(intake) ||
-        intake.workflow !== workflow ||
         !isRecord(intake.work_item) ||
         intake.work_item.source !== 'JIRA' ||
         !text(intake.work_item.key) ||
-        intake.work_item.key !== principal ||
-        !text(intake.objective) ||
-        !requirements(intake.requirements, /^R\d{2,5}$/, keys) ||
-        !requirements(intake.acceptance, /^AC\d{2,5}$/, keys)
+        intake.work_item.key !== principal
     )
-        return false;
+        return 'receipt.result.intake.work_item';
+    if (!text(intake.objective)) return 'receipt.result.intake.objective';
+    if (!requirements(intake.requirements, /^R\d{2,5}$/, keys)) return 'receipt.result.intake.requirements';
+    if (!requirements(intake.acceptance, /^AC\d{2,5}$/, keys)) return 'receipt.result.intake.acceptance';
     const jira = intake.jira_retrieval;
     if (!isRecord(jira) || !coverage(jira, intake.work_item.key) || !Array.isArray(jira.missing_or_omitted))
-        return false;
+        return 'receipt.result.intake.jira_retrieval';
     if (
         jira.status === 'NOT_NEEDED'
             ? jira.calls !== 0
             : !jira.calls || (jira.status !== 'COMPLETE_FOR_SCOPE' && jira.status !== 'PARTIAL')
     )
-        return false;
-    if (jira.status === 'PARTIAL' && result.status !== 'PARTIAL') return false;
-    if (result.status === 'PARTIAL' && !hasLimits && !jira.missing_or_omitted.some(text)) return false;
-    return (
-        hasFindings ||
-        (Array.isArray(intake.requirements) && intake.requirements.length > 0) ||
-        (Array.isArray(intake.acceptance) && intake.acceptance.length > 0)
-    );
+        return 'receipt.result.intake.jira_retrieval.status';
+    if (jira.status === 'PARTIAL' && result.status !== 'PARTIAL') return 'receipt.result.status';
+    if (result.status === 'PARTIAL' && !hasLimits && !jira.missing_or_omitted.some(text))
+        return 'receipt.result.limitations';
+    if (!hasFindings && !intake.requirements.length && !intake.acceptance.length) return 'receipt.result.findings';
+    return undefined;
+}
+
+export function validDiscovery(payload: Fields, result: Fields) {
+    return discoveryProblem(payload, result) === undefined;
 }

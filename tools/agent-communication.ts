@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
-import { discoveryView, missingRequiredAttachment, validDiscovery } from './discovery-receipt.ts';
+import { discoveryProblem, discoveryView, missingRequiredAttachment, validDiscovery } from './discovery-receipt.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
 import { jiraKey } from './evidence-jira.ts';
 import { isPreparedId } from './consultation-paths.ts';
@@ -349,8 +349,8 @@ function returnView(h: Record<string, unknown> & { payload: Record<string, unkno
         )
             view = { ...view, outcome: 'pending' };
     }
-    if (h.task === 'DISCOVER' && view.outcome === 'partial' && isRecord(view.result))
-        return { ...view, result: discoveryView(h.payload, view.result) };
+    if (h.task === 'DISCOVER' && isRecord(view.result))
+        return { ...view, result: discoveryView(h.payload, view.result, view.outcome) };
     return view;
 }
 
@@ -374,24 +374,28 @@ export function assessReturn(
     if (h.to !== selectedAgent) return { decision: 'INVALID_RECEIPT', field: 'selected_agent' };
     const view = returnView(h, original);
     const decision = inspectExchange(h, view);
-    if (decision === 'INVALID_RECEIPT' && h.to === 'prompt-engineer') {
-        const field = !view
-            ? 'receipt.identity'
-            : !('outcome' in view)
-              ? 'receipt.outcome'
-              : !validReceipt(view)
-                ? 'receipt'
-                : isRecord(view.result) && view.result.status === 'READY' && h.task !== 'SELECT_CONTEXT'
-                  ? preparationProblem(h, view.result, view.outcome)
-                  : 'receipt.result.status';
-        return { decision, field };
+    if (decision === 'INVALID_RECEIPT' && (h.to === 'prompt-engineer' || h.task === 'DISCOVER')) {
+        if (!view) return { decision, field: 'receipt.identity' };
+        if (!('outcome' in view)) return { decision, field: 'receipt.outcome' };
+        if (!validReceipt(view) || !isRecord(view.result)) return { decision, field: 'receipt' };
+        if (h.task === 'DISCOVER') {
+            const field = discoveryProblem(h.payload, view.result);
+            if (field) return { decision, field };
+            if (view.result.status === 'PARTIAL' || view.result.status === 'COMPLETE_FOR_SCOPE')
+                return { decision, field: 'receipt.outcome' };
+        }
+        if (h.to === 'prompt-engineer' && view.result.status === 'READY' && h.task !== 'SELECT_CONTEXT')
+            return { decision, field: preparationProblem(h, view.result, view.outcome) };
+        return { decision, field: 'receipt.result.status' };
     }
     if (decision !== 'INVALID_RECEIPT' && accepted?.has(h.id))
         return {
             decision: isDeepStrictEqual(view, returnView(h, accepted.get(h.id))) ? 'DUPLICATE' : 'INVALID_RECEIPT',
         };
-    if (decision === 'CHECK_GAPS' && h.task === 'DISCOVER' && isRecord(original) && view?.result !== original.result)
-        return { decision, projection: 'DESCRIPTION_ONLY' };
+    if (h.task === 'DISCOVER' && isRecord(original) && view?.result !== original.result) {
+        if (decision === 'CHECK_GAPS') return { decision, projection: 'DESCRIPTION_ONLY' };
+        if (decision === 'COMPLETE') return { decision, projection: 'COMPLETE_FOR_SCOPE' };
+    }
     // Expose only catalog identifiers. Never echo the briefing, Jira key, notes or target.
     if (decision === 'COMPLETE' && h.task === 'CLASSIFY_INTENT' && isRecord(view?.result)) {
         const { route_id, delivery_mode } = view.result;

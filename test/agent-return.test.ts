@@ -332,6 +332,79 @@ test('DISCOVER keeps a Jira description as reported text when its illustration w
         assert.equal(check(invalid).decision, 'INVALID_RECEIPT');
 });
 
+// Replay the host's completed DISCOVER with an omitted illustration and explicit Jira coverage.
+const completedDiscovery = {
+    ...receipt,
+    outcome: 'completed',
+    result: {
+        ...result,
+        status: 'COMPLETED',
+        intake: {
+            ...result.intake,
+            jira_retrieval: { ...result.intake.jira_retrieval, status: 'COMPLETE_FOR_SCOPE' },
+        },
+    },
+};
+const discoveryRequest = (value: unknown) => ({
+    operation: 'validate_receipt',
+    route_id: 'LT_EXTERNAL_NOTEBOOK',
+    delivery_mode: 'CHAT',
+    accepted_stages: ['agent-router'],
+    handoff,
+    selected_agent: handoff.to,
+    message: '```yaml\n' + stringify({ receipt: value }) + '```',
+});
+
+test('DISCOVER projects COMPLETED only when the original LT receipt establishes complete Jira coverage', () => {
+    const original = structuredClone(completedDiscovery);
+    const canonical = structuredClone(original);
+    canonical.result.status = 'COMPLETE_FOR_SCOPE';
+    assert.equal(inspectExchange(handoff, original), 'INVALID_RECEIPT');
+    assert.deepEqual(assessReturnMessage(discoveryRequest(canonical)), { decision: 'COMPLETE' });
+    assert.deepEqual(assessReturnMessage(discoveryRequest(original)), {
+        decision: 'COMPLETE',
+        projection: 'COMPLETE_FOR_SCOPE',
+    });
+    assert.equal(inspectReturn(handoff, handoff.to, original, new Map([[id, canonical]])), 'DUPLICATE');
+    assert.equal(inspectReturn(handoff, handoff.to, canonical, new Map([[id, original]])), 'DUPLICATE');
+    assert.deepEqual(original, completedDiscovery);
+    const request = discoveryRequest(original);
+    const check = (message: string) => assessReturnMessage({ ...request, message });
+    const invalid = (field: string) => ({ decision: 'INVALID_RECEIPT', field });
+    assert.deepEqual(
+        check(request.message.replace('status: COMPLETED', 'status: UNKNOWN')),
+        invalid('receipt.result.status'),
+    );
+    assert.deepEqual(
+        check(request.message.replace('visual: TRUNCATED', 'visual: VERIFIED')),
+        invalid('receipt.result.attachments'),
+    );
+    assert.deepEqual(
+        check(request.message.replace('calls: 2', 'calls: 0')),
+        invalid('receipt.result.intake.jira_retrieval'),
+    );
+    assert.deepEqual(check(request.message.replace('  outcome: completed\n', '')), invalid('receipt.outcome'));
+    const noRead = structuredClone(original);
+    Object.assign(noRead.result.intake.jira_retrieval, { status: 'NOT_NEEDED', calls: 0, items_read: [] });
+    assert.equal(inspectReturn(handoff, handoff.to, noRead), 'INVALID_RECEIPT');
+    for (const patch of [{ issue_key: null }, { attachment_inventory: false }]) {
+        const incomplete = { ...handoff, payload: { ...handoff.payload, ...patch } };
+        assert.equal(inspectReturn(incomplete, handoff.to, original), 'INVALID_RECEIPT');
+    }
+    for (const [from, to] of [
+        ['outcome: completed', 'outcome: partial'],
+        ['status: COMPLETE_FOR_SCOPE', 'status: PARTIAL'],
+        ['materiality: OPTIONAL', 'materiality: REQUIRED'],
+        ['attachment_ref: null', 'attachment_ref: ATT01'],
+        ['discovered: 1', 'discovered: null'],
+        ['reference: SQUAD-125', 'reference: SQUAD-126'],
+    ] as const) {
+        const message = request.message.replace(from, to);
+        assert.notEqual(message, request.message);
+        assert.equal(check(message).decision, 'INVALID_RECEIPT', from);
+    }
+});
+
 test('local workflow verifier enforces the catalog prefix, human pause and host selection over stdio', () => {
     const route = { route_id: 'LT_EXTERNAL_NOTEBOOK', delivery_mode: 'MARKDOWN_FILE' };
     const before = { ...route, accepted_stages: ['agent-router'] };
@@ -373,6 +446,8 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
         },
         transition,
         { operation: 'validate_receipt', ...observed, selected_agent: 'agent-root' },
+        discoveryRequest(completedDiscovery),
+        discoveryRequest({ ...completedDiscovery, result: { ...completedDiscovery.result, status: 'UNKNOWN' } }),
         { operation: 'validate_receipt', ...routeObservation },
         { operation: 'validate_receipt', ...routeObservation, selected_agent: 'agent-root' },
     ];
@@ -420,9 +495,13 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
             'INVALID_RECEIPT',
             'COMPLETE',
             'INVALID_RECEIPT',
+            'COMPLETE',
+            'INVALID_RECEIPT',
         ],
     );
     assert.deepEqual(JSON.parse(replies[5]!.result.content[1]!.text), { projection: 'DESCRIPTION_ONLY' });
+    assert.deepEqual(JSON.parse(replies.at(-4)!.result.content[1]!.text), { projection: 'COMPLETE_FOR_SCOPE' });
+    assert.deepEqual(JSON.parse(replies.at(-3)!.result.content[1]!.text), { field: 'receipt.result.status' });
     assert.deepEqual(JSON.parse(replies.at(-2)!.result.content[1]!.text), {
         route_id: 'LT_EXTERNAL_NOTEBOOK',
         delivery_mode: 'CHAT',
