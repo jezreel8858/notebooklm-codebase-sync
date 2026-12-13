@@ -25,7 +25,7 @@ import {
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
 import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
-import { collectJira, jiraConfigured } from '../tools/evidence-jira.ts';
+import { collectJira, imageRecoveryStatus, jiraConfigured } from '../tools/evidence-jira.ts';
 import { preparationReceipt } from '../tools/preparation-receipt.ts';
 import { assessReturnMessage } from '../tools/compare-agent-evals.ts';
 import { checkWorkflow } from '../tools/workflow-mcp.ts';
@@ -253,8 +253,17 @@ test('accepted omission of the only image keeps the textual Jira case, selection
             return { ...answer, answer: 'Hipótese baseada apenas no relato.' };
         };
         const api = remote();
-        const opts = { ...options, evidenceRemote: api.api };
-        const result = await runPreparedConsultation(base, ref, root, submit, opts);
+        const opts = { ...options, evidenceRemote: api.api, evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' } };
+        const result = await runPreparedConsultation(
+            base,
+            ref,
+            root,
+            (_, settings) => {
+                assert.equal(settings.history, 'fresh');
+                return submit();
+            },
+            opts,
+        );
         assert.equal(result.review?.status, 'AWAITING_USER_DECISION');
         assert.equal(result.review?.issue_key, 'DEMO-1');
         const replay = await runPreparedConsultation(base, ref, root, submit, { ...opts, recoverOnly: true });
@@ -526,15 +535,16 @@ test('historical sources remain bound to the original report and only receipted 
         ['original'],
     );
 });
-test('mismatched host, altered asset and wrong history block before reservation', async (t) => {
+test('mismatched host, altered asset and missing report block before reservation', async (t) => {
     const { base, id, ref, root, options, pack, binding } = prepare(t);
     assert.throws(() => buildPack(base, id, 'lt-root', identity), /agent-root/);
     assert.throws(() => loadPack(base, id, 'lt-root', binding.digest));
     await assert.rejects(
         runPreparedConsultation(base, ref, root, async () => answer, {
-            ...options,
+            targetPolicy: options.targetPolicy,
             evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
         }),
+        { code: 'PREPARATION_REPORT_REQUIRED' },
     );
     fs.appendFileSync(path.join(pack.directory, pack.manifest.assets[0]!.name), 'extra');
     await assert.rejects(runPreparedConsultation(base, ref, root, async () => answer, options));
@@ -552,14 +562,15 @@ test('large pack is verified, sent once and cleaned after durable result, includ
             base,
             ref,
             root,
-            async (request) => {
+            async (request, settings) => {
+                assert.equal(settings.history, 'fresh');
                 assert(request.question.includes(ref.request_id) && request.question.length < 3500);
                 assert.deepEqual(request.sourcePlan?.selected, ['original', 'id0', 'id1']);
                 assert.deepEqual(request.sourcePlan?.temporary, ['id0', 'id1']);
                 assert.equal(all.length, 3);
                 return answer;
             },
-            { ...options, evidenceRemote: api },
+            { ...options, evidenceRemote: api, evidenceEnv: { ...env, CONSULT_BROWSER_HISTORY: 'continue' } },
         );
     await assert.rejects(run());
     const retired = { ...pack, manifest: { ...pack.manifest, root: 'lt-root' } };
@@ -728,6 +739,37 @@ test('image requires description and separate reviewed copy. Original bytes stay
     assert.equal(composeEvidence(pack, 'teste').mode, 'sources');
     assert.equal(pack.manifest.assets[0]?.bytes, sig.length);
     assert(!pack.markdown.includes('secret'));
+});
+
+test('image recovery identifies only local prerequisites without echoing private configuration', () => {
+    const config = {
+        EVIDENCE_JIRA_ORIGIN: 'https://private.example.org',
+        EVIDENCE_JIRA_PROJECTS: 'DEMO,PRIVATE',
+        EVIDENCE_JIRA_AUTHORIZATION: 'Bearer private-token',
+    };
+    assert.deepEqual(imageRecoveryStatus('DEMO-1', config, 'win32'), {
+        image_recovery: true,
+        image_recovery_blockers: [],
+    });
+    assert.deepEqual(imageRecoveryStatus('DEMO-1', config, 'linux').image_recovery_blockers, ['WINDOWS_REQUIRED']);
+    const blocked = imageRecoveryStatus(
+        'OTHER-1',
+        {
+            ...config,
+            EVIDENCE_JIRA_ORIGIN: 'https://private.example.org:99999',
+            EVIDENCE_JIRA_AUTHORIZATION: 'private-token',
+        },
+        'win32',
+    );
+    assert.deepEqual(blocked, {
+        image_recovery: false,
+        image_recovery_blockers: [
+            'JIRA_HTTPS_ORIGIN_REQUIRED',
+            'JIRA_AUTH_FORMAT_REQUIRED',
+            'JIRA_PROJECT_NOT_ALLOWED',
+        ],
+    });
+    assert.doesNotMatch(JSON.stringify(blocked), /private|OTHER|DEMO/i);
 });
 
 test('selective image recovery is bounded, once per request and limited to hash-bound OCR', async (t) => {

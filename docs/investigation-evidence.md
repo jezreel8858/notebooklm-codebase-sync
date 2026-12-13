@@ -92,7 +92,16 @@ Se uma preparação anterior parou no build com todos os itens opcionais já inv
 
 Se o transporte visual falhar, use primeiro a cópia já disponível e autorizada. Um contador de download do MCP não fornece os bytes. Se a imagem for indispensável, aguarde um recorte verificável. Uma decisão de prosseguir sem imagem exclui também a recuperação e o OCR.
 
-Para imagem opcional do Jira cujo conteúdo ficou inacessível no host por resumo ou truncamento, há uma recuperação focal no Windows. Exige a configuração Jira do operador indicada acima, a mesma conta e autorização explícita do desenvolvedor para os IDs exatos. Na alocação inicial, `npm run --silent evidence -- init DEMO-1` devolve também `image_recovery`. Esse indicador verifica o sistema e a configuração local do projeto sem testar a credencial. Se for verdadeiro e houver autorização, use uma única vez antes do inventário no mesmo pedido.
+Para imagem opcional do Jira cujo conteúdo ficou inacessível no host por resumo ou truncamento, há uma recuperação focal no Windows. Exige a configuração Jira do operador indicada acima, a mesma conta e autorização explícita do desenvolvedor para os IDs exatos. Na alocação inicial, `npm run --silent evidence -- init DEMO-1` devolve também `image_recovery`. A lista `image_recovery_blockers` indica os requisitos locais pendentes. O diagnóstico não testa credenciais nem a disponibilidade do mecanismo de OCR. Uma lista vazia permite oferecer a recuperação. Execute o comando uma única vez após autorização, antes do inventário, no mesmo pedido.
+
+| Código | Requisito para o operador |
+|---|---|
+| `WINDOWS_REQUIRED` | Windows para a extração local de texto |
+| `JIRA_HTTPS_ORIGIN_REQUIRED` | Origem HTTPS válida em `EVIDENCE_JIRA_ORIGIN` |
+| `JIRA_AUTH_FORMAT_REQUIRED` | Autorização Basic ou Bearer configurada no ambiente privado do operador |
+| `JIRA_PROJECT_NOT_ALLOWED` | Projeto incluído em `EVIDENCE_JIRA_PROJECTS` e autorizado para a conta |
+
+Com os requisitos atendidos e o aceite específico, use o comando a seguir.
 
 ```sh
 npm run --silent evidence -- recover-images <request_id> DEMO-1 43 --local-ocr
@@ -110,7 +119,7 @@ O build confere a identidade e o hash antes de usar o OCR nativo do Windows com 
 
 ## 3. Vincular o prompt e autorizar as fontes
 
-Entregue ao prompt-engineer o recibo de alocação, o hash de build e os achados permitidos. Ele reutiliza `draft_path` e acrescenta `receipt.result.evidence_sha256` no [draft normal](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md). A preparação sela o apêndice, o modo e o notebook. Para fontes, indique explicitamente notebook_id dedicado, diferente do NOTEBOOK_ID padrão, também em CONSULT_ALLOWED_NOTEBOOK_IDS e EVIDENCE_ISOLATED_NOTEBOOK_IDS. Use CONSULT_BROWSER_HISTORY=fresh. Não inclua esse destino nas tarefas de sincronização ou em consultas concorrentes.
+Entregue ao prompt-engineer o recibo de alocação, o hash de build e os achados permitidos. Ele reutiliza `draft_path` e acrescenta `receipt.result.evidence_sha256` no [draft normal](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md). A preparação sela o apêndice, o modo e o notebook. Para fontes, indique explicitamente notebook_id dedicado, diferente do NOTEBOOK_ID padrão, também em CONSULT_ALLOWED_NOTEBOOK_IDS e EVIDENCE_ISOLATED_NOTEBOOK_IDS. A consulta preparada fixa `fresh` independentemente da configuração manual. Não inclua esse destino nas tarefas de sincronização ou em consultas concorrentes.
 
 No modo inline siga para CONSULT após verificar o escopo. No modo sources use o cliente nlm instalado pelo projeto e o navegador autenticado com acesso ao mesmo notebook. O operador deve conferir a referência completa do READY, inclusive o SHA-256 da **preparação**, diferente do hash do manifesto. Com permissão para publicar e remover as cópias temporárias, execute apenas para essa referência.
 

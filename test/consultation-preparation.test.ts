@@ -30,6 +30,7 @@ import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consu
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { asciiJson } from '../tools/consultation-output.ts';
 import { parsePreparedArguments } from '../tools/consultation-arguments.ts';
+import { browserWorkerEnvironment } from '../tools/consultation-browser-settings.ts';
 import { projectConsultationResult } from '../tools/consultation-projection.ts';
 
 const root = 'agent-root';
@@ -269,15 +270,41 @@ test('the agent selection is sealed, verified before reservation, recoverable wi
     sources[0]!.id = 'replacement';
     await assert.rejects(executePreparation(dir, ref, root, submit, options), /alterado/);
     sources[0]!.id = 'a';
-    await assert.rejects(
-        executePreparation(dir, ref, root, submit, {
-            ...options,
-            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
-        }),
-        /fresh/,
-    );
+    const manual = { CONSULT_BROWSER_HISTORY: 'continue', CONSULT_BROWSER_HEADLESS: 'true' };
+    const withoutReport = { targetPolicy: () => policy, evidenceRemote: remote, evidenceEnv: manual };
+    await assert.rejects(executePreparation(dir, ref, root, submit, withoutReport), {
+        code: 'PREPARATION_REPORT_REQUIRED',
+        diagnostic: { phase: 'preparation', submission: 'not_sent' },
+    });
+    const misconfigured = { ...options, evidenceEnv: { ...manual, CONSULT_BROWSER_HEADLESS: 'invalid' } };
+    await assert.rejects(executePreparation(dir, ref, root, submit, misconfigured), {
+        code: 'INVALID_BROWSER_MODE',
+        diagnostic: { phase: 'preparation', submission: 'not_sent' },
+    });
     assert.equal(readReservedConsultation(dir, ref.request_id, ref.sha256), null);
-    const first = await executePreparation(dir, ref, root, submit, options);
+    const recovered = await executePreparation(dir, ref, root, submit, {
+        ...misconfigured,
+        recoverOnly: true,
+        targetPolicy: () => assert.fail(),
+    });
+    assert.deepEqual(recovered.preparation.prepared_ref, ref);
+    assert.deepEqual(recovered.preparation.source_selection, ready.source_selection);
+    assert('code' in recovered.result && recovered.result.code === 'PREPARATION_NOT_SUBMITTED');
+    await assert.rejects(executePreparation(dir, ref, root, submit, { ...options, retryNotSent: true }), {
+        code: 'PREPARATION_RETRY_UNAVAILABLE',
+    });
+    assert.deepEqual(calls, []);
+    const first = await executePreparation(
+        dir,
+        ref,
+        root,
+        (request, settings) => {
+            assert.equal(browserWorkerEnvironment(settings).CONSULT_BROWSER_HISTORY, 'fresh');
+            return submit(request);
+        },
+        { ...options, evidenceEnv: manual },
+    );
+    assert.equal(manual.CONSULT_BROWSER_HISTORY, 'continue');
     assert(first.review?.source_selection?.verified);
     assert.deepEqual(reviewSources(dir, first.review.checkpoint, options.sanitizeReportQuestion).ids, ['a', 'c']);
     assert.throws(() => reviewSources(dir, first.review!.checkpoint + 'x', options.sanitizeReportQuestion));
@@ -365,7 +392,16 @@ test('three independent rounds preserve only selected context, review pauses and
     assert.equal(ready.investigation.parent_request_id, first.request_id);
     assert.deepEqual(inspectPreparedConsultation(dir, second, root), ready);
     assert.doesNotMatch(JSON.stringify(ready), /concorrência/);
-    const next = await executePreparation(dir, second, root, submit, linkedOptions);
+    const next = await executePreparation(
+        dir,
+        second,
+        root,
+        (request, settings) => {
+            assert.equal(settings.history, 'fresh');
+            return submit(request);
+        },
+        { ...linkedOptions, evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' } },
+    );
     assert(next.review);
     const third = followUp(dir, first.request_id, next.review.checkpoint, 'Rodada 1 A03 e lacuna da rodada 2.');
     const end = await executePreparation(dir, third.prepared_ref, root, submit, linkedOptions);
@@ -439,15 +475,8 @@ test('follow-up rejects foreign investigations, scope drift, unsafe context and 
         return answer;
     };
     await assert.rejects(
-        executePreparation(dir, next, root, send, {
-            ...linkedOptions,
-            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
-        }),
-        errorCode('INVALID_PREPARATION'),
-    );
-    await assert.rejects(
         executePreparation(dir, next, root, send, { targetPolicy: () => defaultPolicy }),
-        errorCode('INVALID_PREPARATION'),
+        errorCode('PREPARATION_REPORT_REQUIRED'),
     );
     fs.appendFileSync(path.join(dir, 'reports', ref.request_id + '.md'), 'alterado');
     await assert.rejects(executePreparation(dir, next, root, send, linkedOptions), errorCode('INVALID_CHECKPOINT'));
@@ -983,6 +1012,31 @@ test('bound reservation protects concurrent submissions, read-only recovery and 
     assert.equal('code' in mismatch && mismatch.code, 'PREPARATION_BINDING_MISMATCH');
     const unbound = await runConsultationOnce(directory, ref.request_id, fail);
     assert.equal('code' in unbound && unbound.code, 'PREPARATION_BINDING_MISMATCH');
+});
+
+test('orphaned retry files never authorize a new first reservation', async (t) => {
+    const directory = workspace(t);
+    for (const suffix of ['.retry.started', '.retry.result.json']) {
+        const ref = prepare(directory);
+        fs.writeFileSync(path.join(directory, ref.request_id + suffix), 'orphan');
+        let calls = 0;
+        for (const recoverOnly of [true, false]) {
+            const result = await runPreparedConsultation(
+                directory,
+                ref,
+                root,
+                async () => {
+                    calls++;
+                    return answer;
+                },
+                recoverOnly,
+            );
+            assert('code' in result && result.code === 'PREPARATION_BINDING_MISMATCH');
+            assert.equal(result.diagnostic?.submission, 'unknown');
+        }
+        assert.equal(calls, 0);
+        assert(!fs.existsSync(path.join(directory, ref.request_id + '.started')));
+    }
 });
 
 test('legacy manual reservation and prepared recovery retain existing no-replay behavior', async (t) => {

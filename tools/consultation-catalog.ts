@@ -99,6 +99,7 @@ interface Options {
     sanitize: (text: string) => string;
     stateFile: string;
     descriptions?: string | undefined;
+    preflight?: (notebook: string, ids: string[]) => Promise<object>;
 }
 
 function optionalFile(file: string): unknown {
@@ -244,14 +245,21 @@ export async function catalogCommand(name: string, args: string[], options: Opti
             });
             return publish({ kind: 'notebooks', notebooks });
         }
-        if (name === 'list-sources' && args.length === 2) {
+        if (name === 'list-sources' && (args.length === 2 || (args.length === 3 && args[2] === '--preflight'))) {
             const id = allow(args[1], policy);
             const notebook = notebookRows(loadCatalog(directory, args[0]), policy).find((n) => n.id === id);
             if (!notebook) return invalid('Notebook ausente da lista apresentada.');
             const sources = await readCatalog(run, ['source', 'list', id, '--json'], parseSourcesJson);
             if (sources.some((s) => /^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title)))
                 return invalid('Há fontes de investigação no destino. Confira a limpeza antes de escolher.');
-            return publish(sourceCatalog(id, notebook.title, sources, optionalFile(stateFile), label));
+            const catalog = sourceCatalog(id, notebook.title, sources, optionalFile(stateFile), label);
+            if (args.length === 2) return publish(catalog);
+            if (!options.preflight) return invalid('Verificação do navegador indisponível.');
+            const preflight = await options.preflight(
+                id,
+                sources.map((source) => source.id),
+            );
+            return { ...publish(catalog), preflight };
         }
         // Operator only. Never issue one AI summary request per notebook during discovery.
         if (name === 'describe-notebook' && args.length === 1) {

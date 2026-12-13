@@ -14,7 +14,7 @@ Use `agent-root`. Para começar, peça “Liste os notebooks e deixe-me escolher
 
 ## Configuração pelo operador
 
-1. Autentique a CLI `nlm` do projeto e o [perfil do Chrome](notebooklm-web-parity.md#instalação-para-consultas) com acesso ao mesmo notebook. Use `CONSULT_BROWSER_HISTORY=fresh` para as seleções vinculadas.
+1. Autentique a CLI `nlm` do projeto e o [perfil do Chrome](notebooklm-web-parity.md#instalação-para-consultas) com acesso ao mesmo notebook. O helper fixa `fresh` na consulta preparada, independentemente de `CONSULT_BROWSER_HISTORY` no ambiente do operador.
 2. Mantenha `NOTEBOOK_ID` e, para outros destinos, configure `CONSULT_ALLOWED_NOTEBOOK_IDS` com UUIDs separados por vírgulas. Para montar a linha completa em terminal interativo privado, use `npm run --silent consult -- suggest-notebook-policy`. Confirme a listagem da conta e escolha os números dos destinos adicionais. Revise e aplique a linha no ambiente local. O comando não edita arquivos. Uma vez autorizados, os destinos podem ser alternados pelo chat. Permissões da pipeline de publicação não concedem acesso consultivo.
 3. Para destinos de investigação dedicados, configure também `EVIDENCE_ISOLATED_NOTEBOOK_IDS`. O padrão não pode ser dedicado. Mantenha os títulos adequados para exposição ao chat. A lista do agente só contém destinos permitidos presentes na conta da CLI. O agente não lê nem modifica a configuração.
 4. Opcionalmente use `CONSULT_NOTEBOOK_DESCRIPTIONS` como objeto JSON de UUID em minúsculas para descrição local. Sem descrição, o catálogo mostra uma prévia de IA se o operador tiver solicitado `npm run --silent consult -- describe-notebook <uuid>`. Essa operação chama o provedor e armazena até 280 caracteres sanitizados para uso nas próximas listagens. Renove explicitamente a prévia quando o conteúdo mudar. Na ausência das duas, ficam título e contagem.
@@ -29,6 +29,8 @@ Login e catálogo usam o mesmo resolvedor de executável do projeto e o mesmo ar
 
 As listagens admitem uma segunda tentativa apenas para falha transitória reconhecida, dentro dos mesmos 30 segundos no total. O helper não repete a geração de resumos. Preserve o código e a fase, sem compartilhar saída bruta, títulos ou dados da conta.
 
+Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` compara os IDs dessa mesma listagem com os do perfil do Chrome antes de apresentar as opções. O diagnóstico é somente leitura. Fecha o navegador sem alterar fontes, conversa ou rascunhos. A listagem simples e a paginação local dispensam o navegador. O helper de consulta reconfere o inventário e exige conversa vazia antes do envio.
+
 | Código | Ação do operador |
 |---|---|
 | `CATALOG_AUTH` ou `CATALOG_PROFILE` | Confira perfil e diretório de dados. Para falha de autenticação, use `npm run nlm:login` no terminal do projeto. |
@@ -38,6 +40,9 @@ As listagens admitem uma segunda tentativa apenas para falha transitória reconh
 | `CATALOG_RATE_LIMIT` ou `CATALOG_SERVICE` | Aguarde a normalização do serviço. |
 | `CATALOG_UNAVAILABLE` | Confira os metadados e as permissões dos arquivos do catálogo. |
 | `CATALOG_CANCELLED` | Retome somente a pedido do desenvolvedor. |
+| `INVALID_BROWSER_MODE` | Ajuste `CONSULT_BROWSER_HEADLESS` para `true` ou `false` no ambiente do operador. |
+| `BROWSER_FRESH_CHAT` | Abra uma conversa vazia no perfil dedicado e valide com `check <uuid>`. Preserve o histórico. |
+| Demais `BROWSER_*` | Confira o [diagnóstico do navegador](notebooklm-web-parity.md#diagnóstico-e-limites) no perfil dedicado. |
 | `CATALOG_UNKNOWN` | Preserve o código de saída. Confira a instalação com `npm run doctor`. A causa continua indeterminada. |
 
 Se a falha ocorreu em `list-notebooks` ou `list-sources` antes do draft, com `submission: not_sent`, peça a retomada da seleção na mesma conversa após a correção. Preserve a escolha sobre os anexos e, se já houver pacote, seu identificador e hash. A preparação confere os arquivos originais antes da consulta.
@@ -50,7 +55,7 @@ Na raiz, use `npm run --silent consult --` seguido de um dos comandos.
 |---|---|
 | `list-notebooks` | Primeira página de destinos comuns com hash |
 | `list-notebooks --isolated` | Destinos dedicados |
-| `list-sources <hash-dos-notebooks> <uuid>` | Novo hash, total de fontes e grupos numerados |
+| `list-sources <hash-dos-notebooks> <uuid> [--preflight]` | Novo hash, total de fontes e grupos numerados. A opção verifica o navegador para a consulta preparada. |
 | `catalog-page <hash> <offset> [filtro]` | Página local de até 12 itens, busca por trecho de título |
 | `catalog-page <hash> <offset> [filtro] --projects` | Atalhos por título e grupos originais do catálogo de fontes |
 

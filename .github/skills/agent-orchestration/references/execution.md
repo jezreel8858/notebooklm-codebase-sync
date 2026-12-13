@@ -47,6 +47,7 @@ Use a primeira condição aplicável. Registre autorização e decisão humana s
 | Divergência após a conferência | INVALID_RECEIPT ou diagnóstico do host. Não avance. Preserve efeitos e vínculos, inclusive para recuperação de consulta, reconciliação de Jira ou PR e inspeção de trabalho local conforme o contrato. |
 | Mesmo recibo já aceito | Ignore a duplicata. Mesmo id com outro resultado exige reconciliação. |
 | CONSULT ou RECOVER_CONSULTATION com relatório íntegro, inclusive parcial ou com limpeza pendente | Apresente e pare conforme G11. Nenhuma etapa liberada. |
+| CONSULT bloqueado antes da reserva ou RECOVER_CONSULTATION com PREPARATION_NOT_SUBMITTED | Confira a [correção focal](continuity.md#correção-focal-de-handoff-da-consulta) antes de encerrar. RECOVER_ONLY permite apenas conferir a reserva com a mesma referência. |
 | Consulta incerta ou sem relatório após submissão | Preserve a reserva. Somente RECOVER_CONSULTATION, sem replay. |
 | Jira com efeito incerto, inclusive item de lote PARTIAL | Preserve cada item. Somente RECONCILE_PUBLICATION em leitura. |
 | PREVIEW_READY | Confira prévia, baseline e autorização exata conforme delivery.md antes de APPLY. |

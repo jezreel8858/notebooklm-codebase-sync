@@ -22,6 +22,8 @@ import {
     type BrowserSourceObservation,
 } from '../tools/consultation-browser-core.ts';
 import { isNotebookTarget } from '../tools/consultation-browser-ui.ts';
+import { browserReadiness, preflightBrowser } from '../tools/consultation-browser-preflight.ts';
+import { browserSettings, browserWorkerEnvironment } from '../tools/consultation-browser-settings.ts';
 import { normalizeReply } from '../tools/consultation-client.ts';
 
 function sample(answer: string, complete: boolean): BrowserSnapshot {
@@ -135,6 +137,76 @@ test('headless is default, explicit diagnostic mode is opt-in, and invalid setti
     assert.equal(parseBrowserHistory(undefined), 'fresh');
     assert.equal(parseBrowserHistory('continue'), 'continue');
     assert.throws(() => parseBrowserHistory('delete'));
+});
+
+test('prepared worker always starts fresh independently of the manual history setting', () => {
+    for (const history of [undefined, 'continue', '', 'invalid', 'fresh']) {
+        const env = { CONSULT_BROWSER_HISTORY: history, CONSULT_BROWSER_HEADLESS: 'false' };
+        const child = browserWorkerEnvironment(browserSettings(env, 'prepared'));
+        assert.equal(child.CONSULT_BROWSER_HISTORY, 'fresh');
+        assert.equal(child.CONSULT_BROWSER_HEADLESS, 'false');
+        assert.equal(env.CONSULT_BROWSER_HISTORY, history);
+    }
+    const manual = browserWorkerEnvironment(browserSettings({ CONSULT_BROWSER_HISTORY: 'continue' }, 'manual'));
+    assert.equal(manual.CONSULT_BROWSER_HISTORY, 'continue');
+    assert.throws(() => browserSettings({ CONSULT_BROWSER_HISTORY: '' }, 'manual'), {
+        code: 'INVALID_BROWSER_HISTORY',
+    });
+    assert.throws(() => browserSettings({ CONSULT_BROWSER_HEADLESS: '1' }, 'prepared'), {
+        code: 'INVALID_BROWSER_MODE',
+    });
+});
+
+test('browser preflight distinguishes history capability, identity, layout and drafts without sending', async () => {
+    const ready = {
+        history_stable: true,
+        chat_layout_known: true,
+        draft_present: false,
+        composer_idle: true,
+        prior_user_turns: 0,
+        prior_answers: 0,
+        history_control: false,
+        fresh_chat_control: false,
+        selected_sources: null,
+        source_identity: { inventory_count: 3, observed_count: 3, matched: true },
+        previous_answer: null,
+    };
+    const prior = { ...ready, prior_user_turns: 1, prior_answers: 1 };
+    assert.equal(browserReadiness(ready, 'fresh', true).fresh, 'empty');
+    assert.equal(browserReadiness(prior, 'fresh', true).failure, 'browser_fresh_chat');
+    assert.equal(browserReadiness({ ...prior, history_control: true }, 'fresh', true).fresh, 'menu');
+    assert.equal(browserReadiness({ ...prior, fresh_chat_control: true }, 'fresh', true).fresh, 'new_chat');
+    assert.equal(browserReadiness({ ...prior, selected_sources: 3 }, 'continue', false).failure, undefined);
+    assert.equal(browserReadiness(ready, 'continue', true).failure, 'browser_fresh_chat');
+    assert.deepEqual(
+        await preflightBrowser('notebook', ['one', 'two', 'three'], async (_, settings) => ({
+            ...browserReadiness(ready, settings.history, true),
+            private: 'hidden',
+        })),
+        { history_policy: 'fresh', fresh_chat: 'empty', query_submitted: false },
+    );
+    for (const [patch, code] of [
+        [{ chat_layout_known: false }, 'BROWSER_CHAT_LAYOUT'],
+        [{ history_stable: false }, 'BROWSER_HISTORY_UNSTABLE'],
+        [{ draft_present: true }, 'BROWSER_DRAFT_PRESENT'],
+        [{ composer_idle: false }, 'BROWSER_UI'],
+        [{ source_identity: { ...ready.source_identity, matched: false } }, 'BROWSER_SOURCES'],
+        [prior, 'BROWSER_FRESH_CHAT'],
+    ] as const) {
+        await assert.rejects(
+            preflightBrowser('notebook', ['source'], async (_, settings) => {
+                assert.equal(settings.history, 'fresh');
+                return browserReadiness({ ...ready, ...patch }, settings.history, true);
+            }),
+            { code, diagnostic: { phase: 'preparation', submission: 'not_sent' } },
+        );
+    }
+    await assert.rejects(
+        preflightBrowser('notebook', ['source'], async () => {
+            throw new Error('private');
+        }),
+        (error: Error) => !error.message.includes('private') && 'code' in error && error.code === 'BROWSER_UI',
+    );
 });
 
 test('composer requires a visible send state and vetoes stop, busy placeholder, and disabled input', () => {

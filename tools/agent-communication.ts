@@ -268,6 +268,43 @@ function implementationExchange(
         : 'INVALID_RECEIPT';
 }
 
+const legacyHistoryMessage = 'Seleção vinculada exige relatório e histórico fresh.';
+const beforeReservation = 'phase=preparation submission=not_sent';
+
+/** Only a reconciliation hint. A receipt cannot establish that no reservation exists. */
+function reconcilePreparation(
+    h: Record<string, unknown> & { payload: Record<string, unknown> },
+    r: Record<string, unknown>,
+) {
+    const { result, diagnostic } = r;
+    const ref = h.payload.prepared_ref;
+    if (
+        h.task !== 'CONSULT' ||
+        !hasReference(h.payload) ||
+        !isRecord(ref) ||
+        !isRecord(result) ||
+        result.status !== 'BLOQUEADO' ||
+        result.review != null ||
+        result.answer_markdown != null ||
+        result.request_id !== ref.request_id ||
+        result.sha256 !== ref.sha256 ||
+        result.source_receipt_id !== ref.source_receipt_id ||
+        !isRecord(diagnostic)
+    )
+        return false;
+    if (diagnostic.code === 'INVALID_PREPARATION')
+        return (
+            (result.transport_status === 'NOT_SENT' || result.transport_status === 'BLOQUEADO') &&
+            diagnostic.observed === beforeReservation + '\n' + legacyHistoryMessage
+        );
+    return (
+        result.transport_status === 'BLOQUEADO' &&
+        (diagnostic.code === 'PREPARATION_REPORT_REQUIRED' || diagnostic.code === 'INVALID_BROWSER_MODE') &&
+        text(diagnostic.observed) &&
+        diagnostic.observed.startsWith(beforeReservation + '\n')
+    );
+}
+
 function returnView(h: Record<string, unknown> & { payload: Record<string, unknown> }, original: unknown) {
     if (!isRecord(original)) return undefined;
     let view = original;
@@ -277,6 +314,22 @@ function returnView(h: Record<string, unknown> & { payload: Record<string, unkno
         view = { ...rest, agent: from, return_to: to };
     }
     if (!matchesReceipt(h, view)) return undefined;
+    // Older hosts returned an object instead of a scalar for this one pre-reservation error.
+    if (
+        h.task === 'CONSULT' &&
+        view.outcome === 'blocked' &&
+        isRecord(view.diagnostic) &&
+        view.diagnostic.code === 'INVALID_PREPARATION' &&
+        isDeepStrictEqual(view.diagnostic.observed, {
+            phase: 'preparation',
+            submission: 'not_sent',
+            message: legacyHistoryMessage,
+        })
+    ) {
+        const diagnostic = { ...view.diagnostic, observed: beforeReservation + '\n' + legacyHistoryMessage };
+        const projected: Record<string, unknown> = { ...view, diagnostic };
+        if (reconcilePreparation(h, projected)) return projected;
+    }
     if (h.task === 'CLASSIFY_INTENT' && view.outcome === 'completed' && isRecord(view.result)) {
         const result = routingView(h.payload, view.result, view.agent);
         return result && { ...view, result };
@@ -412,6 +465,7 @@ export function inspectExchange(h: unknown, r: unknown, accepted?: ReadonlyMap<s
     if (!validHandoff(h) || !validReceipt(r) || !matchesReceipt(h, r)) return 'INVALID_RECEIPT';
     if (accepted?.has(h.id)) return isDeepStrictEqual(accepted.get(h.id), r) ? 'DUPLICATE' : 'INVALID_RECEIPT';
     const { outcome, result } = r;
+    if (outcome === 'blocked' && reconcilePreparation(h, r)) return 'RECOVER_ONLY';
     if (outcome === 'blocked' || outcome === 'failed') return 'STOP';
     if (!isRecord(result)) return 'INVALID_RECEIPT';
     const status = result.status;

@@ -10,6 +10,9 @@ import {
     queryBrowserChat,
 } from './consultation-browser-core.ts';
 import { browserChat, browserPage, checkBrowserNotebook, openBrowser } from './consultation-browser-ui.ts';
+import { browserSettings } from './consultation-browser-settings.ts';
+import { inspectBrowser } from './consultation-browser-preflight.ts';
+import { PreparationError } from './consultation-paths.ts';
 import { isConsultationNotebookId, parseRequest } from './consultation-client.ts';
 import path from 'node:path';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
@@ -115,32 +118,11 @@ async function check(): Promise<void> {
     if (!isConsultationNotebookId(notebookId)) throw new BrowserFailure('browser_target');
     if (requested && !consultationTargetPolicy(process.env).allowedNotebookIds.includes(requested))
         throw new BrowserFailure('browser_target');
+    const settings = browserSettings(process.env, requested ? 'prepared' : 'manual');
     const ids = requested ? (await evidenceClient().list(requested, 30000)).map((s) => s.id) : undefined;
-    const headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
-    const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
-    const context = await openBrowser(headless);
-    try {
-        const result = await checkBrowserNotebook(await browserPage(context), notebookId, history, undefined, ids);
-        console.log(JSON.stringify({ headless, ...result }, null, 2));
-        const historyReady =
-            history === 'continue' ||
-            (result.prior_user_turns === 0 && result.prior_answers === 0) ||
-            result.fresh_chat_control ||
-            result.history_control;
-        if (
-            !result.composer_idle ||
-            (requested ? !result.source_identity?.matched || history !== 'fresh' : !result.selected_sources) ||
-            !result.history_stable ||
-            !result.chat_layout_known ||
-            result.draft_present ||
-            !historyReady ||
-            (result.previous_answer !== null && !result.previous_answer.complete)
-        ) {
-            process.exitCode = 1;
-        }
-    } finally {
-        await context.close();
-    }
+    const { observation, fresh, failure } = await inspectBrowser(notebookId, settings, ids);
+    console.log(JSON.stringify({ headless: settings.headless, ...observation, fresh_chat: fresh, failure }, null, 2));
+    if (failure) process.exitCode = 1;
 }
 
 /** Operator-only, read-only diagnosis of an existing failed browser consultation. */
@@ -191,8 +173,7 @@ async function inspectTurn(): Promise<void> {
     if (!target || !consultationTargetPolicy(process.env).allowedNotebookIds.includes(target)) {
         throw new BrowserFailure('browser_target');
     }
-    const headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
-    const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
+    const { headless, history } = browserSettings(process.env, 'prepared');
     const context = await openBrowser(headless);
     try {
         const observed = await checkBrowserNotebook(await browserPage(context), target, history, request.question);
@@ -221,7 +202,12 @@ if (
     process.exitCode = 1;
 } else {
     operation().catch((error: unknown) => {
-        const code = error instanceof BrowserFailure ? error.category : 'browser_ui';
+        const code =
+            error instanceof BrowserFailure
+                ? error.category
+                : error instanceof PreparationError
+                  ? error.code
+                  : 'browser_ui';
         process.stderr.write('Falha no adaptador local NotebookLM Browser: ' + code + '. Confira o guia.\n');
         process.exitCode = 1;
     });

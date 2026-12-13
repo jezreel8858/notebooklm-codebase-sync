@@ -512,7 +512,7 @@ function inspectAnswer(answer: Locator, capture: boolean) {
     return answer.evaluate(inspectBrowserAnswer, { selectors: browserChatDom, capture });
 }
 
-/** Operator-only read-only check. No fresh-chat click, prompt, or query is issued. */
+/** Read-only check. No fresh-chat click, source changes, prompt, or query. */
 export async function checkBrowserNotebook(
     page: Page,
     notebookId: string,

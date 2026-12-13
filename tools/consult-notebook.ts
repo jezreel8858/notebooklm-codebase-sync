@@ -4,7 +4,6 @@ import { catalogCommand, catalogCommands, suggestNotebookPolicy } from './consul
 import { consultationNlm, isolated } from './evidence-sources.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
-import { commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import {
     blocked,
@@ -28,7 +27,8 @@ import {
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
-import { parseBrowserHeadless, parseBrowserHistory } from './consultation-browser-core.ts';
+import { browserSettings, browserWorkerEnvironment, type BrowserSettings } from './consultation-browser-settings.ts';
+import { preflightBrowser } from './consultation-browser-preflight.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
 import { preparationReceipt } from './preparation-receipt.ts';
@@ -57,8 +57,8 @@ function sanitizeReportQuestion(text: string) {
     return createDiagnosticSanitizer(env.secrets)(text);
 }
 
-/** Only the reserved execution path starts the browser worker. */
-async function execute(input: () => unknown, sourceSession = false): Promise<ConsultationResult> {
+/** Only the reserved execution path can send a question to the worker. */
+async function execute(input: () => unknown, prepared?: BrowserSettings): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const controller = new AbortController();
     const abort = (): void => controller.abort();
@@ -69,7 +69,7 @@ async function execute(input: () => unknown, sourceSession = false): Promise<Con
         let request;
         try {
             request = parseRequest(input(), process.env.NOTEBOOK_ID);
-            if (request.sourcePlan && !sourceSession) throw new Error('Seleção exige uma preparação vinculada.');
+            if (request.sourcePlan && !prepared) throw new Error('Seleção exige uma preparação vinculada.');
         } catch {
             return blocked('INVALID_REQUEST', 'Pedido local inválido. Confira os parâmetros sem alterar a reserva.', {
                 phase: 'preparation',
@@ -77,7 +77,7 @@ async function execute(input: () => unknown, sourceSession = false): Promise<Con
             });
         }
         if (
-            !sourceSession &&
+            !prepared &&
             (isolated(request.notebookId, process.env) ||
                 fs.existsSync(
                     path.join(
@@ -94,28 +94,7 @@ async function execute(input: () => unknown, sourceSession = false): Promise<Con
                 submission: 'not_sent',
             });
         }
-        let headless: boolean;
-        try {
-            headless = parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS);
-        } catch {
-            return blocked('INVALID_BROWSER_MODE', 'CONSULT_BROWSER_HEADLESS deve ser true ou false.', {
-                phase: 'preparation',
-                submission: 'not_sent',
-            });
-        }
-        let history;
-        try {
-            history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
-        } catch {
-            return blocked('INVALID_BROWSER_HISTORY', 'CONSULT_BROWSER_HISTORY deve ser fresh ou continue.', {
-                phase: 'preparation',
-                submission: 'not_sent',
-            });
-        }
-        const env = commandEnvironment('browser', {
-            CONSULT_BROWSER_HEADLESS: String(headless),
-            CONSULT_BROWSER_HISTORY: history,
-        });
+        const env = browserWorkerEnvironment(prepared ?? browserSettings(process.env, 'manual'));
         transportInvoked = true;
         const result = await consultNotebook(request, {
             executable: process.execPath,
@@ -126,7 +105,9 @@ async function execute(input: () => unknown, sourceSession = false): Promise<Con
             sanitize: createDiagnosticSanitizer(envResult.secrets, env),
         });
         return { ...result, provider: 'browser' };
-    } catch {
+    } catch (error) {
+        if (!transportInvoked && error instanceof PreparationError)
+            return blocked(error.code, error.message, error.diagnostic);
         return blocked('LOCAL_FAILURE', 'Falha local na consulta. Confira ambiente e preserve a reserva.', {
             phase: 'local',
             submission: transportInvoked ? 'unknown' : 'not_sent',
@@ -142,11 +123,11 @@ async function main(): Promise<void> {
     if (name === '--help' && !args.length) {
         console.log(
             [
-                'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> | catalog-page <hash> <offset> [filtro] [--projects]',
+                'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
-                'Manual: npm run --silent consult -- <pedido> [--receipt-only [--report]]',
+                'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
-                'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> [--receipt-only]',
+                'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
                 'Para prepare e inspect-prepared, --receipt-yaml <id-handoff-atual> emite o recibo pronto.',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
@@ -176,6 +157,7 @@ async function main(): Promise<void> {
                 sanitize: createDiagnosticSanitizer(env.secrets),
                 stateFile: path.resolve(projectRoot, process.env.CONSULT_STATE_FILE || '.pipeline-state.json'),
                 descriptions: process.env.CONSULT_NOTEBOOK_DESCRIPTIONS,
+                preflight: preflightBrowser,
             }),
         );
         return;
@@ -258,7 +240,7 @@ async function main(): Promise<void> {
             directory,
             ref,
             rootAgent,
-            (request) => execute(() => request, true),
+            (request, settings) => execute(() => request, settings),
             {
                 targetPolicy,
                 recoverOnly: parsed.command === 'recover-prepared',

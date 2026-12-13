@@ -88,6 +88,54 @@ test('catalog is policy filtered, separates isolated notebooks and never generat
     await assert.rejects(cmd('catalog-page', normal.catalog_sha256, '0'));
 });
 
+test('preflight checks the authorized source inventory once and never runs during local paging', async (t) => {
+    const { options, calls, cmd } = setup(t);
+    const list = await cmd('list-notebooks');
+    assert('catalog_sha256' in list);
+    let inspected = 0;
+    const check = { history_policy: 'fresh', fresh_chat: 'empty', query_submitted: false };
+    const withCheck = {
+        ...options,
+        preflight: async (target: string, ids: string[]) => {
+            inspected++;
+            assert.equal(target, id);
+            assert.deepEqual(
+                ids,
+                rows.map((source) => source.id),
+            );
+            return check;
+        },
+    };
+    const args = [list.catalog_sha256, id, '--preflight'];
+    for (const invalid of [
+        [list.catalog_sha256, outsider, '--preflight'],
+        [list.catalog_sha256, dedicated, '--preflight'],
+        ['bad', id, '--preflight'],
+        [...args, '--preflight'],
+    ])
+        await assert.rejects(catalogCommand('list-sources', invalid, withCheck));
+    assert.equal(inspected, 0);
+    const sources = await catalogCommand('list-sources', args, withCheck);
+    assert('preflight' in sources);
+    assert.deepEqual(sources.preflight, check);
+    const page = await catalogCommand('catalog-page', [sources.catalog_sha256, '0', '--projects'], withCheck);
+    assert(!('preflight' in page));
+    assert.equal(inspected, 1);
+    assert.equal(calls.length, 2);
+    await assert.rejects(
+        catalogCommand('list-sources', args, {
+            ...options,
+            preflight: async () => {
+                throw new PreparationError('BROWSER_FRESH_CHAT', 'Verifique a conversa.');
+            },
+        }),
+        { code: 'BROWSER_FRESH_CHAT' },
+    );
+    const plain = await catalogCommand('list-sources', args.slice(0, 2), withCheck);
+    assert('catalog_sha256' in plain && plain.catalog_sha256 === sources.catalog_sha256);
+    assert.equal(inspected, 1);
+});
+
 test('groups require the same current notebook, confirmed IDs and titles, with individual fallback', async (t) => {
     const { cmd, calls } = setup(t);
     const list = await cmd('list-notebooks');

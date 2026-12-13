@@ -13,14 +13,30 @@ export function saveOnce(file: string, bytes: Buffer) {
     );
 }
 
-/** Local eligibility only. Do not test credentials or contact the server. */
+/** Local prerequisites only. Never expose a setting, test credentials or contact the server. */
+function jiraBlockers(issue: string, env: NodeJS.ProcessEnv) {
+    const blockers: string[] = [];
+    if (!jiraKey.test(issue)) blockers.push('JIRA_KEY_INVALID');
+    if (
+        !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(env.EVIDENCE_JIRA_ORIGIN ?? '') ||
+        !URL.canParse(env.EVIDENCE_JIRA_ORIGIN ?? '')
+    )
+        blockers.push('JIRA_HTTPS_ORIGIN_REQUIRED');
+    if (!/^(Basic|Bearer) [^\s]+$/.test(env.EVIDENCE_JIRA_AUTHORIZATION ?? ''))
+        blockers.push('JIRA_AUTH_FORMAT_REQUIRED');
+    if (!(env.EVIDENCE_JIRA_PROJECTS ?? '').split(',').some((s) => s.trim() === issue.split('-')[0]))
+        blockers.push('JIRA_PROJECT_NOT_ALLOWED');
+    return blockers;
+}
+
 export function jiraConfigured(issue: string, env: NodeJS.ProcessEnv) {
-    return (
-        jiraKey.test(issue) &&
-        /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(env.EVIDENCE_JIRA_ORIGIN ?? '') &&
-        /^(Basic|Bearer) [^\s]+$/.test(env.EVIDENCE_JIRA_AUTHORIZATION ?? '') &&
-        (env.EVIDENCE_JIRA_PROJECTS ?? '').split(',').some((s) => s.trim() === issue.split('-')[0])
-    );
+    return jiraBlockers(issue, env).length === 0;
+}
+
+export function imageRecoveryStatus(issue: string, env: NodeJS.ProcessEnv, platform = process.platform) {
+    const blockers = jiraBlockers(issue, env);
+    if (platform !== 'win32') blockers.unshift('WINDOWS_REQUIRED');
+    return { image_recovery: blockers.length === 0, image_recovery_blockers: blockers };
 }
 
 /** Read only selected IDs from the exact issue. Never follow attachment URLs or redirects. */

@@ -17,6 +17,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { consultationReport } from './consultation-report.ts';
+import { browserSettings, type BrowserSettings } from './consultation-browser-settings.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
@@ -824,7 +825,7 @@ export async function runPreparedConsultation(
     directory: string,
     ref: PreparedReference,
     rootAgent: string,
-    run: (request: ConsultationRequest) => Promise<ConsultationResult>,
+    run: (request: ConsultationRequest, settings: BrowserSettings) => Promise<ConsultationResult>,
     options: {
         targetPolicy: () => ConsultationTargetPolicy;
         recoverOnly?: boolean;
@@ -859,7 +860,10 @@ export async function runPreparedConsultation(
         }
     }
     if (options.retryNotSent && (options.recoverOnly || !options.sanitizeReportQuestion || !existing))
-        return invalid('Retomada exige falha pré-envio já registrada e relatório.');
+        throw new PreparationError(
+            'PREPARATION_RETRY_UNAVAILABLE',
+            'Retomada exige falha pré-envio já registrada e relatório. Confira a reserva da mesma referência.',
+        );
     if (options.recoverOnly && !existing) return recoverPreparedState(state);
     if (existing && !(options.retryNotSent && retryable(existing))) return finish(existing);
     if (preparation.resolved_notebook_id === null) {
@@ -876,6 +880,13 @@ export async function runPreparedConsultation(
         );
     }
     const { selection } = state;
+    if ((selection || digest || preparation.investigation.parent_checkpoint) && !options.sanitizeReportQuestion)
+        throw new PreparationError(
+            'PREPARATION_REPORT_REQUIRED',
+            'Esta preparação exige --receipt-only --report. Preserve a referência e confira a reserva.',
+        );
+    const env = options.evidenceEnv ?? process.env;
+    const settings = browserSettings(env, 'prepared');
     const submit = (temporary: string[] = []) => {
         const parent = preparation.investigation.parent_request_id;
         if (parent) {
@@ -897,24 +908,16 @@ export async function runPreparedConsultation(
         return runConsultationOnce(
             directory,
             ref.request_id,
-            () => run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }),
+            () => run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }, settings),
             ref.sha256,
             options.retryNotSent,
         );
     };
-    const env = options.evidenceEnv ?? process.env;
-    if (selection && (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh'))
-        return invalid('Seleção vinculada exige relatório e histórico fresh.');
     let previousSession: ReturnType<typeof verifyFollowUp>;
-    if (preparation.investigation.parent_checkpoint) {
-        if (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh')
-            return invalid('Aprofundamento exige relatório e conversa fresh.');
+    if (preparation.investigation.parent_checkpoint && options.sanitizeReportQuestion) {
         previousSession = verifyFollowUp(directory, ref.request_id, preparation, options.sanitizeReportQuestion);
     }
     if (digest) {
-        if (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh') {
-            return invalid('Evidências exigem relatório e conversa fresh.');
-        }
         let pack;
         try {
             pack = loadPack(directory, ref.request_id, rootAgent, digest);
@@ -931,7 +934,7 @@ export async function runPreparedConsultation(
                         digest,
                         ...(selection ? { catalog: selection.catalog } : {}),
                     },
-                    env,
+                    { ...env, CONSULT_BROWSER_HISTORY: settings.history },
                     options.evidenceRemote ?? evidenceClient(),
                 );
                 const receipt = await session.consult(pack, submit);

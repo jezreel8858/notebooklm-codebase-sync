@@ -511,6 +511,89 @@ test('a correlated envelope cannot replace the validation evidence, document pat
     }
 });
 
+test('a correlated rejection before reservation permits only recovery, including the legacy fresh diagnostic', () => {
+    const ref = {
+        request_id: 'prep-00000000-0000-4000-8000-000000000001',
+        sha256: 'a'.repeat(64),
+        source_receipt_id: 'T01-03-01',
+    };
+    const sent = {
+        id: 'T01-04-01',
+        from: 'agent-root',
+        to: 'notebooklm-consultant',
+        task: 'CONSULT',
+        payload: { prepared_ref: ref },
+    };
+    const result = { ...ref, status: 'BLOQUEADO', transport_status: 'NOT_SENT', review: null, answer_markdown: null };
+    const diagnostic = {
+        code: 'INVALID_PREPARATION',
+        observed: {
+            phase: 'preparation',
+            submission: 'not_sent',
+            message: 'Seleção vinculada exige relatório e histórico fresh.',
+        },
+        next_step: 'Gerar outro identificador',
+    };
+    const receipt = {
+        id: sent.id,
+        return_to: sent.from,
+        agent: sent.to,
+        task: sent.task,
+        outcome: 'blocked',
+        result,
+        diagnostic,
+    };
+    function assess(changes = {}, dispatch = {}) {
+        return checkWorkflow({
+            operation: 'validate_receipt',
+            handoff: { ...sent, ...dispatch },
+            selected_agent: sent.to,
+            message: stringify({ receipt: { ...receipt, ...changes } }, { lineWidth: 0 }),
+        });
+    }
+    assert.equal(assess(), 'RECOVER_ONLY');
+    for (const patch of [
+        { request_id: 'other' },
+        { sha256: 'b'.repeat(64) },
+        { source_receipt_id: sent.id },
+        { review: {} },
+        { transport_status: 'OK' },
+        { answer_markdown: 'answer' },
+    ])
+        assert.equal(assess({ result: { ...result, ...patch } }), 'INVALID_RECEIPT');
+    for (const patch of [{ phase: 'query' }, { submission: 'unknown' }, { message: 'other' }, { extra: 'other' }])
+        assert.equal(
+            assess({ diagnostic: { ...diagnostic, observed: { ...diagnostic.observed, ...patch } } }),
+            'INVALID_RECEIPT',
+        );
+    assert.equal(assess({}, { payload: { ...sent.payload, retry_not_sent: true } }), 'INVALID_RECEIPT');
+    const rejected = { ...result, transport_status: 'BLOQUEADO' };
+    const details = {
+        ...diagnostic,
+        code: 'PREPARATION_REPORT_REQUIRED',
+        observed: 'phase=preparation submission=not_sent\nFaltou --report',
+    };
+    assert.equal(assess({ result: rejected, diagnostic: details }), 'RECOVER_ONLY');
+    assert.equal(
+        assess({ result: rejected, diagnostic: { ...details, code: 'INVALID_BROWSER_MODE' } }),
+        'RECOVER_ONLY',
+    );
+    for (const code of [
+        'INVALID_PREPARATION',
+        'PREPARATION_NOT_SUBMITTED',
+        'PREPARATION_INTEGRITY',
+        'BROWSER_FRESH_CHAT',
+    ])
+        assert.equal(assess({ result: rejected, diagnostic: { ...details, code } }), 'STOP');
+    assert.equal(
+        assess(
+            { result: rejected, diagnostic: details, task: 'RECOVER_CONSULTATION' },
+            { task: 'RECOVER_CONSULTATION' },
+        ),
+        'STOP',
+    );
+});
+
 test('pending selection or consultation stays pending, uncertain effects and successful writes cannot be inferred', () => {
     const ref = {
         request_id: 'prep-00000000-0000-4000-8000-000000000001',

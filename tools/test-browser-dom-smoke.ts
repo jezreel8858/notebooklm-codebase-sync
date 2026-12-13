@@ -11,7 +11,9 @@ import {
 } from './consultation-browser-dom.ts';
 import { matchesBrowserInput } from './consultation-browser-core.ts';
 import { sourceControls, sourceIdentityCheck } from './consultation-browser-sources.ts';
-import { browserChat } from './consultation-browser-ui.ts';
+import { browserChat, checkBrowserNotebook } from './consultation-browser-ui.ts';
+import { browserReadiness } from './consultation-browser-preflight.ts';
+import { browserSettings } from './consultation-browser-settings.ts';
 
 interface SmokeLocator {
     fill(value: string): Promise<void>;
@@ -154,6 +156,27 @@ async function verifySubmitSelection(page: SmokePage) {
         getByRole: (role, options) => chromium.getByRole(role, options),
     };
     const submitted = () => page.locator('button[data-submitted]').count();
+    const { history } = browserSettings({ CONSULT_BROWSER_HISTORY: 'continue' }, 'prepared');
+    const prior = {
+        ...local,
+        goto: () => page.setContent(user + answer + '<div class="cover-subtitle-source-count">2 fontes</div>' + html),
+    };
+    const observed = await checkBrowserNotebook(
+        prior,
+        request.notebookId,
+        history,
+        undefined,
+        request.sourcePlan.available,
+    );
+    assert.equal(observed.source_identity?.matched, true);
+    assert.equal(browserReadiness(observed, history, true).failure, 'browser_fresh_chat');
+    assert.equal(observed.query_submitted, false);
+    assert.equal(await submitted(), 0);
+    await assert.rejects(browserChat(prior, request, history).prepare(), /browser_fresh_chat/);
+    assert.equal(await page.locator('input:checked').count(), 2);
+    assert.equal(await page.locator('textarea').inputValue(), '');
+    assert.equal(await page.locator('.from-user-message-card-content').count(), 1);
+    assert.equal(await submitted(), 0);
     const chat = browserChat(local, request, 'fresh');
     assert.equal(await chat.prepare(), 1);
     await chat.submit();

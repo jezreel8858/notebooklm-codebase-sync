@@ -9,13 +9,15 @@ import {
     consultationTargetPolicy,
     isPreparedId,
     loadPreparedConsultation,
+    PreparationError,
     verifyFollowUp,
 } from './consultation-preparation.ts';
 import { check } from './evidence-content.ts';
 import { buildPack, importChat, evidenceInbox, loadPack } from './evidence-pack.ts';
-import { collectJira, jiraConfigured, jiraKey } from './evidence-jira.ts';
+import { collectJira, imageRecoveryStatus, jiraKey } from './evidence-jira.ts';
 import { evidenceClient, sourceSession } from './evidence-sources.ts';
 import { asciiJson } from './consultation-output.ts';
+import { browserSettings } from './consultation-browser-settings.ts';
 
 async function main([command, id, root, receipt, hash, consent, ...extra]: string[]) {
     if (command === 'init' && root === undefined) {
@@ -29,7 +31,7 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
         return {
             ...result,
             inbox: '.pipeline-runtime/consultations/evidence/' + result.request_id + '/inbox',
-            ...(id ? { image_recovery: process.platform === 'win32' && jiraConfigured(id, process.env) } : {}),
+            ...(id ? imageRecoveryStatus(id, process.env) : {}),
         };
     }
     check(
@@ -74,7 +76,8 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
         evidenceClient(),
     );
     if (command === 'cleanup') return session.cleanup();
-    check((process.env.CONSULT_BROWSER_HISTORY ?? 'fresh') === 'fresh');
+    // Reject invalid browser mode before publishing. Prepared consultations always use a fresh chat.
+    browserSettings(process.env, 'prepared');
     verifyFollowUp(base, id, summary, createDiagnosticSanitizer(env.secrets));
     return session.publish(loadPack(base, id, root, digest));
 }
@@ -83,10 +86,11 @@ main(process.argv.slice(2))
     .then((result) => console.log(asciiJson(result)))
     .catch((error: unknown) => {
         // Neither remote diagnostics nor parser exceptions may echo content or credentials.
+        const modeError = error instanceof PreparationError && error.code === 'INVALID_BROWSER_MODE';
         const detail =
-            error instanceof Error && error.name === 'EvidenceError'
+            modeError || (error instanceof Error && error.name === 'EvidenceError')
                 ? error.message
                 : 'Falha local ou remota. Confira arquivos, permissões e sessão. Preserve recibos.';
-        console.log(asciiJson({ status: 'BLOCKED', detail }));
+        console.log(asciiJson({ status: 'BLOCKED', detail, ...(modeError ? { code: error.code } : {}) }));
         process.exitCode = 1;
     });

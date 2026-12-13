@@ -82,7 +82,7 @@ async function scanRows(initial: HTMLElement[], change: Change) {
     }
 }
 
-/** Operator preflight. Project only the comparison, never source names or identifiers. */
+/** Project only the comparison, never source names or identifiers. */
 export async function sourceIdentityCheck(rows: Rows, expected: string[]) {
     const observed = await rows.evaluateAll(scanRows, null);
     return {

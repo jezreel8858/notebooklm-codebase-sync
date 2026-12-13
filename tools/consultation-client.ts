@@ -130,14 +130,14 @@ export function parseRequest(value: unknown, defaultNotebookId?: string): Consul
     };
 }
 
-const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
+export const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
     browser_start: ['BROWSER_START', 'Chrome ou Playwright local indisponível. Confira o guia do navegador.'],
     browser_busy: ['BROWSER_BUSY', 'Perfil web em uso por outra operação. Preserve o pedido; não reenvie.'],
     browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
     browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
     browser_fresh_chat: [
         'BROWSER_FRESH_CHAT',
-        'Política fresh: não foi possível comprovar chat vazio/novo antes do envio.',
+        'Conversa vazia não comprovada. Abra uma nova conversa no perfil dedicado e confira com check <uuid>.',
     ],
     browser_history_unstable: [
         'BROWSER_HISTORY_UNSTABLE',

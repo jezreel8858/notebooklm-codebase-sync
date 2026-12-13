@@ -178,6 +178,20 @@ export function retryable(result: ConsultationResult | null) {
 
 export function readReservedConsultation(directory: string, name: string, binding?: string): ConsultationResult | null {
     const original = readAttempt(directory, name, binding);
+    // A surviving retry is evidence of a prior reservation even if the original files were lost.
+    if (
+        binding &&
+        !original &&
+        ['.retry.started', '.retry.result.json'].some((suffix) => fs.existsSync(path.join(directory, name + suffix)))
+    )
+        return blocked(
+            'PREPARATION_BINDING_MISMATCH',
+            'Retomada sem reserva original. Preserve os registros e confira o vínculo.',
+            {
+                phase: 'journal',
+                submission: 'unknown',
+            },
+        );
     if (!binding || !retryable(original)) return original;
     return readAttempt(directory, name, binding, true) ?? original;
 }
