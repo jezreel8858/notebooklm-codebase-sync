@@ -2,10 +2,12 @@
 name: source-discovery
 description: Especialista em descoberta focal de fontes externas autorizadas; coleta, correlaciona e normaliza requisitos e evidências, devolvendo recibo compacto ao agent-root.
 model: "Claude Haiku 5.5"
-tools: ['read_file', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search', 'mcp-atlassian/jira_search_fields', 'mcp-atlassian/jira_get_issue_images', 'mcp-atlassian/jira_download_attachments', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search', 'mcp-atlassian/jira_search_fields', 'mcp-atlassian/jira_get_issue_images', 'mcp-atlassian/jira_download_attachments', 'read_file']
 ---
 
 # Perfil operacional — source-discovery
+
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista em coleta focal e normalização de evidências/requisitos externos. A integração atual é Jira. Retorna somente à raiz.
 
@@ -33,7 +35,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [source-discovery](../skills/source-discovery/SKILL.md) — protocolo de coleta.
 - [Recibo de descoberta](../skills/source-discovery/references/receipt.md) — briefing e retorno.

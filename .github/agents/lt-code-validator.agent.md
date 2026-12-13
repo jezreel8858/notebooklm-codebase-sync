@@ -2,10 +2,12 @@
 name: lt-code-validator
 description: Validador independente de soluções técnicas; confronta a proposta NotebookLM com o código real dos clones em repos, refuta afirmações falsas e entrega desenho, impactos e plano verificáveis.
 model: "GPT-6.2 Sol"
-tools: ['read_file', 'file_search', 'grep_search', 'list_dir', 'create_file', 'run_in_terminal', 'context-mode/ctx_execute', 'context-mode/ctx_search', 'context-mode/ctx_batch', 'context-mode/ctx_resume']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'file_search', 'grep_search', 'list_dir', 'create_file', 'run_in_terminal', 'context-mode/ctx_execute', 'read_file']
 ---
 
 # Perfil operacional — lt-code-validator
+
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Validador independente de código e arquitetura. Trata o parecer Gemini como candidato, procura contraprovas e elabora recomendação corrigida sustentada.
 
@@ -33,7 +35,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [lt-code-validation](../skills/lt-code-validation/SKILL.md) — protocolo de evidências e dependências de inspeção/ledger.
 

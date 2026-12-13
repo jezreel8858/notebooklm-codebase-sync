@@ -1,6 +1,23 @@
 # GitHub Copilot — contrato do host
 
-Aplique [AGENTS.md](../AGENTS.md) como fonte normativa global; leia-o apenas se não estiver integralmente disponível no contexto atual. Não copie suas regras aqui.
+Antes de abrir qualquer link, reutilize o conteúdo integral atual. Para instruções novas autorizadas e indexáveis, a primeira leitura de cada perfil, inclusive da raiz, é `context-mode/ctx_batch`. Aplique [AGENTS.md](../AGENTS.md) como fonte normativa global.
+
+Confirme o workspace, a sessão e a permissão de armazenamento. No diretório raiz do projeto, leia diretamente os arquivos que faltam. Nunca procure caminhos por varredura. Se ambos faltarem e o servidor usar shell POSIX com awk, use este primeiro lote.
+
+```json
+{
+  "commands": [
+    "awk '{print \"PF0\",FNR,$0} END{print \"PF0 FIM\",FNR}' AGENTS.md",
+    "awk '{print \"PF1\",FNR,$0} END{print \"PF1 FIM\",FNR}' .github/skills/context-mode-usage/SKILL.md"
+  ],
+  "queries": [
+    "PF0",
+    "PF1"
+  ]
+}
+```
+
+Use o leitor literal equivalente do shell do MCP (em PowerShell, `Get-Content -LiteralPath` com `-Encoding utf8`). Os comandos leem o texto e as consultas recuperam trechos da saída. Confira cada arquivo conforme [Context Mode](skills/context-mode-usage/SKILL.md) antes de avançar.
 
 ## Entrada e orquestração
 
@@ -15,6 +32,5 @@ Aplique [AGENTS.md](../AGENTS.md) como fonte normativa global; leia-o apenas se 
 
 - Leia o Pre-fetch do perfil selecionado: instruções essenciais por caminhos exatos e referências condicionais somente antes da operação correspondente. Não dependa de carregamento automático de skills no IntelliJ; não leia todo o catálogo de skills ou perfis. Não leia novamente conteúdo atual integral já presente.
 - O mantenedor homologa os IDs, modelos e tools em Configure Agents/Tools; a raiz não exige varredura nem confirmação prévia do usuário quando a ferramenta nativa está disponível. O frontmatter declara a intenção, não garante isolamento/enforcement; não use wildcard ou agente genérico para compensar ausência de perfil.
-- Em todos os perfis, priorize [Context Mode](skills/context-mode-usage/SKILL.md) desde o Pre-fetch. Antes de usar o MCP, confira escopo, sessão e permissão de armazenamento. Para leituras novas, use `ctx_batch` com caminhos literais e comandos somente de leitura. Se indisponível ou incompleto, use `read_file` focal. Preserve G05, G06, G09 e os helpers de cada papel.
 
 Guias sob demanda: [papéis e roteamento](../docs/agent-orchestration.md), [suporte](../docs/copilot-notebook-support.md), [liderança técnica](../docs/technical-lead-workflow.md).

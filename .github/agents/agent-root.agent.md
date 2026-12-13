@@ -2,10 +2,12 @@
 name: agent-root
 description: Entrada única para suporte, liderança técnica e implementação vinculada. Executa a rota do agent-router e consolida recibos. Não investiga o domínio diretamente.
 model: "GPT-6.1 Terra"
-tools: ['run_subagent', 'read_file', 'workflow-contract/check_workflow', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'run_subagent', 'workflow-contract/check_workflow', 'read_file']
 ---
 
 # Perfil operacional — agent-root
+
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 
@@ -33,7 +35,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope, tarefas, recibo.
 - [agent-orchestration](../skills/agent-orchestration/SKILL.md) — contrato de entrada/recibo e exceções.
 - [Catálogo](catalog.yaml) — antes de qualquer despacho técnico.

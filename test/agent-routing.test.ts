@@ -882,11 +882,25 @@ test('every agent declares essential and phase-specific instructions with existi
     assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
 });
 
-test('every agent loads the common reading policy before role-specific instructions', () => {
-    const policy = '.github/skills/context-mode-usage/SKILL.md';
+test('Copilot starts with literal content reads of the two common prerequisites of every agent', () => {
+    const host = read('.github/copilot-instructions.md');
+    const example = /```json\s+([\s\S]*?)\s+```/.exec(host)?.[1];
+    assert(example);
+    const { commands, queries } = JSON.parse(example) as { commands: string[]; queries: string[] };
+    const paths = ['AGENTS.md', '.github/skills/context-mode-usage/SKILL.md'];
+    assert.deepEqual(queries, ['PF0', 'PF1']);
+    assert.deepEqual(
+        commands,
+        paths.map((file, i) => `awk '{print "PF${i}",FNR,$0} END{print "PF${i} FIM",FNR}' ${file}`),
+    );
     for (const [id, entry] of Object.entries(catalog.agents)) {
+        const { tools } = readProfile(entry.profile);
+        assert.equal(tools[0], 'context-mode/ctx_batch', id);
+        assert.equal(tools.at(-1), 'read_file', id);
+        const opening = read(entry.profile).split('# Perfil operacional')[1]?.split('## Escopo')[0] ?? '';
+        assert.match(opening, /`ctx_batch`[\s\S]*`ctx_search`[\s\S]*`read_file`/, id);
         const { essential } = prefetchPaths(entry.profile);
-        assert.deepEqual(essential.slice(0, 2), ['AGENTS.md', policy], id);
+        assert.deepEqual(essential.slice(0, 2), paths, id);
     }
 });
 

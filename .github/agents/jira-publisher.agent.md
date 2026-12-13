@@ -2,10 +2,12 @@
 name: jira-publisher
 description: Prepara e publica somente criação ou atualização textual de itens Jira explicitamente autorizados; valida alvo, campos, versão e resultado por integração dedicada.
 model: "Claude Haiku 5.5"
-tools: ['read_file', 'mcp-atlassian-write/jira_get_issue', 'mcp-atlassian-write/jira_get_project_issue_types', 'mcp-atlassian-write/jira_get_create_fields', 'mcp-atlassian-write/jira_create_issue', 'mcp-atlassian-write/jira_update_issue', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'mcp-atlassian-write/jira_get_issue', 'mcp-atlassian-write/jira_get_project_issue_types', 'mcp-atlassian-write/jira_get_create_fields', 'mcp-atlassian-write/jira_create_issue', 'mcp-atlassian-write/jira_update_issue', 'read_file']
 ---
 
 # Perfil operacional — jira-publisher
+
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica alterações autorizadas pela integração dedicada, sem alterar decisões técnicas.
 
@@ -33,7 +35,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [jira-mcp-usage](../skills/jira-mcp-usage/SKILL.md) — regras comuns de escopo e projeção; para escrita use o procedimento específico.
 - [Contrato de publicação](../skills/jira-mcp-usage/references/publication-contract.md) — prévia, autorização, resultado e continuidade.

@@ -2,10 +2,12 @@
 name: code-implementer
 description: Implementa e testa a correção vinculada em checkout independente e publica somente PR autorizado.
 model: "GPT-6.2 Sol"
-tools: ['read_file', 'file_search', 'grep_search', 'create_file', 'replace_string_in_file', 'run_in_terminal', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'file_search', 'grep_search', 'create_file', 'replace_string_in_file', 'run_in_terminal', 'read_file']
 ---
 
 # Perfil operacional — code-implementer
+
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista do workflow IMPLEMENTATION. Retorna diretamente à raiz de origem.
 
@@ -32,7 +34,7 @@ Verifique território, decisão, baseline e revisão antes de agir. Não aceite 
 ### Essencial
 
 - [Regras globais](../../AGENTS.md)
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md)
 - [Contrato de execução](../skills/code-implementation/references/contract.md)
 - [Procedimento](../skills/code-implementation/SKILL.md)

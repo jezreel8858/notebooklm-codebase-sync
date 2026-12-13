@@ -2,10 +2,12 @@
 name: docs-engineer
 description: Redige documentos técnicos e cards Jira a partir de fatos/pareceres autorizados; materializa somente Markdown no território documental local quando solicitado.
 model: "Claude Haiku 5.5"
-tools: ['read_file', 'create_file', 'replace_string_in_file', 'context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'create_file', 'replace_string_in_file', 'read_file']
 ---
 
 # Perfil operacional — docs-engineer
+
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Leia o conteúdo pelos caminhos exatos, sem listar diretórios. Busque lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
 
 Especialista em autoria e curadoria documental. Transforma fatos/pareceres utilizáveis em entregáveis, sem repetir investigação.
 
@@ -33,7 +35,7 @@ Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo in
 
 ### Essencial
 - [Regras globais](../../AGENTS.md) — conforme G05.
-- [Context Mode](../skills/context-mode-usage/SKILL.md) — priorize `ctx_batch` para leituras autorizadas do Pre-fetch. Use `read_file` como fallback.
+- [Context Mode](../skills/context-mode-usage/SKILL.md) — aplique também às leituras condicionais.
 - [Handoff comum](../skills/agent-orchestration/references/handoff.md) — envelope e diagnóstico.
 - [documentation-writing-patterns](../skills/documentation-writing-patterns/SKILL.md) — redação e integridade documental.
 - [Contrato de entrega](../skills/documentation-writing-patterns/references/delivery-contract.md) — entrada, retorno e limites.

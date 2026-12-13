@@ -17,8 +17,9 @@ Todos os perfis priorizam a [política de leitura](../.github/skills/context-mod
 | --- | --- |
 | Retomada no mesmo papel e pedido | `ctx_resume` para localizar o estado e depois conferir os recibos originais |
 | Fonte atual já indexada | `ctx_search` com fonte específica e sessão atual |
-| Leitura nova | `ctx_batch` com caminhos exatos e consultas focais |
-| Falha técnica ou resultado incompleto | `read_file` para completar a leitura autorizada |
+| Leitura nova | `ctx_batch` com leitura direta pelo caminho literal de cada arquivo da fase |
+| Lacuna | `ctx_search` na fonte exata da sessão ou lote focal nas linhas ausentes |
+| Falha técnica ou lacuna residual | `read_file` restrito ao que ainda falta |
 | Acesso negado ou identidade divergente | Interromper a operação |
 
 ### Limites por perfil
@@ -42,6 +43,10 @@ Selecione ferramenta antes da primeira leitura de dados, não depois de carregar
 Referências: [Context Mode v2.2.13 — ferramentas](https://github.com/mksglu/context-mode/blob/v2.2.13/docs/tools.md), [arquitetura](https://github.com/mksglu/context-mode/blob/v2.2.13/docs/how-it-works.md), [custom agents](https://docs.github.com/en/copilot/reference/custom-agents-configuration), [Agent Skills](https://agentskills.io/specification).
 
 ## Homologação seletiva
+
+No [primeiro lote do Copilot](../.github/copilot-instructions.md), confira em Input se os comandos leem arquivos. Listar nomes com `dir /s /b` e filtrar por `findstr` deixa os textos fora do lote. Em Output, reúna as linhas por marcador e confira a sequência até FIM. Uma consulta sem seção nova pode ter sido atendida em outra parte do mesmo retorno. Para uma linha cortada sem fonte pesquisável, restrinja o próximo lote à linha afetada, por exemplo `awk 'FNR==65 {print "PF5",FNR,$0}' .github/skills/source-discovery/references/receipt.md` com consulta `PF5` no perfil autorizado.
+
+Compare as leituras por agente e fase no [roteiro de roteamento](../eval/agent-routing/README.md), incluindo intervalos repetidos e volume devolvido. A ordem das ferramentas no perfil não garante a escolha no IntelliJ. Uma leitura integral pelo MCP também consome contexto.
 
 Use o [roteiro de suporte](../eval/copilot-support/README.md), [roteiro LT](../eval/technical-lead/README.md) e [comparação comportamental](../eval/agent-routing/README.md#avaliação-comparativa-de-comportamento): resultado curto, resultado longo com Mermaid/citações, vários alvos, fonte de índice ausente/stale, MCP indisponível e negativa de segurança. Compare mesma revisão de fixture, host/modelo, configurações e recorte. Registre chamadas reais (incluindo ctx_*), bytes de entrada/saída de ferramentas quando observáveis, releituras, latência, tokens/créditos e qualidade; null para o que o host não expõe. Não use ctx_stats como passo obrigatório nem afirme ganho só pela presença de ferramenta no perfil.
 
