@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — jira-publisher
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts jira-publisher PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` para falha ou lacuna residual.
 
 Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica alterações autorizadas pela integração dedicada, sem alterar decisões técnicas.
 
@@ -31,18 +31,17 @@ Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica
 
 ## Pre-fetch
 
-Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
-
 ### Essencial
-- `AGENTS.md` — conforme G05.
-- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
-- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
-- `.github/skills/jira-mcp-usage/SKILL.md` — regras comuns de escopo e projeção; para escrita use o procedimento específico.
-- `.github/skills/jira-mcp-usage/references/publication-contract.md` — prévia, autorização, resultado e continuidade.
-- `.github/skills/jira-mcp-usage/references/write-operations.md` — preflight e ferramentas autorizadas.
+- `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
+- `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
+- `.github/skills/agent-orchestration/references/handoff.md` — PFcomum. PFretificar apenas na retificação de recibo solicitada pela raiz.
+- `.github/skills/jira-mcp-usage/SKILL.md` — PFcomum para escopo e segurança da integração dedicada.
+- `.github/skills/jira-mcp-usage/references/publication-contract.md` — PFcomum e PFcontrole antes de operar, inclusive para reconciliação. Acrescente apenas PFprevia em PREPARE, PFaplicar em APPLY ou PFreconciliar em RECONCILE_PUBLICATION.
+- `.github/skills/jira-mcp-usage/references/write-operations.md` — Os mesmos recortes incluem limites, operação autorizada e verificação. Reconciliação é somente leitura.
 
 ### Condicional
-- `.github/skills/jira-writing-patterns/references/formatting.md` — quando houver descrição para converter/verificar; somente formato instalado.
+
+- `.github/skills/jira-writing-patterns/references/formatting.md` — PFformato para descrição e só a variante aplicável entre PFcloud, PFserver e PFportatil. Host desconhecido não libera publicação.
 
 ## Contrato de entrada
 

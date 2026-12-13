@@ -179,7 +179,7 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 | agent-root | Núcleo de orquestração, catálogo, execução | Continuidade; contratos da etapa e intake LT quando aplicável. |
 | agent-router | Núcleo, catálogo, referência de triagem | Nenhuma investigação do domínio. |
 | source-discovery | Skill e recibo de descoberta | Skill da fonte antes do acesso; intake LT quando necessário; mídia só quando pertinente. |
-| prompt-engineer | Engenharia de prompts, contrato de prompt e grounding | `ctx_execute` somente para catalog-page de fontes. Antes da síntese READY confira contrato de resposta, política de evidências, modo e extensão LT quando pertinente. |
+| prompt-engineer | Entrada, destino e recibo do contrato de prompt | Seleção e recuperação têm recortes próprios. REFINE_PROMPT carrega elicitação, depois grounding e publicação se aplicáveis. `ctx_execute` somente para catalog-page de fontes. |
 | notebooklm-consultant | Procedimento de terminal (contrato do consumidor) | Antes de normalizar: contrato/política de evidências e extensão LT; Context Mode: seleção antes da leitura de resultado utilizável/validado, com readPreparedResult para projeção volumosa. Não carrega contrato de autoria. |
 | lt-code-validator | Validação local e seleção de Context Mode antes da investigação | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
 | code-implementer | Execução vinculada, isolamento e entrega | Orientações do projeto após a resolução. |

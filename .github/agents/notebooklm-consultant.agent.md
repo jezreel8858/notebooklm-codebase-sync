@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — notebooklm-consultant
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts notebooklm-consultant PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` para falha ou lacuna residual.
 
 Especialista consultivo de submissão única ao NotebookLM, espera/recuperação e normalização de evidências. A autoria da pergunta pertence ao prompt-engineer.
 
@@ -31,21 +31,19 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 ## Pre-fetch
 
-Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
-
 ### Essencial
-- `AGENTS.md` — conforme G05.
-- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
-- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
-- `.github/skills/notebook-terminal/SKILL.md` — procedimento de consulta/recuperação antes de qualquer operação.
+- `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
+- `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
+- `.github/skills/agent-orchestration/references/handoff.md` — PFcomum. PFretificar apenas na retificação de recibo solicitada pela raiz.
+- `.github/skills/notebook-terminal/SKILL.md` — PFcomum para identidade e relatório. Antes do terminal, acrescente PFconsulta para CONSULT ou PFrecuperar para RECOVER_CONSULTATION. PFretorno antes de tratar a saída, inclusive falha ou pendência. PFresposta antes de ler o resultado validado.
 
 ### Condicional
 
-- `.github/skills/evidence-preparation/SKILL.md` — quando houver anexos do chat ou Jira, pacote ou referência de evidências.
-
-- `.github/skills/notebook-grounding/references/response-contract.md` — antes de normalizar resultado ou diagnóstico de retorno.
-- `.github/skills/notebook-grounding/references/evidence-policy.md` — antes de normalizar resultado ou diagnóstico de retorno.
-- `.github/skills/lt-demand-analysis/references/notebook-brief.md` — em TECHNICAL_LEAD, somente o contrato de retorno (seção Retorno à raiz de origem), inclusive em recuperação.
+- `.github/skills/evidence-preparation/SKILL.md` — PFevidencias para anexos, pacote ou referência de evidências.
+- `.github/skills/notebook-grounding/references/response-contract.md` — PFretorno para o recibo e diagnóstico. PFresposta ao normalizar resposta disponível.
+- `.github/skills/notebook-grounding/references/evidence-policy.md` — PFresposta para fundamentação e limites.
+- `.github/skills/lt-demand-analysis/references/notebook-brief.md` — PFlt antes de normalizar o retorno TECHNICAL_LEAD, inclusive na recuperação. Somente retorno à raiz.
+- `.github/skills/context-mode-usage/references/tool-routing.md` — PFprojecao antes de ctx_execute para project-prepared.
 
 ## Contrato de entrada
 

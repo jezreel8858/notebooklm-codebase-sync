@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — code-reviewer
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts code-reviewer PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` para falha ou lacuna residual.
 
 Especialista do workflow IMPLEMENTATION. Retorna diretamente à raiz de origem.
 
@@ -32,12 +32,11 @@ Verifique território, decisão, baseline e revisão antes de agir. Não aceite 
 ## Pre-fetch
 
 ### Essencial
-
-- `AGENTS.md`
-- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
-- `.github/skills/agent-orchestration/references/handoff.md`
-- `.github/skills/code-implementation/references/contract.md`
-- `.github/skills/code-review/SKILL.md`
+- `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
+- `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
+- `.github/skills/agent-orchestration/references/handoff.md` — PFcomum. PFretificar apenas na retificação de recibo solicitada pela raiz.
+- `.github/skills/code-implementation/references/contract.md` — PFcomum para autorização, revisão, despacho e recibos.
+- `.github/skills/code-review/SKILL.md` — PFcomum para revisão independente da implementação.
 
 ### Condicional
 

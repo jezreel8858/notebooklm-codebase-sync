@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — lt-code-validator
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts lt-code-validator PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` para falha ou lacuna residual.
 
 Validador independente de código e arquitetura. Trata o parecer Gemini como candidato, procura contraprovas e elabora recomendação corrigida sustentada.
 
@@ -31,20 +31,21 @@ Validador independente de código e arquitetura. Trata o parecer Gemini como can
 
 ## Pre-fetch
 
-Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
-
 ### Essencial
-- `AGENTS.md` — conforme G05.
-- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
-- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
-- `.github/skills/lt-code-validation/SKILL.md` — protocolo de evidências e dependências de inspeção/ledger.
+- `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
+- `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
+- `.github/skills/agent-orchestration/references/handoff.md` — PFcomum. PFretificar apenas na retificação de recibo solicitada pela raiz.
+- `.github/skills/lt-code-validation/SKILL.md` — PFcomum para limites, decisão e protocolo de leitura.
 
 ### Condicional
 
-- `.github/skills/code-implementation/references/contract.md` — antes de resolver alvos para IMPLEMENTATION.
-
-- `.github/skills/lt-solution-design/SKILL.md` — antes do desenho e parecer, inclusive retorno bloqueado/condicional; carregue somente riscos pertinentes.
-- `.github/skills/lt-solution-design/references/solution-contract.md` — antes de devolver o resultado da validação.
+- `.github/skills/code-implementation/references/contract.md` — PFexecucao antes de resolver alvos para IMPLEMENTATION.
+- `.github/skills/lt-solution-design/SKILL.md` — PFparecer antes de desenhar ou devolver parecer, inclusive bloqueado ou condicional. Leia somente riscos pertinentes.
+- `.github/skills/lt-solution-design/references/solution-contract.md` — PFparecer para o recibo. PFdesenho para desenho, plano ou solução solicitada.
+- `.github/skills/notebook-grounding/references/evidence-policy.md` — PFinspecao antes de investigar fontes ou código.
+- `.github/skills/lt-code-validation/references/local-inspection.md` — PFinspecao inclui identidade, revisão e verificação local.
+- `.github/skills/lt-code-validation/references/validation-ledger.md` — PFinspecao inclui o ledger e a cobertura mínima.
+- `.github/skills/context-mode-usage/references/tool-routing.md` — PFprojecao antes de ctx_execute para validação LT.
 
 ## Contrato de entrada
 

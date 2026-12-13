@@ -31,9 +31,7 @@ Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 
 ## Pre-fetch
 
-Reutilize cada recorte integral já presente na mesma revisão, inclusive ao receber uma autorização. Leia **um recorte por chamada** de `ctx_batch`, por exemplo `{"commands":["node tools/root-context.ts PFcomum"],"queries":["PFcomum"]}`. Troque apenas a chave PF nos dois lugares, conforme a fase abaixo. Nunca execute o leitor no terminal, derive argumentos de recibos ou peça todos os recortes.
-
-Ordene os blocos do lote pelo número. Confira chave, origem, sequência 1/N a N/N e `FIM` correspondente em cada bloco. Completo, prossiga sem busca ou releitura do arquivo. Se o leitor estiver indisponível, use os caminhos literais abaixo e os contratos do catálogo conforme Context Mode. Se faltar seção obrigatória, houver negativa ou divergência, pare conforme G05/G06.
+Reutilize cada recorte integral já presente na mesma revisão, inclusive ao receber uma autorização. Exemplo de `ctx_batch` para a raiz, `{"commands":["node tools/agent-context.ts agent-root PFinicio"],"queries":["PFinicio"]}`. Troque apenas a chave PF nos dois lugares, conforme a fase abaixo. Confira os blocos conforme Context Mode.
 
 ### Essencial
 - `AGENTS.md` — se faltarem ambos os primeiros arquivos, comece por PFinicio. Se faltar só um, leia apenas o arquivo ausente por caminho literal.
@@ -47,8 +45,8 @@ Ordene os blocos do lote pelo número. Confira chave, origem, sequência 1/N a N
 
 - `.github/skills/evidence-preparation/SKILL.md` — PFevidencias para anexos do chat ou Jira, pacote ou referência de evidências.
 - `.github/skills/agent-orchestration/references/continuity.md` — PFretomar na retomada ou mudança material. Acrescente somente o aplicável antes de agir. PFperda para lacuna de estado, PFdecisao após G11, PFaprofundar para pergunta complementar, PFprojecao para recuperar READY, PFcorrecao para corrigir handoff de consulta e PFmanual para alternativa manual.
-- `.github/skills/agent-orchestration/references/delivery.md` — somente modalidade diferente de CHAT, antes do despacho documental ou publicação.
-- `.github/skills/code-implementation/references/contract.md` — antes do workflow IMPLEMENTATION, incluindo revisão, correção e PR.
+- `.github/skills/agent-orchestration/references/delivery.md` — PFentrega somente em modalidade diferente de CHAT, antes do despacho documental ou publicação.
+- `.github/skills/code-implementation/references/contract.md` — PFexecucao antes do workflow IMPLEMENTATION, incluindo revisão, correção e PR.
 
 Antes de despachar ou validar, leia o recorte do contrato da etapa e de execution.md. Nas demais etapas leia o contrato indicado no catálogo. Em `INVALID_*`, `STOP`, erro RPC ou falha de despacho, leia PFfalha antes de decidir.
 

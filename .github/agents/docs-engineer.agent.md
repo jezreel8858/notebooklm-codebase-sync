@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — docs-engineer
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts docs-engineer PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` para falha ou lacuna residual.
 
 Especialista em autoria e curadoria documental. Transforma fatos/pareceres utilizáveis em entregáveis, sem repetir investigação.
 
@@ -31,19 +31,20 @@ Especialista em autoria e curadoria documental. Transforma fatos/pareceres utili
 
 ## Pre-fetch
 
-Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
-
 ### Essencial
-- `AGENTS.md` — conforme G05.
-- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
-- `.github/skills/agent-orchestration/references/handoff.md` — envelope e diagnóstico.
-- `.github/skills/documentation-writing-patterns/SKILL.md` — redação e integridade documental.
-- `.github/skills/documentation-writing-patterns/references/delivery-contract.md` — entrada, retorno e limites.
+- `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
+- `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
+- `.github/skills/agent-orchestration/references/handoff.md` — PFcomum. PFretificar apenas na retificação de recibo solicitada pela raiz.
+- `.github/skills/documentation-writing-patterns/SKILL.md` — PFcomum para autoria e limites.
+- `.github/skills/documentation-writing-patterns/references/delivery-contract.md` — PFcomum para entrada e retorno.
 
 ### Condicional
-- `.github/skills/documentation-writing-patterns/references/document-templates.md` — somente o tipo de Markdown solicitado.
-- `.github/skills/documentation-writing-patterns/references/local-materialization.md` — antes de criar/editar arquivo em MARKDOWN_FILE.
-- `.github/skills/jira-writing-patterns/SKILL.md` — em JIRA_DRAFT, JIRA_UPDATE ou JIRA_CREATE; carregue as referências pertinentes ao tipo e formato.
+
+- `.github/skills/documentation-writing-patterns/references/document-templates.md` — PFmodelo em Markdown e apenas a estrutura solicitada. Escolha PFsolucao, PFadr, PFplano, PFrunbook, PFpostmortem, PFregras, PFintegracao, PFtutorial, PFreferencia ou PFrfc.
+- `.github/skills/documentation-writing-patterns/references/local-materialization.md` — PFarquivo antes de criar ou editar em MARKDOWN_FILE.
+- `.github/skills/jira-writing-patterns/SKILL.md` — PFjira para JIRA_DRAFT, JIRA_UPDATE ou JIRA_CREATE.
+- `.github/skills/jira-writing-patterns/references/issue-templates.md` — PFjira inclui critérios comuns. Acrescente apenas o tipo pertinente entre PFepico, PFhistoria, PFtarefa, PFsubtarefa, PFbug, PFenabler e PFspike.
+- `.github/skills/jira-writing-patterns/references/formatting.md` — PFformato ao preparar descrição Jira e só a variante aplicável entre PFcloud, PFserver e PFportatil para host desconhecido.
 
 ## Contrato de entrada
 

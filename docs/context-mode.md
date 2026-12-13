@@ -17,7 +17,7 @@ Todos os perfis priorizam a [política de leitura](../.github/skills/context-mod
 | --- | --- |
 | Retomada no mesmo papel e pedido | `ctx_resume` para localizar o estado e depois conferir os recibos originais |
 | Fonte atual já indexada | `ctx_search` com fonte específica e sessão atual |
-| Leitura nova | `ctx_batch` com o recorte da fase no [Pre-fetch da raiz](../.github/agents/agent-root.agent.md#pre-fetch) ou leitura direta pelos caminhos literais aplicáveis |
+| Leitura nova | `ctx_batch` com o recorte da fase no Pre-fetch do perfil ativo ou leitura direta pelos caminhos literais aplicáveis |
 | Lacuna | `ctx_search` na fonte exata da sessão ou lote focal nas linhas ausentes |
 | Falha técnica ou lacuna residual | `read_file` restrito ao que ainda falta |
 | Acesso negado ou identidade divergente | Interromper a operação |
@@ -46,9 +46,11 @@ Referências: [Context Mode v2.2.13 — ferramentas](https://github.com/mksglu/c
 
 No [primeiro lote do Copilot](../.github/copilot-instructions.md), confira em Input se os comandos leem arquivos. Listar nomes com `dir /s /b` e filtrar por `findstr` deixa os textos fora do lote. Em Output, reúna as linhas por marcador e confira a sequência até FIM. Uma consulta sem seção nova pode ter sido atendida em outra parte do mesmo retorno. Para uma linha cortada sem fonte pesquisável, restrinja o próximo lote à linha afetada, por exemplo `awk 'FNR==65 {print "PF5",FNR,$0}' .github/skills/source-discovery/references/receipt.md` com consulta `PF5` no perfil autorizado.
 
-Para a raiz, confira se `ctx_batch` chamou `node tools/root-context.ts` com uma única chave do perfil. O leitor usa caminhos fixos e separa as instruções pelos títulos canônicos. Ao alterar títulos ou mover regras, atualize o [mapa de seções](../tools/root-context.ts) e rode `node --test test/root-context.test.ts`. Confira se o lote devolveu todos os blocos numerados, mesmo fora de ordem. Cada recorte cabe em 15 KiB, com margem para o cabeçalho do MCP. Esse limite se aplica às instruções de `ctx_batch`. As metas menores de `ctx_execute` continuam valendo para as projeções de dados.
+Nos dez perfis, confira se `ctx_batch` chamou `node tools/agent-context.ts` com o ID do próprio perfil e uma única chave do seu Pre-fetch. Por exemplo, `node tools/agent-context.ts prompt-engineer PFrecuperar` seleciona a recuperação de READY. O mesmo nome de fase pode ter conteúdo diferente em outro papel. Confira perfil, chave e blocos numerados no retorno, mesmo fora de ordem. Não busque outra cópia de um lote completo.
 
-Compare as leituras por agente e fase no [roteiro de medição](../eval/agent-routing/README.md#contexto-da-raiz-no-copilot), incluindo intervalos repetidos e volume devolvido. A ordem das ferramentas no perfil não garante a escolha no IntelliJ. Uma leitura integral pelo MCP também consome contexto.
+O leitor aceita apenas combinações cadastradas e arquivos fixos na raiz do projeto. O ID recebido seleciona o conteúdo. A verificação de quem invocou a ferramenta e o isolamento do processo cabem ao host. Ao alterar títulos ou mover regras, atualize o [mapa de seções](../tools/agent-context.ts) e rode `node --test test/agent-context.test.ts test/agent-routing.test.ts`. Cada recorte cabe em 15 KiB, com margem para o cabeçalho do MCP. Esse limite se aplica às instruções de `ctx_batch`. As metas menores de `ctx_execute` continuam valendo para as projeções de dados.
+
+Compare as leituras por agente e fase no [roteiro de medição](../eval/agent-routing/README.md#contexto-por-perfil-no-copilot), incluindo intervalos repetidos e volume devolvido. A ordem das ferramentas no perfil não garante a escolha no IntelliJ. Uma leitura integral pelo MCP também consome contexto.
 
 Use o [roteiro de suporte](../eval/copilot-support/README.md), [roteiro LT](../eval/technical-lead/README.md) e [comparação comportamental](../eval/agent-routing/README.md#avaliação-comparativa-de-comportamento): resultado curto, resultado longo com Mermaid/citações, vários alvos, fonte de índice ausente/stale, MCP indisponível e negativa de segurança. Compare mesma revisão de fixture, host/modelo, configurações e recorte. Registre chamadas reais (incluindo ctx_*), bytes de entrada/saída de ferramentas quando observáveis, releituras, latência, tokens/créditos e qualidade; null para o que o host não expõe. Não use ctx_stats como passo obrigatório nem afirme ganho só pela presença de ferramenta no perfil.
 

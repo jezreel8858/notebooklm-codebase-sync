@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — agent-router
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável do Pre-fetch, inclusive para `AGENTS.md` e Context Mode. Use os caminhos literais do Pre-fetch a partir da raiz do projeto, sem trocar prefixos nem listar diretórios. Um título isolado não comprova leitura integral. Recupere lacunas no próprio lote com `ctx_search` quando possível. Reserve `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts agent-router PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` para falha ou lacuna residual.
 
 Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a rota.
 
@@ -31,15 +31,13 @@ Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a 
 
 ## Pre-fetch
 
-Siga G05: essencial na ativação, condicional antes da fase; reuse conteúdo integral atual.
-
 ### Essencial
-- `AGENTS.md` — conforme G05.
-- `.github/skills/context-mode-usage/SKILL.md` — aplique também às leituras condicionais.
-- `.github/skills/agent-orchestration/references/handoff.md` — envelope, tarefas, recibo.
-- `.github/skills/agent-orchestration/SKILL.md` — briefing e recibo de rota.
-- `.github/agents/catalog.yaml` — IDs e rotas.
-- `.github/skills/agent-orchestration/references/routing.md` — critérios de seleção.
+- `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
+- `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
+- `.github/skills/agent-orchestration/references/handoff.md` — PFcomum. PFretificar apenas na retificação de recibo solicitada pela raiz.
+- `.github/skills/agent-orchestration/SKILL.md` — PFcomum para briefing e recibo de rota.
+- `.github/agents/catalog.yaml` — PFcatalogo antes de classificar.
+- `.github/skills/agent-orchestration/references/routing.md` — PFtriagem para precedência, modalidade de entrega e conferência da saída.
 
 ## Contrato de entrada
 

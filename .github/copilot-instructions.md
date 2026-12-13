@@ -2,7 +2,7 @@
 
 Antes de abrir qualquer link, reutilize o conteúdo integral atual. Para instruções novas autorizadas e indexáveis, a primeira leitura de cada perfil, inclusive da raiz, é `context-mode/ctx_batch`. Aplique [AGENTS.md](../AGENTS.md) como fonte normativa global.
 
-Confirme o workspace, a sessão e a permissão de armazenamento. Na raiz do projeto, leia somente os arquivos que faltam. Nunca procure caminhos por varredura. Para agent-root, use os recortes do Pre-fetch do perfil. Para os demais perfis, se ambos faltarem e o servidor usar shell POSIX com awk, use este primeiro lote.
+Confirme o workspace, a sessão e a permissão de armazenamento. Use os recortes do Pre-fetch do próprio perfil, começando por `PFinicio` se faltarem os dois primeiros arquivos. Confira o perfil, a chave e todos os blocos numerados até FIM. Nunca procure caminhos por varredura. Somente em indisponibilidade técnica do leitor, se ambos faltarem e o servidor usar shell POSIX com awk, use o lote alternativo abaixo.
 
 ```json
 {
