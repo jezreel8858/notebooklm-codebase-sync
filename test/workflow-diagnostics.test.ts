@@ -320,7 +320,14 @@ function discoveryFaults() {
         RECEIPT_STATUS: correct('status', work({ jira_retrieval: { ...jira, status: 'PARTIAL' } })),
         DISCOVERY_STATUS: correct('status', discover({ status: secret })),
         DISCOVERY_SOURCES: verify('sources', discover({ sources: [{ type: 'JIRA', reference: 'TEAM-2' }] })),
-        DISCOVERY_FINDINGS: correct('findings', discover({ findings: [fact, fact] })),
+        DISCOVERY_FINDINGS: correct('findings', discover({ findings: [null] })),
+        FINDING_ID: verify('findings[].id', discover({ findings: [fact, fact] })),
+        FINDING_KIND: correct('findings[].kind', discover({ findings: [{ ...fact, kind: secret }] })),
+        FINDING_STATEMENT: correct('findings[].statement', discover({ findings: [{ ...fact, statement: '' }] })),
+        FINDING_ORIGIN: verify(
+            'findings[].origin_ref',
+            discover({ findings: [{ ...fact, origin_ref: 'TEAM-2:description' }] }),
+        ),
         DISCOVERY_ATTACHMENTS: correct('attachments', discover({ attachments: null })),
         ATTACHMENT_COUNT: correct('attachments.discovered', inventory({ discovered: 0 })),
         ATTACHMENT_ANALYZED: correct('attachments.analyzed', inventory({ analyzed: 1 })),
@@ -335,7 +342,10 @@ function discoveryFaults() {
             media({ image: { download: 'FAILED', visual: 'VERIFIED' } }),
         ),
         ATTACHMENT_REASON: correct('attachments.items[].reason', media({ reason: '' })),
-        ATTACHMENT_OBSERVATION: correct('attachments.items[].observation', media({ status: 'ANALYZED' })),
+        ATTACHMENT_OBSERVATION: correct(
+            'attachments.items[].observation',
+            inventory({ analyzed: 1, omitted: 0, items: [{ ...item, status: 'ANALYZED' }] }),
+        ),
         ATTACHMENT_LINK: verify(
             'findings[].attachment_ref',
             discover({ findings: [{ ...fact, attachment_ref: item.id }] }),
@@ -865,6 +875,55 @@ test('discovery separates faulty inputs, unverified evidence and the materiality
         rejects(input, 'INVALID_RECEIPT', code);
     const partial = { ...report, coverage: [{ ...coverage[0], missing_or_omitted: [secret] }] };
     assert.equal(checkWorkflow(received('DISCOVER', support, partial, { outcome: 'partial' })), 'CHECK_GAPS');
+});
+
+test('one DISCOVER rectification reports unsupported kinds and all linked gaps without claiming visual access', () => {
+    const { result, discover, fact, item } = discoverySamples();
+    const findings = [
+        fact,
+        { ...fact, id: 'F02', attachment_ref: item.id },
+        { ...fact, id: 'F03', kind: 'REQUIREMENT_CANDIDATE' },
+        { ...fact, id: 'F04', kind: 'CONTEXT' },
+    ];
+    const media = {
+        id: item.id,
+        attachment_id: item.attachment_id,
+        issue: key,
+        materiality: 'REQUIRED',
+        status: 'DOWNLOADED_NOT_VERIFIED',
+        image: { download: 'DOWNLOADED', visual: 'NOT_VERIFIED' },
+        observation: secret,
+    };
+    const original = discover({ findings, attachments: { discovered: 1, analyzed: 0, omitted: 0, items: [media] } });
+    const [reply] = run([rpc(original)]);
+    const related = (
+        [
+            'ATTACHMENT_STATUS',
+            'ATTACHMENT_IMAGE',
+            'ATTACHMENT_REASON',
+            'REQUIRED_ATTACHMENT',
+            'ATTACHMENT_OMITTED',
+            'ATTACHMENT_LINK',
+        ] as const
+    ).map(diagnostic);
+    const info = { ...diagnostic('FINDING_KIND'), related };
+    assert.equal(reply?.result?.isError, true);
+    assert.deepEqual(reply?.result?.structuredContent, { decision: 'INVALID_RECEIPT', ...info });
+    assert.deepEqual(JSON.parse(reply!.result!.content[1]!.text), info);
+    assert.match(info.expected, /OBSERVED, REPORTED, INFERRED ou CONFLICT/);
+    assert.equal(related.find((d) => d.code === 'REQUIRED_ATTACHMENT')?.action, 'STOP');
+    rejects(discover({ findings: [{ ...fact, attachment_ref: secret }] }), 'INVALID_RECEIPT', 'ATTACHMENT_LINK');
+    const corrected = {
+        ...result,
+        status: 'PARTIAL',
+        limitations: [secret],
+        findings: [fact, { ...fact, id: 'F02', attachment_ref: null }],
+        attachments: {
+            ...result.attachments,
+            items: [{ ...item, materiality: 'REQUIRED', image: { download: 'DOWNLOADED', visual: 'UNAVAILABLE' } }],
+        },
+    };
+    rejects(received('DISCOVER', discovery, corrected, { outcome: 'partial' }), 'STOP', 'REQUIRED_ATTACHMENT');
 });
 
 test('a later round must bind the parent, original issue and preparation before review', () => {

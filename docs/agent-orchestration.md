@@ -133,6 +133,8 @@ O servidor confere também os tipos e campos declarados em `inputSchema`, inclus
 
 A [matriz de rejeições](../test/workflow-diagnostics.test.ts) exige um cenário executável por código. Rode `node --test test/workflow-diagnostics.test.ts` para conferir a decisão, o campo, o responsável e a ação. O teste usa o servidor stdio para chamadas e erros JSON-RPC. A comparação com recibos já aceitos pertence ao host, que mantém esse histórico. A matriz cobre o vocabulário versionado e não mede a execução de cada cliente na IDE.
 
+Em DISCOVER, `FINDING_KIND` aponta `receipt.result.findings[].kind` e informa os quatro tipos permitidos. Quando há outros problemas relacionados nos achados e anexos, `related` reúne diagnósticos distintos para a mesma conferência. O código principal continua disponível. A lista não libera a consulta e não substitui a revalidação integral do retorno.
+
 Por exemplo, um estado de descoberta desconhecido com cobertura válida produz o seguinte retorno estruturado.
 
 ```json

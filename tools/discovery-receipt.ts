@@ -23,24 +23,22 @@ function hasOrigin(value: unknown, keys: ReadonlySet<string>) {
     return !named || keys.has(named);
 }
 
-type Finding = { origin_ref: string; attachment_ref?: string | null };
-function findings(value: unknown, keys: ReadonlySet<string>): value is Finding[] {
+type Finding = { origin_ref: unknown; attachment_ref?: string | null };
+function findings(value: unknown, keys: ReadonlySet<string>, issues: Set<Problem>): value is Finding[] {
     if (!Array.isArray(value)) return false;
     const ids = new Set<string>();
     for (const item of value as unknown[]) {
-        if (
-            !isRecord(item) ||
-            !text(item.id) ||
-            !/^F\d{2,5}$/.test(item.id) ||
-            ids.has(item.id) ||
-            !text(item.kind) ||
-            !['OBSERVED', 'REPORTED', 'INFERRED', 'CONFLICT'].includes(item.kind) ||
-            !text(item.statement) ||
-            !hasOrigin(item.origin_ref, keys) ||
-            (item.attachment_ref != null && (!text(item.attachment_ref) || !/^ATT\d{2,5}$/.test(item.attachment_ref)))
-        )
+        if (!isRecord(item)) return false;
+        if (!text(item.id) || !/^F\d{2,5}$/.test(item.id) || ids.has(item.id)) issues.add('FINDING_ID');
+        else ids.add(item.id);
+        if (!text(item.kind) || !['OBSERVED', 'REPORTED', 'INFERRED', 'CONFLICT'].includes(item.kind))
+            issues.add('FINDING_KIND');
+        if (!text(item.statement)) issues.add('FINDING_STATEMENT');
+        if (!hasOrigin(item.origin_ref, keys)) issues.add('FINDING_ORIGIN');
+        if (item.attachment_ref != null && (!text(item.attachment_ref) || !/^ATT\d{2,5}$/.test(item.attachment_ref))) {
+            issues.add('ATTACHMENT_LINK');
             return false;
-        ids.add(item.id);
+        }
     }
     return true;
 }
@@ -85,6 +83,7 @@ function inventoryProblem(
     result: Fields,
     keys: ReadonlySet<string>,
     facts: Finding[],
+    issues: Set<Problem>,
 ): Problem | undefined {
     const data = result.attachments;
     // Old partial returns may describe a gap, never attest a file without an inventory.
@@ -106,26 +105,30 @@ function inventoryProblem(
         if (!text(item.issue) || !keys.has(item.issue)) return 'ATTACHMENT_ISSUE';
         if (!text(item.attachment_id)) return 'ATTACHMENT_SOURCE';
         if (item.materiality !== 'OPTIONAL' && item.materiality !== 'REQUIRED') return 'ATTACHMENT_MATERIALITY';
-        if (item.status !== 'ANALYZED' && item.status !== 'OMITTED') return 'ATTACHMENT_STATUS';
-        if (!imageObservation(item)) return 'ATTACHMENT_IMAGE';
+        if (item.status !== 'ANALYZED' && item.status !== 'OMITTED') {
+            // This drift explicitly says no visual evidence. Report associated gaps, never accept it.
+            if (item.status !== 'DOWNLOADED_NOT_VERIFIED') return 'ATTACHMENT_STATUS';
+            issues.add('ATTACHMENT_STATUS');
+        }
+        if (!imageObservation(item)) issues.add('ATTACHMENT_IMAGE');
         const key = item.issue + ':' + item.attachment_id;
         if (seen.has(key)) return 'ATTACHMENT_SOURCE';
         seen.add(key);
         ids.add(item.id);
         if (item.status === 'ANALYZED') {
-            if (!text(item.observation)) return 'ATTACHMENT_OBSERVATION';
+            if (!text(item.observation)) issues.add('ATTACHMENT_OBSERVATION');
             read.set(item.id, item.issue);
         } else {
-            if (!text(item.reason)) return 'ATTACHMENT_REASON';
-            if (item.materiality === 'REQUIRED' && result.status !== 'PARTIAL') return 'REQUIRED_ATTACHMENT';
+            if (!text(item.reason)) issues.add('ATTACHMENT_REASON');
+            if (item.materiality === 'REQUIRED' && result.status !== 'PARTIAL') issues.add('REQUIRED_ATTACHMENT');
         }
     }
-    if (data.analyzed !== read.size) return 'ATTACHMENT_ANALYZED';
-    if (data.omitted !== items.length - read.size) return 'ATTACHMENT_OMITTED';
+    if (data.analyzed !== read.size) issues.add('ATTACHMENT_ANALYZED');
+    if (data.omitted !== items.length - read.size) issues.add('ATTACHMENT_OMITTED');
     for (const fact of facts) {
         if (fact.attachment_ref == null) continue;
         const key = read.get(fact.attachment_ref);
-        if (!key || !hasOrigin(fact.origin_ref, new Set([key]))) return 'ATTACHMENT_LINK';
+        if (!key || !hasOrigin(fact.origin_ref, new Set([key]))) issues.add('ATTACHMENT_LINK');
     }
     return undefined;
 }
@@ -202,7 +205,7 @@ export function missingRequiredAttachment(result: Fields) {
 }
 
 /** Return fixed field paths only. The root still assesses authority and material gaps. */
-export function discoveryProblem(payload: Fields, result: Fields): Problem | undefined {
+export function discoveryProblem(payload: Fields, result: Fields, issues = new Set<Problem>()): Problem | undefined {
     const { workflow, sources, intake, limitations } = result;
     if (workflow !== payload.workflow) return 'RECEIPT_WORKFLOW';
     if (!text(result.objective)) return 'RECEIPT_OBJECTIVE';
@@ -231,9 +234,10 @@ export function discoveryProblem(payload: Fields, result: Fields): Problem | und
         keys.add(source.reference);
     }
     const facts = result.findings === undefined ? [] : result.findings;
-    if (!findings(facts, keys)) return 'DISCOVERY_FINDINGS';
-    const issue = inventoryProblem(payload, result, keys, facts);
-    if (issue) return issue;
+    if (!findings(facts, keys, issues)) return issues.values().next().value ?? 'DISCOVERY_FINDINGS';
+    const issue = inventoryProblem(payload, result, keys, facts, issues);
+    if (issue) issues.add(issue);
+    if (issues.size) return issues.values().next().value;
     const first: unknown = requested[0];
     const principal = payload.issue_key ?? (isRecord(first) ? first.reference : null);
     if (!text(principal) || !keys.has(principal) || (keys.size !== requested.length && result.status !== 'PARTIAL'))

@@ -30,6 +30,8 @@ Em `INVALID_*` ou `STOP`, leia `structuredContent` ou o segundo item JSON de `co
 | `RECONCILE` | Preserve o efeito ou a incerteza. Use somente a recuperação ou reconciliação autorizada em [continuidade](continuity.md). |
 | `STOP` | Preserve o bloqueio. Informe a causa verificada, o efeito conhecido ou incerto e o dado necessário para retomada. |
 
+Em DISCOVER, confira também `related` quando presente. Reúna os campos e regras de apresentação em um único pedido de retificação ao emissor. Confira os vínculos antes de solicitar a correção. Qualquer STOP mantém a suspensão mesmo após corrigir o formato. Para REQUIRED sem leitura, preserve a materialidade e informe qual evidência ainda falta.
+
 Limite a uma correção de entrada ou retificação por tentativa. Revalide a operação completa antes de avançar e confira os demais campos contra o original. Nova rejeição suspende a etapa. Nunca repita coleta, consulta, implementação ou publicação para sanar formato. Valem sempre a autorização humana, a identidade observada e o contrato de efeito, inclusive se a falha indicada for apenas sintática.
 
 ## Conferência de retorno

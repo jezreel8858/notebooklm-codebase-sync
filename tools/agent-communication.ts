@@ -1,6 +1,6 @@
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
-import { invalidReceipt, problem, type Problem } from './workflow-diagnostics.ts';
+import { diagnostic, invalidReceipt, problem, type Problem } from './workflow-diagnostics.ts';
 import { discoveryView, missingRequiredAttachment, discoveryProblem } from './discovery-receipt.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
 import { jiraKey } from './evidence-jira.ts';
@@ -619,8 +619,13 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
             return issue ? invalidReceipt(issue) : 'COMPLETE';
         }
         case 'source-discovery': {
-            const issue = discoveryProblem(p, result);
-            if (issue) return invalidReceipt(issue);
+            const issues = new Set<Problem>();
+            const issue = discoveryProblem(p, result, issues);
+            if (issue) {
+                issues.delete(issue);
+                const failure = invalidReceipt(issue);
+                return issues.size ? { ...failure, related: Array.from(issues, diagnostic) } : failure;
+            }
             if (status === 'PARTIAL' && outcome === 'partial')
                 return missingRequiredAttachment(result) ? problem('STOP', 'REQUIRED_ATTACHMENT') : 'CHECK_GAPS';
             if (status === 'COMPLETE_FOR_SCOPE' && outcome === 'completed') return 'COMPLETE';

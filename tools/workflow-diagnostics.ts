@@ -245,8 +245,24 @@ export const workflowProblems = {
     ],
     DISCOVERY_FINDINGS: [
         'receipt.result.findings',
-        'Achados Fxx únicos, com tipo, texto e origem autorizada, ou requisitos e aceites no intake LT.',
+        'Lista de achados ou, em LT, requisitos e aceites no intake.',
         'REQUEST_CORRECTION',
+    ],
+    FINDING_ID: ['receipt.result.findings[].id', 'Identificador Fxx único por achado.', 'VERIFY_BINDING'],
+    FINDING_KIND: [
+        'receipt.result.findings[].kind',
+        'Use somente OBSERVED, REPORTED, INFERRED ou CONFLICT. Em LT mantenha requisitos no intake e metadados no work_item ou related_items. Não invente uma classificação.',
+        'REQUEST_CORRECTION',
+    ],
+    FINDING_STATEMENT: [
+        'receipt.result.findings[].statement',
+        'Descrição textual não vazia do achado.',
+        'REQUEST_CORRECTION',
+    ],
+    FINDING_ORIGIN: [
+        'receipt.result.findings[].origin_ref',
+        'Origem textual vinculada a uma fonte autorizada.',
+        'VERIFY_BINDING',
     ],
     ATTACHMENT_COUNT: [
         'receipt.result.attachments.discovered',
@@ -270,7 +286,7 @@ export const workflowProblems = {
     ],
     ATTACHMENT_IMAGE: [
         'receipt.result.attachments.items[].image',
-        'Download e acesso visual compatíveis com a análise ou omissão declarada.',
+        'VERIFIED só para conteúdo interpretado. Em OMITTED use UNAVAILABLE sem acesso visual, TRUNCATED com corte observado ou UNREADABLE se ilegível. Download não comprova leitura.',
         'REQUEST_CORRECTION',
     ],
     ATTACHMENT_MATERIALITY: [
@@ -280,7 +296,7 @@ export const workflowProblems = {
     ],
     ATTACHMENT_STATUS: [
         'receipt.result.attachments.items[].status',
-        'ANALYZED ou OMITTED conforme a leitura real.',
+        'ANALYZED com observation ou OMITTED com reason. Sem leitura verificável, registre a omissão e atualize as contagens.',
         'REQUEST_CORRECTION',
     ],
     ATTACHMENT_REASON: [
@@ -588,7 +604,7 @@ export const workflowProblems = {
     RESULT_STALE: ['receipt.result.baseline_status', 'Baseline revalidada antes de avançar.', 'STOP'],
     REQUIRED_ATTACHMENT: [
         'receipt.result.attachments',
-        'Evidência obrigatória verificada antes de prosseguir.',
+        'Omissão REQUIRED exige PARTIAL com outcome partial. Suspenda o avanço até resolver a lacuna. Preserve a materialidade.',
         'STOP',
     ],
     STAGE_BLOCKED: [
