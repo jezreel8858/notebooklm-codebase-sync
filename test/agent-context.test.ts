@@ -304,9 +304,111 @@ test('registry rejects malformed bindings, unsafe paths, missing dependencies an
     const profile = '.github/agents/code-reviewer.agent.md';
     fs.writeFileSync(path.join(dir, profile), read(profile).replace('name: code-reviewer', 'name: another'));
     assert.throws(() => loadRegistry(dir), /REGISTRY_PROFILE/);
-    const redirected = '.github/skills/code-review/linked.md';
-    fs.linkSync(path.join(dir, 'AGENTS.md'), path.join(dir, redirected));
-    assert.throws(() => readInstruction(dir, redirected), /INVALID_DEPENDENCY/);
+});
+
+function instructionFixture(t: TestContext) {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-instruction-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const source = '.github/skills/example/SKILL.md';
+    const file = path.join(dir, source);
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, 'alpha');
+    return { dir, file, readSource: () => readInstruction(dir, source) };
+}
+
+test('instruction reads observe same-size edits even with restored timestamps and reject invalid UTF-8', (t) => {
+    const { file, readSource } = instructionFixture(t);
+    const time = new Date('2020-01-01T00:00:00Z');
+    fs.utimesSync(file, time, time);
+    assert.equal(readSource(), 'alpha');
+    fs.writeFileSync(file, 'bravo');
+    fs.utimesSync(file, time, time);
+    assert.equal(readSource(), 'bravo');
+    fs.writeFileSync(file, Buffer.from([0xff]));
+    assert.throws(readSource, /REGISTRY_UNREADABLE/);
+});
+
+test('a validated instruction cannot be read again through a directory link or an added hardlink', (t) => {
+    const { dir, file, readSource } = instructionFixture(t);
+    assert.equal(readSource(), 'alpha');
+    const parent = path.dirname(file);
+    const moved = path.join(dir, 'redirected');
+    fs.renameSync(parent, moved);
+    fs.symlinkSync(moved, parent, process.platform === 'win32' ? 'junction' : 'dir');
+    assert.throws(readSource, /INVALID_DEPENDENCY/);
+    fs.unlinkSync(parent);
+    fs.renameSync(moved, parent);
+    assert.equal(readSource(), 'alpha');
+    fs.linkSync(file, path.join(dir, 'alias.md'));
+    assert.throws(readSource, /INVALID_DEPENDENCY/);
+});
+
+test('a file symlink cannot replace a validated instruction', (t) => {
+    const { dir, file, readSource } = instructionFixture(t);
+    assert.equal(readSource(), 'alpha');
+    const moved = path.join(dir, 'outside.md');
+    fs.renameSync(file, moved);
+    try {
+        fs.symlinkSync(moved, file, 'file');
+    } catch (error) {
+        if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM')
+            return t.skip('Windows did not grant permission to create a file symlink');
+        throw error;
+    }
+    assert.throws(readSource, /INVALID_DEPENDENCY/);
+});
+
+test('a different file at the same path between validation and open is rejected', (t) => {
+    const { dir, file, readSource } = instructionFixture(t);
+    const replacement = path.join(dir, 'replacement.md');
+    fs.writeFileSync(replacement, 'bravo');
+    const open = fs.openSync;
+    let swapped = false;
+    t.mock.method(fs, 'openSync', (...args: Parameters<typeof open>) => {
+        if (args[0] === file && !swapped) {
+            fs.renameSync(file, path.join(dir, 'previous.md'));
+            fs.renameSync(replacement, file);
+            swapped = true;
+        }
+        return open(...args);
+    });
+    assert.throws(readSource, /REGISTRY_UNREADABLE/);
+    assert(swapped);
+    assert.equal(readSource(), 'bravo');
+});
+
+test('a same-size change while the descriptor is open invalidates the bytes already read', (t) => {
+    const { file, readSource } = instructionFixture(t);
+    const readFile = fs.readFileSync;
+    const fault = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFile>) => {
+        const bytes = readFile(...args);
+        fs.writeFileSync(file, 'bravo');
+        const time = new Date('2020-01-01T00:00:00Z');
+        fs.utimesSync(file, time, time);
+        return bytes;
+    });
+    assert.throws(readSource, /REGISTRY_UNREADABLE/);
+    fault.mock.restore();
+    assert.equal(readSource(), 'bravo');
+});
+
+test('a phase opens only the requested sources and fails closed on the second read', (t) => {
+    const opened = t.mock.method(fs, 'openSync');
+    const first = rootContext('PFinicio');
+    assert.deepEqual(
+        opened.mock.calls.map((call) => call.arguments[0]),
+        [path.join(projectRoot, 'AGENTS.md'), path.join(projectRoot, '.github/skills/context-mode-usage/SKILL.md')],
+    );
+    const readFile = fs.readFileSync;
+    let count = 0;
+    const fault = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof readFile>) => {
+        if (++count === 2) throw new Error('private read error');
+        return readFile(...args);
+    });
+    assert.throws(() => rootContext('PFinicio'), { message: 'REGISTRY_UNREADABLE' });
+    assert.equal(count, 2);
+    fault.mock.restore();
+    assert.equal(rootContext('PFinicio'), first);
 });
 
 test('disabled bindings affect only dependent routes and cannot be fetched', (t) => {

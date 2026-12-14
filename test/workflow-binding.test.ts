@@ -8,6 +8,8 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
+import { registry } from '../tools/agent-registry.ts';
+import { tasks } from '../tools/agent-communication.ts';
 import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
 import { workflowContractHash } from '../tools/workflow-contract-version.ts';
 import {
@@ -310,6 +312,46 @@ test('unavailable local contract blocks a bound attempt while preserving its rea
         errorCode('WORKFLOW_CONTRACT_CHANGED'),
     );
     assert.doesNotThrow(() => assertWorkflowRead(root, binding, ref));
+});
+
+test('a disabled consultant retains correlated local inspection but cannot execute or recover', async (t) => {
+    const { root, directory, workflowId, ref } = prepared(t);
+    const binding = consultBinding(root, workflowId, ref);
+    const id = 'notebooklm-consultant';
+    const profile = registry.agents[id]!;
+    const live = tasks[id]!;
+    profile.enabled = false;
+    delete tasks[id];
+    t.after(() => {
+        tasks[id] = live;
+        profile.enabled = true;
+    });
+    withWorkflowDb(root, (db) =>
+        db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run('0'.repeat(64), workflowId),
+    );
+    assert.doesNotThrow(() => assertWorkflowRead(root, binding, ref));
+    assert.throws(
+        () => assertWorkflowRead(root, binding, { ...ref, sha256: 'f'.repeat(64) }),
+        errorCode('WORKFLOW_PREPARATION_MISMATCH'),
+    );
+    assert.throws(
+        () => assertWorkflowBinding(root, binding, id, 'CONSULT', true),
+        errorCode('WORKFLOW_CONTRACT_CHANGED'),
+    );
+    await assert.rejects(
+        runPreparedConsultation(
+            directory,
+            ref,
+            rootAgent,
+            async () => assert.fail('disabled consultant must not run'),
+            {
+                targetPolicy: () => policy,
+                workflow: binding,
+            },
+        ),
+        errorCode('WORKFLOW_CONTRACT_CHANGED'),
+    );
+    assert.equal(readReservedConsultation(directory, ref.request_id, ref.sha256), null);
 });
 
 test('a changed workflow contract blocks a prepared effect without discarding the original reference', async (t) => {

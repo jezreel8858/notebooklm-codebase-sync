@@ -24,9 +24,11 @@ export function agentContext(agent: string, phase: string): string {
         let fence: string | undefined;
         let start = 0;
         let body = '';
+        let bodyBytes = 0;
         function flush(end: number) {
             if (body.trim()) blocks.push(`${file}:${start}-${end}\n${body}`);
             body = '';
+            bodyBytes = 0;
         }
         for (const [index, line] of lines.entries()) {
             if (sections.length > 1) {
@@ -42,10 +44,12 @@ export function agentContext(agent: string, phase: string): string {
             }
             if (!active) continue;
             // Leave room for the command and both markers inside a 4 KiB text chunk.
-            if (Buffer.byteLength(body + line) > 3500) flush(index);
-            if (Buffer.byteLength(line) > 3500) throw new Error('Oversized instruction line');
+            const bytes = Buffer.byteLength(line);
+            if (bodyBytes + bytes > 3500) flush(index);
+            if (bytes > 3500) throw new Error('Oversized instruction line');
             if (!body) start = index + 1;
             body += (line || ' ') + '\n';
+            bodyBytes += (bytes || 1) + 1;
         }
         flush(lines.length);
         if (fence || headings.join('\n') !== sections.join('\n')) {

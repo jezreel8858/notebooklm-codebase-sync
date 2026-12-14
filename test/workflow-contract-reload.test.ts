@@ -195,7 +195,14 @@ test('a running stdio server loads the updated contract for new starts and never
     assert.equal(first.decision, 'PREPARED');
     const catalog = path.join(root, '.github/agents/catalog.yaml');
     const previous = fs.readFileSync(catalog, 'utf8');
-    fs.writeFileSync(catalog, previous.replaceAll('LT_EXTERNAL_NOTEBOOK', 'NEW_EXTERNAL_NOTEBOOK'));
+    const stamp = new Date('2020-01-01T00:00:00Z');
+    fs.utimesSync(catalog, stamp, stamp);
+    const before = fs.statSync(catalog);
+    assert.equal((await call('check_workflow', route)).decision, 'ROUTE');
+    fs.writeFileSync(catalog, previous.replaceAll('LT_EXTERNAL_NOTEBOOK', 'QA_EXTERNAL_NOTEBOOK'));
+    fs.utimesSync(catalog, stamp, stamp);
+    assert.equal(fs.statSync(catalog).size, before.size);
+    assert.equal(fs.statSync(catalog).mtimeMs, before.mtimeMs);
     const intake = start();
     const fresh = await call('prepare_workflow', intake);
     assert.equal(fresh.decision, 'PREPARED', JSON.stringify(fresh));
@@ -203,7 +210,7 @@ test('a running stdio server loads the updated contract for new starts and never
     assert.equal(fresh.dispatch.task, 'CLASSIFY_INTENT');
     assert.notEqual(fresh.history.contract_sha256, first.history.contract_sha256);
     assert.equal((await call('check_workflow', route)).code, 'ROUTE_UNKNOWN');
-    assert.equal((await call('check_workflow', { ...route, route_id: 'NEW_EXTERNAL_NOTEBOOK' })).decision, 'ROUTE');
+    assert.equal((await call('check_workflow', { ...route, route_id: 'QA_EXTERNAL_NOTEBOOK' })).decision, 'ROUTE');
     for (const [args, prepared] of [
         [original, first],
         [intake, fresh],

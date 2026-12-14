@@ -43,36 +43,76 @@ function check(condition: unknown, code: string): asserts condition {
     if (!condition) throw new Error('REGISTRY_' + code);
 }
 
-function target(root: string, file: string) {
+// Only the structural pass may share checks. Actual reads always walk the path again.
+function target(root: string, file: string, directories?: Set<string>) {
     check(typeof file === 'string' && (instruction.test(file) || skill.test(file)), 'UNSAFE_PATH');
     let name = path.resolve(root);
     try {
-        for (const part of file.split('/')) {
+        const parts = file.split('/');
+        const leaf = parts.pop()!;
+        for (const part of parts) {
             name = path.join(name, part);
-            if (fs.lstatSync(name).isSymbolicLink()) throw new Error();
+            if (directories?.has(name)) continue;
+            if (!fs.lstatSync(name).isDirectory()) throw new Error();
+            directories?.add(name);
         }
-        const info = fs.statSync(name);
+        name = path.join(name, leaf);
+        const info = fs.lstatSync(name);
+        // Windows may supply a short (8.3) temp root. Keep Node's original
+        // normalization there, since native realpath expands its spelling.
+        const realpath = process.platform === 'win32' && root.includes('~') ? fs.realpathSync : fs.realpathSync.native;
         if (
-            path.relative(name, fs.realpathSync(name)) ||
             !info.isFile() ||
             info.nlink !== 1 ||
             info.size < 1 ||
-            info.size > 256 * 1024
+            info.size > 256 * 1024 ||
+            path.relative(name, realpath(name))
         )
             throw new Error();
-        return name;
+        return { name, info };
     } catch {
         throw new Error('REGISTRY_INVALID_DEPENDENCY');
     }
 }
 
+function sameFile(a: fs.Stats, b: fs.Stats) {
+    return (
+        a.dev === b.dev &&
+        a.ino === b.ino &&
+        a.size === b.size &&
+        a.ctimeMs === b.ctimeMs &&
+        a.mtimeMs === b.mtimeMs &&
+        b.nlink === 1 &&
+        b.isFile()
+    );
+}
+
 export function readInstruction(root: string, file: string) {
-    const name = target(root, file);
+    const { name, info } = target(root, file);
     try {
-        return new TextDecoder('utf8', { fatal: true }).decode(fs.readFileSync(name));
+        const fd = fs.openSync(name, 'r');
+        try {
+            check(sameFile(info, fs.fstatSync(fd)), 'UNREADABLE');
+            const data = fs.readFileSync(fd);
+            check(data.length === info.size && sameFile(info, target(root, file).info), 'UNREADABLE');
+            return new TextDecoder('utf8', { fatal: true }).decode(data);
+        } finally {
+            fs.closeSync(fd);
+        }
     } catch {
         throw new Error('REGISTRY_UNREADABLE');
     }
+}
+
+type Reference = (file: string) => void;
+function references(root: string): Reference {
+    const directories = new Set<string>();
+    const files = new Set<string>();
+    return (file) => {
+        if (files.has(file)) return;
+        target(root, file, directories);
+        files.add(file);
+    };
 }
 
 function yaml(text: string) {
@@ -115,7 +155,7 @@ function list(value: unknown, pattern: RegExp): asserts value is string[] {
 }
 
 // A bundle inherits only explicitly named parents. Keep the resolved order stable.
-function loadPrefetch(root: string): Prefetch {
+function loadPrefetch(root: string, reference: Reference): Prefetch {
     const data = yaml(readInstruction(root, prefetchFile));
     shape(data, 'version bundles sources');
     check(data.version === 1, 'PREFETCH_VERSION');
@@ -142,7 +182,7 @@ function loadPrefetch(root: string): Prefetch {
             skill.test(file) || ['AGENTS.md', 'docs/workflow-lifecycle.md', catalogFile].includes(file),
             'UNSAFE_SOURCE',
         );
-        target(root, file);
+        reference(file);
         check(isRecord(sections) && Object.keys(sections)[0] === '', 'SECTIONS');
         for (const [heading, readers] of Object.entries(sections)) {
             check(!/[\n\r]/.test(heading) && isRecord(readers), 'SECTIONS');
@@ -191,7 +231,7 @@ function profile(root: string, id: string, agent: Row) {
     );
 }
 
-function validateAgents(root: string, config: Row, prefetch: Prefetch) {
+function validateAgents(root: string, config: Row, prefetch: Prefetch, reference: Reference) {
     const agents: Record<string, Agent> = {};
     for (const [id, agent] of entries(config.agents, slug)) {
         shape(agent, 'role profile purpose enabled contracts prefetch', 'contract workflows portable');
@@ -210,7 +250,7 @@ function validateAgents(root: string, config: Row, prefetch: Prefetch) {
                 agent.contracts.length && typeof agent.contract === 'string' && skill.test(agent.contract),
                 'CONTRACT_PATH',
             );
-            target(root, agent.contract);
+            reference(agent.contract);
             if (agent.role === 'router')
                 check(
                     agent.contracts.length === 1 && agent.contracts[0] === 'CLASSIFY_INTENT' && !agent.workflows,
@@ -227,7 +267,7 @@ function validateAgents(root: string, config: Row, prefetch: Prefetch) {
             if (agent.portable.helpers !== undefined) list(agent.portable.helpers, /^[a-z][a-z0-9-]*(?::[a-z0-9-]+)*$/);
             for (const file of [agent.portable.skill, agent.portable.standalone]) {
                 check(typeof file === 'string' && skill.test(file), 'PORTABLE_PATH');
-                target(root, file);
+                reference(file);
             }
         }
         agents[id] = agent as Agent;
@@ -333,7 +373,7 @@ function validateRoutes(config: Row, agents: Record<string, Agent>, stages: Reco
     return { routes, deliveries };
 }
 
-function validatePolicies(root: string, config: Row, stages: Record<string, Stage>) {
+function validatePolicies(reference: Reference, config: Row, stages: Record<string, Stage>) {
     const review = config.review_policy;
     shape(review, 'delivery status automatic_advance requires_explicit_user_decision reuse_existing_result');
     shape(review.delivery, 'format self_contained return_to');
@@ -357,7 +397,7 @@ function validatePolicies(root: string, config: Row, stages: Record<string, Stag
             stages[evidence.bind_at]?.task === 'REFINE_PROMPT',
         'EVIDENCE_POLICY',
     );
-    target(root, evidence.contract);
+    reference(evidence.contract);
     list(evidence.origins, /^(?:chat|jira)$/);
     list(evidence.workflows, /^(?:SUPPORT|TECHNICAL_LEAD)$/);
     list(evidence.modes, /^(?:inline|sources)$/);
@@ -377,10 +417,11 @@ export function loadRegistry(root: string): Registry {
         );
         check(c.inputs?.every((input) => Object.hasOwn(taskContracts, input)) ?? true, 'CONTRACT_INPUT');
     }
-    const prefetch = loadPrefetch(root);
-    const agents = validateAgents(root, config, prefetch);
+    const reference = references(root);
+    const prefetch = loadPrefetch(root, reference);
+    const agents = validateAgents(root, config, prefetch, reference);
     const stages = validateStages(config, agents);
-    validatePolicies(root, config, stages);
+    validatePolicies(reference, config, stages);
     const { routes, deliveries } = validateRoutes(config, agents, stages);
     return { entry_stage: config.entry_stage, agents, stages, routes, deliveries, prefetch };
 }

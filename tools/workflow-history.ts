@@ -213,12 +213,12 @@ export function storeReceipt(
     result: Fields,
     checked: ReturnType<Check>,
     check: Check,
+    current = snapshot(db, id),
 ) {
     const { revision, handoff: h, message, gaps_resolved: gaps } = input;
     ensure(validHandoff(h) && typeof h.task === 'string');
     const { decision, route } = checked;
     ensure(gaps === undefined || (typeof gaps === 'boolean' && decision === 'CHECK_GAPS' && h.task === 'DISCOVER'));
-    let current = snapshot(db, id);
     const handoffHash = digest(h),
         receiptHash = digest(message);
     const prior = db
@@ -318,7 +318,7 @@ export function storeReceipt(
 }
 
 /** Parse the sanitized message once, before the transaction. Never persist or echo it. */
-export function historyAction(root: string, name: string, input: Fields, check: Check) {
+export function historyAction(root: string | DatabaseSync, name: string, input: Fields, check: Check) {
     try {
         const { workflow_id: id, revision, gaps_resolved: _, ...observation } = input;
         ensure(typeof id === 'string' && uuid.test(id), 'HISTORY_ID');
@@ -341,7 +341,7 @@ export function historyAction(root: string, name: string, input: Fields, check: 
                       if (isRecord(receipt.result)) result = receipt.result;
                   });
         if (checked?.decision.startsWith('INVALID_')) return checked;
-        const history = withWorkflowDb(root, (db) =>
+        const execute = (db: DatabaseSync) =>
             transaction(
                 db,
                 () => {
@@ -350,8 +350,8 @@ export function historyAction(root: string, name: string, input: Fields, check: 
                     return review(db, id, input, snapshot(db, id), check);
                 },
                 resume ? 'DEFERRED' : 'IMMEDIATE',
-            ),
-        );
+            );
+        const history = typeof root === 'string' ? withWorkflowDb(root, execute) : execute(root);
         ensure(history, 'HISTORY_NOT_FOUND');
         return { ...(checked ?? { decision: resume ? 'RESUMED' : 'RECORDED' }), history };
     } catch (error) {

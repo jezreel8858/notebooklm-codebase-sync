@@ -57,17 +57,16 @@ function connect(file: string) {
 function identity(root: string) {
     const { file, marker } = locations(root);
     const active = regular(marker);
-    if (!regular(file) && !active) return;
-    check(active && regular(file) && fs.statSync(marker).size === 36);
+    const present = regular(file);
+    if (!present && !active) return;
+    check(active && present && fs.statSync(marker).size === 36);
     for (const suffix of ['-wal', '-shm', '-journal']) regular(file + suffix);
     return { file, id: fs.readFileSync(marker, 'utf8') };
 }
 
 function verify(db: DatabaseSync, id: string) {
-    check(
-        db.prepare('SELECT count(*) AS n FROM storage_identity').get()?.n === 1 &&
-            db.prepare('SELECT id FROM storage_identity').get()?.id === id,
-    );
+    const rows = db.prepare('SELECT id FROM storage_identity LIMIT 2').all();
+    check(rows.length === 1 && rows[0]!.id === id);
 }
 
 function integrity(db: DatabaseSync) {

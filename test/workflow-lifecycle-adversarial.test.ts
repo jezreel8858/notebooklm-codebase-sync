@@ -7,6 +7,8 @@ import { pathToFileURL } from 'node:url';
 import test, { type TestContext } from 'node:test';
 import { isRecord } from '../src/shared/validation.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
+import { registry } from '../tools/agent-registry.ts';
+import { tasks } from '../tools/agent-communication.ts';
 import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
 import { lifecycleAction } from '../tools/workflow-lifecycle.ts';
 import { workflowResult } from '../tools/workflow-mcp.ts';
@@ -161,8 +163,39 @@ function publication(t: TestContext, proposal = preview) {
     assert.equal(preparation.decision, 'PREPARED', JSON.stringify(preparation));
     const prepared = f.complete(preparation, { status: 'PREVIEW_READY', ...proposal }, 'pending');
     assert.equal(prepared.decision, 'WAIT_FOR_AUTHORIZATION', JSON.stringify(prepared));
-    return { ...f, prepared };
+    return { ...f, prepared, docs, preparation };
 }
+
+test('the root can inspect disabled authors and their pinned inputs without enabling a new dispatch', (t) => {
+    const f = publication(t);
+    const author = fields(fields(f.docs.dispatch).context_ref);
+    const publisher = fields(fields(f.preparation.dispatch).context_ref);
+    const inspect = (ref: Fields) => f.call('read_workflow_context', { ...ref, agent: 'agent-root' });
+    const original = [inspect(author), inspect(publisher)];
+    const id = 'docs-engineer';
+    const profile = registry.agents[id]!;
+    const { contracts } = profile;
+    const live = tasks[id]!;
+    // Reproduce a catalog restart with the profile still registered but absent from the active task map.
+    profile.enabled = false;
+    delete tasks[id];
+    t.after(() => {
+        tasks[id] = live;
+        profile.enabled = true;
+        profile.contracts = contracts;
+    });
+    for (const [i, ref] of [author, publisher].entries()) {
+        const read = inspect(ref);
+        assert.equal(read.decision, 'CONTEXT');
+        assert.equal(read.can_dispatch, false);
+        assert.deepEqual(read.context, original[i]!.context);
+        assert.equal(f.call('read_workflow_context', ref).workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+    }
+    assert.equal(f.save(f.docs, { status: 'DRAFT_READY' }).workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+    assert.equal(f.next(f.prepared, { authorized: true }, 'Approved').can_dispatch, false);
+    profile.contracts = ['DISCOVER'];
+    assert.equal(inspect(author).workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+});
 
 test('Jira APPLY must use the exact stored PREPARE target and preview', (t) => {
     const f = publication(t);

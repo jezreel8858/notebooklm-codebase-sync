@@ -106,7 +106,7 @@ function respond(line: string, oversized: boolean, root: string, enabled: boolea
                     return (
                         reload(JSON.stringify(req), id, root, enabled, current) ?? unavailable('WORKFLOW_RELOAD_FAILED')
                     );
-                if (name !== tool.name) return durableReply(lifecycleAction(root, name, args, workflowResult));
+                if (name !== tool.name) return durableReply(lifecycleAction(root, name, args, workflowResult, current));
                 const result = workflowResult(args);
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)

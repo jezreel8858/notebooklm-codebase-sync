@@ -193,7 +193,7 @@ function resumeAnswer(db: DatabaseSync, workflowId: string, last: unknown, suppl
     const result = object(row.receipt).result;
     ensure(
         isRecord(result) &&
-            row.task === 'REFINE_PROMPT' &&
+            (row.task === 'REFINE_PROMPT' || (row.task === 'SELECT_CONTEXT' && result.status === 'NEEDS_SELECTION')) &&
             (!('handoff_id' in supplied) || supplied.handoff_id === handoff.id),
         'WORKFLOW_ANSWER_REQUIRED',
     );

@@ -3,7 +3,7 @@ import { isRecord } from '../src/shared/validation.ts';
 import { contractForTask, taskContracts } from './task-contracts.ts';
 import type { Stage } from './agent-registry.ts';
 import { createHash } from 'node:crypto';
-import { validHandoff, receiptIdPattern } from './agent-communication.ts';
+import { inspectableHandoff, validHandoff, receiptIdPattern } from './agent-communication.ts';
 import type { Fields } from './workflow-history.ts';
 import { workflowContractHash } from './workflow-contract-version.ts';
 export const uuid = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/;
@@ -64,15 +64,16 @@ export function run(db: DatabaseSync, workflowId: string) {
 export function sameContract(db: DatabaseSync, workflowId: string) {
     ensure(run(db, workflowId).contract_sha256 === workflowContractHash(), 'WORKFLOW_CONTRACT_CHANGED');
 }
-export function attempt(db: DatabaseSync, workflowId: string, handoff: unknown) {
+export function attempt(db: DatabaseSync, workflowId: string, handoff: unknown, inspect = false) {
     ensure(typeof handoff === 'string' && receiptIdPattern.test(handoff), 'WORKFLOW_ATTEMPT');
     const row = db
         .prepare('SELECT * FROM workflow_attempts WHERE workflow_id=? AND handoff_id=?')
         .get(workflowId, handoff);
     ensure(row, 'WORKFLOW_ATTEMPT');
     const envelope = object(row.handoff);
+    const validate = inspect ? inspectableHandoff : validHandoff;
     ensure(
-        validHandoff(envelope) &&
+        validate(envelope) &&
             envelope.id === handoff &&
             envelope.to === row.agent &&
             envelope.task === row.task &&
@@ -82,10 +83,10 @@ export function attempt(db: DatabaseSync, workflowId: string, handoff: unknown) 
     if (row.receipt !== null) ensure(hash(object(row.receipt)) === row.receipt_sha256, 'WORKFLOW_RESULT_INVALID');
     return { row, handoff: envelope };
 }
-function inputs(db: DatabaseSync, workflowId: string, ids: unknown) {
+function inputs(db: DatabaseSync, workflowId: string, ids: unknown, inspect: boolean) {
     ensure(Array.isArray(ids) && ids.length <= 8 && new Set(ids).size === ids.length, 'WORKFLOW_INPUT_REFS');
     return ids.map((item) => {
-        const { row } = attempt(db, workflowId, item);
+        const { row } = attempt(db, workflowId, item, inspect);
         ensure(
             row.status === 'COMPLETED' &&
                 row.receipt &&
@@ -129,7 +130,65 @@ function pick(source: Fields, fields: string[]) {
         fields.filter((field) => Object.hasOwn(source, field)).map((field) => [field, source[field]]),
     );
 }
-export function projectReceipt(contract: string, receipt: Fields) {
+// ae0dfc0 sealed the smaller view. Only attempts reserved on that release
+// can still use it, including after an explicit contract upgrade.
+const earlierContract = 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852';
+const earlierOpinion = [
+    'status',
+    'validation_status',
+    'local_evidence',
+    'test_strategy',
+    'baseline',
+    'finding_ids',
+    'findings',
+    'plan',
+    'plan_sha256',
+    'evidence',
+    'limitations',
+    'readiness',
+    'recommendations',
+    'acceptance',
+    'revision',
+    'scope',
+];
+const technicalOpinion = [
+    ...earlierOpinion,
+    'work_item',
+    'consultation_status',
+    'request_id',
+    'request_ids',
+    'summary',
+    'conclusion',
+    'conclusions',
+    'claims',
+    'as_is',
+    'decisions',
+    'to_be',
+    'contracts',
+    'impacts',
+    'diagram',
+    'diagrams',
+    'requirements',
+    'acceptance_criteria',
+    'delivery',
+    'acceptance_trace',
+    'validation_plan',
+    'not_executed',
+    'risks',
+    'open_questions',
+    'recommended_next_step',
+    'references',
+];
+
+function earlierReservation(db: DatabaseSync, workflowId: string, revision: number) {
+    if (run(db, workflowId).contract_sha256 === earlierContract) return true;
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_upgrades'").get()) return false;
+    return db
+        .prepare('SELECT 1 FROM workflow_upgrades WHERE workflow_id=? AND from_sha256=? AND revision>=?')
+        .get(workflowId, earlierContract, revision);
+}
+
+export function projectReceipt(contract: string, receipt: Fields): Fields {
     if (!isRecord(receipt.result)) return receipt;
     const source = contractForTask(receipt.task);
     if (source === 'CLASSIFY_INTENT' && contract !== 'REFINE_PROMPT')
@@ -161,29 +220,19 @@ export function projectReceipt(contract: string, receipt: Fields) {
     if (contract === 'AUTHOR_DELIVERABLE' && source === 'VALIDATE_CODE')
         return {
             ...receipt,
-            result: pick(receipt.result, [
-                'status',
-                'validation_status',
-                'local_evidence',
-                'test_strategy',
-                'baseline',
-                'finding_ids',
-                'findings',
-                'plan',
-                'plan_sha256',
-                'evidence',
-                'limitations',
-                'readiness',
-                'recommendations',
-                'acceptance',
-                'revision',
-                'scope',
-            ]),
+            result: pick(receipt.result, technicalOpinion),
         };
     return receipt;
 }
 
-export function packet(db: DatabaseSync, workflowId: string, row: Fields, handoff: Fields, ids: unknown) {
+export function packet(
+    db: DatabaseSync,
+    workflowId: string,
+    row: Fields,
+    handoff: Fields,
+    ids: unknown,
+    inspect = false,
+) {
     const contract = contractForTask(row.task)!;
     const intake = object(run(db, workflowId).intake);
     const decision = db
@@ -222,7 +271,7 @@ export function packet(db: DatabaseSync, workflowId: string, row: Fields, handof
                                 'evidence_refs',
                             ],
                   ),
-        inputs: inputs(db, workflowId, ids).map((input) => ({
+        inputs: inputs(db, workflowId, ids, inspect).map((input) => ({
             ...input,
             receipt: projectReceipt(contract, input.receipt),
         })),
@@ -231,14 +280,23 @@ export function packet(db: DatabaseSync, workflowId: string, row: Fields, handof
 
 /** A reconciliation can increment revision, but it may not change the original
  * request, evidence, stage, actor or human decision shown to the executor. */
-export function storedPacket(db: DatabaseSync, workflowId: string, row: Fields, handoff: Fields) {
+export function storedPacket(db: DatabaseSync, workflowId: string, row: Fields, handoff: Fields, inspect = false) {
     const ids: unknown = JSON.parse(String(row.inputs));
     if (row.reserved_revision === null) {
         // Schema v2 did not persist the original projection or its revision.
         // Show the historical handoff only for inspection. Never invent a snapshot.
         return { workflow_id: workflowId, handoff, legacy: true };
     }
-    const projected = packet(db, workflowId, { ...row, revision: row.reserved_revision }, handoff, ids);
+    const projected = packet(db, workflowId, { ...row, revision: row.reserved_revision }, handoff, ids, inspect);
+    if (
+        projected.contract === 'AUTHOR_DELIVERABLE' &&
+        projected.inputs.some(({ receipt }) => receipt.task === 'VALIDATE_CODE') &&
+        earlierReservation(db, workflowId, Number(row.reserved_revision))
+    ) {
+        for (const { receipt } of projected.inputs)
+            if (receipt.task === 'VALIDATE_CODE' && isRecord(receipt.result))
+                receipt.result = pick(receipt.result, earlierOpinion);
+    }
     ensure(hash(projected) === row.projection_sha256, 'WORKFLOW_CONTEXT_INVALID');
     return projected;
 }

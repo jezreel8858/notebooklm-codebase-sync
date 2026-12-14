@@ -77,13 +77,18 @@ export function matchesReceipt(h: unknown, r: unknown, source: 'handoff' | 'stor
     );
 }
 
-/** Structural checks for one live envelope. Only a pair can establish correlation. */
-export function handoffProblem(h: unknown): Problem | undefined {
+function handoffIssue(h: unknown, inspect: boolean): Problem | undefined {
     if (!isRecord(h)) return 'HANDOFF_SHAPE';
     if (!text(h.id) || !receiptIdPattern.test(h.id)) return 'HANDOFF_ID';
     if (h.from !== activeRoot) return 'HANDOFF_ROOT';
-    if (!text(h.to) || !Object.hasOwn(tasks, h.to)) return 'HANDOFF_AGENT';
-    if (!text(h.task) || !tasks[h.to]!.includes(h.task)) return 'HANDOFF_TASK';
+    if (!text(h.to)) return 'HANDOFF_AGENT';
+    const profile = inspect && Object.hasOwn(agentCatalog.agents, h.to) && agentCatalog.agents[h.to]!;
+    const allowed =
+        profile && !profile.enabled
+            ? profile.contracts.flatMap((id) => taskContracts[id]!.tasks)
+            : Object.hasOwn(tasks, h.to) && tasks[h.to]!;
+    if (!allowed) return 'HANDOFF_AGENT';
+    if (!text(h.task) || !allowed.includes(h.task)) return 'HANDOFF_TASK';
     if (!isRecord(h.payload) || !Object.keys(h.payload).length) return 'HANDOFF_PAYLOAD';
     if (Object.keys(h).length !== 5) return 'HANDOFF_SHAPE';
     const { validateInput } = taskContracts[contractForTask(h.task)!]!;
@@ -91,10 +96,20 @@ export function handoffProblem(h: unknown): Problem | undefined {
     return undefined;
 }
 
-export function validHandoff(
-    h: unknown,
-): h is Record<string, unknown> & { id: string; to: keyof typeof tasks; payload: Record<string, unknown> } {
+/** Structural checks for one live envelope. Only a pair can establish correlation. */
+export function handoffProblem(h: unknown) {
+    return handoffIssue(h, false);
+}
+
+type Handoff = Record<string, unknown> & { id: string; to: string; payload: Record<string, unknown> };
+
+export function validHandoff(h: unknown): h is Handoff {
     return !handoffProblem(h);
+}
+
+/** Only inspect a correlated, stored envelope. Never issue a dispatch or validate a live receipt with this. */
+export function inspectableHandoff(h: unknown): h is Handoff {
+    return !handoffIssue(h, true);
 }
 
 function envelopeProblem(r: unknown): Problem | undefined {

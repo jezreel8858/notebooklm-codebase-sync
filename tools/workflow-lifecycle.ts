@@ -116,8 +116,7 @@ function reference(workflowId: string, row: Fields) {
         ? { workflow_id: workflowId, handoff_id: row.handoff_id, sha256: row.receipt_sha256 }
         : undefined;
 }
-function compact(db: DatabaseSync, workflowId: string) {
-    const state = snapshot(db, workflowId);
+function compact(db: DatabaseSync, workflowId: string, state = snapshot(db, workflowId)) {
     ensure(state, 'WORKFLOW_NOT_FOUND');
     const { accepted_stages: stages, ...rest } = state;
     const pending = db
@@ -152,15 +151,17 @@ function currentRevision(db: DatabaseSync, workflowId: string, expected: unknown
     return state;
 }
 
-function compatibleRelease(history: ReturnType<typeof compact>) {
-    if (history.status === 'END') return;
+function compatibleRelease(history: ReturnType<typeof compact>, verifiedAtEntry?: string) {
+    // Only the read-only MCP resume can skip an identical release. The upgrade
+    // itself always rechecks the local files after acquiring the write lock.
+    if (history.status === 'END' || history.contract_sha256 === verifiedAtEntry) return;
     return upgradeOffer(history.workflow_id, Number(history.revision), history.contract_sha256);
 }
 
 function upgrade(db: DatabaseSync, workflowId: string, args: Fields) {
     keys(args, ['operation', 'workflow_id', 'revision', 'from_sha256', 'to_sha256']);
-    currentRevision(db, workflowId, args.revision);
-    const offer = compatibleRelease(compact(db, workflowId));
+    const state = currentRevision(db, workflowId, args.revision);
+    const offer = compatibleRelease(compact(db, workflowId, state));
     ensure(
         offer && args.from_sha256 === offer.from_sha256 && args.to_sha256 === offer.to_sha256,
         'WORKFLOW_UPGRADE_UNAVAILABLE',
@@ -190,8 +191,8 @@ function reserve(
     payload: Fields,
     inputRefs: string[],
     check: Check,
+    state = snapshot(db, workflowId)!,
 ) {
-    const state = snapshot(db, workflowId)!;
     ensure(
         !db.prepare('SELECT 1 FROM workflow_attempts WHERE workflow_id=? AND ' + active).get(workflowId),
         'WORKFLOW_ATTEMPT_ACTIVE',
@@ -289,7 +290,7 @@ function next(db: DatabaseSync, workflowId: string, args: Fields, check: Check) 
     const refs = selectInputs(db, workflowId, stage, args.input_refs);
     // The new reservation records a proven continuation; the original recovery stays immutable.
     if (resumedConsultation) db.prepare('UPDATE investigations SET status=? WHERE id=?').run(agent, workflowId);
-    const result = reserve(db, workflowId, stage, task, payload, refs, check);
+    const result = reserve(db, workflowId, stage, task, payload, refs, check, resumedConsultation ? undefined : state);
     if (args.resolution)
         db.prepare('UPDATE workflow_attempts SET resolution=? WHERE workflow_id=? AND handoff_id=?').run(
             String(args.resolution),
@@ -334,11 +335,12 @@ function reconcile(db: DatabaseSync, workflowId: string, args: Fields) {
 function readContext(db: DatabaseSync, workflowId: string, args: Fields) {
     keys(args, ['workflow_id', 'handoff_id', 'agent']);
 
-    const { row, handoff } = attempt(db, workflowId, args.handoff_id);
-    ensure(args.agent === row.agent || args.agent === activeRoot, 'WORKFLOW_AGENT');
+    const inspect = args.agent === activeRoot;
+    const { row, handoff } = attempt(db, workflowId, args.handoff_id, inspect);
+    ensure(args.agent === row.agent || inspect, 'WORKFLOW_AGENT');
     const published = row.task === 'REFINE_PROMPT' && !row.receipt && publishedPreparation(db, workflowId, handoff.id);
     const projected = {
-        ...storedPacket(db, workflowId, row, handoff),
+        ...storedPacket(db, workflowId, row, handoff, inspect),
         ...(published && { prepared_ref: published }),
         ...(row.receipt && { result: object(row.receipt) }),
     };
@@ -424,8 +426,8 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
             !db.prepare('SELECT 1 FROM workflow_attempts WHERE workflow_id=? AND ' + active).get(workflowId),
             'WORKFLOW_ATTEMPT_ACTIVE',
         );
-        review(db, workflowId, args, snapshot(db, workflowId), check);
-        return { decision: 'RECORDED', history: compact(db, workflowId), can_dispatch: false };
+        const reviewed = review(db, workflowId, args, snapshot(db, workflowId), check);
+        return { decision: 'RECORDED', history: compact(db, workflowId, reviewed), can_dispatch: false };
     }
     // A second assessment is not a new observation of the host. Reuse only the exact
     // DISCOVER already recorded at this revision, never a pending or merely saved result.
@@ -495,7 +497,7 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
     let checked = check({ operation: 'validate_receipt', handoff, selected_agent: args.selected_agent, message });
     if (checked.decision.startsWith('INVALID_')) return checked;
     checked = observedDecision(handoff, checked);
-    currentRevision(db, workflowId, args.revision);
+    ensure(state.revision === args.revision, 'WORKFLOW_REVISION');
     ensure(
         row.status === 'RESULT_READY' || (row.status === 'COMPLETED' && args.gaps_resolved === true),
         'WORKFLOW_ATTEMPT_INACTIVE',
@@ -503,7 +505,7 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
     if (row.status === 'RESULT_READY') ensure(row.revision === args.revision, 'WORKFLOW_REVISION');
     const result = isRecord(receipt.result) ? receipt.result : {};
     verifyPreparation(db, workflowId, handoff, result, checked.decision);
-    storeReceipt(
+    const recorded = storeReceipt(
         db,
         workflowId,
         {
@@ -517,6 +519,7 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
         result,
         checked,
         check,
+        state,
     );
     db.prepare("UPDATE workflow_attempts SET status='COMPLETED',updated_at=? WHERE workflow_id=? AND handoff_id=?").run(
         Date.now(),
@@ -526,28 +529,27 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
     return {
         ...checked,
         ...(args.gaps_resolved === true && { decision: 'COMPLETE' }),
-        history: compact(db, workflowId),
+        history: compact(db, workflowId, recorded),
         can_dispatch: false,
     };
 }
 
 /** All mutations use one short transaction; no tool, provider or asynchronous work runs under its lock. */
-function perform(root: string, name: string, args: Fields, check: Check): Fields {
+function perform(root: string, name: string, args: Fields, check: Check, verifiedAtEntry?: string): Fields {
     try {
         const legacy = name === 'record_workflow' || name === 'resume_workflow';
-        if (legacy) {
-            if (typeof args.workflow_id !== 'string' || !uuid.test(args.workflow_id))
-                return historyAction(root, name, args, check);
-            const durable = withWorkflowDb(
-                root,
-                (db) =>
-                    db.prepare('SELECT contract_sha256 FROM investigations WHERE id=?').get(String(args.workflow_id))
-                        ?.contract_sha256,
-            );
-            if (!durable) return historyAction(root, name, args, check);
-        }
-        const value = withWorkflowDb(root, (db) =>
-            transaction(
+        if (legacy && (typeof args.workflow_id !== 'string' || !uuid.test(args.workflow_id)))
+            return historyAction(root, name, args, check);
+        const value = withWorkflowDb(root, (db) => {
+            // Route legacy calls on the same verified connection. The durable path
+            // still verifies the pinned run inside its own transaction.
+            if (
+                legacy &&
+                !db.prepare('SELECT contract_sha256 FROM investigations WHERE id=?').get(String(args.workflow_id))
+                    ?.contract_sha256
+            )
+                return historyAction(db, name, args, check);
+            return transaction(
                 db,
                 () => {
                     if (name === 'prepare_workflow' && args.operation === 'start') return start(db, args, check);
@@ -569,7 +571,7 @@ function perform(root: string, name: string, args: Fields, check: Check): Fields
                         case 'resume_workflow': {
                             keys(args, ['workflow_id']);
                             const history = compact(db, workflowId);
-                            const offer = compatibleRelease(history);
+                            const offer = compatibleRelease(history, verifiedAtEntry);
                             return {
                                 decision: 'RESUMED',
                                 history,
@@ -582,8 +584,9 @@ function perform(root: string, name: string, args: Fields, check: Check): Fields
                     }
                 },
                 name === 'resume_workflow' || name === 'read_workflow_context' ? 'DEFERRED' : 'IMMEDIATE',
-            ),
-        );
+            );
+        });
+        if (!value && legacy) return historyAction(root, name, args, check);
         ensure(value, 'WORKFLOW_STORAGE_REQUIRED');
         return value;
     } catch (error) {
@@ -625,7 +628,13 @@ function action(result: Fields) {
     return 'PREPARE';
 }
 
-export function lifecycleAction(root: string, name: string, args: Fields, check: Check): Fields {
-    const result = perform(root, name, args, check);
+export function lifecycleAction(
+    root: string,
+    name: string,
+    args: Fields,
+    check: Check,
+    verifiedAtEntry?: string,
+): Fields {
+    const result = perform(root, name, args, check, verifiedAtEntry);
     return 'can_dispatch' in result ? { ...result, next_action: action(result) } : result;
 }

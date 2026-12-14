@@ -4,7 +4,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { isRecord } from '../src/shared/validation.ts';
-import { digestPattern, receiptIdPattern, validHandoff } from './agent-communication.ts';
+import { digestPattern, inspectableHandoff, receiptIdPattern, validHandoff } from './agent-communication.ts';
 import { isPreparedId, PreparationError } from './consultation-paths.ts';
 import { readPreparation } from './consultation-storage.ts';
 import type { PreparedReference } from './consultation-preparation.ts';
@@ -63,7 +63,7 @@ function attempt(
     binding: WorkflowBinding,
     agent?: string,
     task?: string | readonly string[],
-    mode: 'execute' | 'recover' | 'read' = 'execute',
+    mode: 'execute' | 'recover' | 'read' | 'inspect' = 'execute',
 ) {
     const row = db
         .prepare(
@@ -74,7 +74,7 @@ function attempt(
         )
         .get(binding.workflow_id, binding.handoff_id);
     ensure(row, 'WORKFLOW_ATTEMPT_NOT_FOUND');
-    if (mode !== 'read') {
+    if (mode !== 'read' && mode !== 'inspect') {
         let currentContract: string;
         try {
             currentContract = workflowContractHash();
@@ -103,8 +103,9 @@ function attempt(
     );
     ensure(typeof row.handoff === 'string', 'WORKFLOW_ATTEMPT_MISMATCH');
     const handoff: unknown = JSON.parse(row.handoff);
+    const validate = mode === 'inspect' ? inspectableHandoff : validHandoff;
     ensure(
-        validHandoff(handoff) &&
+        validate(handoff) &&
             handoff.id === binding.handoff_id &&
             handoff.to === row.agent &&
             handoff.task === row.task &&
@@ -267,7 +268,7 @@ export function assertWorkflowRead(root: string, binding: WorkflowBinding, ref: 
     validateWorkflowBinding(binding);
     reference(ref);
     active(root, (db) => {
-        attempt(db, binding, undefined, undefined, 'read');
+        attempt(db, binding, undefined, undefined, 'inspect');
         const row = db.prepare('SELECT * FROM workflow_preparations WHERE request_id=?').get(ref.request_id);
         ensure(
             row?.workflow_id === binding.workflow_id &&
