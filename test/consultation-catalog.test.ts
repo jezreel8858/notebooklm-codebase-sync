@@ -241,6 +241,7 @@ test('prepare-context without a build returns a single source without changing i
     assert(!result.evidence && result.sources && 'preflight' in result.sources);
     assert.equal(result.sources.kind, 'sources');
     assert.equal(result.sources.source_count, 1);
+    assert(!('picker' in result.sources));
     assert.deepEqual(result.sources.items, [{ group: 1, title: rows[0]!.title, count: 1 }]);
 });
 
@@ -268,8 +269,8 @@ test('groups require the same current notebook, confirmed IDs and titles, with i
     const sources = await cmd('list-sources', list.catalog_sha256, id);
     assert('items' in sources);
     assert.deepEqual(sources.items, [
-        { group: 1, title: 'api', count: 2 },
-        { group: 2, title: 'web.md', count: 1 },
+        { group: 1, title: 'api', count: 2, label: 'Grupo 1 · api (2 fontes)' },
+        { group: 2, title: 'web.md', count: 1, label: 'Grupo 2 · web.md (1 fonte)' },
     ]);
     assert.deepEqual(calls, [
         ['notebook', 'list', '--json'],
@@ -285,10 +286,98 @@ test('groups require the same current notebook, confirmed IDs and titles, with i
     }
     const match = await cmd('catalog-page', sources.catalog_sha256, '0', 'web');
     assert('items' in match);
-    assert.deepEqual(match.items, [{ group: 2, title: 'web.md', count: 1 }]);
+    assert.deepEqual(match.items, [{ group: 2, title: 'web.md', count: 1, label: 'Grupo 2 · web.md (1 fonte)' }]);
     assert.equal(calls.length, 2);
     await assert.rejects(cmd('catalog-page', sources.catalog_sha256, '0', 'x;rm'));
     await assert.rejects(cmd('catalog-page', '../../bad', '0'));
+});
+
+test('picker separates actions from 11 stable project choices and binds the chosen 14 of 43 sources', async (t) => {
+    const { directory, cmd, calls } = setup(t);
+    const parts = (prefix: string, n: number) =>
+        Array.from({ length: n }, (_, i) => prefix + '-parte-' + String.fromCharCode(97 + i) + '.md');
+    const titles = [
+        ...parts('frontend-app-suite-orcamento-ui', 8),
+        ...parts('backend-stack-suite-parametrizacao', 6),
+        ...parts('backend-stack-suite-arquivo', 2),
+        ...parts('frontend-app-suite-parametrizacao-ui', 2),
+        ...Array.from({ length: 6 }, (_, i) => parts('backend-stack-suite-modulo-' + i, 4)).flat(),
+        'leia-me.txt',
+    ];
+    const catalog = sourceCatalog(
+        id,
+        'Main',
+        titles.map((title, i) => ({ title, id: 's' + i, status: 2 })),
+        null,
+        identity,
+    );
+    const hash = saveCatalog(directory, catalog);
+    const view = await cmd('catalog-page', hash, '0', '--projects');
+    assert('items' in view && view.picker);
+    assert.equal(view.total, 11);
+    assert.deepEqual(view.picker, {
+        mode: {
+            question: 'Como deseja selecionar as 43 fontes?',
+            options: [
+                'Escolher por projeto',
+                'Usar todas as 43 fontes',
+                'Pesquisar por título',
+                'Escolher por grupo original',
+            ],
+        },
+        question: 'Quais projetos ou fontes avulsas deseja usar? Marque uma ou mais opções.',
+    });
+    const labels = view.items.map((row) => 'label' in row && row.label);
+    assert.deepEqual(labels, [
+        'Backend · Arquivo (2 fontes)',
+        ...Array.from({ length: 6 }, (_, i) => 'Backend · Modulo ' + i + ' (4 fontes)'),
+        'Backend · Parametrização (6 fontes)',
+        'leia-me.txt (1 fonte)',
+        'UI · Orçamento (8 fontes)',
+        'UI · Parametrização (2 fontes)',
+    ]);
+    const search = await cmd('catalog-page', hash, '0', 'orçamento', '--projects');
+    assert('items' in search && search.picker && !search.picker.mode);
+    assert.deepEqual(search.items, [view.items[9]]);
+    const groups = [7, 9].flatMap((i) => {
+        const row = view.items[i]!;
+        assert('groups' in row && Array.isArray(row.groups));
+        return row.groups;
+    });
+    const choice = bindChoice(directory, id, { catalog_sha256: hash, groups, method: 'ask_questions' });
+    assert.deepEqual(new Set(choice.ids), new Set(titles.slice(0, 14).map((_, i) => 's' + i)));
+    const raw = await cmd('catalog-page', hash, '0');
+    assert('items' in raw && raw.picker);
+    assert.deepEqual(raw.picker.mode, view.picker.mode);
+    assert.equal(raw.picker.question, 'Quais grupos deseja usar? Marque uma ou mais opções.');
+    assert.equal(calls.length, 0);
+});
+
+test('short name collisions remain distinct across project pages and filters', async (t) => {
+    const { directory, cmd } = setup(t);
+    const titles = [...Array.from({ length: 11 }, (_, i) => 'a' + i), 'frontend-portal', 'portal-ui'];
+    const hash = saveCatalog(
+        directory,
+        sourceCatalog(
+            id,
+            'Main',
+            titles.map((title, i) => ({ title, id: 's' + i, status: 2 })),
+            null,
+            identity,
+        ),
+    );
+    const first = await cmd('catalog-page', hash, '0', '--projects');
+    const last = await cmd('catalog-page', hash, '12', '--projects');
+    const search = await cmd('catalog-page', hash, '0', 'frontend', '--projects');
+    assert('items' in first && 'items' in last && 'items' in search);
+    assert.equal(first.next_offset, 12);
+    assert.equal(last.next_offset, null);
+    assert(last.picker && !last.picker.mode);
+    assert.deepEqual(search.items, [first.items[11]]);
+    assert.deepEqual(
+        [first.items[11], last.items[0]].map((row) => row && 'label' in row && row.label),
+        ['UI · Portal · grupo 12 (1 fonte)', 'UI · Portal · grupo 13 (1 fonte)'],
+    );
 });
 
 test('catalog-page --projects groups titles for display only, without renumbering, new reads or ownership', async (t) => {
@@ -319,13 +408,16 @@ test('catalog-page --projects groups titles for display only, without renumberin
     const groups = [...Array.from({ length: 9 }, (_, i) => i + 1), ...Array.from({ length: 13 }, (_, i) => i + 11)];
     assert.deepEqual(view.items[0], {
         title: 'backend vistoria',
+        label: 'Backend · Vistoria (9 fontes)',
         groups: groups.slice(0, 9),
         count: 9,
         by_title: true,
     });
     const search = await cmd('catalog-page', hash, '0', 'front', '--projects');
     assert('items' in search);
-    assert.deepEqual(search.items, [{ title: 'frontend ui', groups: groups.slice(9), count: 13, by_title: true }]);
+    assert.deepEqual(search.items, [
+        { title: 'frontend ui', label: 'UI (13 fontes)', groups: groups.slice(9), count: 13, by_title: true },
+    ]);
     const chosen = bindChoice(directory, id, { catalog_sha256: hash, groups, method: 'ask_questions' });
     assert.equal(chosen.ids.length, 22);
     assert(!chosen.ids.includes('s9'));
@@ -348,7 +440,12 @@ test('pagination keeps indices, binds all pages to one hash and rejects changed 
     assert('items' in part);
     assert.equal(part.next_offset, 24);
     assert.equal(part.items.length, 12);
-    assert.deepEqual(part.items[0], { group: 13, title: catalog.groups[12]!.title, count: 1 });
+    assert.deepEqual(part.items[0], {
+        group: 13,
+        title: catalog.groups[12]!.title,
+        count: 1,
+        label: 'Grupo 13 · ' + catalog.groups[12]!.title + ' (1 fonte)',
+    });
     assert.equal(new Set(catalog.groups.map((g) => g.title)).size, 30);
     const choice = { catalog_sha256: hash, method: 'ask_questions', groups: [27, 1] };
     const selection = bindChoice(directory, id, choice);

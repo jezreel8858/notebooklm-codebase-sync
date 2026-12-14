@@ -14,6 +14,7 @@ import { activeRoot } from './agent-communication.ts';
 import { buildPack } from './evidence-pack.ts';
 import { readLocalJson } from './consultation-journal.ts';
 import { loadCatalog, readSourceCatalog, saveCatalog, sourceCatalog } from './consultation-selection.ts';
+import { projectOptions, sourceLabel, sourcePicker } from './consultation-source-picker.ts';
 
 export const catalogCommands = ['list-notebooks', 'list-sources', 'catalog-page', 'describe-notebook'];
 
@@ -201,17 +202,31 @@ function page(
             : undefined;
     if (projects && !sources) return invalid('Projetos exigem o catálogo de fontes.');
     const rows = sources?.groups.map((g, i) => ({ group: i + 1, title: g.title, count: g.ids.length }));
-    const items = rows ? (projects ? projectRows(rows) : rows) : notebookRows(value, policy);
-    const matching = items.filter((item) => item.title.toLowerCase().includes(search.toLowerCase()));
+    const count = rows?.reduce((sum, row) => sum + row.count, 0) ?? 0;
+    const items = rows
+        ? projects
+            ? projectOptions(projectRows(rows))
+            : rows.map((row) =>
+                  count > 1 ? { ...row, label: sourceLabel('Grupo ' + row.group + ' · ' + row.title, row.count) } : row,
+              )
+        : notebookRows(value, policy);
+    const term = search.toLowerCase();
+    const matching = items.filter(
+        (item) =>
+            item.title.toLowerCase().includes(term) ||
+            (projects &&
+                'label' in item &&
+                typeof item.label === 'string' &&
+                item.label.slice(0, item.label.lastIndexOf(' (')).toLowerCase().includes(term)),
+    );
     const next = start + 12;
     return {
         kind: projects ? 'projects' : sources ? 'sources' : 'notebooks',
         catalog_sha256: hash,
         total: items.length,
         matching: matching.length,
-        ...(sources
-            ? { notebook_id: sources.notebook_id, source_count: sources.groups.flatMap((g) => g.ids).length }
-            : {}),
+        ...(sources ? { notebook_id: sources.notebook_id, source_count: count } : {}),
+        ...(count > 1 && { picker: sourcePicker(count, projects, !start && !search) }),
         items: matching.slice(start, next),
         next_offset: next < matching.length ? next : null,
     };

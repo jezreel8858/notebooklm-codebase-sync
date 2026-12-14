@@ -160,6 +160,12 @@ test('selection, recovery and reconciliation exclude fresh submissions and mutat
     const select = task('prompt-engineer', 'PFselecao');
     const recovered = task('prompt-engineer', 'PFrecuperar');
     assert.match(select, /NEEDS_SELECTION/);
+    for (const role of ['agent-root', 'prompt-engineer']) {
+        const selection = agentContext(role, 'PFselecao');
+        assert.match(selection, /Escolha única.*picker\.mode\.question.*picker\.mode\.options/);
+        assert.match(selection, /Multisseleção.*picker\.question.*somente `items\[\]\.label`/);
+    }
+    assert.match(agentContext('prompt-engineer', 'PFprojecao'), /JSON\.stringify\(\{[^}]*picker, items/);
     assert.doesNotMatch(select, /Publicação determinística|## Elicitação e continuidade/);
     assert.match(recovered, /inspect-prepared/);
     assert.doesNotMatch(recovered, /prepare-context|## Seleção de contexto|## Publicação determinística/);

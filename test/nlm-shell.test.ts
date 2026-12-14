@@ -345,7 +345,9 @@ else if (cmd === 'source list ${id} --json')
     assert.deepEqual(JSON.parse(cached.stdout), page);
     const grouped = catalog('catalog-page', hash, '0', '--projects');
     assert.equal(grouped.status, 0, grouped.stdout);
-    assert.deepEqual(JSON.parse(grouped.stdout).items, [{ title: 'portal', groups: [1, 2], by_title: true, count: 2 }]);
+    assert.deepEqual(JSON.parse(grouped.stdout).items, [
+        { title: 'portal', label: 'portal (2 fontes)', groups: [1, 2], by_title: true, count: 2 },
+    ]);
     const { request_id, draft_path } = JSON.parse(catalog('allocate').stdout);
     const receiptId = 'T01-02-01',
         root = 'agent-root',

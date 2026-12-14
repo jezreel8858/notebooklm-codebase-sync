@@ -43,10 +43,10 @@ try {
         cwd: root, shell: false, windowsHide: true, encoding: 'utf8', timeout: 28000, maxBuffer: 65536
     });
     if (out.error || out.status !== 0) throw Error();
-    const {kind, catalog_sha256, total, matching, source_count, items, next_offset} = JSON.parse(out.stdout);
+    const {kind, catalog_sha256, total, matching, source_count, picker, items, next_offset} = JSON.parse(out.stdout);
     if (hash !== catalog_sha256 || !['sources','projects'].includes(kind) ||
         !Array.isArray(items) || items.length > 12) throw Error();
-    const view = JSON.stringify({kind, catalog_sha256, total, matching, source_count, items, next_offset});
+    const view = JSON.stringify({kind, catalog_sha256, total, matching, source_count, picker, items, next_offset});
     console.log(Buffer.byteLength(view) <= 4096 ? view : 'PAGE_TOO_LARGE');
 } catch { console.log('CATALOG_PAGE_BLOCKED'); }
 ```
