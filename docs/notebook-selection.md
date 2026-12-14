@@ -55,7 +55,7 @@ Se a falha ocorreu em `list-notebooks` ou `list-sources` antes do draft, com `su
 
 ## Inspeção do catálogo
 
-Na raiz, use `npm run --silent consult --` seguido de um dos comandos.
+Na raiz do workspace, o prompt-engineer usa `node tools/consult-notebook.ts` seguido do comando autorizado para a etapa. O operador também pode usar `npm run --silent consult --` com os mesmos argumentos.
 
 | Comando | Retorno |
 |---|---|

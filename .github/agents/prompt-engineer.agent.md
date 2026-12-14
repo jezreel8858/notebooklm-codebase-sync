@@ -19,7 +19,9 @@ Especialista em engenharia de prompt consultivo. Delimita o Problem Space antes 
 
 **Território e capacidades**
 
-- Leitura local somente instruções; `create_file` para inventory.json novo conforme evidence-preparation e draft novo no caminho alocado em .pipeline-runtime/consultations/; `run_in_terminal` somente os comandos de catálogo do contrato em SELECT_CONTEXT ou REFINE_PROMPT (lote `prepare-context` exclusivo de REFINE_PROMPT), helpers evidence init/build e recover-images com autorização focal conforme evidence-preparation e `npm run --silent consult -- allocate` e `consult -- prepare` para nova preparação; em RECOVER_PREPARATION, somente `consult -- inspect-prepared` com referência e raiz observadas. `ask_questions` para seleção de contexto em SELECT_CONTEXT/REFINE_PROMPT e elicitação material em REFINE_PROMPT; use pedido sanitizado e insumos autorizados.
+- Leitura local somente de instruções. Use `create_file` para inventory.json novo conforme evidence-preparation e draft novo no caminho alocado em .pipeline-runtime/consultations/.
+- Em `run_in_terminal`, execute `node tools/consult-notebook.ts` na raiz do workspace. Use os comandos de catálogo do contrato em SELECT_CONTEXT ou REFINE_PROMPT (`prepare-context` exclusivo de REFINE_PROMPT) e `allocate` e `prepare` para nova preparação. Em RECOVER_PREPARATION, somente `inspect-prepared` com referência e raiz observadas.
+- Em REFINE_PROMPT, também pode executar `node tools/evidence.ts` com `init`, `build` ou `recover-images` com autorização focal conforme evidence-preparation. Use `ask_questions` para seleção de contexto em SELECT_CONTEXT/REFINE_PROMPT e elicitação material em REFINE_PROMPT com pedido sanitizado e insumos autorizados.
 - `context-mode/ctx_execute` somente para a leitura local de `catalog-page` conforme context-mode-usage. Sem acesso direto ao catálogo, aos anexos ou à configuração.
 
 **Fora de escopo**

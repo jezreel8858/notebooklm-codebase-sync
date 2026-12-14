@@ -10,7 +10,7 @@ Usuário → agent-root
           │ se houver consulta: prompt-engineer → preparação READY / esclarecimento
           │                    ← recibo à raiz
           │ raiz → notebooklm-consultant (prepared_ref original)
-          │                     → npm run consult -- prepared <id> <sha> --root-agent agent-root --source-receipt-id <recibo> --receipt-only --report
+          │                     → node tools/consult-notebook.ts prepared <id> <sha> --root-agent agent-root --source-receipt-id <recibo> --receipt-yaml <handoff.id> --receipt-only --report
           │                     → Chrome com Playwright (1 submissão)
           │                     ← recibo compacto
           └→ com resposta, Markdown autocontido e pausa para decisão do usuário

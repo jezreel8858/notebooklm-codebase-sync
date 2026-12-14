@@ -11,7 +11,9 @@ A rota começa no agent-router e termina com o Markdown para avaliação do dese
 
 ## 1. Alocar e receber os arquivos
 
-Execute na raiz do projeto. Os exemplos usam dados fictícios e variáveis PowerShell. Substitua a raiz pela identidade que iniciou a investigação. Guarde o recibo para reutilizar esta alocação.
+Na raiz do projeto, o prompt-engineer usa `node tools/evidence.ts` para as operações autorizadas de preparação. O atalho manual `npm run --silent evidence --` chama o mesmo arquivo.
+
+Os exemplos usam dados fictícios e variáveis PowerShell. Substitua a raiz pela identidade que iniciou a investigação. Guarde o recibo para reutilizar esta alocação.
 
 ```powershell
 $root = 'agent-root'
@@ -92,7 +94,7 @@ Se uma preparação anterior parou no build com todos os itens opcionais já inv
 
 Se o transporte visual falhar, use primeiro a cópia já disponível e autorizada. Um contador de download do MCP não fornece os bytes. Se a imagem for indispensável, aguarde um recorte verificável. Uma decisão de prosseguir sem imagem exclui também a recuperação e o OCR.
 
-Para imagem opcional do Jira cujo conteúdo ficou inacessível no host por resumo ou truncamento, há uma recuperação focal no Windows. Exige a configuração Jira do operador indicada acima, a mesma conta e autorização explícita do desenvolvedor para os IDs exatos. Na alocação inicial, `npm run --silent evidence -- init DEMO-1` devolve também `image_recovery`. A lista `image_recovery_blockers` indica os requisitos locais pendentes. O diagnóstico não testa credenciais nem a disponibilidade do mecanismo de OCR. Uma lista vazia permite oferecer a recuperação. Execute o comando uma única vez após autorização, antes do inventário, no mesmo pedido.
+Para imagem opcional do Jira cujo conteúdo ficou inacessível no host por resumo ou truncamento, há uma recuperação focal no Windows. Exige a configuração Jira do operador indicada acima, a mesma conta e autorização explícita do desenvolvedor para os IDs exatos. Na alocação inicial, `node tools/evidence.ts init DEMO-1` devolve também `image_recovery`. A lista `image_recovery_blockers` indica os requisitos locais pendentes. O diagnóstico não testa credenciais nem a disponibilidade do mecanismo de OCR. Uma lista vazia permite oferecer a recuperação. Execute o comando uma única vez após autorização, antes do inventário, no mesmo pedido.
 
 | Código | Requisito para o operador |
 |---|---|
@@ -104,7 +106,7 @@ Para imagem opcional do Jira cujo conteúdo ficou inacessível no host por resum
 Com os requisitos atendidos e o aceite específico, use o comando a seguir.
 
 ```sh
-npm run --silent evidence -- recover-images <request_id> DEMO-1 43 --local-ocr
+node tools/evidence.ts recover-images <request_id> DEMO-1 43 --local-ocr
 ```
 
 O helper registra a tentativa, confere os IDs no inventário atual do card e recebe até três imagens (2 MiB somados) por ID com `redirect=false`. Confere tamanho, extensão, MIME e assinatura. O recibo traz somente metadados dos IDs escolhidos. Para cada item use o `file` e o `sha256` devolvidos com `ocrSha256` no inventário. Mantenha os demais itens e observações. O pacote aceita apenas o texto tratado dessa recuperação. A tentativa não autoriza o envio desse texto ao notebook. Não use após negativa, timeout, se já houver bytes disponíveis ou para corrigir uma limitação do OCR. Se falhar, preserve o estado e a limitação. Não repita o download.

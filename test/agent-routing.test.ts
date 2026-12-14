@@ -644,7 +644,7 @@ test('review policy interrupts the single root after consultation or recovery be
                 .split(/\r?\n/)
                 .some(
                     (line) =>
-                        line.includes('consult -- ' + command + ' ') &&
+                        line.startsWith('node tools/consult-notebook.ts ' + command + ' ') &&
                         line.endsWith('--receipt-yaml <handoff.id> --receipt-only --report'),
                 ),
         );

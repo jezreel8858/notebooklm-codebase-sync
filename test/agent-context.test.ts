@@ -126,6 +126,34 @@ test('same keys return only the permitted side of each contract', () => {
     assert.doesNotMatch(agentContext('jira-publisher', 'PFserver'), /## Jira Cloud/);
 });
 
+test('agent phases use the same Node helpers as the manual shortcuts without starting npm', () => {
+    const { scripts } = JSON.parse(read('package.json'));
+    assert.equal(scripts.consult, 'node tools/consult-notebook.ts');
+    assert.equal(scripts.evidence, 'node tools/evidence.ts');
+
+    const prompt = 'prompt-engineer';
+    const consultant = 'notebooklm-consultant';
+    for (const { id, text, phases } of profiles.filter(({ id }) => id === prompt || id === consultant)) {
+        assert(text.includes(scripts.consult));
+        if (id === prompt) assert(text.includes(scripts.evidence));
+        for (const part of [text, ...[...phases].map((phase) => agentContext(id, phase))])
+            assert.doesNotMatch(part, /\bnpm run (?:--silent )?(?:consult|evidence)\b|\b(?:consult|evidence) -- /);
+    }
+    const evidence = agentContext(prompt, 'PFevidencias');
+    for (const command of ['init', 'init <chave>', 'build', 'recover-images'])
+        assert(evidence.includes(`${scripts.evidence} ${command}`), command);
+    for (const [role, phase, command] of [
+        [prompt, 'PFselecao', 'prepare-context --build'],
+        [prompt, 'PFpublicar', 'allocate'],
+        [prompt, 'PFpublicar', 'prepare <request_id>'],
+        [prompt, 'PFrecuperar', 'inspect-prepared'],
+        [consultant, 'PFconsulta', 'prepared'],
+        [consultant, 'PFrecuperar', 'recover-prepared'],
+        [consultant, 'PFresposta', 'project-prepared'],
+    ] as const)
+        assert(agentContext(role, phase).includes(`${scripts.consult} ${command}`), phase);
+});
+
 test('selection, recovery and reconciliation exclude fresh submissions and mutations', () => {
     const task = (role: string, key: string) =>
         ['PFinicio', 'PFcomum', key].map((k) => agentContext(role, k)).join('\n');
@@ -136,8 +164,8 @@ test('selection, recovery and reconciliation exclude fresh submissions and mutat
     assert.match(recovered, /inspect-prepared/);
     assert.doesNotMatch(recovered, /prepare-context|## Seleção de contexto|## Publicação determinística/);
     const consult = task('notebooklm-consultant', 'PFrecuperar');
-    assert.match(consult, /consult -- recover-prepared /);
-    assert.doesNotMatch(consult, /consult -- prepared |--retry-not-sent/);
+    assert.match(consult, /node tools\/consult-notebook\.ts recover-prepared /);
+    assert.doesNotMatch(consult, /consult-notebook\.ts prepared |--retry-not-sent/);
     assert.match(agentContext('notebooklm-consultant', 'PFconsulta'), /--retry-not-sent/);
     const jira = task('jira-publisher', 'PFreconciliar') + agentContext('jira-publisher', 'PFcontrole');
     assert.match(jira, /somente leitura de efeito indeterminado/);

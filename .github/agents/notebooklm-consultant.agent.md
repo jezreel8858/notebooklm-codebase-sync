@@ -19,7 +19,8 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 **Território e capacidades**
 
-- Leitura local somente instruções aplicáveis; `run_in_terminal` exclusivamente `npm run --silent consult -- prepared` ou `consult -- recover-prepared` com referência e raiz observadas e `--receipt-only --report` para o Markdown operacional, e `consult -- project-prepared` ou `consult -- read-prepared` somente para leitura local do resultado vinculado; `ctx_execute` somente para projeção focal pelo helper `project-prepared` após validação do resultado. Metadados vêm da projeção validada do helper.
+- Leitura local somente de instruções aplicáveis. Em `run_in_terminal`, execute exclusivamente `node tools/consult-notebook.ts` na raiz do workspace. Use `prepared` ou `recover-prepared` com referência e raiz observadas e `--receipt-only --report` para o Markdown operacional. Use `project-prepared` ou `read-prepared` somente para leitura local do resultado vinculado.
+- `ctx_execute` somente para projeção focal pelo helper `project-prepared` após validação do resultado. Metadados vêm da projeção validada do helper.
 
 **Fora de escopo**
 
