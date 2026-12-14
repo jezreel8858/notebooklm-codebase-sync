@@ -32,7 +32,15 @@ node --test test/agent-context.test.ts test/agent-routing.test.ts
 
 Se ocorrer `REGISTRY_INVALID_DEPENDENCY`, confira arquivo, tamanho e links locais. Para `REGISTRY_INCOMPATIBLE_EXECUTOR`, confira os contratos do perfil e a etapa. Em erro de fase, confira título literal, ordem e atribuição no bundle. Os testes exercitam perfis, rotas, arquivos, recortes e falha fechada. Uma troca de modelo ou ferramenta ainda requer validação de disponibilidade e limites no ambiente consumidor.
 
-## Cobertura e custo local
+## Validação por carga e por leitura
+
+O processo carrega uma única representação validada do catálogo, dos perfis e dos bundles. Cada chamada explícita de `loadRegistry` reconstrói o registro. A verificação estrutural reaproveita somente diretórios e referências já conferidos nessa carga. As fases continuam progressivas. Ao abrir uma instrução, o helper percorre o território de novo, recusa links e arquivos fora dos limites, compara a identidade com o descritor aberto e reconfere o caminho e os metadados após a leitura. No Windows, caminhos temporários com grafia curta conservam a resolução anterior. A contagem incremental dos bytes de cada bloco mantém a posição das quebras, inclusive para linhas vazias e caracteres multibyte.
+
+Uma fase nova ainda exige o carregamento da CLI se o host iniciar outro processo. Não há cache de conteúdo entre leituras. O MCP confere o fingerprint por chamada e faz reload em caso de mudança. Uma versão atualizada pode permitir a inspeção pela raiz de um handoff histórico de perfil desabilitado, desde que a tarefa ainda corresponda aos contratos cadastrados e a integridade esteja preservada. Isso não habilita execução, recuperação com efeitos ou novo despacho. A leitura de artefatos preparados continua sujeita aos validadores próprios.
+
+Veja as [medições do PR #60](agent-measurements.md#otimização-do-pr-60-em-14122026) para o custo das duas formas de uso, a equivalência das 134 combinações de perfil e fase e os limites dos ensaios.
+
+## Cobertura e custo local no início do épico
 
 Em 14/12/2026 comparei `8c8cf48` com a worktree do épico em Windows com Node 24.15.0. Executei o carregador original em uma cópia temporária de arquivos rastreados obtida por `git archive` e o atual na worktree. Para os dez perfis, enumerei as fases PF declaradas e examinei os cabeçalhos de bloco e os títulos Markdown de níveis 2 e 3. As duas execuções cobriram os mesmos 44 arquivos, 71 chaves e 480 associações distintas de perfil, fase e arquivo ou título. A comparação verifica cobertura. O texto mudou, e o catálogo da raiz agora omite os metadados detalhados dos perfis.
 

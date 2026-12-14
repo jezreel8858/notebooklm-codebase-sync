@@ -63,3 +63,9 @@ O cwd do MCP deve identificar o checkout autorizado. Em servidor global com cwd 
 ## Validação determinística
 
 Consulte [NotebookLM Web Parity](notebooklm-web-parity.md#validação-determinística-e-projeção) para instalação opcional do parser Mermaid e exemplo de leitura do resultado existente. O índice é computado a partir do journal vinculado, não altera status histórico; métricas desconhecidas são null/NOT_CHECKED. Não é um benchmark de precisão.
+
+## Latência de leitura no host
+
+A [medição local](agent-measurements.md#otimização-do-pr-60-em-14122026) separa a invocação de uma CLI nova do reaproveitamento do registro em memória. Cada comando `node tools/agent-context.ts` inicia outro processo mesmo que o servidor Context Mode continue ativo. A duração observada no terminal exclui indexação, ranqueamento de blocos, transporte e filas do Copilot Chat. Para medir no IntelliJ, registre separadamente o tempo até receber o lote e até confirmar a cobertura completa, inclusive buscas de lacunas, sem gravar o texto do pedido.
+
+O lote continua limitado à chave PF ativa. Não foi identificada combinação universal de fases que preserve a leitura progressiva, os limites de blocos e a separação entre tarefas. Reaproveite recortes integrais já carregados apenas no mesmo contexto e revisão, conforme a skill.
