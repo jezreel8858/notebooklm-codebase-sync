@@ -1,3 +1,4 @@
+import { copyAgentRuntime } from './agent-runtime-fixture.ts';
 import assert from 'node:assert/strict';
 import childProcess, { spawn } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -25,21 +26,10 @@ type Reply = {
 
 function liveServer(t: TestContext) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow live-'));
-    for (const file of [
-        'package.json',
-        'tools',
-        'src',
-        'node_modules/yaml',
-        '.github/agents',
-        '.github/skills',
-        'docs',
-        'AGENTS.md',
-    ]) {
-        fs.cpSync(path.join(projectRoot, file), path.join(root, file), {
-            recursive: true,
-            filter: (name) => file !== 'tools' || name === path.join(projectRoot, file) || name.endsWith('.ts'),
-        });
+    for (const file of ['package.json', 'src']) {
+        fs.cpSync(path.join(projectRoot, file), path.join(root, file), { recursive: true, filter: () => true });
     }
+    copyAgentRuntime(root);
     initializeWorkflowDb(root);
     const child = spawn(process.execPath, ['tools/workflow-mcp.ts'], { cwd: root, windowsHide: true });
     const lines = createInterface({ input: child.stdout })[Symbol.asyncIterator]();

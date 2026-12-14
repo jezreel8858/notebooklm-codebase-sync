@@ -1,3 +1,4 @@
+import { copyAgentRuntime } from './agent-runtime-fixture.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncReturns } from 'node:child_process';
@@ -308,12 +309,7 @@ else if (cmd === 'source list ${id} --json')
     );
     const login = runWrapper(app, ['login']);
     assert.equal(login.status, 0, login.stderr);
-    for (const dir of ['tools', 'node_modules/yaml']) {
-        fs.cpSync(path.join(projectRoot, dir), path.join(app.root, dir), {
-            recursive: true,
-            filter: (file) => dir !== 'tools' || file === path.join(projectRoot, dir) || file.endsWith('.ts'),
-        });
-    }
+    copyAgentRuntime(app.root);
     const catalog = (...args: string[]) =>
         spawnSync(process.execPath, ['tools/consult-notebook.ts', ...args], {
             cwd: app.root,
