@@ -7,7 +7,7 @@ tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_r
 
 # Perfil operacional — agent-router
 
-Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts agent-router PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` para falha ou lacuna residual.
+Use `ctx_batch` desde a primeira leitura nova autorizada e indexável. Exemplo do seu Pre-fetch: `{"commands":["node tools/agent-context.ts agent-router PFinicio"],"queries":["PFinicio"]}`. Troque só a chave PF nos dois lugares. Reutilize recortes completos atuais. Use `ctx_search` apenas para lacuna do lote e `read_file` com caminho absoluto do workspace para falha ou lacuna residual.
 
 Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a rota.
 

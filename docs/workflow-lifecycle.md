@@ -24,7 +24,11 @@ Use este ciclo para uma demanda nova quando as ferramentas duráveis estiverem h
 4. Preserve a revisão e a próxima ação devolvidas. Para a etapa seguinte, chame `prepare_workflow` com `operation: next`, `workflow_id` e `revision`. Acrescente apenas os dados de domínio novos em `payload` e os `input_refs` necessários. O serviço determina o perfil e a tarefa e seleciona somente resultados aceitos da mesma execução; o padrão usa a triagem e o último resultado aceito. `task` só pode indicar uma variante válida da etapa, como a recuperação prevista.
 5. Em `AWAITING_USER_DECISION`, apresente o relatório integral conforme G11 e encerre o turno. Após a decisão humana vinculada, registre `checkpoint` e `review_decision` com a revisão atual. O pedido anterior e um resumo de agente não substituem essa decisão.
 
-Exemplo abreviado de criação; o UUID é ilustrativo e não deve ser reutilizado em outra demanda:
+Se a triagem aceita indicar `source-discovery` com chamado principal definido e não houver dados novos, envie apenas `{"operation":"next","workflow_id":"<id recebido>","revision":2}`, usando a revisão recebida. O serviço monta o handoff de `DISCOVER` com objetivo, fontes e inventário de anexos. O exemplo de briefing do especialista descreve o handoff resultante.
+
+Em `WORKFLOW_SCOPE`, confira `field` e a triagem salva. Se apenas repetiu dados do briefing, remova a repetição e tente uma vez na mesma revisão. Pare se houver mudança de escopo ou dúvida sobre a autorização. A rejeição não reserva despacho.
+
+Exemplo abreviado de criação com UUID ilustrativo de uso único
 
 ```json
 {

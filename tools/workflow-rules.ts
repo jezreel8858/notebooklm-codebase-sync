@@ -100,6 +100,61 @@ function issueKeys(value: unknown) {
     return text(value) ? value.split(/[^\p{L}\p{N}_-]+/u).filter((part) => jiraKey.test(part)) : [];
 }
 
+// The domain briefing can repeat a Jira source with descriptive defaults. Never merge
+// these into the persisted source, even if the caller omitted an existing restriction.
+function repeatsSources(value: unknown, sources: unknown[]) {
+    if (!Array.isArray(value) || value.length !== sources.length) return false;
+    return discoveryScope({ sources: value }).sources.every((entry: unknown, i: number) => {
+        const source = sources[i];
+        if (isDeepStrictEqual(entry, source)) return true;
+        if (!isRecord(entry) || !isRecord(source) || source.type !== 'JIRA' || entry.type !== 'JIRA') return false;
+        const key = source.reference;
+        if (!text(key) || !jiraKey.test(key) || entry.reference !== key) return false;
+        return Object.entries(entry).every(([field, item]) => {
+            if (Object.hasOwn(source, field)) return isDeepStrictEqual(item, source[field]);
+            if (field === 'projects') return isDeepStrictEqual(item, [key.split('-')[0]]);
+            if (field === 'purpose') return text(item);
+            return field === 'instance' && item === null;
+        });
+    });
+}
+
+/** DISCOVER reuses the accepted objective and scope. Return only fixed field names on conflict. */
+export function discoveryInputs(base: Fields, supplied: Fields): Fields | string {
+    if (!isRecord(base.scope)) return 'scope';
+    const scope = base.scope;
+    const { issue_key, sources } = discoveryScope(scope);
+    const primary = issue_key ?? supplied.issue_key;
+    if (!text(primary) || !sources.some((entry: unknown) => jiraSource(entry) === primary)) return 'issue_key';
+    const bound: Fields = { ...base, issue_key: primary, attachment_inventory: true };
+    for (const field of [
+        'workflow',
+        'route_id',
+        'delivery_mode',
+        'output_requirements',
+        'issue_key',
+        'attachment_inventory',
+    ])
+        if (field in supplied && !isDeepStrictEqual(supplied[field], bound[field])) return field;
+    if ('sources' in supplied && !repeatsSources(supplied.sources, sources)) return 'sources';
+    if ('scope' in supplied) {
+        if (!isRecord(supplied.scope)) return 'scope';
+        for (const [field, value] of Object.entries(supplied.scope)) {
+            if (field === 'sources' ? !repeatsSources(value, sources) : !isDeepStrictEqual(value, scope[field]))
+                return 'scope';
+        }
+    }
+    if ('objective' in supplied && supplied.objective !== base.objective) {
+        const objective = supplied.objective;
+        if (
+            !text(objective) ||
+            issueKeys(objective.toUpperCase()).some((key) => !sources.some((s: unknown) => jiraSource(s) === key))
+        )
+            return 'objective';
+    }
+    return { ...supplied, ...bound, sources };
+}
+
 // Reject a narrow, explicit contradiction. Never infer a route or permission from ticket text.
 export function requestsTechnicalSolution(request: unknown) {
     if (!text(request) || !issueKeys(request.toUpperCase()).length) return false;

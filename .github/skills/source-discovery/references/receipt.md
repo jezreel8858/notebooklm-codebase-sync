@@ -4,6 +4,8 @@ No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references
 
 ## Briefing do root (handoff.payload)
 
+No fluxo durável, o serviço monta este briefing a partir da triagem. Para reservar a etapa, siga [PFduravel](../../../../docs/workflow-lifecycle.md#execução-pela-raiz) e envie em `next` apenas insumos novos.
+
 Uma delegação quando a rota canônica contém source-discovery. Use apenas objetivo, fonte autorizada, recorte e informações humanas pertinentes. O root não carrega skills de consulta nem chama o Jira.
 
 ```yaml

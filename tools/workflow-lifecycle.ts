@@ -5,7 +5,14 @@ import { isDeepStrictEqual } from 'node:util';
 import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { tasks, validHandoff, receiptIdPattern, digestPattern, pendingAnswers } from './agent-communication.ts';
-import { discoveryScope, workflow, routingView, publicationBinding, publicationKeys } from './workflow-rules.ts';
+import {
+    discoveryInputs,
+    discoveryScope,
+    workflow,
+    routingView,
+    publicationBinding,
+    publicationKeys,
+} from './workflow-rules.ts';
 import { workflowContractHash, WorkflowContractChanged } from './workflow-contract-version.ts';
 import {
     context,
@@ -46,7 +53,8 @@ export const lifecycleTools = [
             revision: { type: 'integer', minimum: 0 },
             payload: {
                 type: 'object',
-                description: 'Pedido/insumos sanitizados. Não inclua histórico, segredos ou anexos brutos.',
+                description:
+                    'Pedido/insumos sanitizados. Em next para DISCOVER, omita payload se não houver novos dados. O serviço usa a triagem salva. Não inclua histórico, segredos ou anexos brutos.',
             },
             task: { type: 'string' },
             input_refs: { type: 'array', maxItems: 8, items: handoffId },
@@ -79,6 +87,13 @@ export const lifecycleTools = [
 ];
 
 class LifecycleError extends Error {}
+class DiscoveryConflict extends LifecycleError {
+    field: string;
+    constructor(field: string) {
+        super('WORKFLOW_SCOPE');
+        this.field = 'payload.' + field;
+    }
+}
 function ensure(value: unknown, code: string): asserts value {
     if (!value) throw new LifecycleError(code);
 }
@@ -534,6 +549,32 @@ function bindCodeStage(db: DatabaseSync, workflowId: string, task: string, paylo
     }
 }
 
+function stagePayload(agent: string, base: Fields, routed: Fields, supplied: Fields): Fields {
+    if (agent === 'source-discovery') {
+        const discovery = discoveryInputs(base, supplied);
+        if (typeof discovery === 'string') throw new DiscoveryConflict(discovery);
+        return discovery;
+    }
+    for (const field of ['route_id', 'delivery_mode', 'workflow'])
+        ensure(!(field in supplied) || supplied[field] === base[field], 'WORKFLOW_SCOPE');
+    for (const field of agent === 'agent-router' ? Object.keys(base) : ['objective', 'output_requirements'])
+        ensure(
+            !(field in supplied) || base[field] === undefined || isDeepStrictEqual(supplied[field], base[field]),
+            'WORKFLOW_SCOPE',
+        );
+    ensure(!('scope' in supplied) || isRecord(supplied.scope), 'WORKFLOW_SCOPE');
+    const payload: Fields = { ...base, ...supplied };
+    if (isRecord(routed.scope) && isRecord(supplied.scope)) {
+        for (const [key, value] of Object.entries(routed.scope))
+            ensure(
+                value == null || !(key in supplied.scope) || isDeepStrictEqual(value, supplied.scope[key]),
+                'WORKFLOW_SCOPE',
+            );
+        payload.scope = { ...routed.scope, ...supplied.scope };
+    }
+    return payload;
+}
+
 function next(db: DatabaseSync, workflowId: string, args: Fields, check: Check) {
     keys(args, ['operation', 'workflow_id', 'revision', 'payload', 'task', 'input_refs', 'resolution']);
     sameContract(db, workflowId);
@@ -570,24 +611,7 @@ function next(db: DatabaseSync, workflowId: string, args: Fields, check: Check) 
                   ...(isRecord(routed.scope) && { scope: routed.scope }),
                   ...(isRecord(routed.output_requirements) && { output_requirements: routed.output_requirements }),
               };
-    for (const field of ['route_id', 'delivery_mode', 'workflow'])
-        ensure(!(field in supplied) || supplied[field] === base[field], 'WORKFLOW_SCOPE');
-    for (const field of agent === 'agent-router' ? Object.keys(base) : ['objective', 'output_requirements'])
-        ensure(
-            !(field in supplied) || base[field] === undefined || isDeepStrictEqual(supplied[field], base[field]),
-            'WORKFLOW_SCOPE',
-        );
-    ensure(!('scope' in supplied) || isRecord(supplied.scope), 'WORKFLOW_SCOPE');
-    if (isRecord(routed.scope) && isRecord(supplied.scope)) {
-        for (const [key, value] of Object.entries(routed.scope))
-            ensure(
-                value == null || !(key in supplied.scope) || isDeepStrictEqual(value, supplied.scope[key]),
-                'WORKFLOW_SCOPE',
-            );
-        base.scope = { ...routed.scope, ...supplied.scope };
-    }
-    let payload: Fields = { ...base, ...supplied };
-    if (isRecord(base.scope)) payload.scope = base.scope;
+    let payload = stagePayload(agent, base, routed, supplied);
     if (task === 'IMPLEMENT' || (task === 'REVIEW_IMPLEMENTATION' && state.route_id !== 'IMPLEMENTATION_REVIEW'))
         bindCodeStage(db, workflowId, task, payload);
     if (task === 'RECOVER_PREPARATION') {
@@ -595,17 +619,6 @@ function next(db: DatabaseSync, workflowId: string, args: Fields, check: Check) 
         keys(supplied, ['prepared_ref']);
         ensure(!('prepared_ref' in supplied) || isDeepStrictEqual(supplied.prepared_ref, published), 'WORKFLOW_SCOPE');
         payload = { prepared_ref: published };
-    }
-    if (agent === 'source-discovery') {
-        const { issue_key, sources } = discoveryScope(isRecord(routed.scope) ? routed.scope : {});
-        ensure(!('issue_key' in supplied) || issue_key == null || supplied.issue_key === issue_key, 'WORKFLOW_SCOPE');
-        ensure(!('sources' in supplied) || isDeepStrictEqual(supplied.sources, sources), 'WORKFLOW_SCOPE');
-        payload = {
-            ...payload,
-            issue_key: issue_key ?? supplied.issue_key,
-            sources,
-            attachment_inventory: true,
-        };
     }
     if (
         (agent === 'docs-engineer' || agent === 'jira-publisher') &&
@@ -988,6 +1001,11 @@ export function lifecycleAction(root: string, name: string, args: Fields, check:
     } catch (error) {
         return {
             decision: 'INVALID_WORKFLOW',
+            ...(error instanceof DiscoveryConflict && {
+                field: error.field,
+                next_step:
+                    'Confira o campo com a triagem aceita. Se o escopo for o mesmo e não houver novos dados, use next sem payload na mesma revisão. Suspenda se houver divergência.',
+            }),
             workflow_error:
                 error instanceof LifecycleError ||
                 error instanceof HistoryError ||

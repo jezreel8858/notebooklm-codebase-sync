@@ -356,7 +356,9 @@ test('a blocked initial router can retry and the accepted routing result supplie
         f.finishArgs(retried, f.submit(retried, receipt(retried, ready({ scope, objective: 'Objetivo aceito.' })))),
     );
     assert.equal(routed.decision, 'COMPLETE', JSON.stringify(routed));
-    const prepared = f.call('prepare_workflow', f.nextArgs(routed));
+    assert.equal(f.next(routed, { objective: 'Outro objetivo.' }).workflow_error, 'WORKFLOW_SCOPE');
+    assert.equal(f.next(routed, { scope: { revision: 'other' } }).workflow_error, 'WORKFLOW_SCOPE');
+    const prepared = f.next(routed, { scope: { revision: scope.revision } });
     assert.equal(prepared.decision, 'PREPARED', JSON.stringify(prepared));
     const packet = f.call('read_workflow_context', ref(prepared));
     const payload = fields(fields(fields(packet.context).handoff).payload);
@@ -471,6 +473,87 @@ test('Jira aliases reserve a structured discovery from the single authorized sou
         assert.equal(fields(context.scope).issue_key, 'SQUAD-125');
         assert.deepEqual(context.sources, sources);
     }
+});
+
+test('revision 2 accepts the documented DISCOVER briefing but reserves only the accepted Jira scope', (t) => {
+    const f = fixture(t);
+    const router = f.start({ request: 'Investigue o subbug SQUAD-125 no Jira e me retorne a solução técnica.' });
+    const objective = 'Identificar o problema no subbug SQUAD-125 e retornar a solução técnica';
+    const scope = { sources: ['Jira: SQUAD-125'], discover_integrations: true };
+    const routed = f.complete(router, ready({ route_id: 'LT_EXTERNAL_NOTEBOOK', objective, scope }));
+    assert.equal(history(routed).revision, 2);
+    assert.equal(history(routed).status, 'source-discovery');
+    const source = { type: 'JIRA', reference: 'SQUAD-125' };
+    const briefing = {
+        workflow: 'TECHNICAL_LEAD',
+        issue_key: source.reference,
+        attachment_inventory: true,
+        objective: 'Identificar o problema e propor solução técnica para o subbug.',
+        sources: [{ ...source, projects: ['SQUAD'], purpose: 'Requisitos, sintomas e evidências do subbug' }],
+    };
+    const reject = (change: Fields, field: string) => {
+        const denied = f.next(routed, { ...briefing, ...change });
+        assert.equal(denied.workflow_error, 'WORKFLOW_SCOPE', JSON.stringify(denied));
+        assert.equal(denied.can_dispatch, false);
+        assert.equal(denied.field, 'payload.' + field);
+        assert.match(String(denied.next_step), /triagem/);
+        assert.doesNotMatch(JSON.stringify(denied), /SQUAD|untrusted/);
+    };
+    for (const sources of [
+        null,
+        [],
+        [null],
+        [source, source],
+        ['Jira SQUAD-126'],
+        [{ ...source, type: 'OTHER' }],
+        [{ ...source, projects: ['SQUAD', 'OTHER'] }],
+        [{ ...source, projects: ['OTHER'] }],
+        [{ ...source, purpose: 1 }],
+        [{ ...source, instance: 'untrusted' }],
+        [{ ...source, url: 'untrusted' }],
+    ])
+        reject({ sources }, 'sources');
+    reject({ objective: 'Ler squad-126' }, 'objective');
+    reject({ objective: null }, 'objective');
+    reject({ workflow: 'SUPPORT' }, 'workflow');
+    reject({ issue_key: 'SQUAD-126' }, 'issue_key');
+    reject({ attachment_inventory: false }, 'attachment_inventory');
+    for (const extra of [null, { sources: ['SQUAD-126'] }, { discover_integrations: false }, { instance: 'untrusted' }])
+        reject({ scope: extra }, 'scope');
+    assert.deepEqual(history(f.resume(routed)), history(routed));
+    const discovery = f.next(routed, briefing);
+    assert.equal(discovery.decision, 'PREPARED', JSON.stringify(discovery));
+    assert.equal(fields(discovery.dispatch).task, 'DISCOVER');
+    const packet = f.payload(discovery);
+    assert.equal(packet.objective, objective);
+    assert.equal(packet.issue_key, source.reference);
+    assert.equal(packet.attachment_inventory, true);
+    assert.deepEqual(packet.sources, [source]);
+    assert.deepEqual(packet.scope, { ...scope, issue_key: source.reference });
+    assert.equal(f.next(routed, briefing).workflow_error, 'WORKFLOW_REVISION');
+});
+
+test('DISCOVER keeps structured restrictions when the root repeats only aliases or null defaults', (t) => {
+    const f = fixture(t);
+    const source = { type: 'JIRA', reference: 'SQUAD-125', instance: 'bound', projects: ['SQUAD'], purpose: 'Sintoma' };
+    const scope = { sources: [source] };
+    const route = () => f.complete(f.start(), ready({ route_id: 'SUPPORT_EXTERNAL_NOTEBOOK', scope }));
+    const routed = route();
+    for (const change of [{ instance: null }, { projects: ['OTHER'] }, { purpose: 'Outro' }])
+        assert.equal(f.next(routed, { sources: [{ ...source, ...change }] }).workflow_error, 'WORKFLOW_SCOPE');
+    const next = f.next(routed, {
+        sources: ['Jira SQUAD-125'],
+        scope: { sources: [source] },
+        constraints: ['Leitura'],
+    });
+    assert.deepEqual(f.payload(next).sources, [source]);
+    assert.deepEqual(f.payload(next).constraints, ['Leitura']);
+    const simple = f.complete(
+        f.start(),
+        ready({ route_id: 'SUPPORT_EXTERNAL_NOTEBOOK', scope: { sources: ['SQUAD-125'] } }),
+    );
+    const repeated = { type: 'JIRA', reference: 'SQUAD-125', instance: null };
+    assert.equal(f.next(simple, { scope: { sources: [repeated] } }).decision, 'PREPARED');
 });
 
 test('blocked routers do not exhaust the automatic input budget or replace the accepted triage', (t) => {
