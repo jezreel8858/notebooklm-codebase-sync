@@ -16,6 +16,7 @@ import { blockedConsultationReceipt, preparationReceipt } from '../tools/prepara
 import {
     allocatePreparation,
     consultationsDirectory,
+    inspectPreparedConsultation,
     prepareConsultation,
     PreparationError,
     readPreparedResult,
@@ -30,7 +31,7 @@ type Fields = Record<string, unknown>;
 const notebookId = '11111111-2222-4333-8444-555555555555';
 const request = 'Analise o fluxo de autenticação no exemplo sintético.';
 const question = 'Pergunta privada de teste: rastreie o fluxo de autenticação do início ao fim.';
-const scope = { repositories: [], revision: null, environment: null, target_hints: ['exemplo sintético'] };
+const scope = { repositories: [], revision: null, environment: null, sources: [], target_hints: ['exemplo sintético'] };
 const policy = { defaultNotebookId: notebookId, allowedNotebookIds: [notebookId] };
 const sources = [{ id: 'test-source-1', title: 'flow.md', status: 2 }];
 const answer: ConsultationResult = {
@@ -124,13 +125,13 @@ function harness(t: TestContext) {
     return { root, directory, rpc, accept, commands };
 }
 
-function throughPreparation(t: TestContext) {
+function beforePreparation(t: TestContext, pinned: Fields = scope, draft: Fields = scope, freshProcess = false) {
     const context = harness(t);
     const { directory, rpc, accept } = context;
     const started = rpc('prepare_workflow', {
         operation: 'start',
         start_key: randomUUID(),
-        payload: { request, scope },
+        payload: { request, scope: pinned },
     });
     assert.equal(started.decision, 'PREPARED', JSON.stringify(started));
     assert.equal(started.can_dispatch, true);
@@ -147,7 +148,7 @@ function throughPreparation(t: TestContext) {
             route_id: 'SUPPORT_NOTEBOOK',
             delivery_mode: 'CHAT',
             objective: 'Analisar o fluxo de autenticação.',
-            scope,
+            scope: pinned,
             output_requirements: { format: 'markdown', requirements: ['Descrever o fluxo.'] },
         }),
         'COMPLETE',
@@ -159,10 +160,10 @@ function throughPreparation(t: TestContext) {
     });
     assert.equal(prompt.decision, 'PREPARED', JSON.stringify(prompt));
     const promptBinding = binding(prompt);
-    const resumed = rpc('resume_workflow', { workflow_id: promptBinding.workflow_id }, true);
+    const resumed = rpc('resume_workflow', { workflow_id: promptBinding.workflow_id }, freshProcess);
     assert.equal(resumed.decision, 'RESUMED');
     assert.equal(object(object(resumed.history).pending_attempt).handoff_id, promptBinding.handoff_id);
-    const restored = rpc('read_workflow_context', { ...promptBinding, agent: 'prompt-engineer' }, true);
+    const restored = rpc('read_workflow_context', { ...promptBinding, agent: 'prompt-engineer' }, freshProcess);
     assert.equal(object(object(restored.context).intake).request, request);
     assert.equal(object(object(restored.context).handoff).id, promptBinding.handoff_id);
     const sourceHash = saveCatalog(
@@ -184,7 +185,7 @@ function throughPreparation(t: TestContext) {
                 refinement_round: 1,
                 notebook_id: notebookId,
                 objective: 'Analisar o fluxo de autenticação.',
-                scope,
+                scope: draft,
                 output_requirements: { format: 'markdown', requirements: ['Descrever o fluxo.'] },
                 refinements: [],
                 assumptions: [],
@@ -195,21 +196,21 @@ function throughPreparation(t: TestContext) {
             }),
         }),
     );
-    const ready = prepareConsultation(
-        directory,
-        id,
-        'agent-root',
-        promptBinding.handoff_id,
-        policy,
-        (s) => s,
-        promptBinding,
-    );
+    const publish = () =>
+        prepareConsultation(directory, id, 'agent-root', promptBinding.handoff_id, policy, (s) => s, promptBinding);
+    return { ...context, prompt, promptBinding, publish, id };
+}
+
+function throughPreparation(t: TestContext) {
+    const context = beforePreparation(t, scope, scope, true);
+    const { prompt, promptBinding, rpc, accept, publish } = context;
+    const ready = publish();
     const yaml = preparationReceipt(ready, promptBinding.handoff_id, 'REFINE_PROMPT');
     const prepared = accept(prompt, receiptFromYaml(yaml), 'COMPLETE');
     assert.deepEqual(object(prepared.history).prepared_ref, ready.prepared_ref);
     const consultation = rpc('prepare_workflow', {
         operation: 'next',
-        workflow_id: router.workflow_id,
+        workflow_id: promptBinding.workflow_id,
         revision: revision(prepared),
     });
     assert.equal(consultation.decision, 'PREPARED', JSON.stringify(consultation));
@@ -226,6 +227,146 @@ function throughPreparation(t: TestContext) {
     };
     return { ...context, consultation, consultant, ref: ready.prepared_ref, remote };
 }
+
+test('a permitted notebook and a valid draft still have to match the reserved scope before publication', (t) => {
+    for (const pin of [
+        { notebook_id: '22222222-2222-4333-8444-555555555555' },
+        { repositories: ['original'] },
+        { revision: 'main' },
+    ]) {
+        const { publish, root, id } = beforePreparation(t, { ...scope, ...pin }, { ...scope, notebook_id: notebookId });
+        assert.throws(publish, (e) => e instanceof PreparationError && e.code === 'WORKFLOW_SCOPE');
+        withWorkflowDb(root, (db) => {
+            assert.equal(db.prepare('SELECT 1 FROM preparations WHERE request_id=?').get(id), undefined);
+            assert.equal(db.prepare('SELECT 1 FROM workflow_preparations WHERE request_id=?').get(id), undefined);
+        });
+    }
+});
+
+test('invalid READY references and false projections never freeze the result, and record checks the binding again', (t) => {
+    const { rpc, publish, prompt, promptBinding: b, root } = beforePreparation(t, { ...scope, notebook_id: null });
+    const ready = publish();
+    const receipt = receiptFromYaml(preparationReceipt(ready, b.handoff_id, 'REFINE_PROMPT'));
+    const lateQuestion = rpc('submit_workflow_result', {
+        ...b,
+        receipt: envelope(
+            b,
+            'prompt-engineer',
+            'REFINE_PROMPT',
+            {
+                status: 'NEEDS_CLARIFICATION',
+                question: null,
+                clarification: { question: 'Qual fluxo?', reason: 'Escopo', missing: 'fluxo' },
+            },
+            'pending',
+        ),
+    });
+    assert.equal(lateQuestion.workflow_error, 'WORKFLOW_PREPARATION_CONFLICT');
+    for (const changed of [
+        { prepared_ref: { ...ready.prepared_ref, sha256: '0'.repeat(64) } },
+        { scope: { ...scope, revision: 'other' } },
+        { source_selection: { ...ready.source_selection, selected_sha256: '0'.repeat(64) } },
+    ]) {
+        const rejected = rpc('submit_workflow_result', {
+            ...b,
+            receipt: { ...receipt, result: { ...ready, ...changed } },
+        });
+        assert.equal(rejected.decision, 'INVALID_WORKFLOW', JSON.stringify(rejected));
+        assert.equal(rpc('read_workflow_context', { ...b, agent: 'agent-root' }).attempt_status, 'RESERVED');
+    }
+    const saved = rpc('submit_workflow_result', { ...b, receipt });
+    assert.equal(saved.decision, 'RESULT_STORED');
+    const record = () =>
+        rpc('record_workflow', {
+            workflow_id: b.workflow_id,
+            revision: revision(prompt),
+            selected_agent: 'prompt-engineer',
+            result_ref: saved.result_ref,
+        });
+    const replaceHash = (hash: string) =>
+        withWorkflowDb(root, (db) =>
+            db
+                .prepare('UPDATE workflow_preparations SET preparation_sha256=? WHERE request_id=?')
+                .run(hash, ready.prepared_ref.request_id),
+        );
+    replaceHash('0'.repeat(64));
+    assert.equal(record().workflow_error, 'WORKFLOW_PREPARATION_REQUIRED');
+    replaceHash(ready.prepared_ref.sha256);
+    assert.equal(record().decision, 'COMPLETE');
+});
+
+test('a published prompt survives a lost helper response or a projection failure with read-only recovery', (t) => {
+    for (const crashed of [true, false]) {
+        const { rpc, accept, publish, directory, prompt, promptBinding: b } = beforePreparation(t);
+        const ready = publish();
+        const ref = ready.prepared_ref;
+        const context = rpc('read_workflow_context', { ...b, agent: 'agent-root' });
+        assert.deepEqual(object(context.context).prepared_ref, ref);
+        const closed = crashed
+            ? rpc('prepare_workflow', {
+                  operation: 'reconcile',
+                  ...b,
+                  revision: revision(prompt),
+                  disposition: 'unknown',
+              })
+            : accept(
+                  prompt,
+                  {
+                      ...envelope(b, 'prompt-engineer', 'REFINE_PROMPT', { prepared_ref: ref }, 'blocked'),
+                      diagnostic: {
+                          code: 'PROJECTION',
+                          observed: 'Falha de projeção',
+                          next_step: 'Recuperar projeção',
+                      },
+                  },
+                  'STOP',
+              );
+        assert.equal(closed.can_dispatch, false);
+        if (crashed) {
+            assert.equal(object(closed.history).status, 'RECOVER_ONLY');
+            const contradicted = rpc('prepare_workflow', {
+                operation: 'reconcile',
+                ...b,
+                revision: revision(closed),
+                disposition: 'not_run',
+                evidence: 'Não executado',
+            });
+            assert.equal(contradicted.workflow_error, 'WORKFLOW_EFFECT_UNCERTAIN');
+        }
+        const resumed = rpc('resume_workflow', { workflow_id: b.workflow_id });
+        assert.deepEqual(object(resumed.history).prepared_ref, ref);
+        const forbidden = rpc('prepare_workflow', {
+            operation: 'next',
+            workflow_id: b.workflow_id,
+            revision: revision(resumed),
+            task: 'REFINE_PROMPT',
+            resolution: 'Repetir a preparação.',
+        });
+        assert.equal(forbidden.can_dispatch, false);
+        const next = rpc('prepare_workflow', {
+            operation: 'next',
+            workflow_id: b.workflow_id,
+            revision: revision(resumed),
+            ...(crashed
+                ? {}
+                : {
+                      task: 'RECOVER_PREPARATION',
+                      payload: { prepared_ref: ref },
+                      resolution: 'Recuperar somente a projeção.',
+                  }),
+        });
+        assert.equal(next.decision, 'PREPARED', JSON.stringify(next));
+        assert.equal(object(next.dispatch).task, 'RECOVER_PREPARATION');
+        const recovered = binding(next);
+        const packet = rpc('read_workflow_context', { ...recovered, agent: 'prompt-engineer' });
+        assert.deepEqual(object(object(packet.context).handoff).payload, { prepared_ref: ref });
+        const projection = inspectPreparedConsultation(directory, ref, 'agent-root', recovered);
+        const yaml = preparationReceipt(projection, recovered.handoff_id, 'RECOVER_PREPARATION');
+        const recorded = accept(next, receiptFromYaml(yaml), 'COMPLETE');
+        assert.deepEqual(object(recorded.history).prepared_ref, ref);
+        assert.equal(readReservedConsultation(directory, ref.request_id, ref.sha256), null);
+    }
+});
 
 test('MCP and real prepared helpers finish a reference-only consultation after context loss and preserve G11', async (t) => {
     const { directory, rpc, accept, commands, consultation, consultant, ref, remote } = throughPreparation(t);
@@ -277,6 +418,14 @@ test('MCP and real prepared helpers finish a reference-only consultation after c
     });
     assert.equal(cannotAdvance.decision, 'INVALID_WORKFLOW');
     assert.equal(cannotAdvance.can_dispatch, false);
+    const stale = rpc('record_workflow', {
+        workflow_id: consultant.workflow_id,
+        revision: revision(recorded),
+        review_decision: 'CLOSE',
+        checkpoint: 'different-checkpoint',
+    });
+    assert.equal(stale.workflow_error, 'HISTORY_CHECKPOINT');
+    assert.equal(stale.can_dispatch, false);
     const closed = rpc('record_workflow', {
         workflow_id: consultant.workflow_id,
         revision: revision(recorded),
@@ -562,11 +711,33 @@ test('an eligible journal failure permits one explicitly resolved retry after re
         resolution: 'Apenas o recibo declara falha antes do envio; recuperação pendente.',
     });
     assert.equal(premature.decision, 'INVALID_WORKFLOW');
-    const recovery = rpc('prepare_workflow', {
-        operation: 'next',
-        workflow_id: consultant.workflow_id,
-        revision: revision(waiting),
-    });
+    function reconcileDispatch(reserved: Fields) {
+        const operation = { operation: 'reconcile', ...binding(reserved) };
+        const uncertain = rpc('prepare_workflow', {
+            ...operation,
+            revision: revision(reserved),
+            disposition: 'unknown',
+        });
+        const reconciled = rpc('prepare_workflow', {
+            ...operation,
+            revision: revision(uncertain),
+            disposition: 'not_run',
+            evidence: 'Host confirmou que a tentativa reservada não foi despachada.',
+        });
+        return { uncertain, reconciled };
+    }
+    function replaceUndispatched(previous: Fields, options: Fields = {}) {
+        const next = { operation: 'next', workflow_id: consultant.workflow_id, ...options };
+        const original = rpc('prepare_workflow', { ...next, revision: revision(previous) });
+        assert.equal(original.decision, 'PREPARED');
+        const { reconciled } = reconcileDispatch(original);
+        assert.equal(reconciled.decision, 'RECONCILED', JSON.stringify(reconciled));
+        assert.equal(object(reconciled.history).status, 'RECOVER_ONLY');
+        const replacement = rpc('prepare_workflow', { ...next, revision: revision(reconciled) });
+        assert.notEqual(binding(replacement).handoff_id, binding(original).handoff_id);
+        return replacement;
+    }
+    const recovery = replaceUndispatched(waiting);
     assert.equal(recovery.decision, 'PREPARED', JSON.stringify(recovery));
     const recoveryBinding = binding(recovery);
     const recovered = await runPreparedConsultation(
@@ -600,10 +771,7 @@ test('an eligible journal failure permits one explicitly resolved retry after re
         });
         assert.equal(invalid.decision, 'INVALID_WORKFLOW');
     }
-    const retry = rpc('prepare_workflow', {
-        operation: 'next',
-        workflow_id: consultant.workflow_id,
-        revision: revision(confirmed),
+    const retry = replaceUndispatched(confirmed, {
         task: 'CONSULT',
         payload: { retry_not_sent: true },
         resolution:
@@ -620,8 +788,10 @@ test('an eligible journal failure permits one explicitly resolved retry after re
     });
     assert(retryable(second.result));
     assert.equal(calls, 2);
+    const { uncertain, reconciled } = reconcileDispatch(retry);
+    assert.equal(reconciled.workflow_error, 'WORKFLOW_EFFECT_UNCERTAIN');
     const again = accept(
-        retry,
+        { ...retry, history: uncertain.history },
         receiptFromYaml(blockedConsultationReceipt(second, retryBinding.handoff_id, 'CONSULT')),
         'RECOVER_ONLY',
     );

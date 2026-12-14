@@ -134,11 +134,37 @@ export function assertPreparationOwner(root: string, requestId: string, binding?
     });
 }
 
+/** A machine's allowlist cannot override an explicit destination or narrow the original scope. */
+export function preparationInScope(payload: Record<string, unknown>, result: Record<string, unknown>) {
+    const history = payload.clarification_history;
+    if (
+        Array.isArray(history) &&
+        history.length &&
+        (!Array.isArray(result.clarification_history) ||
+            !isDeepStrictEqual(history, result.clarification_history.slice(0, history.length)))
+    )
+        return false;
+    for (const key of ['route_id', 'workflow', 'notebook_id', 'evidence_sha256']) {
+        if (payload[key] != null && payload[key] !== result[key]) return false;
+    }
+    for (const key of ['scope', 'output_requirements', 'source_selection']) {
+        const expected = payload[key];
+        if (expected == null) continue;
+        const actual = result[key];
+        if (!isRecord(expected) || !isRecord(actual)) return false;
+        for (const [field, value] of Object.entries(expected)) {
+            if (value != null && !isDeepStrictEqual(value, actual[field])) return false;
+        }
+    }
+    return true;
+}
+
 /** Publish and link in one transaction so a bound artifact is never briefly available as a manual request. */
 export function bindWorkflowPreparation(
     root: string,
     binding: WorkflowBinding,
     ref: PreparedReference,
+    projection: Record<string, unknown>,
     publish?: (db: DatabaseSync) => void,
 ) {
     validateWorkflowBinding(binding);
@@ -154,12 +180,29 @@ export function bindWorkflowPreparation(
             );
             const prior = db.prepare('SELECT * FROM workflow_preparations WHERE request_id=?').get(ref.request_id);
             ensure(
-                !prior ||
-                    (prior.workflow_id === binding.workflow_id &&
-                        prior.preparation_sha256 === ref.sha256 &&
-                        prior.source_receipt_id === ref.source_receipt_id),
+                prior
+                    ? prior.workflow_id === binding.workflow_id &&
+                          prior.preparation_sha256 === ref.sha256 &&
+                          prior.source_receipt_id === ref.source_receipt_id
+                    : handoff.task === 'REFINE_PROMPT' &&
+                          !db
+                              .prepare(
+                                  'SELECT 1 FROM workflow_preparations WHERE workflow_id=? AND source_receipt_id=?',
+                              )
+                              .get(binding.workflow_id, handoff.id),
                 'WORKFLOW_PREPARATION_MISMATCH',
             );
+            const source =
+                handoff.task === 'REFINE_PROMPT'
+                    ? handoff
+                    : attempt(
+                          db,
+                          { workflow_id: binding.workflow_id, handoff_id: ref.source_receipt_id },
+                          'prompt-engineer',
+                          'REFINE_PROMPT',
+                          'read',
+                      );
+            ensure(preparationInScope(source.payload, projection), 'WORKFLOW_SCOPE');
             publish?.(db);
             const bytes = readPreparation(db, ref.request_id);
             ensure(

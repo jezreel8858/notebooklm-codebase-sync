@@ -9,17 +9,43 @@ import { projectRoot } from '../src/shared/project-root.ts';
 const version = 'workflow-lifecycle-2';
 const files = [
     '.github/agents/catalog.yaml',
+    'src/shared/validation.ts',
+    'src/domain/publication.ts',
+    'src/infrastructure/persistence/workflow-db.ts',
+    // Include the validators used indirectly by the controller and receipt parser.
     'tools/workflow-rules.ts',
+    'tools/workflow-diagnostics.ts',
     'tools/agent-communication.ts',
     'tools/discovery-receipt.ts',
     'tools/compare-agent-evals.ts',
+    'tools/evidence-jira.ts',
+    'tools/workflow-contract-version.ts',
     'tools/workflow-mcp.ts',
     'tools/workflow-lifecycle.ts',
     'tools/workflow-history.ts',
     'tools/workflow-binding.ts',
     'tools/workflow-schema.ts',
+    // Prepared commands share the pin from flag parsing through effect and recovery.
+    'tools/consult-notebook.ts',
+    'tools/consultation-arguments.ts',
+    'tools/consultation-client.ts',
+    'tools/consultation-paths.ts',
+    'tools/consultation-output.ts',
+    'tools/consultation-mode-validation.ts',
+    'tools/consultation-selection.ts',
     'tools/consultation-preparation.ts',
+    'tools/preparation-receipt.ts',
     'tools/consultation-journal.ts',
+    'tools/consultation-storage.ts',
+    'tools/consultation-report.ts',
+    'tools/consultation-validation.ts',
+    'tools/consultation-browser-settings.ts',
+    'tools/consultation-browser-preflight.ts',
+    'tools/consultation-browser-core.ts',
+    'tools/evidence-content.ts',
+    'tools/evidence-pack.ts',
+    'tools/evidence-sources.ts',
+    'tools/evidence-storage.ts',
 ];
 
 function fingerprint() {

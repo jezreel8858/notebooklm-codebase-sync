@@ -57,7 +57,7 @@ export type Check = (input: Fields, onChecked?: (receipt: Fields) => void) => { 
 function ensure(condition: unknown, message = 'HISTORY_CONFLICT'): asserts condition {
     if (!condition) throw new HistoryError(message);
 }
-class HistoryError extends Error {}
+export class HistoryError extends Error {}
 const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
 
 // Hints only. The helper must recheck the pack, allocation and catalog before use.

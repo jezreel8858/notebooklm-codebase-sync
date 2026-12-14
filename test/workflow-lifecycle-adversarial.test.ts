@@ -22,7 +22,7 @@ function fixture(t: TestContext) {
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     initializeWorkflowDb(root);
     const call = (name: string, input: Fields) => lifecycleAction(root, name, input, workflowResult);
-    function complete(prepared: Fields, result: Fields | null, outcome = 'completed') {
+    function save(prepared: Fields, result: Fields | null, outcome = 'completed') {
         const history = fields(prepared.history);
         const dispatch = fields(prepared.dispatch);
         const ref = fields(dispatch.context_ref);
@@ -41,11 +41,16 @@ function fixture(t: TestContext) {
                 },
             }),
         };
-        const saved = call('submit_workflow_result', {
+        return call('submit_workflow_result', {
             workflow_id: history.workflow_id,
             handoff_id: ref.handoff_id,
             receipt,
         });
+    }
+    function complete(prepared: Fields, result: Fields | null, outcome = 'completed') {
+        const saved = save(prepared, result, outcome);
+        const history = fields(prepared.history);
+        const dispatch = fields(prepared.dispatch);
         assert.equal(saved.decision, 'RESULT_STORED', JSON.stringify(saved));
         return call('record_workflow', {
             workflow_id: history.workflow_id,
@@ -83,7 +88,11 @@ function fixture(t: TestContext) {
         assert.equal(result.decision, 'COMPLETE', JSON.stringify(result));
         return result;
     }
-    return { root, call, complete, next, routed };
+    function payload(prepared: Fields) {
+        const packet = call('read_workflow_context', fields(fields(prepared.dispatch).context_ref));
+        return fields(fields(fields(packet.context).handoff).payload);
+    }
+    return { root, call, save, complete, next, routed, payload };
 }
 
 test('a source discovery reservation cannot broaden the persisted routing sources', (t) => {
@@ -141,16 +150,16 @@ const preview = {
     baseline: { project: 'ABC', types: ['Task'] },
 };
 
-function publication(t: TestContext) {
+function publication(t: TestContext, proposal = preview) {
     const f = fixture(t);
     const router = f.routed('DIRECT', 'JIRA_CREATE');
     const docs = f.next(router);
     assert.equal(docs.decision, 'PREPARED', JSON.stringify(docs));
-    const drafted = f.complete(docs, { status: 'DRAFT_READY', delivery_mode: 'JIRA_CREATE', items: [item] });
+    const drafted = f.complete(docs, { status: 'DRAFT_READY', delivery_mode: 'JIRA_CREATE', items: proposal.fields });
     assert.equal(drafted.decision, 'COMPLETE', JSON.stringify(drafted));
-    const preparation = f.next(drafted, { operation: 'CREATE', target: 'ABC', fields: [item] });
+    const preparation = f.next(drafted, { operation: 'CREATE', target: 'ABC', fields: proposal.fields });
     assert.equal(preparation.decision, 'PREPARED', JSON.stringify(preparation));
-    const prepared = f.complete(preparation, { status: 'PREVIEW_READY', ...preview }, 'pending');
+    const prepared = f.complete(preparation, { status: 'PREVIEW_READY', ...proposal }, 'pending');
     assert.equal(prepared.decision, 'WAIT_FOR_AUTHORIZATION', JSON.stringify(prepared));
     return { ...f, prepared };
 }
@@ -200,6 +209,93 @@ test('a failed Jira APPLY only permits read-only reconciliation of its original 
     const payload = fields(fields(fields(packet.context).handoff).payload);
     assert.equal(payload.target, 'ABC');
     assert.deepEqual(payload.preview, preview);
+});
+
+test('an explicit Jira destination survives routing, authoring and a focal preview', (t) => {
+    const f = fixture(t);
+    const target = 'ABC-1';
+    const other = 'XYZ-2';
+    const started = f.call('prepare_workflow', {
+        operation: 'start',
+        start_key: randomUUID(),
+        payload: { request: 'Update ABC-1.', delivery_target: target, instance: 'original' },
+    });
+    const route = {
+        router: 'agent-router',
+        status: 'READY',
+        route_id: 'DIRECT',
+        delivery_mode: 'JIRA_UPDATE',
+        objective: 'Update ABC-1.',
+        scope: { sources: [] },
+        output_requirements: {},
+    };
+    assert.equal(f.save(started, { ...route, delivery_target: other }).decision, 'INVALID_RECEIPT');
+    const routed = f.complete(started, { ...route, delivery_target: target });
+    assert.equal(f.next(routed, { target: other }).can_dispatch, false);
+    const docs = f.next(routed);
+    assert.equal(f.payload(docs).target, target);
+    const proposed_fields = { description: 'Extra line.' };
+    const draft = { status: 'DRAFT_READY', delivery_mode: 'JIRA_UPDATE', target, fields: proposed_fields };
+    assert.equal(f.save(docs, { ...draft, target: other }).decision, 'INVALID_RECEIPT');
+    const drafted = f.complete(docs, draft);
+    const operation = 'UPDATE';
+    assert.equal(f.next(drafted, { operation, target: other }).can_dispatch, false);
+    const preparation = f.next(drafted, { operation, strategy: 'FOCAL' });
+    assert.equal(f.payload(preparation).instance, 'original');
+    const full = {
+        operation,
+        instance: 'original',
+        strategy: 'FOCAL',
+        proposed_fields,
+        target,
+        fields: { description: 'Original. Extra line.' },
+        baseline: { key: target, updated: 'before', fields: { description: 'Original.' } },
+        risks: ['format'],
+    };
+    const response = { status: 'PREVIEW_READY', ...full };
+    assert.equal(f.save(preparation, { ...response, instance: 'other' }, 'pending').decision, 'INVALID_RECEIPT');
+    const prepared = f.complete(preparation, response, 'pending');
+    for (const override of [{ instance: 'other' }, { strategy: 'FULL' }, { key: other }, { proposed_fields: {} }])
+        assert.equal(f.next(prepared, { ...override, authorized: true }, 'Approved').can_dispatch, false);
+    const apply = f.next(prepared, { preview: full, authorized: true }, 'Approved');
+    assert.deepEqual(f.payload(apply).preview, full);
+    const failed = f.complete(apply, null, 'failed');
+    assert.equal(f.next(failed, { instance: 'other' }).can_dispatch, false);
+    const recovery = f.next(failed);
+    assert.deepEqual(f.payload(recovery).preview, full);
+    assert.equal(f.payload(recovery).instance, 'original');
+});
+
+test('CREATE retains observed Jira keys by position even across repeated read-only reconciliation', (t) => {
+    const proposal = { ...preview, fields: [item, { ...item, summary: 'Second' }] };
+    const f = publication(t, proposal);
+    const apply = f.next(f.prepared, { authorized: true }, 'Approved');
+    const read_back = proposal.fields.map((fields, i) => ({ key: 'ABC-' + (10 + i), fields, updated: 'now' }));
+    const uncertain = f.complete(apply, { ...proposal, status: 'PARTIAL', read_back }, 'partial');
+    assert.equal(uncertain.decision, 'RECONCILE_ONLY');
+    assert.equal(f.next(uncertain, { key: 'ABC-999' }).can_dispatch, false);
+    const recover = f.next(uncertain);
+    assert.deepEqual(f.payload(recover).keys, ['ABC-10', 'ABC-11']);
+    const again = f.next(f.complete(recover, null, 'failed'));
+    assert.deepEqual(f.payload(again).keys, ['ABC-10', 'ABC-11']);
+    const verified = { ...proposal, status: 'VERIFIED', read_back };
+    const wrong = read_back.map((entry, i) => ({ ...entry, key: 'ABC-' + (11 - i) }));
+    assert.equal(f.save(again, { ...verified, read_back: wrong }).decision, 'INVALID_RECEIPT');
+    assert.equal(fields(f.complete(again, verified).history).status, 'END');
+});
+
+test('a missing CREATE key requires identification before a verified reconciliation', (t) => {
+    const f = publication(t);
+    const apply = f.next(f.prepared, { authorized: true }, 'Approved');
+    const failed = f.complete(apply, null, 'failed');
+    const key = 'ABC-10';
+    assert.equal(f.next(failed, { key }).workflow_error, 'WORKFLOW_RESOLUTION_REQUIRED');
+    const recovery = f.next(failed, { key }, 'Operator identified ABC-10.');
+    const verified = { ...preview, status: 'VERIFIED' };
+    const read = { updated: 'now', fields: item };
+    const different = { ...verified, read_back: [{ ...read, key: 'ABC-999' }] };
+    assert.equal(f.save(recovery, different).decision, 'INVALID_RECEIPT');
+    assert.equal(f.complete(recovery, { ...verified, read_back: [{ ...read, key }] }).decision, 'COMPLETE');
 });
 
 test('changing an authorization guard invalidates the live contract and changes the restarted fingerprint', async (t) => {

@@ -26,6 +26,7 @@ import {
     type WorkflowBinding,
 } from './workflow-binding.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
+import type { DatabaseSync } from 'node:sqlite';
 import {
     runtimeDirectory,
     PreparationError,
@@ -607,8 +608,9 @@ export function prepareConsultation(
     const bytes = existing?.equals(legacy) ? legacy : Buffer.from(JSON.stringify({ ...bound, reportVersion: 2 }));
     if (bytes.length > (selection ? maxPreparationBytes : maxDraftBytes))
         return invalid('Preparação publicada acima do limite.');
-    const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
+    const parsed = parseArtifact(bytes, id, rootAgent, receiptId);
     const prepared_ref: PreparedReference = { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId };
+    const ready = projection(parsed, prepared_ref);
     const verifySaved = (saved: boolean, original: () => Buffer | null) => {
         if (!saved && !original()?.equals(bytes))
             throw new PreparationError(
@@ -617,18 +619,29 @@ export function prepareConsultation(
             );
     };
     if (workflow) {
-        bindWorkflowPreparation(workspaceRoot, workflow, prepared_ref, (db) => {
+        bindWorkflowPreparation(workspaceRoot, workflow, prepared_ref, ready, (db) => {
             verifySaved(storePreparation(db, id, bytes, selection), () => readPreparation(db, id));
         });
     } else {
         const saved = savePreparation(directory, id, bytes, selection) ?? publishLocalExclusive(target, bytes);
         verifySaved(saved, () => publishedBytes(directory, id));
     }
+    return ready;
+}
+
+function projection({ summary, clarificationHistory }: ReturnType<typeof parseArtifact>, ref: PreparedReference) {
     return {
         ...summary,
         ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
-        prepared_ref,
+        prepared_ref: ref,
     };
+}
+
+/** Verify the exact READY projection on the transaction already held by the workflow. */
+export function workflowPreparationProjection(db: DatabaseSync, ref: PreparedReference) {
+    const bytes = readPreparation(db, ref.request_id);
+    if (!bytes || digest(bytes) !== ref.sha256) return;
+    return projection(parseArtifact(bytes, ref.request_id, activeRoot, ref.source_receipt_id), ref);
 }
 
 /** Validate the original artifact by reference; no prompt or target supplied by the consumer can replace it. */
@@ -657,13 +670,9 @@ export function inspectPreparedConsultation(
             throw new PreparationError('WORKFLOW_PREPARATION_MISMATCH', 'Recupere somente a preparação vinculada.');
     }
     assertPreparationOwner(workspaceRoot, ref.request_id, workflow);
-    const { summary, clarificationHistory } = loadPreparedConsultation(directory, ref, rootAgent);
-    if (workflow) bindWorkflowPreparation(workspaceRoot, workflow, ref);
-    return {
-        ...summary,
-        ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
-        prepared_ref: ref,
-    };
+    const ready = projection(loadPreparedConsultation(directory, ref, rootAgent), ref);
+    if (workflow) bindWorkflowPreparation(workspaceRoot, workflow, ref, ready);
+    return ready;
 }
 
 /** Share the identity, journal binding and target checks across submission and local reads. */

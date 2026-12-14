@@ -9,8 +9,11 @@ import { isPreparedId } from './consultation-paths.ts';
 import {
     workflow,
     routingView,
+    matchesRoutingScope,
     routeProblem,
     requestsTechnicalSolution,
+    publicationBinding,
+    publicationKeys,
     publicationProblem,
     validProposal,
     validRepositories,
@@ -417,6 +420,35 @@ export function assessReturn(
     return { decision };
 }
 
+/** A pending receipt must leave room for its answer and retain every previous response. */
+export function pendingAnswers(h: { id: string; payload: Record<string, unknown> }, result: Record<string, unknown>) {
+    const previous = h.payload.clarification_history ?? [];
+    const history = result.clarification_history ?? previous;
+    if (
+        !Array.isArray(previous) ||
+        !Array.isArray(history) ||
+        history.length > (result.status === 'NEEDS_CLARIFICATION' ? 1 : 2) ||
+        !isDeepStrictEqual(history.slice(0, previous.length), previous) ||
+        ('refinement_round' in result && result.refinement_round !== history.length + 1)
+    )
+        return;
+    const questions = new Set<string>();
+    for (const [i, item] of history.entries()) {
+        if (
+            !isRecord(item) ||
+            !text(item.question) ||
+            !text(item.answer) ||
+            questions.has(item.question.trim()) ||
+            (i >= previous.length && (item.channel !== 'ask_questions' || item.handoff_id !== h.id))
+        )
+            return;
+        questions.add(item.question.trim());
+    }
+    const question = isRecord(result.clarification) && result.clarification.question;
+    if (text(question) && questions.has(question.trim())) return;
+    return history as unknown[];
+}
+
 // Return only static paths. Never interpolate a key, text or diagnostic from the untrusted message.
 function preparationProblem(
     h: Record<string, unknown> & { payload: Record<string, unknown> },
@@ -489,6 +521,10 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
     if (accepted?.has(h.id))
         return isDeepStrictEqual(accepted.get(h.id), r) ? 'DUPLICATE' : invalidReceipt('RECEIPT_CONFLICT');
     if (r.outcome === 'blocked' && reconcilePreparation(h, r)) return 'RECOVER_ONLY';
+    if (h.to === 'jira-publisher' && h.task !== 'PREPARE' && r.outcome !== 'completed' && isRecord(r.result)) {
+        if (!publicationBinding(h.payload, r.result)) return invalidReceipt('PUBLICATION_TARGET');
+        if (!publicationKeys(h.payload, r.result)) return invalidReceipt('PUBLICATION_READ_BACK');
+    }
     if (r.outcome === 'blocked' || r.outcome === 'failed')
         return problem('STOP', r.outcome === 'blocked' ? 'STAGE_BLOCKED' : 'STAGE_FAILED');
     const { outcome, result } = r;
@@ -582,12 +618,17 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 return invalidReceipt('ROUTER_FIELDS');
             if (result.delivery_mode === 'CHAT' && result.delivery_target != null)
                 return invalidReceipt('RESULT_TARGET');
+            if (
+                (result.delivery_mode === 'JIRA_UPDATE' || result.delivery_mode === 'JIRA_CREATE') &&
+                !publicationBinding(p, result)
+            )
+                return invalidReceipt('PUBLICATION_TARGET');
             if (routeProblem(result.route_id, result.delivery_mode) === 'ROUTE_UNKNOWN')
                 return invalidReceipt('RESULT_ROUTE');
             const choice = workflow(result.route_id, result.delivery_mode);
             if (!choice) return invalidReceipt('RESULT_MODE');
             if (!text(result.objective)) return invalidReceipt('RECEIPT_OBJECTIVE');
-            if (!isRecord(result.scope)) return invalidReceipt('RESULT_SCOPE');
+            if (!isRecord(result.scope) || !matchesRoutingScope(p, result.scope)) return invalidReceipt('RESULT_SCOPE');
             if (!isRecord(result.output_requirements)) return invalidReceipt('ROUTER_OUTPUT');
             if (result.route_id === 'CLARIFY' && !text(result.question)) return invalidReceipt('RESULT_QUESTION');
             if ((choice.workflow === 'SUPPORT' || result.route_id === 'DIRECT') && requestsTechnicalSolution(p.request))
@@ -603,6 +644,7 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 if (result.selection_type !== 'notebook' && result.selection_type !== 'sources')
                     return invalidReceipt('SELECTION_TYPE');
                 if (!digest(result.catalog_sha256)) return invalidReceipt('CATALOG_DIGEST');
+                if (!pendingAnswers(h, result)) return invalidReceipt('CLARIFICATION');
                 return 'WAIT_FOR_ANSWER';
             }
             if (h.task === 'SELECT_CONTEXT') {
@@ -618,6 +660,7 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 if (!isRecord(c) || !text(c.question) || !text(c.reason) || !text(c.missing))
                     return invalidReceipt('CLARIFICATION');
                 if (result.question !== null) return invalidReceipt('RESULT_QUESTION');
+                if (!pendingAnswers(h, result)) return invalidReceipt('CLARIFICATION');
                 return 'WAIT_FOR_ANSWER';
             }
             const issue = preparationProblem(h, result, outcome);
@@ -650,6 +693,15 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 return 'COMPLETE';
             }
             if (status !== 'DRAFT_READY') return invalidReceipt('DRAFT_STATUS');
+            if (result.delivery_mode === 'JIRA_UPDATE' || result.delivery_mode === 'JIRA_CREATE') {
+                const bound = publicationBinding(p, result);
+                if (!bound) return invalidReceipt('PUBLICATION_TARGET');
+                if (result.delivery_mode === 'JIRA_CREATE' && Array.isArray(result.items)) {
+                    const project = bound.target ?? (isRecord(result.items[0]) ? result.items[0].project : undefined);
+                    if (result.items.some((item) => isRecord(item) && item.project !== project))
+                        return invalidReceipt('PUBLICATION_TARGET');
+                }
+            }
             if (
                 result.delivery_mode === 'JIRA_UPDATE' &&
                 (!text(result.target) || !jiraKey.test(result.target) || ('target' in p && p.target !== result.target))

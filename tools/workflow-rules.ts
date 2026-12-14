@@ -51,6 +51,41 @@ function jiraSource(source: unknown) {
     return undefined;
 }
 
+/** Normalize only explicit Jira sources. Hints and prose never authorize discovery. */
+export function discoveryScope(scope: Fields) {
+    const sources = Array.isArray(scope.sources)
+        ? scope.sources.map((source: unknown) => {
+              const key = jiraSource(source);
+              return text(source) && text(key) && jiraKey.test(key) ? { type: 'JIRA', reference: key } : source;
+          })
+        : [];
+    const keys = sources.map(jiraSource).filter((key): key is string => text(key) && jiraKey.test(key));
+    const issue_key = scope.issue_key ?? (keys.length === 1 ? keys[0] : undefined);
+    if (!sources.length && text(issue_key)) sources.push({ type: 'JIRA', reference: issue_key });
+    return { issue_key, sources };
+}
+
+/** Both canonical and projected receipts must respect the same explicit intake. */
+export function matchesRoutingScope(payload: Fields, scope: Fields) {
+    const original = isRecord(payload.scope) ? payload.scope : {};
+    const routed = discoveryScope(scope);
+    for (const [key, value] of Object.entries(original)) {
+        if (key !== 'issue_key' && key !== 'sources' && value != null && !isDeepStrictEqual(value, scope[key]))
+            return false;
+    }
+    for (const input of [payload, original]) {
+        if (input.issue_key != null && input.issue_key !== routed.issue_key) return false;
+        if (input.sources != null && !isDeepStrictEqual(discoveryScope(input).sources, routed.sources)) return false;
+        if (
+            input.issue_key != null &&
+            !Array.isArray(input.sources) &&
+            routed.sources.some((source) => jiraSource(source) !== input.issue_key)
+        )
+            return false;
+    }
+    return routed.issue_key == null || routed.sources.some((source) => jiraSource(source) === routed.issue_key);
+}
+
 function issueKeys(value: unknown) {
     return text(value) ? value.split(/[^\p{L}\p{N}_-]+/u).filter((part) => jiraKey.test(part)) : [];
 }
@@ -111,12 +146,6 @@ export function routingView(payload: Fields, result: Fields, agent: unknown): Fi
     if (result.route_id !== 'CLARIFY' && result.question != null) return 'RESULT_QUESTION';
     if (choice.stages.includes('source-discovery') && !sameDiscoveryIssue(payload, result.scope, objective))
         return 'RESULT_SCOPE';
-    if (isRecord(payload.scope)) {
-        for (const field of ['notebook_id', 'repositories', 'revision', 'environment']) {
-            const original = payload.scope[field];
-            if (original != null && !isDeepStrictEqual(original, result.scope[field])) return 'RESULT_SCOPE';
-        }
-    }
     return { ...rest, router: agent, delivery_mode, objective };
 }
 
@@ -246,6 +275,53 @@ export function verifiedPr(pr: Fields, target: Fields) {
     }
 }
 
+/** The issue used as a source is independent of the authorized delivery target. */
+export function publicationBinding(...sources: Fields[]): Fields | undefined {
+    const bound: Fields = {};
+    for (const source of sources) {
+        const scope = isRecord(source.scope) ? source.scope : {};
+        for (const target of [scope.delivery_target, source.delivery_target, source.target]) {
+            if (target == null) continue;
+            if (!text(target) || ('target' in bound && bound.target !== target)) return;
+            bound.target = target;
+        }
+        for (const key of ['instance', 'alias', 'integration', 'strategy']) {
+            if (source[key] == null) continue;
+            if (key in bound && !isDeepStrictEqual(source[key], bound[key])) return;
+            bound[key] = source[key];
+        }
+    }
+    return bound;
+}
+
+/** Merge partial observations in the original order, never replacing an observed key. */
+export function publicationKeys(payload: Fields, observed: Fields) {
+    const fields = payload.fields ?? (isRecord(payload.preview) ? payload.preview.fields : undefined);
+    const count = Array.isArray(fields) ? fields.length : 1;
+    const keys = Array<string | null>(count).fill(null);
+    for (const source of [payload, observed]) {
+        const read = source.read_back;
+        if (read != null && !Array.isArray(read)) return;
+        const entries = read?.map((item: unknown) => (isRecord(item) ? item.key : null));
+        for (const values of [source.key != null ? [source.key] : [], source.keys ?? [], entries ?? []]) {
+            if (!Array.isArray(values) || values.length > count) return;
+            for (const [i, key] of values.entries()) {
+                if (key == null) continue;
+                if (!text(key) || !jiraKey.test(key) || (keys[i] && keys[i] !== key)) return;
+                if (
+                    payload.operation === 'UPDATE'
+                        ? key !== payload.target
+                        : !key.startsWith(String(payload.target) + '-')
+                )
+                    return;
+                keys[i] = key;
+            }
+        }
+    }
+    const known = keys.filter(Boolean);
+    return new Set(known).size === known.length ? keys : undefined;
+}
+
 export function validProposal(mode: unknown, result: Fields) {
     if (mode === 'JIRA_DRAFT') return text(result.title) && text(result.draft);
     if (mode === 'JIRA_UPDATE')
@@ -301,7 +377,7 @@ export function previewProblem(payload: Fields): Problem | undefined {
     if (payload.authorized !== true) return 'JIRA_AUTHORIZATION';
     if (!isRecord(preview) || !validPreview(preview)) return 'HANDOFF_PREVIEW';
     if (payload.operation !== preview.operation) return 'HANDOFF_OPERATION';
-    if (payload.target !== preview.target) return 'HANDOFF_TARGET';
+    if (payload.target !== preview.target || !publicationBinding(payload, preview)) return 'HANDOFF_TARGET';
     if (!isDeepStrictEqual(payload.baseline, preview.baseline)) return 'HANDOFF_BASELINE';
     if ('fields' in payload && !isDeepStrictEqual(payload.fields, preview.fields)) return 'HANDOFF_FIELDS';
     return undefined;
@@ -311,12 +387,12 @@ export function publicationProblem(task: unknown, p: Fields, r: Fields): Problem
     if (p.operation !== 'UPDATE' && p.operation !== 'CREATE') return 'HANDOFF_OPERATION';
     if (r.operation !== p.operation) return 'PUBLICATION_OPERATION';
     if (!text(p.target)) return 'HANDOFF_TARGET';
-    if (!isDeepStrictEqual(r.target, p.target)) return 'PUBLICATION_TARGET';
+    if (!isDeepStrictEqual(r.target, p.target) || !publicationBinding(p, r)) return 'PUBLICATION_TARGET';
     if (task === 'PREPARE') {
         if (!validProposal('JIRA_' + p.operation, p.operation === 'CREATE' ? { items: r.fields } : r))
             return 'PUBLICATION_FIELDS';
         if (!validPreview(r)) return 'PUBLICATION_BASELINE';
-        if (p.strategy === 'FOCAL') {
+        if (p.strategy === 'FOCAL' || r.strategy === 'FOCAL') {
             if (p.operation !== 'UPDATE' || !validProposal('JIRA_UPDATE', p)) return 'HANDOFF_FIELDS';
             if (
                 !isDeepStrictEqual(p.fields, r.proposed_fields) ||
@@ -341,7 +417,9 @@ export function publicationProblem(task: unknown, p: Fields, r: Fields): Problem
         const issue = previewProblem(p);
         if (issue) return issue;
     }
-    if (!list(r.read_back)) return 'PUBLICATION_READ_BACK';
+    if (!list(r.read_back) || !publicationKeys(p, r)) return 'PUBLICATION_READ_BACK';
+    if (task === 'RECONCILE_PUBLICATION' && p.operation === 'CREATE' && !publicationKeys(p, {})?.every(Boolean))
+        return 'PUBLICATION_READ_BACK';
     const fields = Array.isArray(preview.fields) ? preview.fields : [preview.fields];
     return fields.length === r.read_back.length &&
         r.read_back.every(

@@ -81,7 +81,16 @@ function fixture(t: TestContext) {
         selected_agent: fields(prepared.dispatch).agent,
         result_ref: saved.result_ref,
     });
-    return { root, call, start, resume, nextArgs, submit, finishArgs };
+    const complete = (prepared: Fields, result: Fields | null, outcome = 'completed') => {
+        const saved = submit(prepared, receipt(prepared, result, outcome));
+        assert.equal(saved.decision, 'RESULT_STORED', JSON.stringify(saved));
+        return call('record_workflow', finishArgs(prepared, saved));
+    };
+    const next = (previous: Fields, payload: Fields = {}, resolution?: string) =>
+        call('prepare_workflow', { ...nextArgs(previous), payload, ...(resolution && { resolution }) });
+    const payload = (reserved: Fields) =>
+        fields(fields(fields(call('read_workflow_context', ref(reserved)).context).handoff).payload);
+    return { root, call, start, resume, nextArgs, submit, finishArgs, complete, next, payload };
 }
 
 function subprocess(root: string, name: string, args: Fields): Promise<Fields> {
@@ -305,6 +314,198 @@ test('a blocked initial router can retry and the accepted routing result supplie
     const payload = fields(fields(fields(packet.context).handoff).payload);
     assert.deepEqual(payload.scope, scope);
     assert.equal(payload.objective, 'Objetivo aceito.');
+});
+
+test('canonical routing cannot replace the intake source or other pinned scope, even after a blocked attempt', (t) => {
+    const f = fixture(t);
+    const issue = (key: string) => ({ issue_key: key, sources: [{ type: 'JIRA', reference: key }] });
+    const scope = { ...issue('ABC-1'), repositories: ['original'], revision: 'main', notebook_id: randomUUID() };
+    const original = f.start({ request: 'Investigue ABC-1.', scope });
+    const stopped = f.complete(original, null, 'blocked');
+    assert.equal(f.next(stopped, { scope: issue('XYZ-2') }, 'Retomar').workflow_error, 'WORKFLOW_SCOPE');
+    const router = f.next(stopped, {}, 'Contexto disponível.');
+    const route_id = 'SUPPORT_EXTERNAL_NOTEBOOK';
+    for (const changed of [
+        issue('XYZ-2'),
+        { sources: issue('XYZ-2').sources },
+        { revision: null },
+        { repositories: [] },
+        { notebook_id: randomUUID() },
+    ]) {
+        const invalid = f.submit(router, receipt(router, ready({ route_id, scope: { ...scope, ...changed } })));
+        assert.equal(invalid.decision, 'INVALID_RECEIPT', JSON.stringify(invalid));
+    }
+    const routed = f.complete(router, ready({ route_id, scope }));
+    assert.equal(f.payload(f.next(routed)).issue_key, 'ABC-1');
+});
+
+test('Jira aliases reserve a structured discovery from the single authorized source, with or without repeated inputs', (t) => {
+    const f = fixture(t);
+    const sources = [{ type: 'JIRA', reference: 'SQUAD-125' }];
+    for (const payload of [{}, { issue_key: 'SQUAD-125', sources }]) {
+        const router = f.start({ request: 'Leia SQUAD-125.', scope: { sources } });
+        const routed = f.complete(router, {
+            status: 'READY',
+            route_id: 'LT_EXTERNAL_NOTEBOOK',
+            delivery: 'CHAT',
+            intent: 'Ler SQUAD-125.',
+            scope: { sources: ['Jira: SQUAD-125'] },
+            output_requirements: {},
+        });
+        assert.equal(f.next(routed, { issue_key: 'SQUAD-126' }).workflow_error, 'WORKFLOW_SCOPE');
+        assert.equal(f.next(routed, { scope: { issue_key: 'SQUAD-126' } }).workflow_error, 'WORKFLOW_SCOPE');
+        const discovery = f.next(routed, payload);
+        assert.equal(fields(discovery.dispatch).task, 'DISCOVER');
+        const context = f.payload(discovery);
+        assert.equal(context.issue_key, 'SQUAD-125');
+        assert.equal(fields(context.scope).issue_key, 'SQUAD-125');
+        assert.deepEqual(context.sources, sources);
+    }
+});
+
+test('blocked routers do not exhaust the automatic input budget or replace the accepted triage', (t) => {
+    const f = fixture(t);
+    let router = f.start();
+    for (let i = 0; i < 9; i++) router = f.next(f.complete(router, null, 'blocked'), {}, 'Insumo corrigido.');
+    const accepted = f.complete(router, ready());
+    const next = f.call('prepare_workflow', { ...f.nextArgs(accepted), input_refs: [] });
+    assert.equal(next.decision, 'PREPARED', JSON.stringify(next));
+    const packet = fields(f.call('read_workflow_context', ref(next)).context);
+    assert.deepEqual(packet.inputs, [{ handoff_id: ref(router).handoff_id, receipt: receipt(router) }]);
+});
+
+test('selection and clarification answers must match the actual pending question', (t) => {
+    const f = fixture(t);
+    const prompt = f.next(f.complete(f.start(), ready()));
+    const catalog_sha256 = 'a'.repeat(64);
+    const selection = f.complete(
+        prompt,
+        {
+            status: 'NEEDS_SELECTION',
+            question: 'Qual fonte?',
+            options: ['A', 'B'],
+            catalog_sha256,
+            selection_type: 'sources',
+        },
+        'pending',
+    );
+    for (const bad of [
+        { route_id: 'SUPPORT_NOTEBOOK' },
+        { user_answer: '  ', catalog_sha256 },
+        { user_answer: 'A' },
+        { user_answer: 'A', catalog_sha256: 'b'.repeat(64) },
+        { user_answer: 'A', catalog_sha256, selection_type: 'notebook' },
+        { user_answer: 'A', catalog_sha256, handoff_id: 'T1-1-1' },
+    ])
+        assert.equal(f.next(selection, bad, 'Respondido').workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    const selected = f.next(selection, { user_answer: 'A', catalog_sha256 }, 'Fonte A.');
+    const question = 'Qual fluxo?';
+    const waiting = f.complete(
+        selected,
+        {
+            status: 'NEEDS_CLARIFICATION',
+            question: null,
+            clarification: { question, reason: 'Escopo', missing: 'fluxo' },
+        },
+        'pending',
+    );
+    const answer = { handoff_id: ref(selected).handoff_id, question, channel: 'root_chat', answer: 'Login' };
+    for (const bad of [
+        { user_answer: '' },
+        { clarification_history: [{ ...answer, handoff_id: ref(prompt).handoff_id }] },
+        { user_answer: 'Login', refinement_round: 1 },
+    ])
+        assert.equal(f.next(waiting, bad, 'Respondido').workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    const followUp = f.next(waiting, { user_answer: 'Login' }, 'O fluxo de login.');
+    const continued = f.payload(followUp);
+    assert.deepEqual(continued.clarification_history, [answer]);
+    assert.equal(continued.refinement_round, 2);
+    const second = {
+        status: 'NEEDS_CLARIFICATION',
+        question: null,
+        clarification_history: [answer],
+        refinement_round: 2,
+        clarification: { question: 'Qual ambiente?', reason: 'Escopo', missing: 'ambiente' },
+    };
+    for (const change of [
+        { clarification_history: [], refinement_round: 1 },
+        { clarification_history: [{ ...answer, answer: 'Logout' }] },
+        { refinement_round: 3 },
+        { clarification: { ...second.clarification, question } },
+    ]) {
+        assert.equal(
+            f.submit(followUp, receipt(followUp, { ...second, ...change }, 'pending')).decision,
+            'INVALID_RECEIPT',
+        );
+    }
+    const pending = f.complete(followUp, second, 'pending');
+    const last = f.next(pending, { user_answer: 'Teste' }, 'Ambiente de teste.');
+    const completed = f.payload(last);
+    assert.equal(completed.refinement_round, 3);
+    assert.equal(
+        f.submit(
+            last,
+            receipt(
+                last,
+                {
+                    ...second,
+                    refinement_round: 3,
+                    clarification_history: completed.clarification_history,
+                    clarification: { ...second.clarification, question: 'Mais uma pergunta?' },
+                },
+                'pending',
+            ),
+        ).decision,
+        'INVALID_RECEIPT',
+    );
+});
+
+test('review derives the accepted implementation proof and rejects substitutions before reserving', (t) => {
+    const f = fixture(t);
+    const router = f.complete(f.start(), ready({ route_id: 'IMPLEMENTATION_FIX' }));
+    const plan_sha256 = 'd'.repeat(64);
+    const implement = f.next(router, {
+        plan_sha256,
+        revision_sha256: '0'.repeat(64),
+        implementation_authorized: true,
+        unchanged: true,
+    });
+    const repo = {
+        repository: 'abc',
+        branch: 'fix',
+        base: 'main',
+        head: '1'.repeat(40),
+        baseline: '0'.repeat(40),
+        paths: ['src/index.ts'],
+    };
+    const proof = {
+        plan_sha256,
+        revision_sha256: 'a'.repeat(64),
+        repositories: [repo],
+        tests_passed: true,
+        test_runs: [{ repository: repo.repository, head: repo.head, command: 'npm test', exit_code: 0 }],
+    };
+    const accepted = f.complete(implement, { status: 'IMPLEMENTED', ...proof });
+    assert.equal(accepted.decision, 'REVIEW_REQUIRED');
+    for (const change of [
+        { plan_sha256: 'c'.repeat(64) },
+        { revision_sha256: 'b'.repeat(64) },
+        { repositories: [{ ...repo, repository: 'xyz' }] },
+        { tests_passed: false },
+        { test_runs: [{ ...proof.test_runs[0], command: 'other' }] },
+    ])
+        assert.equal(f.next(accepted, { ...proof, ...change }).workflow_error, 'WORKFLOW_SCOPE');
+    const review = f.next(accepted);
+    const actual = f.payload(review);
+    for (const [key, value] of Object.entries(proof)) assert.deepEqual(actual[key], value);
+    const reviewed = f.complete(review, {
+        status: 'REVIEWED',
+        plan_sha256,
+        revision_sha256: proof.revision_sha256,
+        repositories: [repo],
+        findings: [],
+    });
+    assert.equal(history(reviewed).status, 'END');
 });
 
 test('oversized recoverable context is rejected atomically and compact responses omit intake', (t) => {
