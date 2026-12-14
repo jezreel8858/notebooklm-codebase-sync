@@ -4,7 +4,8 @@ import { pathToFileURL } from 'node:url';
 import { isCollection, isMap, isScalar, LineCounter, parse, parseDocument, visit } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
-import { inspectExchange, validHandoff, validReceipt } from './agent-communication.ts';
+import { invalidReceipt } from './workflow-diagnostics.ts';
+import { assessReturn, handoffProblem, inspectExchange, validHandoff, validReceipt } from './agent-communication.ts';
 
 const optionalMetrics = ['context_mode_calls', 'tool_input_bytes', 'tool_output_bytes'] as const;
 const metrics = [
@@ -173,14 +174,13 @@ export function compareAgentEvals(corpus: BehaviorCorpus, baseline: unknown, can
     }
     const left = indexRun(before.observations, cases);
     const right = indexRun(after.observations, cases);
-    if (left.size !== right.size || [...left.keys()].some((key) => !right.has(key))) {
-        throw new Error('Compare os mesmos casos e repetições; não descarte tentativas.');
-    }
+    const mismatch = 'Compare os mesmos casos e repetições; não descarte tentativas.';
+    if (left.size !== right.size) throw new Error(mismatch);
     const missing = new Set(cases.keys());
     const pairs = [...left].map(([key, a]) => {
         const b = right.get(key);
-        const expected = cases.get(a.case_id);
-        if (!b || !expected) throw new Error('Par de avaliação ausente.');
+        if (!b) throw new Error(mismatch);
+        const expected = cases.get(a.case_id)!; // indexRun already validated both case IDs.
         missing.delete(a.case_id);
         const previous = verdict(a, expected);
         const current = verdict(b, expected);
@@ -205,14 +205,11 @@ export function compareAgentEvals(corpus: BehaviorCorpus, baseline: unknown, can
     };
 }
 
-/** Check the exact conversational text separately from the decoded exchange fixture. */
-export function checkMessageFixture(input: string) {
-    const body = /^```yaml\n((?:handoff|receipt):\n[\s\S]+\n)```\n?$/.exec(input.replaceAll('\r\n', '\n'))?.[1];
-    if (!body) return 'INVALID_MESSAGE';
+function readMessage(body: string) {
     try {
         const lineCounter = new LineCounter();
         const doc = parseDocument(body, { lineCounter, prettyErrors: false });
-        if (doc.errors.length || doc.warnings.length) return 'INVALID_MESSAGE';
+        if (doc.errors.length || doc.warnings.length) return undefined;
         // Check structural columns only. Literal Markdown has its own indentation.
         let valid = true;
         visit(doc, (_, node, path) => {
@@ -237,16 +234,59 @@ export function checkMessageFixture(input: string) {
             }
             return undefined;
         });
-        if (!valid) return 'INVALID_MESSAGE';
+        if (!valid) return undefined;
         const value: unknown = doc.toJS({ maxAliasCount: 0 });
-        if (isRecord(value) && Object.keys(value).length === 1) {
-            if (validHandoff(value.handoff)) return 'HANDOFF';
-            if (validReceipt(value.receipt)) return 'RECEIPT';
-        }
+        if (isRecord(value) && Object.keys(value).length === 1) return value;
     } catch {
         // Parser diagnostics may contain private data.
     }
+    return undefined;
+}
+
+/** Check the exact conversational text separately from the decoded exchange fixture. */
+export function checkMessageFixture(input: string) {
+    const body = /^```yaml\n((?:handoff|receipt):\n[\s\S]+\n)```\n?$/.exec(input.replaceAll('\r\n', '\n'))?.[1];
+    const value = body && readMessage(body);
+    if (value && validHandoff(value.handoff)) return 'HANDOFF';
+    if (value && validReceipt(value.receipt)) return 'RECEIPT';
     return 'INVALID_MESSAGE';
+}
+
+/** A host observation, separate from the untrusted text. No replay or authentication here. */
+export function checkReturnFixture(input: string) {
+    try {
+        return assessReturnMessage(parse(input, { maxAliasCount: 0 })).decision;
+    } catch {
+        return 'INVALID_RECEIPT';
+    }
+}
+
+export function assessReturnMessage(observed: unknown, onChecked?: (receipt: Record<string, unknown>) => void) {
+    try {
+        if (!isRecord(observed) || typeof observed.message !== 'string') return invalidReceipt('MESSAGE_REQUIRED');
+        if (!validHandoff(observed.handoff)) return invalidReceipt(handoffProblem(observed.handoff) ?? 'HANDOFF_SHAPE');
+        if (observed.selected_agent !== observed.handoff.to) return invalidReceipt('SELECTED_AGENT');
+        const message = observed.message.replaceAll('\r\n', '\n');
+        const block = /^```yaml\n(receipt:\n[\s\S]*?\n)```(?:\n+(Resumo: [^\n`]+))?\n?$/.exec(message);
+        const body = block?.[1] ?? message;
+        if (!body.startsWith('receipt:\n') || /^```/m.test(body)) return invalidReceipt('MESSAGE_FENCE');
+        const original = readMessage(body)?.receipt;
+        if (!isRecord(original)) return invalidReceipt('MESSAGE_YAML');
+        const checked = assessReturn(observed.handoff, observed.selected_agent, original);
+        if (checked.decision === 'INVALID_RECEIPT') return checked;
+        if (block?.[2] && (observed.handoff.task !== 'DISCOVER' || observed.summary_redundant !== true)) {
+            // An intact READY with extraneous prose can be reprojected once, never accepted as-is.
+            const recover = observed.handoff.task === 'REFINE_PROMPT' && checked.decision === 'COMPLETE';
+            return {
+                ...invalidReceipt(recover ? 'READY_TRAILING' : 'MESSAGE_TRAILING'),
+                ...(recover ? { next_task: 'RECOVER_PREPARATION' } : {}),
+            };
+        }
+        onChecked?.(original);
+        return checked;
+    } catch {
+        return invalidReceipt('INTERNAL_FAILURE');
+    }
 }
 
 /** A synthetic YAML fixture on stdin. Never echo payloads or parser diagnostics. */
@@ -263,8 +303,13 @@ export function checkExchangeFixture(input: string) {
 if (process.argv[1] && pathToFileURL(path.resolve(process.argv[1])).href === import.meta.url) {
     try {
         const [before, after, ...extra] = process.argv.slice(2);
-        if ((before === '--exchange' || before === '--message') && after === undefined) {
-            const check = before === '--message' ? checkMessageFixture : checkExchangeFixture;
+        if ((before === '--exchange' || before === '--message' || before === '--return') && after === undefined) {
+            const check =
+                before === '--message'
+                    ? checkMessageFixture
+                    : before === '--return'
+                      ? checkReturnFixture
+                      : checkExchangeFixture;
             const disposition = check(fs.readFileSync(0, 'utf8'));
             console.log(disposition);
             if (disposition === 'INVALID_RECEIPT' || disposition === 'INVALID_MESSAGE') process.exitCode = 1;

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { activeRoot, inspectExchange, tasks } from '../tools/agent-communication.ts';
+import { activeRoot, assessReturn, inspectExchange, tasks } from '../tools/agent-communication.ts';
 import { checkMessageFixture } from '../tools/compare-agent-evals.ts';
 import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
@@ -140,18 +140,22 @@ test('the READY example from prompt-engineer is one displayable receipt with the
 
 test('receipt correlation rejects mismatches and separates pending, partial and terminal results', () => {
     const from = activeRoot;
-    function pair(to: string, task: string, outcome: string, result: unknown) {
+    const prepared_ref = {
+        request_id: 'prep-00000000-0000-4000-8000-000000000001',
+        source_receipt_id: 'T01-01-01',
+        sha256: 'a'.repeat(64),
+    };
+    const contract = read('.github/skills/source-discovery/references/receipt.md').split('```yaml');
+    const briefing = parse(contract[1]?.split('```')[0] ?? '') as Record<string, unknown>;
+    function pair(to: string, task: string, outcome: string, result: unknown, context?: Record<string, unknown>) {
         const id = 'T01-02-01';
         const payload =
-            task === 'CONSULT'
-                ? {
-                      prepared_ref: {
-                          request_id: 'prep-00000000-0000-4000-8000-000000000001',
-                          source_receipt_id: 'T01-01-01',
-                          sha256: 'a'.repeat(64),
-                      },
-                  }
-                : { objective: 'cenário sintético' };
+            context ??
+            (task === 'CONSULT' || task === 'RECOVER_PREPARATION'
+                ? { prepared_ref }
+                : task === 'DISCOVER'
+                  ? briefing
+                  : { objective: 'cenário sintético' });
         const h = { id, from, to, task, payload };
         const r = { id, return_to: from, agent: to, task, outcome, result };
         for (const patch of [
@@ -169,9 +173,7 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
         assert.equal(inspectExchange(h, { ...r, result: { status: 'OTHER' } }, accepted), 'INVALID_RECEIPT');
         return inspectExchange(h, r);
     }
-    const discovery = parse(
-        read('.github/skills/source-discovery/references/receipt.md').split('```yaml')[2]?.split('```')[0] ?? '',
-    ) as { findings: Record<string, unknown>[] };
+    const discovery = parse(contract[2]?.split('```')[0] ?? '') as { findings: Record<string, unknown>[] };
     assert.equal(pair('source-discovery', 'DISCOVER', 'completed', discovery), 'COMPLETE');
     for (const patch of [{ id: 'D01' }, { attachment_ref: 'D01' }, { origin_ref: null }]) {
         assert.equal(
@@ -182,8 +184,53 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
             'INVALID_RECEIPT',
         );
     }
-    assert.equal(pair('source-discovery', 'DISCOVER', 'partial', { status: 'PARTIAL' }), 'CHECK_GAPS');
-    assert.equal(pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', { status: 'READY' }), 'COMPLETE');
+    assert.equal(pair('source-discovery', 'DISCOVER', 'partial', { status: 'PARTIAL' }), 'INVALID_RECEIPT');
+    assert.equal(
+        pair('source-discovery', 'DISCOVER', 'partial', {
+            ...discovery,
+            status: 'PARTIAL',
+            limitations: ['Sem imagem'],
+        }),
+        'CHECK_GAPS',
+    );
+    const ready = {
+        status: 'READY',
+        prepared_ref,
+        workflow: 'SUPPORT',
+        route_id: 'SUPPORT_NOTEBOOK',
+        notebook_id: '11111111-2222-4333-8444-555555555555',
+        resolved_notebook_id: '11111111-2222-4333-8444-555555555555',
+        source_selection: {
+            catalog_sha256: 'a'.repeat(64),
+            selected_sha256: 'b'.repeat(64),
+            groups: [1],
+            selected: 1,
+            available: 1,
+        },
+    };
+    assert.equal(pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', ready), 'COMPLETE');
+    for (const patch of [
+        { notebook_id: 'invalid' },
+        { source_selection: { ...ready.source_selection, selected: 2 } },
+        { route_id: 'SUPPORT_EXTERNAL_NOTEBOOK' },
+    ])
+        assert.equal(
+            pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', { ...ready, ...patch }),
+            'INVALID_RECEIPT',
+        );
+    assert.equal(
+        pair('prompt-engineer', 'RECOVER_PREPARATION', 'completed', {
+            ...ready,
+            prepared_ref: { ...prepared_ref, sha256: 'b'.repeat(64) },
+        }),
+        'INVALID_RECEIPT',
+    );
+    for (const [agent, task] of [
+        ['agent-router', 'CLASSIFY_INTENT'],
+        ['prompt-engineer', 'REFINE_PROMPT'],
+        ['prompt-engineer', 'RECOVER_PREPARATION'],
+    ] as const)
+        assert.equal(pair(agent, task, 'completed', { status: 'READY' }), 'INVALID_RECEIPT');
     const catalog_sha256 = 'a'.repeat(64);
     assert.equal(
         pair('prompt-engineer', 'SELECT_CONTEXT', 'completed', { status: 'CATALOG_READY', catalog_sha256 }),
@@ -193,6 +240,7 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
     assert.equal(
         pair('prompt-engineer', 'REFINE_PROMPT', 'pending', {
             status: 'NEEDS_SELECTION',
+            selection_type: 'sources',
             catalog_sha256,
             question: 'Quais fontes?',
             options: ['1. Web', '2. API'],
@@ -207,10 +255,17 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
         'RECOVER_ONLY',
     );
     assert.equal(
-        pair('lt-code-validator', 'VALIDATE_CODE', 'partial', {
-            validation_status: 'COMPLETE',
-            readiness: 'CONDITIONAL',
-        }),
+        pair(
+            'lt-code-validator',
+            'VALIDATE_CODE',
+            'partial',
+            {
+                validation_status: 'COMPLETE',
+                readiness: 'CONDITIONAL',
+                request_id: prepared_ref.request_id,
+            },
+            { prepared_ref },
+        ),
         'CHECK_GAPS',
     );
     assert.equal(
@@ -220,8 +275,66 @@ test('receipt correlation rejects mismatches and separates pending, partial and 
         }),
         'INVALID_RECEIPT',
     );
-    assert.equal(pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', { status: 'DRAFT_READY' }), 'COMPLETE');
-    assert.equal(pair('jira-publisher', 'PREPARE', 'pending', { status: 'PREVIEW_READY' }), 'WAIT_FOR_AUTHORIZATION');
+    const draft = { delivery_mode: 'JIRA_DRAFT', status: 'DRAFT_READY', title: 'Exemplo', draft: 'Diagnóstico' };
+    assert.equal(
+        pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', draft, { delivery_mode: 'JIRA_DRAFT' }),
+        'COMPLETE',
+    );
+    assert.equal(
+        pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', { status: 'DRAFT_READY' }),
+        'INVALID_RECEIPT',
+    );
+    const preview = { operation: 'UPDATE', target: 'SQUAD-125', fields: { summary: 'proposta' } };
+    assert.equal(
+        pair(
+            'jira-publisher',
+            'PREPARE',
+            'pending',
+            {
+                ...preview,
+                status: 'PREVIEW_READY',
+                baseline: { key: preview.target, updated: 'v1', fields: { summary: 'antes' } },
+            },
+            preview,
+        ),
+        'WAIT_FOR_AUTHORIZATION',
+    );
+    const items = [{ project: 'SQUAD', type: 'Bug', summary: 'Exemplo', description: 'Erro' }];
+    const create = { operation: 'CREATE', target: 'SQUAD', fields: items };
+    const baseline = { project: 'SQUAD', types: ['Bug'] };
+    const readyCreate = { ...create, status: 'PREVIEW_READY', baseline };
+    assert.equal(pair('jira-publisher', 'PREPARE', 'pending', readyCreate, create), 'WAIT_FOR_AUTHORIZATION');
+    assert.equal(
+        pair('jira-publisher', 'PREPARE', 'pending', { ...preview, status: 'PREVIEW_READY' }, preview),
+        'INVALID_RECEIPT',
+    );
+    const apply = { ...create, authorized: true, preview: readyCreate, baseline };
+    const verified = {
+        ...create,
+        status: 'VERIFIED',
+        read_back: [{ key: 'SQUAD-88', updated: 'v1', fields: items[0] }],
+    };
+    assert.equal(pair('jira-publisher', 'APPLY', 'completed', verified, apply), 'COMPLETE');
+    for (const patch of [{ authorized: false }, { baseline: {} }, { fields: [] }])
+        assert.equal(pair('jira-publisher', 'APPLY', 'completed', verified, { ...apply, ...patch }), 'INVALID_RECEIPT');
+    for (const mode of ['JIRA_UPDATE', 'JIRA_CREATE']) {
+        const deliver = { delivery_mode: mode };
+        assert.equal(
+            pair('docs-engineer', 'AUTHOR_DELIVERABLE', 'completed', { ...deliver, status: 'DRAFT_READY' }, deliver),
+            'INVALID_RECEIPT',
+        );
+        assert.equal(
+            pair(
+                'docs-engineer',
+                'AUTHOR_DELIVERABLE',
+                'completed',
+                { ...deliver, status: 'DRAFT_READY', ...(mode === 'JIRA_UPDATE' ? preview : { items }) },
+                deliver,
+            ),
+            'COMPLETE',
+        );
+    }
+    assert.equal(pair('jira-publisher', 'PREPARE', 'pending', { status: 'PREVIEW_READY' }), 'INVALID_RECEIPT');
     assert.equal(pair('jira-publisher', 'PREPARE', 'completed', { status: 'VERIFIED' }), 'INVALID_RECEIPT');
     assert.equal(pair('jira-publisher', 'APPLY', 'pending', { status: 'PARTIAL' }), 'RECONCILE_ONLY');
     assert.equal(
@@ -252,9 +365,36 @@ test('implementation cannot advance across different findings, plans, revisions 
             { id, agent, return_to: activeRoot, task, result, outcome },
         );
     };
-    const scope = { checkpoint: 'verified', finding_ids: ['A03'] };
+    const request_id = 'prep-00000000-0000-4000-8000-000000000001';
+    const scope = {
+        checkpoint: request_id + ':T01-01-01:' + plan_sha256 + ':' + revision_sha256,
+        finding_ids: ['A03', 'A01'],
+    };
+    const repo = {
+        repository: 'https://git.example.invalid/team/orders.git',
+        head: 'a'.repeat(40),
+        base: 'develop',
+        branch: 'codex/fix-demo',
+        baseline: 'b'.repeat(40),
+        paths: ['src/api.ts'],
+    };
+    const run = { repository: repo.repository, head: repo.head, command: 'npm test', exit_code: 0 };
     const validation = {
         ...scope,
+        request_id,
+        finding_ids: ['A01', 'A03'],
+        baseline: repo.baseline,
+        local_evidence: ['V01'],
+        test_strategy: ['npm test'],
+        targets: [
+            {
+                source_id: 'source',
+                repository: repo.repository,
+                branch: repo.base,
+                head: repo.baseline,
+                files: repo.paths,
+            },
+        ],
         validation_status: 'COMPLETE',
         readiness: 'READY_FOR_LT_REVIEW',
         unchanged: true,
@@ -271,15 +411,34 @@ test('implementation cannot advance across different findings, plans, revisions 
     ])
         assert.equal(check('VALIDATE_CODE', intent, { ...validation, ...update }), 'INVALID_RECEIPT');
     const approval = { plan_sha256, implementation_authorized: true, unchanged: true };
-    const implementation = { plan_sha256, revision_sha256, tests_passed: true, status: 'IMPLEMENTED' };
+    const implementation = {
+        plan_sha256,
+        revision_sha256,
+        repositories: [repo],
+        test_runs: [run],
+        tests_passed: true,
+        status: 'IMPLEMENTED',
+    };
     assert.equal(check('IMPLEMENT', approval, implementation), 'REVIEW_REQUIRED');
+    for (const patch of [
+        { repositories: [] },
+        { test_runs: [] },
+        { test_runs: [{ ...run, head: repo.baseline }] },
+        { test_runs: [run, { ...run, repository: 'other' }] },
+    ])
+        assert.equal(check('IMPLEMENT', approval, { ...implementation, ...patch }), 'INVALID_RECEIPT');
     assert.equal(
         check('IMPLEMENT', { ...approval, implementation_authorized: false }, implementation),
         'INVALID_RECEIPT',
     );
     assert.equal(check('IMPLEMENT', approval, { ...implementation, tests_passed: false }), 'INVALID_RECEIPT');
     assert.equal(
-        check('IMPLEMENT', approval, { ...implementation, status: 'TESTS_FAILED', tests_passed: false }, 'partial'),
+        check(
+            'IMPLEMENT',
+            approval,
+            { ...implementation, status: 'TESTS_FAILED', tests_passed: false, test_runs: [{ ...run, exit_code: 1 }] },
+            'partial',
+        ),
         'CHECK_GAPS',
     );
     assert.equal(check('FIX_IMPLEMENTATION', { ...approval, revision_sha256 }, implementation), 'INVALID_RECEIPT');
@@ -287,7 +446,7 @@ test('implementation cannot advance across different findings, plans, revisions 
         check('FIX_IMPLEMENTATION', { ...approval, revision_sha256 }, { ...implementation, revision_sha256: changed }),
         'REVIEW_REQUIRED',
     );
-    const reviewed = { plan_sha256, revision_sha256, findings: [], status: 'REVIEWED' };
+    const reviewed = { plan_sha256, revision_sha256, repositories: [repo], findings: [], status: 'REVIEWED' };
     assert.equal(check('REVIEW_IMPLEMENTATION', implementation, reviewed), 'REVIEWED');
     assert.equal(
         check('REVIEW_IMPLEMENTATION', implementation, { ...reviewed, revision_sha256: changed }),
@@ -302,12 +461,6 @@ test('implementation cannot advance across different findings, plans, revisions 
         ),
         'CHECK_GAPS',
     );
-    const repo = {
-        repository: 'https://git.example.invalid/team/orders.git',
-        head: 'a'.repeat(40),
-        base: 'develop',
-        branch: 'codex/fix-demo',
-    };
     const publish = {
         plan_sha256,
         revision_sha256,
@@ -315,12 +468,29 @@ test('implementation cannot advance across different findings, plans, revisions 
         pr_authorized: true,
         repositories: [repo],
     };
-    const pr = { ...repo, draft: true, url: 'https://git.example.invalid/team/orders/pull/1' };
+    const pr = {
+        ...repo,
+        draft: true,
+        state: 'OPEN',
+        number: 1,
+        base_sha: repo.baseline,
+        url: 'https://git.example.invalid/team/orders/pull/1',
+    };
     const verified = { plan_sha256, revision_sha256, status: 'PR_VERIFIED', pull_requests: [pr] };
     assert.equal(check('PUBLISH_PR', publish, verified), 'COMPLETE');
+    assert.equal(check('PUBLISH_PR', { ...publish, baseline_status: 'REVALIDATION_REQUIRED' }, verified), 'STOP');
     for (const update of [{ pr_authorized: false }, { reviewed_revision: changed }, { repositories: [repo, repo] }])
         assert.equal(check('PUBLISH_PR', { ...publish, ...update }, verified), 'INVALID_RECEIPT');
-    for (const update of [{ draft: false }, { branch: 'other' }, { base: 'main' }, { head: 'b'.repeat(40) }])
+    for (const update of [
+        { state: 'CLOSED' },
+        { base_sha: repo.head },
+        { url: 'https://other.invalid/team/orders/pull/1' },
+        { url: 'https://git.example.invalid/team/other/pull/1' },
+        { draft: false },
+        { branch: 'other' },
+        { base: 'main' },
+        { head: 'b'.repeat(40) },
+    ])
         assert.equal(
             check('PUBLISH_PR', publish, { ...verified, pull_requests: [{ ...pr, ...update }] }),
             'INVALID_RECEIPT',
@@ -358,10 +528,23 @@ test('catalog covers every workspace agent exactly once with real profile and co
 });
 
 test('every profile has exactly its authorized tools; new capabilities require an explicit test change', () => {
+    const shared = [
+        'context-mode/ctx_batch',
+        'context-mode/ctx_search',
+        'context-mode/ctx_resume',
+        'workflow-contract/read_workflow_context',
+    ];
     const expected: Record<string, string[]> = {
-        'agent-root': ['read_file', 'run_subagent'],
+        'agent-root': [
+            'read_file',
+            'run_subagent',
+            'workflow-contract/check_workflow',
+            'workflow-contract/prepare_workflow',
+            'workflow-contract/record_workflow',
+            'workflow-contract/resume_workflow',
+        ],
         'agent-router': ['read_file'],
-        'prompt-engineer': ['ask_questions', 'create_file', 'read_file', 'run_in_terminal'],
+        'prompt-engineer': ['ask_questions', 'context-mode/ctx_execute', 'create_file', 'read_file', 'run_in_terminal'],
         'notebooklm-consultant': ['context-mode/ctx_execute', 'read_file', 'run_in_terminal'],
         'source-discovery': [
             'mcp-atlassian/jira_download_attachments',
@@ -373,7 +556,6 @@ test('every profile has exactly its authorized tools; new capabilities require a
         ],
         'lt-code-validator': [
             'context-mode/ctx_execute',
-            'context-mode/ctx_search',
             'create_file',
             'file_search',
             'grep_search',
@@ -402,7 +584,15 @@ test('every profile has exactly its authorized tools; new capabilities require a
     };
     assert.deepEqual(Object.keys(catalog.agents).sort(), Object.keys(expected).sort());
     for (const [id, entry] of Object.entries(catalog.agents)) {
-        assert.deepEqual([...readProfile(entry.profile).tools].sort(), expected[id], id);
+        assert.deepEqual(
+            [...readProfile(entry.profile).tools].sort(),
+            [
+                ...expected[id]!,
+                ...shared,
+                ...(id === 'agent-root' ? [] : ['workflow-contract/submit_workflow_result']),
+            ].sort(),
+            id,
+        );
     }
     assert.deepEqual(
         Object.keys(catalog.agents).filter((id) => catalog.agents[id]?.role === 'orchestrator'),
@@ -473,7 +663,9 @@ test('review policy interrupts the single root after consultation or recovery be
             terminal
                 .split(/\r?\n/)
                 .some(
-                    (line) => line.includes('consult -- ' + command + ' ') && line.endsWith('--receipt-only --report'),
+                    (line) =>
+                        line.startsWith('node tools/consult-notebook.ts ' + command + ' ') &&
+                        line.endsWith('--receipt-yaml <handoff.id> --receipt-only --report'),
                 ),
         );
     }
@@ -500,6 +692,69 @@ test('every NotebookLM route refines the prompt immediately before its single co
     }
 });
 
+test('router accepts only combinations declared by the catalog for all 75 route and delivery pairs', () => {
+    const h = {
+        id: 'T01-01-01',
+        from: activeRoot,
+        to: 'agent-router',
+        task: 'CLASSIFY_INTENT',
+        payload: { objective: 'teste' },
+    };
+    let checked = 0,
+        rejected = 0;
+    for (const [route_id, route] of Object.entries(catalog.routes))
+        for (const [delivery_mode, delivery] of Object.entries(catalog.deliveries)) {
+            const external = route.stages.includes('source-discovery');
+            const briefing = external ? { ...h, payload: { request: 'Consultar SQUAD-125 no Jira' } } : h;
+            const result = {
+                status: 'READY',
+                router: h.to,
+                route_id,
+                delivery_mode,
+                scope: { sources: external ? ['Jira: SQUAD-125'] : [] },
+                output_requirements: {},
+                objective: 'teste',
+                question: route_id === 'CLARIFY' ? 'Alvo?' : null,
+            };
+            const receipt = {
+                id: h.id,
+                agent: h.to,
+                return_to: h.from,
+                task: h.task,
+                outcome: 'completed',
+                result,
+            };
+            const actual = inspectExchange(briefing, receipt);
+            const allowed = delivery.allowed_routes.includes(route_id);
+            assert.equal(actual, allowed ? 'COMPLETE' : 'INVALID_RECEIPT', route_id + ' ' + delivery_mode);
+            const { objective, delivery_mode: mode, ...fields } = result;
+            const drift = { ...receipt, result: { ...fields, delivery: mode, intent: objective } };
+            assert.equal(inspectExchange(briefing, drift), 'INVALID_RECEIPT');
+            const observed = assessReturn(briefing, h.to, drift);
+            const recoverable = allowed && mode === 'CHAT' && route.workflow !== 'IMPLEMENTATION';
+            assert.deepEqual(
+                observed,
+                recoverable
+                    ? {
+                          decision: 'COMPLETE',
+                          route: {
+                              route_id,
+                              delivery_mode,
+                              workflow: route.workflow,
+                              next_stage: route.stages[0] ?? 'END',
+                          },
+                      }
+                    : allowed && route.workflow === 'IMPLEMENTATION'
+                      ? { decision: 'INVALID_RECEIPT', field: 'receipt.result.route_id', code: 'RESULT_ROUTE' }
+                      : { decision: 'INVALID_RECEIPT', field: 'receipt.result.delivery_mode', code: 'RESULT_MODE' },
+                route_id + ' ' + mode,
+            );
+            checked++;
+            if (!allowed) rejected++;
+        }
+    assert.equal(checked, 75);
+    assert.equal(rejected, 32);
+});
 test('delivery modes append only compatible specialists and terminal routes never authorize delivery', () => {
     const terminal = new Set(['CLARIFY', 'MAINTENANCE_HANDOFF', 'OUTSIDE_SCOPE', 'NOTEBOOK_CATALOG']);
     const expected: Record<string, string[]> = {
@@ -594,24 +849,25 @@ function prefetchPaths(profilePath: string): { essential: string[]; conditional:
     assert(essential, `Missing essential instructions in ${profilePath}`);
     const groups = essential.split('\n### Condicional\n');
 
-    function links(markdown: string): string[] {
-        return [...markdown.matchAll(/\[[^\]]+\]\(([^)\s]+)\)/g)].map((match) => {
-            const target = match[1];
-            assert(target, profilePath);
-            assert(!target.includes('*') && !target.includes('#') && !target.includes('\\'), target);
-            const resolved = path.posix.normalize(path.posix.join(path.posix.dirname(profilePath), target));
-            assert(
-                resolved === 'AGENTS.md' ||
-                    resolved === '.github/agents/catalog.yaml' ||
-                    /^\.github\/skills\/[a-z0-9-]+\/(?:SKILL\.md|references\/[a-z0-9-]+\.md)$/.test(resolved),
-                `Invalid Pre-fetch destination: ${resolved}`,
-            );
-            assert(read(resolved).trim(), resolved);
-            return resolved;
-        });
+    function paths(markdown: string): string[] {
+        return markdown
+            .split('\n')
+            .filter((line) => line.startsWith('- '))
+            .map((line) => {
+                const target = /^- `([^`]+)`(?: — |$)/.exec(line)?.[1];
+                assert(target, `Expected a literal workspace path in ${profilePath}: ${line}`);
+                assert(
+                    target === 'AGENTS.md' ||
+                        target === '.github/agents/catalog.yaml' ||
+                        /^\.github\/skills\/[a-z0-9-]+\/(?:SKILL\.md|references\/[a-z0-9-]+\.md)$/.test(target),
+                    `Invalid Pre-fetch destination: ${target}`,
+                );
+                assert(read(target).trim(), target);
+                return target;
+            });
     }
 
-    return { essential: links(groups[0] ?? ''), conditional: links(groups[1] ?? '') };
+    return { essential: paths(groups[0] ?? ''), conditional: paths(groups[1] ?? '') };
 }
 
 test('every agent declares essential and phase-specific instructions with existing canonical paths', () => {
@@ -637,6 +893,7 @@ test('every agent declares essential and phase-specific instructions with existi
                 '.github/skills/agent-orchestration/SKILL.md',
                 '.github/skills/agent-orchestration/references/handoff.md',
                 '.github/skills/agent-orchestration/references/routing.md',
+                '.github/skills/context-mode-usage/SKILL.md',
                 'AGENTS.md',
             ]);
             assert.deepEqual(conditional, []);
@@ -650,20 +907,34 @@ test('every agent declares essential and phase-specific instructions with existi
     assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
 });
 
-test('only Context Mode consumers load its policy before choosing the relevant operation', () => {
-    const policy = '.github/skills/context-mode-usage/SKILL.md';
+test('Copilot starts with literal content reads of the two common prerequisites of every agent', () => {
+    const host = read('.github/copilot-instructions.md');
+    const example = /```json\s+([\s\S]*?)\s+```/.exec(host)?.[1];
+    assert(example);
+    const { commands, queries } = JSON.parse(example) as { commands: string[]; queries: string[] };
+    const paths = ['AGENTS.md', '.github/skills/context-mode-usage/SKILL.md'];
+    assert.deepEqual(queries, ['PF0', 'PF1']);
+    assert.deepEqual(
+        commands,
+        paths.map((file, i) => `awk '{print "PF${i}",FNR,$0} END{print "PF${i} FIM",FNR}' ${file}`),
+    );
     for (const [id, entry] of Object.entries(catalog.agents)) {
-        const tools = readProfile(entry.profile).tools;
-        const { essential, conditional } = prefetchPaths(entry.profile);
-        const enabled = tools.some((tool) => tool.startsWith('context-mode/'));
-        assert.equal(enabled, [...essential, ...conditional].includes(policy), id);
-        if (id === 'lt-code-validator') {
-            assert(essential.includes(policy), id);
-        } else if (id === 'notebooklm-consultant') {
-            assert(conditional.includes(policy), id);
-            assert(!essential.includes(policy), id);
-        }
+        const { tools } = readProfile(entry.profile);
+        assert.equal(tools[0], 'context-mode/ctx_batch', id);
+        assert.equal(tools.at(-1), 'read_file', id);
+        const opening = read(entry.profile).split('# Perfil operacional')[1]?.split('## Escopo')[0] ?? '';
+        assert.match(opening, /`ctx_batch`[\s\S]*`ctx_search`[\s\S]*`read_file`/, id);
+        const { essential } = prefetchPaths(entry.profile);
+        assert.deepEqual(essential.slice(0, 2), paths, id);
     }
+});
+
+test('DISCOVER can read its prerequisites from the workspace without a profile base directory', () => {
+    const { essential, conditional } = prefetchPaths(catalog.agents['source-discovery']!.profile);
+    assert(essential.includes('.github/skills/source-discovery/SKILL.md'));
+    assert(essential.includes('.github/skills/source-discovery/references/receipt.md'));
+    assert(conditional.includes('.github/skills/jira-mcp-usage/SKILL.md'));
+    assert(conditional.includes('.github/skills/lt-demand-analysis/references/work-item-contract.md'));
 });
 
 test('both hosts and evidence specialists load the attachment contract without widening agent access', () => {
@@ -689,10 +960,9 @@ test('prompt authoring and consultation load only their respective instructions'
     const engineering = '.github/skills/prompt-engineering-patterns/SKILL.md';
     const terminal = '.github/skills/notebook-terminal/SKILL.md';
     assert(author.essential.includes(contract));
-    assert(author.essential.includes(grounding));
-    assert(author.essential.includes(engineering));
-    assert(author.essential.indexOf(contract) < author.essential.indexOf(engineering));
-    assert(author.essential.indexOf(contract) < author.essential.indexOf(grounding));
+    assert(author.conditional.includes(grounding));
+    assert(author.conditional.includes(engineering));
+    assert(author.conditional.indexOf(engineering) < author.conditional.indexOf(grounding));
     assert(![...author.essential, ...author.conditional].includes(terminal));
     assert(consumer.essential.includes(terminal));
     assert(![...consumer.essential, ...consumer.conditional].includes(contract));

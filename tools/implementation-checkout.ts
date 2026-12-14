@@ -6,7 +6,9 @@ import { runtimeDirectory } from './consultation-paths.ts';
 import { publishLocalExclusive, readLocalJson } from './consultation-journal.ts';
 import { fingerprint } from './consultation-selection.ts';
 import { contained } from './lt-evidence-core.ts';
-import type { Plan, ResolvedTarget } from './implementation-resolution.ts';
+import { implementationRequest, type Request, type Plan, type ResolvedTarget } from './implementation-resolution.ts';
+import { isRecord } from '../src/shared/validation.ts';
+import { isDeepStrictEqual } from 'node:util';
 
 export type Context = { workspace: string; baseDir: string; root: string; executable: string };
 function requireCondition(ok: unknown, reason: string): asserts ok {
@@ -163,6 +165,39 @@ function verifyCommit(ctx: Context, directory: string, base: string, head: strin
         .filter(Boolean);
     requireCondition(paths.length && paths.every((p) => allowed.has(p)), 'EMPTY_OR_FOREIGN_DIFF');
     return paths;
+}
+
+/** Inspect an immutable reservation even if a subsequent sync changed the published generation. */
+export function inspectReserved(
+    ctx: Context,
+    request: Request,
+    notebook: string,
+    key: string,
+    operation: 'resume' | 'inspect',
+    currentHash: string | null,
+) {
+    requireCondition(/^[a-f0-9]{64}$/.test(key), 'INVALID_RESERVATION');
+    const journal = runtimeDirectory(ctx.workspace, ['.pipeline-runtime', 'implementations'], false);
+    const record = readLocalJson(path.join(journal, key + '.json'), 256 * 1024);
+    requireCondition(
+        isRecord(record) &&
+            isRecord(record.plan) &&
+            fingerprint(record.plan) === key &&
+            record.plan.notebook === notebook &&
+            Array.isArray(record.plan.targets),
+        'INVALID_RESERVATION',
+    );
+    const plan = record.plan as Plan;
+    const scope = implementationRequest({
+        checkpoint: plan.checkpoint,
+        finding_ids: plan.finding_ids,
+        targets: plan.targets.map(({ source_id, head, files, new_files }) => ({ source_id, head, files, new_files })),
+    });
+    requireCondition(isDeepStrictEqual(request, scope), 'PLAN_CHANGED');
+    return {
+        ...implementationCheckout(ctx, plan, key, operation),
+        baseline_status: currentHash === key ? 'CURRENT' : 'REVALIDATION_REQUIRED',
+    };
 }
 
 /** Reserve once, even if cloning fails. Recovery never resets, reclones or deletes existing work. */

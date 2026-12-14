@@ -6,20 +6,34 @@ A integração consiste em uma [skill compartilhada](../.github/skills/context-m
 
 1. Use a instalação do MCP Context Mode aprovada pela organização. No IntelliJ, configure o servidor stdio com o nome `context-mode` pelo gerenciador MCP da IDE, seguindo a versão instalada e a política corporativa. Não execute setup de VS Code/Copilot CLI para configurar IntelliJ. Confirme Node e versão: a [release v2.2.13](https://github.com/mksglu/context-mode/releases/tag/v2.2.13) declara Node >=24.15.0 em seu [package.json](https://github.com/mksglu/context-mode/blob/v2.2.13/package.json); o requisito da pipeline continua separado. Não force upgrade da máquina.
 2. Confirme que os comandos executam na raiz deste workspace e que cache, temporários e banco de dados do MCP são graváveis e permitidos pela política corporativa. A documentação upstream v2 descreve banco local em ~/.context-mode; não presuma que usa o volume D: ou pode ser movido por uma variável não documentada. O contexto armazenado pode conter dados sensíveis. Se a política não permitir armazenamento, não use MCP nesse recorte.
-3. Em Configure Tools, verifique nome efetivo, esquema de entrada e disponibilidade por agente. Os perfis especificam `context-mode/ctx_execute` para consultor e validador, e `context-mode/ctx_search` para validador. Se o servidor usar outro alias, ajuste cadastro/seleção de modo focal. Não use wildcard. Confirme que subagentes realmente recebem ferramentas. Teste uma execução pequena com dados sintéticos, por exemplo `console.log(JSON.stringify({ok: true, cwd: process.cwd()}))` via ctx_execute JavaScript. O cwd deve corresponder ao workspace esperado. Confirme que o Node efetivamente usado pelo ctx_execute suporta importação de TypeScript da pipeline (>=22.18); versão do MCP ou de outro terminal não comprova o runtime do script. Não force instalação se incompatível.
+3. Em Configure Tools, confirme em todos os perfis `context-mode/ctx_batch`, `context-mode/ctx_search`, `context-mode/ctx_resume` e `read_file`. Apenas prompt-engineer, notebooklm-consultant e lt-code-validator também declaram `context-mode/ctx_execute`. Se o servidor usar outro alias, ajuste cadastro/seleção de modo focal. Não use wildcard. Confirme que subagentes realmente recebem ferramentas. Teste uma execução pequena com dados sintéticos, por exemplo `console.log(JSON.stringify({ok: true, cwd: process.cwd()}))` via ctx_execute JavaScript. O cwd deve corresponder ao workspace esperado. Confirme que o Node efetivamente usado pelo ctx_execute suporta importação de TypeScript da pipeline (>=22.18); versão do MCP ou de outro terminal não comprova o runtime do script. Não force instalação se incompatível.
 4. Reabra a sessão após mudanças. O plugin upstream documenta hooks específicos de hosts, mas não assume o mesmo mecanismo no IntelliJ. As instruções explícitas da skill são o caminho principal aqui. Sem MCP ou com incompatibilidade técnica, use alternativas limitadas dos perfis; negativa de segurança/território/integridade não autoriza contorno. Não afirme proteção automática ou isolamento de segurança.
 
 ## Fluxos
 
+Todos os perfis priorizam a [política de leitura](../.github/skills/context-mode-usage/SKILL.md) desde o Pre-fetch. Mesmo em perfis sem terminal, `ctx_batch` permite executar comandos no servidor. Restrinja o MCP, a sessão e o armazenamento no host. A política limita os lotes a leituras locais autorizadas. Se o servidor não estiver disponível, use `read_file` no recorte permitido. Nenhuma ferramenta substitui a leitura integral das instruções obrigatórias.
+
+| Situação | Escolha |
+| --- | --- |
+| Retomada no mesmo papel e pedido | `ctx_resume` para localizar o estado e depois conferir os recibos originais |
+| Fonte atual já indexada | `ctx_search` com fonte específica e sessão atual |
+| Leitura nova | `ctx_batch` com o recorte da fase no Pre-fetch do perfil ativo ou leitura direta pelos caminhos literais aplicáveis |
+| Lacuna | `ctx_search` na fonte exata da sessão ou lote focal nas linhas ausentes |
+| Falha técnica ou lacuna residual | `read_file` restrito ao que ainda falta |
+| Acesso negado ou identidade divergente | Interromper a operação |
+
+### Limites por perfil
+
 | Agente | Estratégia |
 | --- | --- |
-| agent-root | Executa a rota e reutiliza intake e recibos. Não consulta fontes externas, Context Mode ou NotebookLM diretamente. |
-| agent-router | Zero discovery; lê somente catálogo/contrato, classifica intenção e retorna route_id, delivery_mode e output_requirements no recibo correlacionado. Não usa Context Mode. |
+| agent-root | Lê instruções e contratos, executa a rota e reutiliza recibos. O acesso às fontes externas cabe aos especialistas. |
+| agent-router | Zero discovery; lê somente catálogo/contrato, classifica intenção e retorna route_id, delivery_mode e output_requirements no recibo correlacionado. |
 | source-discovery | Projeção Jira na origem, interpretação focal e recibo compacto. O contexto bruto fica no especialista; não executa scripts nem indexa o payload. |
-| prompt-engineer | Trabalha somente no pedido e insumos normalizados; draft local e comandos allocate/prepare e inspect-prepared em recuperação do contrato; sem Context Mode ou MCP de domínio. |
+| prompt-engineer | Prioriza `ctx_execute` para `catalog-page` local. Usa os helpers próprios para a preparação e recuperação. |
 | notebooklm-consultant | Consulta única com --receipt-only --report. Antes de ler resultado válido, seleciona ctx_execute para volume/incerteza/correlação via project-prepared; índice/validação uma vez, unidade curta ou fallback técnico pelo mesmo comando no terminal. |
-| lt-code-validator | Plan-Then-Batch via ctx_execute para alvos independentes e projeções volumosas; ctx_search apenas com fonte atual da sessão comprovada; leitura curta nativa e lt:evidence obrigatório. |
-| docs-engineer | Reutiliza fatos/pareceres, edição focal nativa; sem Context Mode de execução. |
+| lt-code-validator | Usa `ctx_execute` em buscas e projeções volumosas e confirma a revisão pelo helper `lt:evidence`. |
+| code-implementer e code-reviewer | Leitura no checkout independente após conferir escopo, identidade e revisão. O lote não executa testes, escrita ou operações Git. |
+| docs-engineer | Lê instruções e o documento autorizado. A edição continua nas ferramentas nativas do perfil. |
 | jira-publisher | Projeção no MCP dedicado, prévia exata e read-back focal; sem scripts ou indexação de dados brutos. |
 
 No fluxo de agentes, acrescente `--report` a `--receipt-only` para devolver a referência do Markdown local à raiz. A opção `--receipt-only` de `consult -- prepared <id> <sha256> --root-agent agent-root --source-receipt-id <receipt-id>` conserva reserva vinculada à preparação, timeout, saída de erro e código de saída; para sucesso/parcial exibe status, truncated e comprimentos dos campos, sem answer/evidence. O resultado integral sanitizado permanece no journal (teto de 32 MiB, sem cortes de caracteres/citações). O comando sem opção retorna o resultado integral; `recover-prepared` permite somente leitura, sem submissão. O modo manual legado permanece disponível fora dos agentes. O `project-prepared` compartilha as verificações do `readPreparedResult`, valida o workspace real antes de ler e retorna índice/validação ou unidades de texto exatas, sem carregar política de destino, alocar ou consultar o provedor. O script do ctx_execute apenas invoca esse helper; não gera parsing próprio. A saída ASCII-safe fica em até 8 KiB incluindo escapes/metadados. O modo terminal usa o mesmo comando quando permitido; `read-prepared` permanece compatível para leitura legada. A leitura pelo Context Mode não é nova submissão; a submissão do consultor passa pelo helper de terminal.
@@ -29,6 +43,14 @@ Selecione ferramenta antes da primeira leitura de dados, não depois de carregar
 Referências: [Context Mode v2.2.13 — ferramentas](https://github.com/mksglu/context-mode/blob/v2.2.13/docs/tools.md), [arquitetura](https://github.com/mksglu/context-mode/blob/v2.2.13/docs/how-it-works.md), [custom agents](https://docs.github.com/en/copilot/reference/custom-agents-configuration), [Agent Skills](https://agentskills.io/specification).
 
 ## Homologação seletiva
+
+No [primeiro lote do Copilot](../.github/copilot-instructions.md), confira em Input se os comandos leem arquivos. Listar nomes com `dir /s /b` e filtrar por `findstr` deixa os textos fora do lote. Em Output, reúna as linhas por marcador e confira a sequência até FIM. Uma consulta sem seção nova pode ter sido atendida em outra parte do mesmo retorno. Para uma linha cortada sem fonte pesquisável, restrinja o próximo lote à linha afetada, por exemplo `awk 'FNR==65 {print "PF5",FNR,$0}' .github/skills/source-discovery/references/receipt.md` com consulta `PF5` no perfil autorizado.
+
+Nos dez perfis, confira se `ctx_batch` chamou `node tools/agent-context.ts` com o ID do próprio perfil e uma única chave do seu Pre-fetch. Por exemplo, `node tools/agent-context.ts prompt-engineer PFrecuperar` seleciona a recuperação de READY. O mesmo nome de fase pode ter conteúdo diferente em outro papel. Confira perfil, chave e blocos numerados no retorno, mesmo fora de ordem. Não busque outra cópia de um lote completo.
+
+O leitor aceita apenas combinações cadastradas e arquivos fixos na raiz do projeto. O ID recebido seleciona o conteúdo. A verificação de quem invocou a ferramenta e o isolamento do processo cabem ao host. Ao alterar títulos ou mover regras, atualize o [mapa de seções](../tools/agent-context.ts) e rode `node --test test/agent-context.test.ts test/agent-routing.test.ts`. Cada recorte cabe em 15 KiB, com margem para o cabeçalho do MCP. Esse limite se aplica às instruções de `ctx_batch`. As metas menores de `ctx_execute` continuam valendo para as projeções de dados.
+
+Compare as leituras por agente e fase no [roteiro de medição](../eval/agent-routing/README.md#contexto-por-perfil-no-copilot), incluindo intervalos repetidos e volume devolvido. A ordem das ferramentas no perfil não garante a escolha no IntelliJ. Uma leitura integral pelo MCP também consome contexto.
 
 Use o [roteiro de suporte](../eval/copilot-support/README.md), [roteiro LT](../eval/technical-lead/README.md) e [comparação comportamental](../eval/agent-routing/README.md#avaliação-comparativa-de-comportamento): resultado curto, resultado longo com Mermaid/citações, vários alvos, fonte de índice ausente/stale, MCP indisponível e negativa de segurança. Compare mesma revisão de fixture, host/modelo, configurações e recorte. Registre chamadas reais (incluindo ctx_*), bytes de entrada/saída de ferramentas quando observáveis, releituras, latência, tokens/créditos e qualidade; null para o que o host não expõe. Não use ctx_stats como passo obrigatório nem afirme ganho só pela presença de ferramenta no perfil.
 

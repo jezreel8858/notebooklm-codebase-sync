@@ -25,6 +25,8 @@ A confirmação operacional começa em `resolve` e termina no plano de arquivos.
 
 MATCHED_COMMIT exige commit e árvore publicados iguais aos do alvo. MATCHED_CONTENT compara o hash dos arquivos existentes no manifesto local com os blobs de HEAD. Uma diferença de terminação de linha pode impedir equivalência byte a byte. Não converta isso em confirmação automática. Em STALE, AMBIGUOUS ou UNVERIFIED decisivo, informe o motivo e revalide após corrigir a divergência. O estado local não prova a situação remota atual. Não escolha outro repositório silenciosamente.
 
+Uma sincronização que altere a base não elimina o acesso de leitura ao checkout já reservado. Em resume ou inspect com baseline_status REVALIDATION_REQUIRED, preserve os commits e revalide o plano antes de continuar, revisar ou publicar. A reconciliação é somente leitura.
+
 A área `.pipeline-runtime/implementations/` guarda a reserva privada, vinculada ao plano. Cada clone fica sob `IMPLEMENTATION_ROOT/<plan_sha256>/rNN` com branch de trabalho própria. A clonagem local não compartilha objetos nem altera as branches de `repos/`. O helper não faz push, reset ou remoção. Limite de 24 caminhos por plano e 64 commits lineares por alvo. Mudança da seleção, estado, caminho, revisão ou conteúdo pode bloquear a retomada. Preserve a reserva e os clones. Uma clonagem interrompida, divergência da base ou trabalho não identificado requer reconciliação antes de agir.
 
 ## Entrega e homologação

@@ -7,6 +7,8 @@ import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { projectRoot } from '../src/shared/project-root.ts';
+import { parse } from 'yaml';
+import { assessReturnMessage } from '../tools/compare-agent-evals.ts';
 
 interface Terminal {
     name: string;
@@ -272,6 +274,161 @@ for (const terminal of terminals) {
         }
     });
 }
+
+test('login e catálogo usam a mesma CLI e o mesmo perfil mesmo com outro nlm gerenciado', (t) => {
+    const app = fixture(t);
+    const configured = fakeCli(path.join(app.root, 'ferramentas ação'), 'nlm teste', 'configured');
+    const managed = path.join(app.root, '.pipeline-tools', 'bin');
+    fakeCli(managed, 'nlm', 'managed');
+    fs.writeFileSync(path.join(managed, 'capture.cjs'), 'process.exitCode = 7;');
+    fs.writeFileSync(
+        path.join(app.root, 'pipeline.config.ts'),
+        `export default ${JSON.stringify({
+            baseDir: 'ferramentas ação',
+            runtime: { binaries: { nlm: './' + path.basename(configured) } },
+            groups: [{ id: 'fixture', repos: [] }],
+        })};`,
+    );
+    const id = '11111111-2222-3333-4444-555555555555';
+    app.env.NOTEBOOK_ID = id;
+    app.env.CONSULT_ALLOWED_NOTEBOOK_IDS = '';
+    app.env.EVIDENCE_ISOLATED_NOTEBOOK_IDS = '';
+    app.env.CONSULT_NOTEBOOK_DESCRIPTIONS = '';
+    fs.writeFileSync(
+        path.join(path.dirname(configured), 'capture.cjs'),
+        `const fs = require('node:fs');
+        const mark = require('node:path').join(process.env.NOTEBOOKLM_MCP_CLI_PATH, 'fixture-login');
+        const cmd = process.argv.slice(2).join(' ');
+        if (cmd === 'login') fs.writeFileSync(mark, 'ok');
+        else if (cmd === 'notebook list --json' && fs.existsSync(mark))
+            console.log(JSON.stringify([{id: '${id}', title:'Teste'}]));
+else if (cmd === 'source list ${id} --json')
+    console.log(JSON.stringify(['a','b'].map(x=>({id:'src'+x,title:'portal parte '+x,status:2}))));
+        else process.exitCode = 1;`,
+    );
+    const login = runWrapper(app, ['login']);
+    assert.equal(login.status, 0, login.stderr);
+    for (const dir of ['tools', 'node_modules/yaml']) {
+        fs.cpSync(path.join(projectRoot, dir), path.join(app.root, dir), {
+            recursive: true,
+            filter: (file) => dir !== 'tools' || file === path.join(projectRoot, dir) || file.endsWith('.ts'),
+        });
+    }
+    const catalog = (...args: string[]) =>
+        spawnSync(process.execPath, ['tools/consult-notebook.ts', ...args], {
+            cwd: app.root,
+            env: app.env,
+            encoding: 'utf8',
+            timeout: 30000,
+            windowsHide: true,
+        });
+    const result = catalog('list-notebooks');
+    assert.equal(result.status, 0, result.stdout + result.stderr);
+    const page = JSON.parse(result.stdout);
+    assert.equal(page.items[0].id, id);
+    const remote = catalog('list-sources', page.catalog_sha256, id);
+    assert.equal(remote.status, 0, remote.stdout);
+    const hash = JSON.parse(remote.stdout).catalog_sha256;
+    fs.writeFileSync(
+        path.join(path.dirname(configured), 'capture.cjs'),
+        "console.error('httpx.ReadTimeout: private-value'); process.exitCode = 1;",
+    );
+    const timeout = catalog('list-notebooks');
+    assert.equal(timeout.status, 1);
+    const error = JSON.parse(timeout.stdout);
+    assert.equal(error.code, 'CATALOG_TIMEOUT');
+    assert.match(error.message, /origem=cli.*tentativas=2/);
+    assert.doesNotMatch(timeout.stdout + timeout.stderr, /private-value|ReadTimeout/);
+    fs.writeFileSync(path.join(app.root, 'pipeline.config.ts'), "throw new Error('private-value');");
+    const cached = catalog('catalog-page', page.catalog_sha256, '0');
+    assert.equal(cached.status, 0, cached.stdout + cached.stderr);
+    assert.deepEqual(JSON.parse(cached.stdout), page);
+    const grouped = catalog('catalog-page', hash, '0', '--projects');
+    assert.equal(grouped.status, 0, grouped.stdout);
+    assert.deepEqual(JSON.parse(grouped.stdout).items, [
+        { title: 'portal', label: 'portal (2 fontes)', groups: [1, 2], by_title: true, count: 2 },
+    ]);
+    const { request_id, draft_path } = JSON.parse(catalog('allocate').stdout);
+    const receiptId = 'T01-02-01',
+        root = 'agent-root',
+        agent = 'prompt-engineer';
+    const payload = { route_id: 'SUPPORT_NOTEBOOK', workflow: 'SUPPORT' };
+    const handoff = { id: receiptId, task: 'REFINE_PROMPT', from: root, to: agent, payload };
+    const objective = 'Revisão 🧪\nnull: 1';
+    fs.writeFileSync(
+        path.join(app.root, draft_path),
+        JSON.stringify({
+            requestId: request_id,
+            schemaVersion: 1,
+            timeoutSeconds: 30,
+            receipt: {
+                id: receiptId,
+                agent,
+                return_to: root,
+                task: handoff.task,
+                outcome: 'completed',
+                result: {
+                    ...payload,
+                    status: 'READY',
+                    mode: 'FLOW_TRACING',
+                    refinement_round: 1,
+                    notebook_id: id,
+                    objective,
+                    scope: { repositories: [], revision: null, environment: null },
+                    output_requirements: { format: 'texto', requirements: ['true'] },
+                    source_selection: { method: 'ask_questions', groups: 'all', catalog_sha256: hash },
+                    assumptions: [],
+                    refinements: [],
+                    limitations: [],
+                    clarification: null,
+                    question: 'Não emitir esta pergunta.',
+                },
+            },
+        }),
+    );
+    const args = ['--root-agent', root, '--source-receipt-id', receiptId, '--receipt-yaml'];
+    const ready = catalog('prepare', request_id, ...args, receiptId);
+    assert.equal(ready.status, 0, ready.stdout);
+    assert.equal(assessReturnMessage({ handoff, message: ready.stdout, selected_agent: agent }).decision, 'COMPLETE');
+    assert(!ready.stdout.includes('emitir esta'));
+    const decode = (value: string) => parse(value.trim().split('\n').slice(1, -1).join('\n')).receipt;
+    const prepared = decode(ready.stdout);
+    assert.equal(prepared.result.objective, objective);
+    const recovered = catalog(
+        'inspect-prepared',
+        request_id,
+        prepared.result.prepared_ref.sha256,
+        ...args,
+        'T01-02-02',
+    );
+    assert.equal(recovered.status, 0, recovered.stdout);
+    assert.deepEqual(decode(recovered.stdout), { ...prepared, id: 'T01-02-02', task: 'RECOVER_PREPARATION' });
+    const blocked = catalog(
+        'recover-prepared',
+        request_id,
+        prepared.result.prepared_ref.sha256,
+        ...args,
+        'T01-03-02',
+        '--receipt-only',
+        '--report',
+    );
+    assert.equal(blocked.status, 1, blocked.stdout + blocked.stderr);
+    const recovery = {
+        id: 'T01-03-02',
+        from: root,
+        to: 'notebooklm-consultant',
+        task: 'RECOVER_CONSULTATION',
+        payload: { prepared_ref: prepared.result.prepared_ref },
+    };
+    const checked = assessReturnMessage({ handoff: recovery, selected_agent: recovery.to, message: blocked.stdout });
+    assert.equal(checked.decision, 'STOP');
+    assert.equal(decode(blocked.stdout).diagnostic.code, 'PREPARATION_NOT_SUBMITTED');
+    assert(!blocked.stdout.includes('emitir esta'));
+    const failure = catalog('list-notebooks');
+    assert.equal(failure.status, 1);
+    assert.equal(JSON.parse(failure.stdout).code, 'CATALOG_STARTUP');
+    assert.doesNotMatch(failure.stdout + failure.stderr, /private-value/);
+});
 
 test('NLM configurado inexistente falha sem substituir a escolha por .env, managed ou PATH', (t) => {
     const app = fixture(t);

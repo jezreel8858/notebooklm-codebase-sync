@@ -1,36 +1,45 @@
 import { checkInventory, type SourceCatalog } from './consultation-selection.ts';
 import { activeRoot } from './agent-communication.ts';
-import fs from 'node:fs';
 import path from 'node:path';
 import { setTimeout as wait } from 'node:timers/promises';
-import type { NotebookClient } from '../src/domain/ports.ts';
+import type { NlmCommandRunner, NotebookClient } from '../src/domain/ports.ts';
+import { resolveProjectNlmExecutable } from '../src/application/setup/nlm.ts';
 import { validId } from '../src/domain/publication.ts';
 import { isProcessAlive } from '../src/shared/time.ts';
-import { acquireLock, writeJsonAtomic, resolvePipelineExecutable } from '../src/infrastructure/runtime/runtime.ts';
-import { createCommandRunner } from '../src/infrastructure/runtime/command-runner.ts';
+import { acquireLock } from '../src/infrastructure/runtime/runtime.ts';
+import { createCommandRunner, type ProcessRunner } from '../src/infrastructure/runtime/command-runner.ts';
 import { notebookClient } from '../src/infrastructure/notebooklm/client.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { check, sha } from './evidence-content.ts';
 import { isConsultationNotebookId, type ConsultationResult } from './consultation-client.ts';
-import { readLocalBytes, readLocalJson, readReservedConsultation } from './consultation-journal.ts';
-import { isPreparedId, runtimeDirectory } from './consultation-paths.ts';
+import { readLocalBytes, readReservedConsultation } from './consultation-journal.ts';
+import { isPreparedId } from './consultation-paths.ts';
 import type { PreparedReference } from './consultation-preparation.ts';
 import type { EvidencePack } from './evidence-pack.ts';
-import { saveOnce } from './evidence-jira.ts';
+import { hasSourceOwner, sourceStorage, type SourceJournal as Journal } from './evidence-storage.ts';
 
-export function consultationNlm() {
-    const nlm = resolvePipelineExecutable('nlm', 'nlm', projectRoot);
-    check(nlm, 'Cliente nlm indisponível.');
-    const run = createCommandRunner({
+async function projectRunner(sanitizeLog: (text: string) => string) {
+    const nlm = await resolveProjectNlmExecutable();
+    return createCommandRunner({
         baseDir: projectRoot,
         executables: { nlm, git: null, codegraph: null, repomix: null },
         signal: new AbortController().signal,
         isInterrupted: () => false,
         logRaw: () => {},
-        sanitizeLog: () => '',
+        sanitizeLog,
         verbose: false,
     });
-    return (args: string[], budget = 120000) => run('nlm', args, { quiet: true, timeout: budget });
+}
+
+export function consultationNlm(sanitizeLog: (text: string) => string = () => ''): NlmCommandRunner {
+    // Offline pages, empty policies and journal recovery must not load the pipeline configuration.
+    let runner: Promise<ProcessRunner | undefined> | undefined;
+    return async (args, budget = 120000) => {
+        runner ??= projectRunner(sanitizeLog).catch(() => undefined);
+        const run = await runner;
+        if (!run) return { code: 1, stdout: '', notStarted: true };
+        return run('nlm', args, { quiet: true, timeout: budget });
+    };
 }
 
 export function evidenceClient() {
@@ -49,14 +58,6 @@ export function isolated(notebook: string, env: NodeJS.ProcessEnv) {
 }
 
 type Remote = Pick<NotebookClient, 'add' | 'list' | 'get' | 'delete'>;
-interface Journal {
-    notebook: string;
-    binding: string;
-    baseline: string[];
-    pending: string | null;
-    created: { id: string; name: string }[];
-    phase: 'publishing' | 'ready' | 'cleaning' | 'closed';
-}
 export interface SourceBinding {
     catalog?: SourceCatalog;
     base: string;
@@ -73,11 +74,9 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
             /^[a-f0-9]{64}$/.test(digest),
         'Requer notebook dedicado em EVIDENCE_ISOLATED_NOTEBOOK_IDS, diferente do padrão.',
     );
-    const sessions = runtimeDirectory(base, ['source-sessions'], true);
-    const owner = path.join(sessions, notebook + '.owner');
-    const file = path.join(sessions, ref.request_id + '.json');
     const identity = sha([ref.request_id, ref.sha256, digest, notebook].join(':'));
-    const receipt = (id: string) => path.join(sessions, ref.request_id + '-' + sha(id) + '.receipt');
+    const store = sourceStorage(base, ref.request_id, notebook, identity);
+    const { sessions, load, save, owns } = store;
     const list = () => client.list(notebook, 30000);
     async function locked<T>(fn: () => Promise<T>) {
         const release = acquireLock(path.join(sessions, notebook + '.lock'), isProcessAlive);
@@ -87,40 +86,14 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
             release();
         }
     }
-    function owns() {
-        return fs.existsSync(owner) && readLocalBytes(owner, 64).toString() === identity;
-    }
-    function load() {
-        const j = readLocalJson(file, 256 * 1024) as Journal;
-        check(
-            j.binding === identity &&
-                j.notebook === notebook &&
-                j.baseline.every(validId) &&
-                ['publishing', 'ready', 'cleaning', 'closed'].includes(j.phase),
-        );
-        for (const v of j.created) {
-            check(
-                validId(v.id) &&
-                    !j.baseline.includes(v.id) &&
-                    v.name.startsWith(ref.request_id + '-') &&
-                    readLocalBytes(receipt(v.id), 64).toString() === sha(identity + ':' + v.id + ':' + v.name),
-                'Recibo de criação inválido.',
-            );
-        }
-        return j;
-    }
-    function save(j: Journal) {
-        writeJsonAtomic(file, j);
-    }
     function confirm(j: Journal, name: string, id: string) {
         check(
             validId(id) && !j.baseline.includes(id) && !j.created.some((s) => s.id === id || s.name === name),
             'ID remoto já existente.',
         );
-        saveOnce(receipt(id), Buffer.from(sha(identity + ':' + id + ':' + name)));
-        j.created.push({ id, name });
-        j.pending = null;
-        save(j);
+        const confirmed = { ...j, created: [...j.created, { id, name }], pending: null };
+        save(confirmed, { kind: 'receipt', key: sha(id), value: sha(identity + ':' + id + ':' + name) });
+        Object.assign(j, confirmed);
     }
     async function verify(j: Journal, pack: EvidencePack) {
         check(owns() && pack.digest === digest && !j.pending && j.created.length === pack.manifest.assets.length);
@@ -150,12 +123,11 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
         );
         check(matches.length === 1, 'Upload incerto. Preserve a sessão sem repetir o envio.');
         const source = matches[0]!;
-        if (!fs.existsSync(receipt(source.id))) {
+        if (!store.hasReceipt(sha(source.id))) {
             check(
                 name.endsWith('.md') &&
                     source.status === 2 &&
-                    sha(await client.get(source.id, 30000)) ===
-                        readLocalBytes(file + '.intent-' + sha(name), 64).toString(),
+                    sha(await client.get(source.id, 30000)) === store.intent(sha(name)),
                 'Sem comprovação de autoria. Reconciliação manual necessária.',
             );
         }
@@ -163,7 +135,7 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
     }
     async function clean(j: Journal) {
         if (j.phase === 'closed') {
-            if (owns()) fs.unlinkSync(owner);
+            store.releaseClosed();
             return;
         }
         check(owns());
@@ -198,9 +170,30 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
         );
         j.phase = 'closed';
         save(j);
-        if (owns()) fs.unlinkSync(owner);
     }
     return {
+        afterCleanup: (catalog: SourceCatalog, run: () => Promise<ConsultationResult>) =>
+            locked(async () => {
+                const prior = load();
+                check(
+                    catalog.notebook_id === notebook &&
+                        !hasSourceOwner(base, notebook) &&
+                        prior.phase === 'closed' &&
+                        !prior.pending,
+                    'Limpeza pendente.',
+                );
+                const sources = await list();
+                check(
+                    !sources.some(
+                        (s) =>
+                            prior.created.some((c) => c.id === s.id) ||
+                            /^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title),
+                    ),
+                    'Fontes temporárias ainda presentes.',
+                );
+                checkInventory(catalog, sources);
+                return run();
+            }),
         publish: (pack: EvidencePack) =>
             locked(async () => {
                 check(
@@ -211,7 +204,7 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                     'Referência reservada ou pacote divergente.',
                 );
                 let j: Journal;
-                if (fs.existsSync(file)) {
+                if (store.exists()) {
                     j = load();
                     check(
                         owns() && (j.phase === 'publishing' || j.phase === 'ready'),
@@ -233,7 +226,6 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                         'Use um notebook dedicado com fontes de código prontas e sem investigações anteriores.',
                     );
                     if (binding.catalog) checkInventory(binding.catalog, sources);
-                    saveOnce(owner, Buffer.from(identity));
                     j = {
                         notebook,
                         binding: identity,
@@ -242,15 +234,14 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
                         created: [],
                         phase: 'publishing',
                     };
-                    save(j);
+                    save(j, 'claim');
                 }
                 for (const asset of pack.manifest.assets) {
                     if (j.created.some((c) => c.name === asset.name)) continue;
                     const target = path.join(pack.directory, asset.name);
                     check(sha(readLocalBytes(target, asset.bytes)) === asset.sha256);
-                    saveOnce(file + '.intent-' + sha(asset.name), Buffer.from(asset.sha256));
                     j.pending = asset.name;
-                    save(j);
+                    save(j, { kind: 'intent', key: sha(asset.name), value: asset.sha256 });
                     const id = await client.add(notebook, target);
                     if (id === null) {
                         j.pending = null;

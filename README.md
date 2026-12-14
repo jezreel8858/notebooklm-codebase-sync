@@ -383,7 +383,7 @@ export default config;
 | `concurrency` | `1` | Número de repositórios processados simultaneamente no worker pool. |
 | `uploadConcurrency` | `3` | Limite global de uploads paralelos (`nlm source add`) em toda a execução. |
 | `maxLogFiles` | `30` | Quantidade máxima de arquivos de log preservados na pasta `logs/`. |
-| `stateFile` | `.pipeline-state.json` | Arquivo de controle de estado incremental por grupo/repositório. |
+| `stateFile` | `.pipeline-state.json` | Estado incremental por grupo/repositório. O nome padrão também identifica a base no [modo SQLite](docs/workflow-storage.md). |
 | `binaries` | `git`, `nlm`, `codegraph`, `repomix` | Mapa de caminhos/comandos dos binários externos utilizados. |
 | `nlm` | Política descrita abaixo | Configura as [leituras do NotebookLM](#leituras-do-notebooklm) executadas pela pipeline. |
 
@@ -542,6 +542,19 @@ run-pipeline.bat --no-pause
 ---
 
 ## Artefatos Gerados e Convenção de Nomes
+
+### Estado incremental e histórico em SQLite
+
+O [armazenamento local em SQLite](docs/workflow-storage.md) é opcional por diretório. Ele preserva as reservas de consulta e sustenta o [ciclo durável de agentes](docs/workflow-lifecycle.md): a demanda e a tentativa são salvas antes do despacho, especialistas usam contexto e resultados por referência, e o serviço valida a próxima etapa. A raiz recupera o andamento pelo workflow_id, com revisão, resumo e pendências. O modo legado por arquivos continua ativo até a migração; uma execução já durável não muda de modo após falha. Com os processos parados e uma cópia de segurança, execute na raiz do checkout atualizado
+
+```sh
+node tools/workflow-storage.ts migrate
+node tools/workflow-storage.ts status
+```
+
+Reinicie o servidor `workflow-contract` após a migração e habilite as ferramentas indicadas por perfil. A migração também atualiza o schema 1 para 2 com backup. Os guias cobrem retomada, vínculo dos helpers, bases externas, métricas e limpeza. Os arquivos de entrada, anexos e relatórios continuam necessários; G11 preserva a apresentação integral ao desenvolvedor.
+
+### Fontes publicadas
 
 Cada tarefa gera uma fonte `<sourceName>.md` com as seções de integrações, código, grafo e índice aplicáveis. Se o próximo registro ultrapassar o limite efetivo de palavras ou bytes, a pipeline abre outra parte. Nesse caso, os nomes passam a ser `<sourceName>-parte-a.md`, `<sourceName>-parte-b.md` e assim por diante, com `-parte-aa` depois de `-parte-z`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
 
@@ -742,10 +755,15 @@ Instale as ferramentas de desenvolvimento com `npm ci`. O lockfile fixa as vers�
 npm run typecheck
 npm run lint
 npm run format:check
+npm run test:workflow-coverage
 
 # Exemplo de regressão focal de publicação e recuperação
 node --test test/publication.test.ts test/pending-recovery.test.ts
 ```
+
+O job `workflow-contract (100%)` roda em cada push e pull request com Node 24.15.0. Use essa versão para reproduzir a medição do V8. Cada arquivo precisa atingir **100% de linhas, funções e ramificações**. O CI compara as contagens inteiras, sem arredondamento. Uma única linha, função ou ramificação sem cobertura já reprova o job, assim como um módulo ausente do relatório.
+
+O comando inclui automaticamente `tools/workflow-*.ts` e cobre também `src/infrastructure/persistence/workflow-db.ts`, `tools/agent-communication.ts`, `tools/compare-agent-evals.ts` e `tools/discovery-receipt.ts`. Ao extrair lógica do MCP para outro caminho, inclua o módulo em `sharedModules` em [test/coverage-workflow.ts](test/coverage-workflow.ts). O relatório mede execução de código com testes locais e integrações simuladas. A homologação no host continua separada.
 
 Escolha localmente os testes afetados pela mudança. A validação ampla roda no GitHub Actions: checagem de tipos, lint, formatação e a suíte completa em Windows e Linux com Node 22.18 e 24. A integração instala a versão real do Repomix 1.19.0 e usa uma CLI NotebookLM simulada; não publica fontes em uma conta real. Os testes de terminal executam Bash no Linux e Git Bash e CMD no Windows, incluindo caminhos com espaços e acentos, argumentos, ambiente UTF-8 e códigos de término. `npm test` é o comando da suíte utilizado pelo CI.
 

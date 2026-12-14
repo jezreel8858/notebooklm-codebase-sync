@@ -28,13 +28,13 @@ $chromeNotebook = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.
 
 Entre na conta autorizada, abra o notebook de destino e use o menu **Sair** do Chrome dedicado. O fechamento da última janela pode deixar o processo ativo em segundo plano. Depois da saída, execute o `check` em headless para confirmar o acesso e o destino antes da consulta.
 
-No diagnóstico legado sem UUID, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige chat observado vazio ou controle de nova conversa reconhecido; com histórico existente e sem esse controle, bloqueia. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. O adaptador não apaga conversas, não altera a configuração do chat e não marca fontes automaticamente. Os seletores do compositor e das fontes ficam em `consultation-browser-ui.ts`; as raízes de mensagem ficam em `consultation-browser-dom.ts`.
+No diagnóstico legado sem UUID, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige conversa vazia antes do envio. O helper prefere abrir uma conversa nova quando há um controle reconhecido. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. A consulta manual preserva o histórico e a seleção. Os seletores do compositor e das fontes ficam em `consultation-browser-ui.ts`; as raízes de mensagem ficam em `consultation-browser-dom.ts`.
 
 Edite **apenas como operador** o .env local:
 
 ```dotenv
 CONSULT_BROWSER_HEADLESS=true
-# Para teste no notebook já usado, aceite explicitamente o histórico existente:
+# Teste manual sem prepared_ref e diagnóstico check sem UUID
 CONSULT_BROWSER_HISTORY=continue
 ```
 
@@ -45,6 +45,20 @@ node tools/consultation-browser-worker.ts check
 ```
 
 O JSON mostra estado do compositor, contagem de fontes selecionadas, turnos anteriores e controles de nova conversa/histórico. `source_selection` projeta somente contagens, estado do seletor global e motivo da validação, sem nomes/conteúdo de fontes; não prova que a geração funciona. `CONSULT_BROWSER_HEADLESS=false` abre janela somente para diagnóstico explícito; o login sempre é visível. Use o mesmo comando de consulta existente. O perfil fica sob controle do operador. Para teste manual, crie um ID independente e o pedido local conforme [guia](copilot-notebook-support.md). Variáveis antigas de seleção de provedor podem ser removidas da configuração local. O helper recupera os IDs anteriores pela reserva original.
+
+## Limpeza automática do chat
+
+Para dispensar a limpeza manual, o operador pode autorizar uma vez cada notebook no `.env` local. Use o UUID do destino escolhido e separe vários UUIDs por vírgula. Exemplo com um ID fictício
+
+```dotenv
+CONSULT_BROWSER_CLEAR_HISTORY_IDS=11111111-2222-3333-4444-555555555555
+```
+
+**Essa permissão autoriza excluir todo o histórico privado da conta conectada naquele notebook**, inclusive conversas manuais. Use apenas destinos cujo histórico seja descartável. O perfil dedicado isola a sessão local, mas a conversa pertence à conta. A lista vazia, inválida ou ausente desativa a exclusão. A autorização de consulta continua independente.
+
+`check <uuid>` e `list-sources ... --preflight` apenas diagnosticam a possibilidade de limpeza. Consultas manuais, inspeção e recuperação preservam o histórico. Uma consulta preparada com fontes vinculadas prefere o chat já vazio ou o controle de nova conversa. Na ausência deles, o worker confere destino, inventário, reserva, histórico e compositor antes de usar **Configuração do notebook → Excluir histórico de conversa**. Só confirma uma caixa identificada como exclusão de histórico. Não altera as fontes permanentes nem apaga o registro local.
+
+O envio aguarda três leituras estáveis de chat vazio e a seleção verificada. Uma limpeza observada fica em `browser_capture.history.cleared`. Em `BROWSER_HISTORY_PROTECTED`, preserve a conversa e reconcilie o resultado anterior. Em `BROWSER_FRESH_CHAT`, confira o perfil, abra um chat vazio manualmente se necessário e valide com `check <uuid>`. Retome a mesma investigação. A retomada de uma consulta reservada segue o diagnóstico e o limite de tentativas do helper, sem repetir a exclusão.
 
 ## Diagnóstico e limites
 
@@ -58,9 +72,20 @@ Compare a consulta Playwright com o cenário manual na mesma conta e com as mesm
 
 ### BROWSER_SOURCES durante a homologação
 
-**Preparação com [seleção vinculada](notebook-selection.md).** O operador pode comparar os IDs da CLI com os IDs observados no navegador por `node tools/consultation-browser-worker.ts check <uuid>`. Exige destino autorizado e histórico fresh. O campo source_identity projeta apenas contagens e igualdade do conjunto. A conferência não altera a seleção. A listagem da CLI e o perfil web precisam enxergar o mesmo inventário.
+**Preparação com [seleção vinculada](notebook-selection.md).** O operador pode comparar os IDs da CLI com os IDs observados no navegador por `node tools/consultation-browser-worker.ts check <uuid>`. O diagnóstico com UUID exige destino autorizado e usa a mesma política `fresh` das consultas preparadas. Em `fresh_chat`, `empty` indica conversa vazia, `new_chat` indica o controle visível e `menu` indica somente a possibilidade de acesso pelo histórico. O valor `clear_history` indica que a limpeza foi autorizada e o controle de configuração foi localizado. O envio sempre exige comprovação de conversa vazia.
 
-Na consulta, o adaptador observa o estado inicial, aplica os checkboxes individuais e verifica os IDs do conjunto antes de preencher e novamente antes do clique. Reconhece identificadores de fonte em atributos data-source-id, source-id ou data-source-uuid e parâmetros sourceId/source_id de links da mesma origem. Em listas virtuais CDK percorre a área rolável e repõe a posição. Não deduz IDs por título, ordem ou quantidade. Faltando identidade, abra o painel, confira o perfil e homologue o layout. Divergência impede envio, inclusive quando só um ID muda e a quantidade continua igual.
+O diagnóstico e o `--preflight` aguardam duas leituras consecutivas com os mesmos IDs do catálogo, com orçamento de 12 s. A seleção inicial pode ser parcial. Confira `source_identity.matched` e, em caso de falha, `source_identity.reason`. O valor null em `observed_count` indica leitura inconclusiva. O diagnóstico omite nomes e IDs.
+
+Quando faltam linhas individuais, o adaptador procura o seletor global único e expande os grupos recolhidos reconhecidos por controle de expansão e checkbox de grupo. Não marca fontes durante o diagnóstico. Lê as linhas após a renderização, inclusive linhas com ID explícito e checkbox próprio em layouts alternativos. Ao terminar, recolhe somente os grupos que abriu. Na consulta, restaura a seleção individual antes de recolhê-los. Se a interface substituir os controles e impedir a restauração, confira o painel dedicado antes de repetir a operação.
+
+- Em `rows_missing`, confira `source_identity.groups_opened` no `check <uuid>`. Zero indica que o adaptador não abriu grupos. Com o painel visível, expanda manualmente os grupos pelas setas durante o diagnóstico e compare `observed_count` com `inventory_count`. O total em `master_and_total` não identifica as fontes individuais.
+- `group_restore_failed` bloqueia a preparação se o adaptador não confirmar a restauração do painel. Na consulta, confira a indicação `CHECK_REQUIRED` sem reenviar perguntas.
+- Em `scroll_stalled` ou `scan_timeout`, confira se o painel terminou de carregar e permite rolagem.
+- Em `id_missing`, compare `missing_ids` com `frame_rows`. Esses números indicam quantas linhas da leitura atual estão sem identificador reconhecido. Em listas virtuais, essa leitura pode cobrir apenas parte do painel. O inventário permanece indeterminado. Confira também o botão “Mais” da fonte. O adaptador lê o UUID do atributo `id="source-item-more-button-<uuid>"` em `button[data-testid="source-item-more-button"]` sem abrir o menu e compara o conjunto com os IDs da CLI.
+- `id_ambiguous`, `id_duplicate` ou `checkbox_*` indicam conflito de IDs, repetição ou falha na verificação do controle individual.
+- `count_mismatch` indica totais diferentes. Em `inventory_mismatch` as quantidades coincidem e os IDs divergem. Confira o perfil dedicado e o inventário atual. Em `inventory_unstable` faltou confirmar a segunda leitura.
+
+Na consulta, o adaptador observa o estado inicial, aplica os checkboxes individuais e verifica os IDs do conjunto antes de preencher e novamente antes do clique. Reconhece identificadores de fonte em atributos data-source-id, source-id ou data-source-uuid e parâmetros sourceId/source_id de links da mesma origem. Aceita esses atributos no componente externo quando há uma única linha e nenhum checkbox fora dela. Também reconhece UUID completo, opcionalmente prefixado por `source-`, em `id`, `data-id` ou `value` da linha ou do checkbox. Em listas virtuais CDK percorre a área rolável e repõe a posição. Não deduz IDs por título, ordem ou quantidade. Divergência impede envio, inclusive quando só um ID muda e a quantidade continua igual.
 
 O worker tenta restaurar a seleção anterior quando o conjunto observado ainda corresponde ao aplicado. Em CHECK_REQUIRED ou término incerto confira manualmente a interface dedicada. Interrupções abruptas podem impedir a restauração. O teste de DOM usa Chrome com HTML sintético. A compatibilidade de cada layout autenticado e a comparação de latência e precisão exigem avaliação separada.
 
@@ -91,7 +116,19 @@ O adaptador compara a pergunta integral normalizada (NFC/whitespace) com variant
 
 Para diagnosticar uma tentativa browser BLOQUEADO por correlação pós-envio ou BROWSER_TIMEOUT já reservada, o operador pode executar `node tools/consultation-browser-worker.ts inspect-turn <request_id> <sha256> --root-agent agent-root --source-receipt-id <receipt>` na raiz. Valida referência, journal e notebook autorizado/fixado antes de abrir a página. Não escreve resultado, não apaga histórico e não envia pergunta. `inspected_turn` informa quantidade de perguntas correspondentes, se a última corresponde, quantidade de respostas subsequentes e metadados da resposta encontrada. Não imprime o prompt nem a resposta. Uma correspondência no histórico é evidência de conteúdo visível, não atribuição comprovada à tentativa falha; `request_attribution: NOT_VERIFIED` é deliberado. Preserve o journal e não reenvie automaticamente.
 
+### Recuperar uma conversa após falha de correlação
+
+Após [atualizar o vínculo do workflow](workflow-lifecycle.md#retomada-e-reconciliação), confirme `RECOVER_ONLY` e a falha de correlação `BROWSER_TURN_*` na fase `query` com `submission=reply_received`. O operador pode executar `node tools/consultation-browser-worker.ts recover-turn <request_id>` no terminal interativo do checkout atualizado. Use o mesmo banco SQLite e perfil da consulta. O comando confere a preparação e o destino permitido, abre o Chrome e aguarda que você localize a conversa original. Não envie mensagens nem altere fontes.
+
+Confira se o último par visível corresponde à tentativa original. O helper exige uma única ocorrência da pergunta integral, uma única resposta subsequente completa e conteúdo estável antes e depois da confirmação. Se tiver dúvida, pressione Enter para cancelar. A confirmação vincula a observação do operador à preparação. O histórico isolado não prova a origem no provedor, a novidade do turno ou a seleção usada no envio.
+
+O helper mantém o bloqueio original e grava a observação sanitizada separadamente em `consultation_recoveries`. A próxima recuperação da mesma referência gera o relatório `PARCIAL` com as limitações e exige avaliação pelo desenvolvedor. O comando não dispara consulta nem substitui a decisão humana sobre a solução. Timeout, efeito pendente, alvo divergente ou histórico ambíguo não habilitam esse caminho.
+
 ### Diagnóstico de diferença entre pergunta preparada e renderizada
+
+Quando a pergunta inclui evidências em linha, o NotebookLM pode transformar os blocos delimitados por tils ou crases em `pre > code`. O adaptador confere quantidade, ordem, linguagem e conteúdo de cada bloco, inclusive a indentação. Aceita a normalização de fim de linha e a ausência da quebra final antes do delimitador. Só então reconstrói os delimitadores em uma cópia local do cartão e compara a pergunta inteira. `inspect-turn` informa `question_structure.code_blocks` e, quando houver correspondência por esse caminho, `body_fenced_markdown` ou `container_fenced_markdown` em `question_comparison.matching_variants`.
+
+O diagnóstico por ID usa a preparação publicada no SQLite ou o armazenamento legado do projeto e confere a reserva. Um resultado anterior com `BROWSER_TURN_QUESTION` continua bloqueado mesmo se a comparação corrigida encontrar o texto no histórico. Preserve a referência e não repita o envio.
 
 O comparador verifica a pergunta integral em variantes de apresentação: texto visível/original, texto sem controles conhecidos da interface e reconstrução estrutural de parágrafos, cabeçalhos e marcação Markdown básica do DOM. Nenhum prefixo, substring ou similaridade aproximada autoriza correlação. `inspect-turn` também aceita somente o request_id como argumento do operador: resolve o artefato local exato, calcula o digest, valida referência e reserva original e reconfere o notebook autorizado. Exemplo: `node tools/consultation-browser-worker.ts inspect-turn prep-UUID`. `inspected_turn.question_comparison` apresenta somente tamanhos, correspondências e comprimentos de prefixo/sufixo comuns; `question_structure` indica presença do corpo, quantidade de controles e possível expansão da mensagem. Os metadados da resposta subsequente são informados mesmo quando a pergunta não corresponde, sem atribuir aquela resposta à tentativa. Na observação normal, somente os papéis e os booleanos de correspondência saem do renderer; as variantes textuais da última mensagem são comparadas em memória no worker apenas no diagnóstico explícito, sem persistência ou impressão. Não imprime o conteúdo, não escreve resultado e não submete. A homologação exige verificar esses dados antes de nova consulta paga; as variantes são candidatos, não prova de compatibilidade com o DOM autenticado.
 
@@ -99,7 +136,9 @@ O comparador verifica a pergunta integral em variantes de apresentação: texto 
 
 A camada DOM utiliza uma raiz por turno (wrapper legado ou cartão/inner-content Material) e prioriza o corpo `data-testid="chat-message-text"` observado na interface. Na homologação local foram observados os cartões `.from-user-message-card-content` e `.to-user-message-card-content`, com um corpo por turno. `chat_layout` informa contagens por seletor, corpos sem classificação (com hints limitados de tags/classes ancestrais, sem conteúdo) e turnos ambíguos; `chat_layout_known` impede tratar esses casos como chat vazio. Em `inspect-turn`, a ausência de mensagens é observada por até 12 s antes de retornar; não prova que a pergunta não chegou ao servidor nem que o histórico foi apagado. O corpo final exclui `thinking-chain-view`, inclusive seus controles, código e citações. O texto de `pre > code` preserva as quebras e a indentação do Mermaid. O controle de copiar deve pertencer à resposta, não ao bloco de código ou pensamentos. A correlação integral, a autorização, o envio único, a reserva e a política de histórico não mudam. `previous_answer` e `inspected_turn` incluem contagem de Mermaid; nenhum resultado anterior é adotado automaticamente.
 
-O smoke `node --test tools/test-browser-dom-smoke.ts` usa Chrome local e Playwright opcional já instalado; carrega apenas HTML sintético, sem login, fontes corporativas ou rede do Google. O CI o executa uma vez em Ubuntu/Node 24. O teste prova os seletores para os layouts representados e a preservação de código final, não confirma o DOM autenticado nem a paridade de raciocínio.
+Na resposta, o adaptador separa marcadores numéricos do texto adjacente, por exemplo `TEST-123 [2]`, e preserva o rótulo acessível da citação. O botão de mostrar mais citações não conta como referência. Esses marcadores podem se repetir e não comprovam a identidade de cada fonte.
+
+O teste `node --test tools/test-browser-dom-smoke.ts` usa Chrome local e Playwright opcional já instalado. Carrega apenas HTML sintético, sem login, fontes corporativas ou rede do Google. O CI o executa uma vez em Ubuntu/Node 24. O teste verifica a correlação de uma pergunta com evidências, a recusa de divergências e a preservação de código e citações nos layouts representados. A homologação no DOM autenticado continua necessária.
 
 ## Homologação local do transporte no Windows
 

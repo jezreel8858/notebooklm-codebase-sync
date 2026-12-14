@@ -130,14 +130,18 @@ export function parseRequest(value: unknown, defaultNotebookId?: string): Consul
     };
 }
 
-const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
+export const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
     browser_start: ['BROWSER_START', 'Chrome ou Playwright local indisponível. Confira o guia do navegador.'],
     browser_busy: ['BROWSER_BUSY', 'Perfil web em uso por outra operação. Preserve o pedido; não reenvie.'],
     browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
     browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
     browser_fresh_chat: [
         'BROWSER_FRESH_CHAT',
-        'Política fresh: não foi possível comprovar chat vazio/novo antes do envio.',
+        'Conversa vazia não comprovada. Confira o perfil dedicado e a configuração CONSULT_BROWSER_CLEAR_HISTORY_IDS. Se necessário, abra uma conversa vazia manualmente, verifique com check <uuid> e retome o mesmo fluxo.',
+    ],
+    browser_history_protected: [
+        'BROWSER_HISTORY_PROTECTED',
+        'Preserve o histórico. Há uma reserva ou resposta sem reconciliação segura. Confira a investigação anterior antes de retomar a mesma etapa.',
     ],
     browser_history_unstable: [
         'BROWSER_HISTORY_UNSTABLE',
@@ -156,7 +160,10 @@ const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
         'BROWSER_TURN_CORRELATION',
         'Após tentativa de envio, o novo par de mensagens não pôde ser correlacionado.',
     ],
-    browser_turn_question: ['BROWSER_TURN_QUESTION', 'Pergunta exibida não corresponde à preparação após envio web.'],
+    browser_turn_question: [
+        'BROWSER_TURN_QUESTION',
+        'O adaptador não conseguiu vincular a pergunta exibida à preparação após o clique. Preserve a reserva e use inspect-turn com o ID da preparação, sem reenviar.',
+    ],
     browser_turn_order: ['BROWSER_TURN_ORDER', 'Não foi identificado um único par ordenado de pergunta e resposta.'],
     browser_turn_newness: [
         'BROWSER_TURN_NEWNESS',
@@ -165,8 +172,15 @@ const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
     browser_chat_layout: ['BROWSER_CHAT_LAYOUT', 'DOM do chat não reconhecido ou ambíguo. Operador: execute check.'],
     browser_sources: [
         'BROWSER_SOURCES',
-        'Seleção das fontes autorizadas não comprovada antes do envio web. Operador: execute o diagnóstico check.',
+        'Inventário ou controles das fontes não confirmados antes do envio web. Operador: execute o diagnóstico check.',
     ],
+    browser_sources_ids: ['BROWSER_SOURCES', 'Os IDs marcados no painel divergem da seleção autorizada.'],
+    browser_sources_master: [
+        'BROWSER_SOURCES',
+        'Controle “Selecionar tudo” ambíguo ou incompatível com as fontes marcadas.',
+    ],
+    browser_sources_composer: ['BROWSER_SOURCES', 'O contador da caixa de pergunta diverge das fontes marcadas.'],
+    browser_sources_total: ['BROWSER_SOURCES', 'O total exibido no notebook diverge do inventário autorizado.'],
     browser_ui: ['BROWSER_UI', 'Interface web incompatível ou efeito incerto; preserve a reserva.'],
     browser_timeout: ['BROWSER_TIMEOUT', 'Prazo da consulta web excedido sem conclusão comprovada.'],
     browser_limit: ['OUTPUT_LIMIT', 'Resposta web acima de 8 MiB; resultado recusado.'],
@@ -208,7 +222,9 @@ export function normalizeReply(
                       (payload.check_sources === true
                           ? ' Confira manualmente a seleção anterior no perfil dedicado.'
                           : ''),
-                  queryDiagnostic,
+                  payload.before_submit === true && payload.check_sources !== true
+                      ? { phase: 'query', submission: 'not_sent' }
+                      : queryDiagnostic,
               )
             : blocked('BROWSER_UI', 'Falha na consulta web. Preserve a reserva.', queryDiagnostic);
     }

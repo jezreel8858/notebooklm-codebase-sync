@@ -6,6 +6,7 @@ import { relativePath, repoIdentity } from '../src/domain/paths.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { commandEnvironment, commandInvocation } from '../src/infrastructure/runtime/runtime.ts';
+import { readPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
 
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
 const digest = /^[a-f0-9]{64}$/;
@@ -502,5 +503,5 @@ export function verifyEvidence(
 }
 
 export function loadLocalState(filename: string): unknown {
-    return localJson(filename, maxManifestBytes);
+    return readPipelineState(filename, maxManifestBytes) ?? localJson(filename, maxManifestBytes);
 }

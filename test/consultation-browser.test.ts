@@ -22,6 +22,13 @@ import {
     type BrowserSourceObservation,
 } from '../tools/consultation-browser-core.ts';
 import { isNotebookTarget } from '../tools/consultation-browser-ui.ts';
+import { sourceControls } from '../tools/consultation-browser-sources.ts';
+import { browserReadiness, preflightBrowser } from '../tools/consultation-browser-preflight.ts';
+import {
+    browserSettings,
+    browserWorkerEnvironment,
+    clearHistoryEnabled,
+} from '../tools/consultation-browser-settings.ts';
 import { normalizeReply } from '../tools/consultation-client.ts';
 
 function sample(answer: string, complete: boolean): BrowserSnapshot {
@@ -137,6 +144,132 @@ test('headless is default, explicit diagnostic mode is opt-in, and invalid setti
     assert.throws(() => parseBrowserHistory('delete'));
 });
 
+test('prepared worker always starts fresh independently of the manual history setting', () => {
+    for (const history of [undefined, 'continue', '', 'invalid', 'fresh']) {
+        const env = { CONSULT_BROWSER_HISTORY: history, CONSULT_BROWSER_HEADLESS: 'false' };
+        const child = browserWorkerEnvironment(browserSettings(env, 'prepared'));
+        assert.equal(child.CONSULT_BROWSER_HISTORY, 'fresh');
+        assert.equal(child.CONSULT_BROWSER_HEADLESS, 'false');
+        assert.equal(env.CONSULT_BROWSER_HISTORY, history);
+    }
+    const manual = browserWorkerEnvironment(browserSettings({ CONSULT_BROWSER_HISTORY: 'continue' }, 'manual'));
+    assert.equal(manual.CONSULT_BROWSER_HISTORY, 'continue');
+    assert.throws(() => browserSettings({ CONSULT_BROWSER_HISTORY: '' }, 'manual'), {
+        code: 'INVALID_BROWSER_HISTORY',
+    });
+    assert.throws(() => browserSettings({ CONSULT_BROWSER_HEADLESS: '1' }, 'prepared'), {
+        code: 'INVALID_BROWSER_MODE',
+    });
+});
+
+test('permission to query never grants deletion and manual workers never inherit notebook clearance', () => {
+    const id = 'aaaaaaaa-2222-3333-4444-555555555555';
+    const other = 'bbbbbbbb-2222-3333-4444-555555555555';
+    for (const value of [undefined, '', '*', other, id + ',*', id + ',']) {
+        assert.equal(
+            clearHistoryEnabled(
+                { NOTEBOOK_ID: id, CONSULT_ALLOWED_NOTEBOOK_IDS: id, CONSULT_BROWSER_CLEAR_HISTORY_IDS: value },
+                id,
+            ),
+            false,
+        );
+    }
+    const env = { CONSULT_BROWSER_CLEAR_HISTORY_IDS: other + ', ' + id.toUpperCase() };
+    assert.equal(clearHistoryEnabled(env, id), true);
+    const manual = browserWorkerEnvironment(browserSettings(env, 'manual'));
+    assert.equal(manual.CONSULT_CLEAR_NOTEBOOK, undefined);
+    assert.equal(manual.CONSULT_CLEAR_REQUEST, undefined);
+    assert.equal(manual.CONSULT_BROWSER_CLEAR_HISTORY_IDS, undefined);
+});
+
+test('browser preflight distinguishes history capability, identity, layout and drafts without sending', async () => {
+    const ready = {
+        history_stable: true,
+        chat_layout_known: true,
+        draft_present: false,
+        composer_idle: true,
+        prior_user_turns: 0,
+        prior_answers: 0,
+        history_control: false,
+        fresh_chat_control: false,
+        selected_sources: null,
+        source_identity: { inventory_count: 3, observed_count: 3, matched: true },
+        previous_answer: null,
+    };
+    const prior = { ...ready, prior_user_turns: 1, prior_answers: 1 };
+    assert.equal(browserReadiness(ready, 'fresh', true).fresh, 'empty');
+    assert.equal(browserReadiness(prior, 'fresh', true).failure, 'browser_fresh_chat');
+    assert.equal(browserReadiness({ ...prior, history_control: true }, 'fresh', true).fresh, 'menu');
+    assert.equal(browserReadiness({ ...prior, fresh_chat_control: true }, 'fresh', true).fresh, 'new_chat');
+    assert.equal(browserReadiness({ ...prior, selected_sources: 3 }, 'continue', false).failure, undefined);
+    assert.equal(browserReadiness(ready, 'continue', true).failure, 'browser_fresh_chat');
+    for (const reason of [
+        'count_mismatch',
+        'inventory_mismatch',
+        'id_missing',
+        'rows_missing',
+        'group_restore_failed',
+    ] as const) {
+        const observed_count = reason === 'count_mismatch' ? 12 : reason === 'inventory_mismatch' ? 43 : null;
+        const ids = Array.from({ length: 43 }, (_, i) => 'private-' + i);
+        await assert.rejects(
+            preflightBrowser('notebook', ids, async () =>
+                browserReadiness(
+                    {
+                        ...ready,
+                        source_identity: {
+                            inventory_count: 43,
+                            observed_count,
+                            matched: false,
+                            reason,
+                            groups_opened: 9,
+                            missing_ids: 41,
+                            frame_rows: 43,
+                        },
+                    },
+                    'fresh',
+                    true,
+                ),
+            ),
+            (error: Error) => {
+                assert.match(error.message, new RegExp('43.*' + (observed_count ?? 'indeterminado') + '.*' + reason));
+                assert.doesNotMatch(error.message, /private/);
+                assert.equal(error.message.includes('41 de 43'), reason === 'id_missing');
+                return 'code' in error && error.code === 'BROWSER_SOURCES';
+            },
+        );
+    }
+    assert.deepEqual(
+        await preflightBrowser('notebook', ['one', 'two', 'three'], async (_, settings) => ({
+            ...browserReadiness(ready, settings.history, true),
+            private: 'hidden',
+        })),
+        { history_policy: 'fresh', fresh_chat: 'empty', query_submitted: false },
+    );
+    for (const [patch, code] of [
+        [{ chat_layout_known: false }, 'BROWSER_CHAT_LAYOUT'],
+        [{ history_stable: false }, 'BROWSER_HISTORY_UNSTABLE'],
+        [{ draft_present: true }, 'BROWSER_DRAFT_PRESENT'],
+        [{ composer_idle: false }, 'BROWSER_UI'],
+        [{ source_identity: { ...ready.source_identity, matched: false } }, 'BROWSER_SOURCES'],
+        [prior, 'BROWSER_FRESH_CHAT'],
+    ] as const) {
+        await assert.rejects(
+            preflightBrowser('notebook', ['source'], async (_, settings) => {
+                assert.equal(settings.history, 'fresh');
+                return browserReadiness({ ...ready, ...patch }, settings.history, true);
+            }),
+            { code, diagnostic: { phase: 'preparation', submission: 'not_sent' } },
+        );
+    }
+    await assert.rejects(
+        preflightBrowser('notebook', ['source'], async () => {
+            throw new Error('private');
+        }),
+        (error: Error) => !error.message.includes('private') && 'code' in error && error.code === 'BROWSER_UI',
+    );
+});
+
 test('composer requires a visible send state and vetoes stop, busy placeholder, and disabled input', () => {
     const idle = {
         inputReady: true,
@@ -195,6 +328,38 @@ const allSources: BrowserSourceObservation = {
     composer_count: 43,
     notebook_count: 43,
 };
+
+test('partial selection accepts binary or mixed Select all only with the exact source IDs and consistent counts', async () => {
+    const available = Array.from({ length: 43 }, (_, i) => 'source-' + i);
+    const selected = available.slice(0, 14);
+    const partial: BrowserSourceObservation = {
+        ...allSources,
+        master_state: 'unchecked',
+        rows_checked: 14,
+        rows_unchecked: 29,
+        composer_count: 14,
+    };
+    const verify = (changes: Partial<BrowserSourceObservation>, marked = selected, expected = selected) =>
+        sourceControls(
+            { evaluateAll: async <T>() => ({ ids: available, selected: marked }) as T },
+            { available, selected: expected, temporary: [] },
+            () => {},
+            async () => ({ ...partial, ...changes }),
+        ).verify();
+    assert.equal(await verify({}), 14);
+    assert.equal(await verify({ master_state: 'mixed' }), 14);
+    await assert.rejects(verify({}, available.slice(1, 15)), /browser_sources_ids/);
+    await assert.rejects(verify({ master_state: 'checked' }), /browser_sources_master/);
+    await assert.rejects(verify({ master_state: 'unknown' }), /browser_sources_master/);
+    await assert.rejects(verify({ master_matches: 2 }), /browser_sources_master/);
+    await assert.rejects(verify({ composer_count: 13 }), /browser_sources_composer/);
+    await assert.rejects(verify({ notebook_count: 42 }), /browser_sources_total/);
+    await assert.rejects(
+        verify({ ...allSources, master_state: 'unchecked' }, available, available),
+        /browser_sources_master/,
+    );
+    assert.equal(verifyBrowserSources(partial).selected_sources, null);
+});
 
 test('source guard accepts independently corroborated counts in collapsed and virtualized layouts', () => {
     const collapsed: BrowserSourceObservation = {
@@ -296,6 +461,7 @@ test('browser history diagnostics distinguish pre-click rejection from post-clic
         ['browser_history_changed', 'BROWSER_HISTORY_CHANGED'],
         ['browser_prompt_changed', 'BROWSER_PROMPT_CHANGED'],
         ['browser_turn_correlation', 'BROWSER_TURN_CORRELATION'],
+        ['browser_turn_question', 'BROWSER_TURN_QUESTION'],
     ]) {
         const result = normalizeReply(
             { status: 'error', category },
@@ -305,6 +471,7 @@ test('browser history diagnostics distinguish pre-click rejection from post-clic
         assert.equal(result.status, 'BLOQUEADO');
         if (result.status !== 'BLOQUEADO') assert.fail('expected blocked');
         assert.equal(result.code, code);
+        if (code === 'BROWSER_TURN_QUESTION') assert.match(result.message, /inspect-turn.*sem reenviar/);
         assert.equal(result.diagnostic?.submission, 'reply_received');
     }
 });

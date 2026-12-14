@@ -11,6 +11,7 @@ import {
     prepareConsultation,
     runPreparedConsultation,
     loadPreparedConsultation,
+    inspectPreparedConsultation,
     consultationTargetPolicy,
 } from '../tools/consultation-preparation.ts';
 import {
@@ -24,7 +25,11 @@ import {
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
 import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
-import { collectJira } from '../tools/evidence-jira.ts';
+import { collectJira, imageRecoveryStatus, jiraConfigured } from '../tools/evidence-jira.ts';
+import { preparationReceipt } from '../tools/preparation-receipt.ts';
+import { assessReturnMessage } from '../tools/compare-agent-evals.ts';
+import { checkWorkflow } from '../tools/workflow-mcp.ts';
+import { parsePreparedArguments } from '../tools/consultation-arguments.ts';
 import { extractText, sanitizer, sha } from '../tools/evidence-content.ts';
 
 const notebook = '11111111-2222-3333-4444-555555555555';
@@ -54,17 +59,34 @@ function workspace(t: TestContext) {
     }
     return { base, id, inbox, plan };
 }
-function prepare(t: TestContext, long = false, selected = false) {
+const optionalImage = {
+    id: 'ATT01',
+    origin: 'jira',
+    attachment: '43',
+    required: false,
+    omit: 'Download confirmado, retorno visual truncado. Imagem não verificada.',
+};
+
+function prepare(t: TestContext, long = false, selected = false, textOnly?: 'SUPPORT' | 'TECHNICAL_LEAD') {
     const root = 'agent-root';
     const { base, id, inbox, plan } = workspace(t);
     const data = '[{"token":"segredo","msg":"' + (long ? '🐞'.repeat(180000) : 'erro') + '"}]';
-    fs.writeFileSync(path.join(inbox, 'events.json'), data);
-    plan([
-        { id: 'ATT01', origin: 'chat', file: 'events.json' },
-        { id: 'ATT02', origin: 'jira', attachment: '76', description: 'Print do erro' },
-        { id: 'ATT03', origin: 'jira', attachment: '77', omit: 'ZIP', required: false },
-    ]);
-    const digest = buildPack(base, id, root, identity).sha256;
+    if (!textOnly) fs.writeFileSync(path.join(inbox, 'events.json'), data);
+    plan(
+        textOnly
+            ? [optionalImage]
+            : [
+                  { id: 'ATT01', origin: 'chat', file: 'events.json' },
+                  { id: 'ATT02', origin: 'jira', attachment: '76', description: 'Print do erro' },
+                  { id: 'ATT03', origin: 'jira', attachment: '77', omit: 'ZIP', required: false },
+              ],
+    );
+    const built = buildPack(base, id, root, identity);
+    if (textOnly) {
+        assert.equal(built.text_only, true);
+        assert.equal(built.items[0]?.coverage, 'OMITIDO');
+    }
+    const digest = built.sha256;
     const pack = loadPack(base, id, root, digest);
     const catalog = selected ? sourceCatalog(notebook, 'Dedicado', remote().all, {}, identity) : undefined;
     fs.writeFileSync(
@@ -81,17 +103,38 @@ function prepare(t: TestContext, long = false, selected = false) {
                 outcome: 'completed',
                 result: {
                     status: 'READY',
-                    route_id: 'SUPPORT_EXTERNAL_NOTEBOOK',
-                    workflow: 'SUPPORT',
-                    mode: 'FLOW_TRACING',
-                    refinement_round: 1,
+                    route_id: textOnly === 'TECHNICAL_LEAD' ? 'LT_EXTERNAL_NOTEBOOK' : 'SUPPORT_EXTERNAL_NOTEBOOK',
+                    workflow: textOnly ?? 'SUPPORT',
+                    mode: textOnly === 'TECHNICAL_LEAD' ? 'SOLUTION_ADVISORY' : 'FLOW_TRACING',
+                    ...(textOnly === 'TECHNICAL_LEAD'
+                        ? {
+                              normalization: {
+                                  work_item: { key: 'DEMO-1', type: 'BUG' },
+                                  requirement_ids: ['R01'],
+                                  acceptance_ids: [],
+                              },
+                          }
+                        : {}),
+                    refinement_round: textOnly ? 2 : 1,
+                    ...(textOnly
+                        ? {
+                              clarification_history: [
+                                  {
+                                      handoff_id: receipt,
+                                      channel: 'ask_questions',
+                                      question: 'Prosseguir com o relato sem ATT01?',
+                                      answer: 'Prosseguir sem o anexo',
+                                  },
+                              ],
+                          }
+                        : {}),
                     notebook_id: notebook,
                     objective: 'Salvar',
-                    scope: { repositories: [], revision: null, environment: null },
+                    scope: { repositories: [], revision: null, environment: null, issue_key: 'DEMO-1' },
                     output_requirements: { format: 'texto', requirements: [] },
                     refinements: [],
                     assumptions: [],
-                    limitations: [],
+                    limitations: textOnly ? ['ATT01 omitido'] : [],
                     clarification: null,
                     question: 'Analise.',
                     ...(catalog
@@ -189,6 +232,206 @@ test('inline binds both origins and delivers coverage, omissions and answer to t
     assert.match(md, /ATT01 foi observado/);
     assert.doesNotMatch(md, /segredo/);
 });
+
+test('accepted omission of the only image keeps the textual Jira case, selection and G11 in both workflows', async (t) => {
+    for (const workflow of ['SUPPORT', 'TECHNICAL_LEAD'] as const) {
+        const { base, id, pack, ref, root, prepared, options } = prepare(t, false, true, workflow);
+        assert.equal(prepared.workflow, workflow);
+        assert.equal(prepared.evidence_mode, 'inline');
+        assert.equal(prepared.clarification_history?.[0]?.answer, 'Prosseguir sem o anexo');
+        assert.equal(prepared.source_selection?.selected, 1);
+        assert.equal(pack.manifest.assets.length, 1);
+        assert.equal(pack.manifest.items[0]?.origin, 'DEMO-1#43');
+        const { request } = loadPreparedConsultation(base, ref, root);
+        assert.match(request.question, /Ao salvar/);
+        assert.match(request.question, /Nenhum anexo foi analisado/);
+        assert.match(request.question, /ATT01 Download confirmado, retorno visual truncado/);
+        assert.throws(() => composeEvidence(pack, 'x'.repeat(3500)), /inline/);
+        let submissions = 0;
+        const submit = async () => {
+            submissions++;
+            return { ...answer, answer: 'Hipótese baseada apenas no relato.' };
+        };
+        const api = remote();
+        const opts = { ...options, evidenceRemote: api.api, evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' } };
+        const result = await runPreparedConsultation(
+            base,
+            ref,
+            root,
+            (_, settings) => {
+                assert.equal(settings.history, 'fresh');
+                return submit();
+            },
+            opts,
+        );
+        assert.equal(result.review?.status, 'AWAITING_USER_DECISION');
+        assert.equal(result.review?.issue_key, 'DEMO-1');
+        const replay = await runPreparedConsultation(base, ref, root, submit, { ...opts, recoverOnly: true });
+        assert.deepEqual(replay.review, result.review);
+        assert.equal(submissions, 1);
+        assert.equal(api.contents.size, 0);
+        const md = fs.readFileSync(path.join(base, 'reports', id + '.md'), 'utf8');
+        assert.match(md, /ATT01 .*OMITIDO .*não enviado .*truncado/);
+        assert.match(md, /Hipótese baseada apenas no relato/);
+    }
+});
+
+test('published and recovered YAML pass the host boundary, including all, without reading a draft or submitting', (t) => {
+    for (const workflow of ['SUPPORT', 'TECHNICAL_LEAD'] as const) {
+        const { base, id, root, ref, prepared } = prepare(t, false, true, workflow);
+        const agent = 'prompt-engineer';
+        const attempt = 'T01-02-02';
+        const flags = ['--root-agent', root, '--source-receipt-id', receipt, '--receipt-yaml'];
+        assert.doesNotThrow(() => parsePreparedArguments('prepare', [id, ...flags, receipt]));
+        assert.throws(() => parsePreparedArguments('prepare', [id, ...flags, attempt]));
+        assert.doesNotThrow(() => parsePreparedArguments('inspect-prepared', [id, ref.sha256, ...flags, attempt]));
+        for (const bad of [receipt, 'T02-02-02', 'bad'])
+            assert.throws(() => parsePreparedArguments('inspect-prepared', [id, ref.sha256, ...flags, bad]));
+        assert.throws(() => parsePreparedArguments('prepared', [id, ref.sha256, ...flags, attempt]));
+        const { route_id, scope } = prepared;
+        const handoff = {
+            id: receipt,
+            from: root,
+            to: agent,
+            task: 'REFINE_PROMPT',
+            payload: { route_id, scope, workflow },
+        };
+        const message = preparationReceipt(prepared, receipt, 'REFINE_PROMPT');
+        assert.match(message, /groups: "all"/);
+        assert(!message.includes('Analise.'));
+        assert(!/[^\x00-\x7f]/.test(message));
+        const observed = { handoff, message, selected_agent: agent };
+        assert.equal(assessReturnMessage(observed).decision, 'COMPLETE');
+        const changed = (source: string) => assessReturnMessage({ ...observed, message: source });
+        assert.deepEqual(changed(message.replace('groups: "all"', 'groups: [1, 1]')), {
+            decision: 'INVALID_RECEIPT',
+            field: 'receipt.result.source_selection.groups',
+            code: 'SELECTION_GROUPS',
+        });
+        assert.deepEqual(changed(message.replace('outcome: "completed"', 'omitted: true')), {
+            decision: 'INVALID_RECEIPT',
+            field: 'receipt.outcome',
+            code: 'RECEIPT_OUTCOME',
+        });
+        assert.deepEqual(changed(message + 'Resumo: x'), {
+            decision: 'INVALID_RECEIPT',
+            field: 'message.trailing_text',
+            code: 'READY_TRAILING',
+            next_task: 'RECOVER_PREPARATION',
+        });
+        assert(!('next_task' in changed(message.replace(ref.sha256, 'oops') + 'Resumo: x')));
+        assert(
+            !(
+                'next_task' in
+                assessReturnMessage({ ...observed, selected_agent: 'agent-root', message: message + 'Resumo: x' })
+            ),
+        );
+        assert.deepEqual(changed(message.replace(ref.sha256, 'oops')), {
+            decision: 'INVALID_RECEIPT',
+            field: 'receipt.result.prepared_ref.sha256',
+            code: 'PREPARED_HASH',
+        });
+        fs.unlinkSync(path.join(base, id + '.draft.json'));
+        const recovered = inspectPreparedConsultation(base, ref, root);
+        assert.deepEqual(recovered, prepared);
+        const recovery = {
+            id: attempt,
+            from: root,
+            to: agent,
+            task: 'RECOVER_PREPARATION',
+            payload: { prepared_ref: ref },
+        };
+        const recoveredMessage = preparationReceipt(recovered, attempt, 'RECOVER_PREPARATION');
+        assert.equal(
+            checkWorkflow({
+                operation: 'validate_receipt',
+                handoff: recovery,
+                selected_agent: agent,
+                message: recoveredMessage,
+            }),
+            'COMPLETE',
+        );
+        assert.equal(
+            checkWorkflow({
+                operation: 'evaluate_transition',
+                accepted_stages: ['agent-router', 'source-discovery', agent],
+                delivery_mode: 'CHAT',
+                route_id,
+            }),
+            'notebooklm-consultant',
+        );
+        assert(!fs.existsSync(path.join(base, id + '.started')));
+    }
+});
+
+test('all omissions still require facts, complete accounting and individually justified optional items', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const build = () => buildPack(base, id, 'agent-root', identity);
+    for (const context of [undefined, '   ']) {
+        fs.writeFileSync(
+            path.join(inbox, '..', 'inventory.json'),
+            JSON.stringify({ issue: 'DEMO-1', request: 'Investigar', context, items: [optionalImage] }),
+        );
+        assert.throws(build, /context/);
+    }
+    for (const patch of [{ required: true }, { required: undefined }, { omit: ' ' }, { description: 'inventada' }]) {
+        plan([{ ...optionalImage, ...patch }]);
+        assert.throws(build, /Evidência obrigatória/);
+    }
+    plan([]);
+    assert.throws(build);
+    fs.writeFileSync(path.join(inbox, 'other.log'), 'private');
+    plan([optionalImage]);
+    assert.throws(build, /Relacione/);
+    plan([optionalImage, { id: 'ATT02', origin: 'chat', name: 'other.log', required: false, omit: 'sem relação' }]);
+    const built = build();
+    assert.equal(built.text_only, true);
+    assert.equal(built.items.length, 2);
+    assert.doesNotMatch(loadPack(base, id, 'agent-root', built.sha256).markdown, /private/);
+});
+
+test('dedicated follow-up reuses the reviewed selection only after cleanup and live inventory validation', async (t) => {
+    const { base, id, root, pack, binding, options, ref } = prepare(t, true, true);
+    const { api, all } = remote();
+    await sourceSession(binding, env, api).publish(pack);
+    const opts = { ...options, evidenceRemote: api };
+    const { review } = await runPreparedConsultation(base, ref, root, async () => answer, opts);
+    assert(review);
+    const next = allocatePreparation(base).request_id;
+    const draft = JSON.parse(fs.readFileSync(path.join(base, id + '.draft.json'), 'utf8')) as {
+        requestId: string;
+        receipt: { id: string; result: Record<string, unknown> };
+    };
+    draft.requestId = next;
+    draft.receipt.id = 'T02-02-01';
+    delete draft.receipt.result.evidence_sha256;
+    Object.assign(draft.receipt.result, {
+        question: 'Detalhe o erro.',
+        source_selection: { method: 'reuse' },
+        follow_up: { investigation_id: id, parent_checkpoint: review.checkpoint, context: 'Fato anterior.' },
+    });
+    fs.writeFileSync(path.join(base, next + '.draft.json'), JSON.stringify(draft));
+    const ready = prepareConsultation(base, next, root, draft.receipt.id, options.targetPolicy(), identity);
+    all.push({ id: 'stale', title: 'intruso', status: 2 });
+    await assert.rejects(
+        runPreparedConsultation(base, ready.prepared_ref, root, async () => assert.fail('stale'), opts),
+    );
+    assert(!fs.existsSync(path.join(base, next + '.started')));
+    all.pop();
+    const receipt = await runPreparedConsultation(
+        base,
+        ready.prepared_ref,
+        root,
+        async (req) => {
+            assert.deepEqual(req.sourcePlan?.selected, ['original']);
+            assert.deepEqual(req.sourcePlan?.temporary, []);
+            return answer;
+        },
+        opts,
+    );
+    assert.equal(receipt.review?.investigation.round, 2);
+});
+
 test('a linked round accepts a new chat log for the bound ticket without replaying previous attachments', async (t) => {
     const { base, ref, root, options, id } = prepare(t);
     const { review } = await runPreparedConsultation(base, ref, root, async () => answer, options);
@@ -296,15 +539,16 @@ test('historical sources remain bound to the original report and only receipted 
         ['original'],
     );
 });
-test('mismatched host, altered asset and wrong history block before reservation', async (t) => {
+test('mismatched host, altered asset and missing report block before reservation', async (t) => {
     const { base, id, ref, root, options, pack, binding } = prepare(t);
     assert.throws(() => buildPack(base, id, 'lt-root', identity), /agent-root/);
     assert.throws(() => loadPack(base, id, 'lt-root', binding.digest));
     await assert.rejects(
         runPreparedConsultation(base, ref, root, async () => answer, {
-            ...options,
+            targetPolicy: options.targetPolicy,
             evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
         }),
+        { code: 'PREPARATION_REPORT_REQUIRED' },
     );
     fs.appendFileSync(path.join(pack.directory, pack.manifest.assets[0]!.name), 'extra');
     await assert.rejects(runPreparedConsultation(base, ref, root, async () => answer, options));
@@ -322,14 +566,15 @@ test('large pack is verified, sent once and cleaned after durable result, includ
             base,
             ref,
             root,
-            async (request) => {
+            async (request, settings) => {
+                assert.equal(settings.history, 'fresh');
                 assert(request.question.includes(ref.request_id) && request.question.length < 3500);
                 assert.deepEqual(request.sourcePlan?.selected, ['original', 'id0', 'id1']);
                 assert.deepEqual(request.sourcePlan?.temporary, ['id0', 'id1']);
                 assert.equal(all.length, 3);
                 return answer;
             },
-            { ...options, evidenceRemote: api },
+            { ...options, evidenceRemote: api, evidenceEnv: { ...env, CONSULT_BROWSER_HISTORY: 'continue' } },
         );
     await assert.rejects(run());
     const retired = { ...pack, manifest: { ...pack.manifest, root: 'lt-root' } };
@@ -498,6 +743,152 @@ test('image requires description and separate reviewed copy. Original bytes stay
     assert.equal(composeEvidence(pack, 'teste').mode, 'sources');
     assert.equal(pack.manifest.assets[0]?.bytes, sig.length);
     assert(!pack.markdown.includes('secret'));
+});
+
+test('image recovery identifies only local prerequisites without echoing private configuration', () => {
+    const config = {
+        EVIDENCE_JIRA_ORIGIN: 'https://private.example.org',
+        EVIDENCE_JIRA_PROJECTS: 'DEMO,PRIVATE',
+        EVIDENCE_JIRA_AUTHORIZATION: 'Bearer private-token',
+    };
+    assert.deepEqual(imageRecoveryStatus('DEMO-1', config, 'win32'), {
+        image_recovery: true,
+        image_recovery_blockers: [],
+    });
+    assert.deepEqual(imageRecoveryStatus('DEMO-1', config, 'linux').image_recovery_blockers, ['WINDOWS_REQUIRED']);
+    const blocked = imageRecoveryStatus(
+        'OTHER-1',
+        {
+            ...config,
+            EVIDENCE_JIRA_ORIGIN: 'https://private.example.org:99999',
+            EVIDENCE_JIRA_AUTHORIZATION: 'private-token',
+        },
+        'win32',
+    );
+    assert.deepEqual(blocked, {
+        image_recovery: false,
+        image_recovery_blockers: [
+            'JIRA_HTTPS_ORIGIN_REQUIRED',
+            'JIRA_AUTH_FORMAT_REQUIRED',
+            'JIRA_PROJECT_NOT_ALLOWED',
+        ],
+    });
+    assert.doesNotMatch(JSON.stringify(blocked), /private|OTHER|DEMO/i);
+});
+
+test('selective image recovery is bounded, once per request and limited to hash-bound OCR', async (t) => {
+    const env = {
+        EVIDENCE_JIRA_ORIGIN: 'https://jira.example.org',
+        EVIDENCE_JIRA_PROJECTS: 'DEMO',
+        EVIDENCE_JIRA_AUTHORIZATION: 'Bearer test',
+    };
+    const png = Buffer.from('89504e470d0a1a0a01020304', 'hex');
+    assert(jiraConfigured('DEMO-1', env));
+    assert(!jiraConfigured('OUTSIDE-1', env));
+    assert(!jiraConfigured('DEMO-1', { ...env, EVIDENCE_JIRA_AUTHORIZATION: '' }));
+    const photo = { id: '43', filename: 'photo.png', mimeType: 'image/png', size: png.length };
+    const makeRequest = (metadata = photo, status = 200) => {
+        const routes: string[] = [];
+        const request: typeof fetch = async (url, options) => {
+            routes.push(String(url).split('/3/')[1]!);
+            assert.equal(options?.redirect, 'error');
+            return routes.length === 1
+                ? Response.json({ key: 'DEMO-1', fields: { attachment: [metadata, { id: '44' }] } })
+                : new Response(png, { status });
+        };
+        return { request, routes };
+    };
+    const { base, id, inbox, plan } = workspace(t);
+    const { request, routes } = makeRequest();
+    const recover = () => collectJira(inbox, 'DEMO-1', ['43'], env, request, 'ocr');
+    assert.equal((await recover()).items.length, 1);
+    await assert.rejects(recover());
+    assert.deepEqual(routes, ['issue/DEMO-1?fields=attachment', 'attachment/content/43?redirect=false']);
+    const image = { id: 'ATT01', origin: 'jira', attachment: '43', file: 'jira-43.png', required: false };
+    const other = { id: 'ATT02', origin: 'jira', attachment: '44', description: 'Observação do MCP' };
+    plan([{ ...image, description: 'inventada' }, other]);
+    assert.throws(() => buildPack(base, id, 'agent-root', identity), /OCR local/);
+    plan([{ ...image, ocrSha256: sha(png) }, other]);
+    const pack = buildPack(base, id, 'agent-root', identity, () => ({ text: 'Total 12' }));
+    assert.equal(pack.items[0]?.coverage, 'OCR PARCIAL');
+    const existing = workspace(t);
+    existing.plan([optionalImage]);
+    await assert.rejects(collectJira(existing.inbox, 'DEMO-1', ['43'], env, request, 'ocr'));
+    assert.equal(routes.length, 2);
+    for (const fake of [
+        makeRequest({ ...photo, size: 2097153 }),
+        makeRequest({ ...photo, mimeType: 'text/plain' }),
+        makeRequest(photo, 403),
+    ]) {
+        const w = workspace(t);
+        const retry = () => collectJira(w.inbox, 'DEMO-1', ['43'], env, fake.request, 'ocr');
+        await assert.rejects(retry());
+        const n = fake.routes.length;
+        await assert.rejects(retry());
+        assert.equal(fake.routes.length, n);
+        assert.deepEqual(fs.readdirSync(w.inbox), []);
+    }
+});
+
+test('OCR uses only the authorized local image and labels extracted text separately from visual review', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const png = Buffer.from('89504e470d0a1a0a01020304', 'hex');
+    fs.writeFileSync(path.join(inbox, 'screen.png'), png);
+    const row = {
+        id: 'ATT01',
+        origin: 'jira',
+        attachment: '43',
+        file: 'screen.png',
+        ocrSha256: sha(png),
+        required: false,
+    };
+    let reads = 0;
+    const build = () =>
+        buildPack(base, id, 'agent-root', identity, (bytes) => {
+            assert.deepEqual(bytes, png);
+            reads++;
+            return { text: 'Erro 123\ntoken=segredo' };
+        });
+    for (const patch of [
+        { required: true },
+        { required: undefined },
+        { ocrSha256: sha('other') },
+        { file: '../screen.png' },
+        { description: 'anything' },
+        { reviewedImage: 'reviewed-1.png' },
+        { omit: 'prosseguir sem análise' },
+        { file: 'screen.log' },
+    ]) {
+        plan([{ ...row, ...patch }]);
+        assert.throws(build);
+    }
+    assert.equal(reads, 0);
+    plan([row]);
+    const built = build();
+    assert.equal(reads, 1);
+    assert.equal(built.items[0]?.coverage, 'OCR PARCIAL');
+    assert.doesNotMatch(JSON.stringify(built), /Erro 123|segredo/);
+    const pack = loadPack(base, id, 'agent-root', built.sha256);
+    assert.equal(pack.manifest.assets.length, 1);
+    assert.match(pack.manifest.assets[0]!.name, /\.md$/);
+    assert.match(pack.markdown, /Texto extraído por OCR local/);
+    assert.match(pack.markdown, /Erro 123/);
+    assert.doesNotMatch(pack.markdown, /segredo/);
+    assert.match(reportEvidence(pack, 'inline', ''), /ATT01 .*OCR PARCIAL/);
+});
+
+test('an unavailable local OCR keeps the same ID and omission reason without publishing pixels', (t) => {
+    const { base, id, inbox, plan } = workspace(t);
+    const png = Buffer.from('89504e470d0a1a0a', 'hex');
+    fs.writeFileSync(path.join(inbox, 'shot.png'), png);
+    plan([{ id: 'ATT01', origin: 'chat', file: 'shot.png', required: false, ocrSha256: sha(png) }]);
+    const built = buildPack(base, id, 'agent-root', identity, () => ({ text: null, reason: 'OCR indisponível' }));
+    assert.equal(built.text_only, true);
+    assert.equal(built.items[0]?.coverage, 'OMITIDO');
+    assert.equal(built.items[0]?.ocr_failure, 'OCR indisponível');
+    const pack = loadPack(base, id, 'agent-root', built.sha256);
+    assert.match(pack.markdown, /ATT01 OCR indisponível/);
+    assert.equal(composeEvidence(pack, 'Investigue').mode, 'inline');
 });
 test('new inventories separate attachment IDs from findings and decisions, keeping published legacy reports stable', (t) => {
     const { base, id, plan } = workspace(t);

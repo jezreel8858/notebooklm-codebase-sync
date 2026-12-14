@@ -9,14 +9,39 @@ import {
 } from './consultation-selection.ts';
 import { jiraKey } from './evidence-jira.ts';
 import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
+import { hasSourceOwner } from './evidence-storage.ts';
+import {
+    claimRound,
+    consultationDb,
+    readPreparation,
+    readRound,
+    savePreparation,
+    storePreparation,
+} from './consultation-storage.ts';
+import {
+    assertPreparationOwner,
+    assertWorkflowBinding,
+    assertWorkflowPreparation,
+    bindWorkflowPreparation,
+    type WorkflowBinding,
+} from './workflow-binding.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
-import { runtimeDirectory, PreparationError, invalid, isPreparedId } from './consultation-paths.ts';
+import type { DatabaseSync } from 'node:sqlite';
+import {
+    runtimeDirectory,
+    PreparationError,
+    invalid,
+    isPreparedId,
+    draftAllocation,
+    hasPreparationState,
+} from './consultation-paths.ts';
 export { PreparationError, isPreparedId };
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { consultationReport } from './consultation-report.ts';
+import { browserSettings, clearHistoryEnabled, type BrowserSettings } from './consultation-browser-settings.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
@@ -25,6 +50,7 @@ import {
     publishLocalExclusive,
     readLocalBytes,
     readReservedConsultation,
+    retryable,
     runConsultationOnce,
 } from './consultation-journal.ts';
 
@@ -89,6 +115,11 @@ function resolveTarget(requested: string | null, policy: ConsultationTargetPolic
     return id;
 }
 
+function validatePreparationId(id: string) {
+    if (!isPreparedId(id))
+        throw new PreparationError('INVALID_REQUEST_ID', 'request_id deve ser um prep-UUID v4 válido.');
+}
+
 /** The orchestrator ID is never a filesystem path. Check before reading any preparation or policy. */
 export function validatePreparationIdentity(
     id: string,
@@ -96,9 +127,7 @@ export function validatePreparationIdentity(
     sourceReceiptId: string,
     source: 'active' | 'stored' = 'active',
 ): void {
-    if (!isPreparedId(id)) {
-        throw new PreparationError('INVALID_REQUEST_ID', 'request_id deve ser um prep-UUID v4 válido.');
-    }
+    validatePreparationId(id);
     if (rootAgent !== activeRoot && !(source === 'stored' && rootAgent === historicalRoot)) {
         throw new PreparationError(
             'INVALID_ROOT_AGENT',
@@ -145,10 +174,7 @@ export function consultationsDirectory(workspaceRoot: string, create = true): st
 export function allocatePreparation(directory: string): { request_id: string; draft_path: string } {
     for (let attempt = 0; attempt < 3; attempt++) {
         const id = 'prep-' + randomUUID();
-        const suffixes = ['.draft.json', '.prepared.json', '.started', '.result.json', '.json'];
-        if (suffixes.every((suffix) => !fs.existsSync(path.join(directory, id + suffix)))) {
-            return { request_id: id, draft_path: '.pipeline-runtime/consultations/' + id + '.draft.json' };
-        }
+        if (!hasPreparationState(directory, id)) return draftAllocation(id);
     }
     return invalid('Não foi possível alocar um identificador novo.');
 }
@@ -314,6 +340,7 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     const notebookId = result.notebook_id;
     const scope = result.scope;
     const requirements = result.output_requirements;
+    if (draft && isRecord(requirements) && requirements.format === null) requirements.format = 'texto';
     if (
         typeof round !== 'number' ||
         !Number.isInteger(round) ||
@@ -379,6 +406,15 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
             return invalid('Metadados de normalização LT ausentes ou inválidos.');
         }
     }
+    if (draft) {
+        const key = isRecord(normalization) && isRecord(normalization.work_item) ? normalization.work_item.key : null;
+        if (
+            (key != null && scope.issue_key !== key) ||
+            ((route === 'LT_EXTERNAL_NOTEBOOK' || route === 'SUPPORT_EXTERNAL_NOTEBOOK') && !scope.issue_key) ||
+            (route === 'LT_EXTERNAL_NOTEBOOK' && key !== scope.issue_key)
+        )
+            return invalid('Confira a chave Jira principal em scope.issue_key e normalization.work_item.key.');
+    }
     // Reuse the existing request validation, without resolving the user's default notebook during preparation.
     let request: PreparedRequest;
     try {
@@ -434,6 +470,97 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     return { artifact: value, receipt, result, request, summary, clarificationHistory, selection };
 }
 
+function storedIdentity(bytes: Buffer, id: string) {
+    const parsed: unknown = JSON.parse(bytes.toString());
+    if (
+        !isRecord(parsed) ||
+        !isRecord(parsed.receipt) ||
+        !nonempty(parsed.receipt.return_to) ||
+        !nonempty(parsed.receipt.id)
+    )
+        return invalid('Identidade da preparação inválida.');
+    validatePreparationIdentity(id, parsed.receipt.return_to, parsed.receipt.id, 'stored');
+    return { rootAgent: parsed.receipt.return_to, receiptId: parsed.receipt.id };
+}
+
+export function validateLegacyPreparation(bytes: Buffer, id: string) {
+    const { rootAgent, receiptId } = storedIdentity(bytes, id);
+    return parseArtifact(bytes, id, rootAgent, receiptId).selection;
+}
+
+function publishedBytes(directory: string, id: string) {
+    const bytes = consultationDb(directory, (db) => readPreparation(db, id));
+    if (bytes !== undefined) return bytes;
+    const file = path.join(directory, id + '.prepared.json');
+    return fs.existsSync(file) ? readArtifact(file) : null;
+}
+
+function requirePublishedBytes(directory: string, id: string) {
+    const bytes = publishedBytes(directory, id);
+    if (!bytes) throw new PreparationError('PREPARATION_NOT_FOUND', 'Artefato da preparação não encontrado.');
+    return bytes;
+}
+
+/** Do not destroy the last copy of a turn awaiting reconciliation. The worker
+ * repeats this check under the Chrome profile lock, excluding only its own reservation. */
+export function canClearNotebookHistory(directory: string, notebook: string, current?: string): boolean {
+    try {
+        const unresolved =
+            consultationDb(directory, (db) =>
+                db
+                    .prepare(
+                        "SELECT DISTINCT request_id FROM consultations WHERE status IN ('RESERVED','PENDENTE','BLOQUEADO')",
+                    )
+                    .all()
+                    .map((row) => String(row.request_id)),
+            ) ??
+            fs.readdirSync(directory).flatMap((file) => {
+                const match = /^([a-z0-9-]+)(?:\.retry)?\.(?:started|result\.json)$/.exec(file);
+                return match ? [match[1]!] : [];
+            });
+        let reserved = current === undefined;
+        for (const id of new Set(unresolved)) {
+            const bytes = isPreparedId(id) ? requirePublishedBytes(directory, id) : null;
+            const target = bytes && JSON.parse(bytes.toString()).resolvedNotebookId;
+            if (isConsultationNotebookId(target) && target.toLowerCase() !== notebook.toLowerCase()) continue;
+            const binding = bytes ? digest(bytes) : undefined;
+            const result = readReservedConsultation(directory, id, binding);
+            if (id === current) {
+                reserved =
+                    !!bytes &&
+                    target === notebook &&
+                    result?.status === 'PENDENTE' &&
+                    (consultationDb(
+                        directory,
+                        (db) =>
+                            db
+                                .prepare(
+                                    'SELECT status FROM consultations WHERE request_id=? ORDER BY retry DESC LIMIT 1',
+                                )
+                                .get(id)?.status === 'RESERVED',
+                    ) ??
+                        !fs.existsSync(path.join(directory, id + '.result.json')));
+            } else if (
+                !result ||
+                result.status === 'PENDENTE' ||
+                (result.status === 'BLOQUEADO' && result.diagnostic?.submission !== 'not_sent')
+            )
+                return false;
+        }
+        return reserved;
+    } catch {
+        return false;
+    }
+}
+
+/** Operator shorthand only. The caller must still verify the reservation with readPreparedResult. */
+export function resolveTurnReference(directory: string, id: string) {
+    validatePreparationId(id);
+    const bytes = requirePublishedBytes(directory, id);
+    const { rootAgent, receiptId } = storedIdentity(bytes, id);
+    return { rootAgent, ref: { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId } };
+}
+
 /** Seal the task, selected follow-up context and any explicitly bound evidence, in this order. */
 export function prepareConsultation(
     directory: string,
@@ -442,8 +569,19 @@ export function prepareConsultation(
     receiptId: string,
     policy: ConsultationTargetPolicy,
     sanitize?: (text: string) => string,
+    workflow?: WorkflowBinding,
 ) {
     validatePreparationIdentity(id, rootAgent, receiptId);
+    const workspaceRoot = path.resolve(directory, '../..');
+    if (workflow) {
+        assertWorkflowBinding(workspaceRoot, workflow, 'prompt-engineer', 'REFINE_PROMPT');
+        if (workflow.handoff_id !== receiptId)
+            throw new PreparationError(
+                'WORKFLOW_PREPARATION_MISMATCH',
+                'A preparação deve usar a tentativa reservada.',
+            );
+    }
+    assertPreparationOwner(workspaceRoot, id, workflow);
     const target = path.join(directory, id + '.prepared.json');
     const draft = path.join(directory, id + '.draft.json');
     const {
@@ -456,6 +594,7 @@ export function prepareConsultation(
     const resolvedNotebookId = resolveTarget(request.notebookId, policy);
     const follow = result.follow_up;
     let previousSelection: SourceSelection | undefined;
+    let dedicatedHistory = false;
     if (follow !== undefined) {
         if (
             !sanitize ||
@@ -470,6 +609,7 @@ export function prepareConsultation(
             return invalid('Informe a investigação, o checkpoint anterior e o contexto sanitizado.');
         const chain = verifiedChain(directory, rootAgent, follow.parent_checkpoint, sanitize);
         previousSelection = chain.at(-1)?.selection;
+        dedicatedHistory = chain.some((item) => item.preparation.evidence_mode === 'sources');
         const link = {
             investigation_id: follow.investigation_id,
             parent_checkpoint: follow.parent_checkpoint,
@@ -483,7 +623,8 @@ export function prepareConsultation(
         result.follow_up = link;
         result.question = request.question;
     }
-    if (!policy.legacyAllSources && result.source_selection === undefined && !fs.existsSync(target))
+    const existing = publishedBytes(directory, id);
+    if (!policy.legacyAllSources && result.source_selection === undefined && !existing)
         return invalid('Selecione as fontes para esta investigação antes de preparar.');
     if (previousSelection && result.source_selection === undefined)
         return invalid('Indique reuso ou uma nova decisão de fontes.');
@@ -498,24 +639,24 @@ export function prepareConsultation(
     if (draftSummary.evidence_sha256) {
         try {
             const pack = loadPack(directory, id, rootAgent, draftSummary.evidence_sha256);
-            if (
-                pack.manifest.issue &&
-                (follow || draftSummary.scope.issue_key != null) &&
-                pack.manifest.issue !== draftSummary.scope.issue_key
-            )
+            if (pack.manifest.issue && pack.manifest.issue !== draftSummary.scope.issue_key)
                 return invalid('O ticket das evidências diverge da investigação.');
             const appendix = composeEvidence(pack, request.question);
             const dedicated = policy.isolatedNotebookIds?.includes(resolvedNotebookId);
-            if (appendix.mode === 'inline' && dedicated)
+            if (appendix.mode === 'inline' && dedicated && !dedicatedHistory)
                 return invalid('Evidências inline exigem um destino sem fontes temporárias.');
             if (appendix.mode === 'sources' && (!request.notebookId || !dedicated))
-                return invalid('Informe explicitamente o notebook dedicado para as fontes.');
+                throw new PreparationError(
+                    'EVIDENCE_TARGET_REQUIRED',
+                    'Escolha um notebook dedicado em investigação independente ou reduza o pacote autorizado. Preserve a rodada original.',
+                );
             artifact.receipt = {
                 ...receipt,
                 result: { ...result, question: appendix.question, evidence_mode: appendix.mode },
             };
         } catch (error) {
             if (error instanceof PreparationError) throw error;
+            if (error instanceof Error && error.name === 'EvidenceError') return invalid(error.message);
             return invalid('Pacote inválido ou pergunta sem espaço para as evidências.');
         }
     } else if (fs.existsSync(path.join(directory, 'evidence', id))) {
@@ -523,7 +664,12 @@ export function prepareConsultation(
     }
     // Pin the Markdown renderer in the hashed artifact. Re-publishing the same old draft
     // must retain its original preparation hash and all dependent review checkpoints.
-    if (selection && policy.isolatedNotebookIds?.includes(resolvedNotebookId) && !draftSummary.evidence_sha256)
+    if (
+        selection &&
+        policy.isolatedNotebookIds?.includes(resolvedNotebookId) &&
+        !draftSummary.evidence_sha256 &&
+        !dedicatedHistory
+    )
         return invalid('Notebook dedicado exige fontes temporárias autorizadas.');
     const bound = {
         ...artifact,
@@ -533,31 +679,49 @@ export function prepareConsultation(
         ...(previousSelection ? { previousSources: previousSelection.ids } : {}),
     };
     const legacy = Buffer.from(JSON.stringify(bound));
-    const bytes =
-        fs.existsSync(target) && readArtifact(target).equals(legacy)
-            ? legacy
-            : Buffer.from(JSON.stringify({ ...bound, reportVersion: 2 }));
+    const bytes = existing?.equals(legacy) ? legacy : Buffer.from(JSON.stringify({ ...bound, reportVersion: 2 }));
     if (bytes.length > (selection ? maxPreparationBytes : maxDraftBytes))
         return invalid('Preparação publicada acima do limite.');
-    const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
-    if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
-        throw new PreparationError(
-            'PREPARATION_CONFLICT',
-            'Preparação já publicada com conteúdo ou destino diferente.',
-        );
-    }
+    const parsed = parseArtifact(bytes, id, rootAgent, receiptId);
     const prepared_ref: PreparedReference = { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId };
+    const ready = projection(parsed, prepared_ref);
+    const verifySaved = (saved: boolean, original: () => Buffer | null) => {
+        if (!saved && !original()?.equals(bytes))
+            throw new PreparationError(
+                'PREPARATION_CONFLICT',
+                'Preparação já publicada com conteúdo ou destino diferente.',
+            );
+    };
+    if (workflow) {
+        bindWorkflowPreparation(workspaceRoot, workflow, prepared_ref, ready, (db) => {
+            verifySaved(storePreparation(db, id, bytes, selection), () => readPreparation(db, id));
+        });
+    } else {
+        const saved = savePreparation(directory, id, bytes, selection) ?? publishLocalExclusive(target, bytes);
+        verifySaved(saved, () => publishedBytes(directory, id));
+    }
+    return ready;
+}
+
+function projection({ summary, clarificationHistory }: ReturnType<typeof parseArtifact>, ref: PreparedReference) {
     return {
         ...summary,
         ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
-        prepared_ref,
+        prepared_ref: ref,
     };
+}
+
+/** Verify the exact READY projection on the transaction already held by the workflow. */
+export function workflowPreparationProjection(db: DatabaseSync, ref: PreparedReference) {
+    const bytes = readPreparation(db, ref.request_id);
+    if (!bytes || digest(bytes) !== ref.sha256) return;
+    return projection(parseArtifact(bytes, ref.request_id, activeRoot, ref.source_receipt_id), ref);
 }
 
 /** Validate the original artifact by reference; no prompt or target supplied by the consumer can replace it. */
 export function loadPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
     validatePreparedReference(ref, rootAgent, 'stored');
-    const bytes = readArtifact(path.join(directory, ref.request_id + '.prepared.json'));
+    const bytes = requirePublishedBytes(directory, ref.request_id);
     if (digest(bytes) !== ref.sha256) {
         throw new PreparationError('PREPARATION_INTEGRITY', 'SHA-256 não confere com a preparação original.');
     }
@@ -565,13 +729,23 @@ export function loadPreparedConsultation(directory: string, ref: PreparedReferen
 }
 
 /** Reproject the same published preparation without reading the draft, policy or provider. */
-export function inspectPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
-    const { summary, clarificationHistory } = loadPreparedConsultation(directory, ref, rootAgent);
-    return {
-        ...summary,
-        ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
-        prepared_ref: ref,
-    };
+export function inspectPreparedConsultation(
+    directory: string,
+    ref: PreparedReference,
+    rootAgent: string,
+    workflow?: WorkflowBinding,
+) {
+    validatePreparedReference(ref, rootAgent, 'stored');
+    const workspaceRoot = path.resolve(directory, '../..');
+    if (workflow) {
+        const handoff = assertWorkflowBinding(workspaceRoot, workflow, 'prompt-engineer', 'RECOVER_PREPARATION');
+        if (!isDeepStrictEqual(handoff.payload.prepared_ref, ref))
+            throw new PreparationError('WORKFLOW_PREPARATION_MISMATCH', 'Recupere somente a preparação vinculada.');
+    }
+    assertPreparationOwner(workspaceRoot, ref.request_id, workflow);
+    const ready = projection(loadPreparedConsultation(directory, ref, rootAgent), ref);
+    if (workflow) bindWorkflowPreparation(workspaceRoot, workflow, ref, ready);
+    return ready;
 }
 
 /** Share the identity, journal binding and target checks across submission and local reads. */
@@ -717,12 +891,28 @@ export function verifyFollowUp(
     if (investigation.parent_checkpoint) {
         const chain = verifiedChain(directory, root_agent, investigation.parent_checkpoint, sanitize);
         checkParent(chain, investigation, scope, resolved_notebook_id, id);
+        // Prevent an upload for a competing child. Submission still claims the slot atomically.
+        let linked = readRound(directory, investigation.parent_request_id!);
+        if (linked === undefined && fs.existsSync(path.join(directory, 'rounds'))) {
+            const slot = path.join(
+                runtimeDirectory(directory, ['rounds'], false),
+                investigation.parent_request_id + '.next',
+            );
+            if (fs.existsSync(slot)) linked = readLocalBytes(slot, 160).toString();
+        }
+        if (linked != null && (typeof linked !== 'string' || !linked.startsWith(id + ':')))
+            throw new PreparationError(
+                'ROUND_ALREADY_LINKED',
+                'Retome a rodada vinculada a este pai antes de aprofundar.',
+            );
         if (
             summary.source_selection?.method === 'reuse' &&
             chain.at(-1)?.preparation.source_selection?.selected_sha256 !== summary.source_selection.selected_sha256
         )
             return invalid('Reuso divergente da seleção anterior.');
+        return chain.findLast((item) => item.preparation.evidence_mode === 'sources')?.preparation;
     }
+    return undefined;
 }
 
 export function preparedRequirements(preparation: ReturnType<typeof readPreparedResult>['preparation']) {
@@ -760,7 +950,11 @@ function buildReview(
     const pack = digest && channel ? loadPack(directory, ref.request_id, root, digest) : undefined;
     const attachments = pack && channel ? reportEvidence(pack, channel, result.answer) : undefined;
     return {
-        ...(pack?.manifest.issue ? { issue_key: pack.manifest.issue } : {}),
+        ...(pack?.manifest.issue
+            ? { issue_key: pack.manifest.issue }
+            : typeof state.preparation.scope.issue_key === 'string'
+              ? { issue_key: state.preparation.scope.issue_key }
+              : {}),
         ...consultationReport(
             reports,
             ref,
@@ -783,20 +977,26 @@ export async function runPreparedConsultation(
     directory: string,
     ref: PreparedReference,
     rootAgent: string,
-    run: (request: ConsultationRequest) => Promise<ConsultationResult>,
+    run: (request: ConsultationRequest, settings: BrowserSettings) => Promise<ConsultationResult>,
     options: {
         targetPolicy: () => ConsultationTargetPolicy;
         recoverOnly?: boolean;
+        retryNotSent?: boolean;
         evidenceEnv?: NodeJS.ProcessEnv;
         evidenceRemote?: Pick<NotebookClient, 'add' | 'delete' | 'get' | 'list'>;
         sanitizeReportQuestion?: (text: string) => string;
+        workflow?: WorkflowBinding;
     },
 ): Promise<{
     result: ConsultationResult;
     preparation: ReturnType<typeof readPreparedState>['preparation'];
     review?: ReturnType<typeof buildReview>;
 }> {
-    if (!options.recoverOnly) validatePreparedReference(ref, rootAgent);
+    validatePreparedReference(ref, rootAgent, options.recoverOnly ? 'stored' : 'active');
+    const workspaceRoot = path.resolve(directory, '../..');
+    const checkWorkflow = () =>
+        assertWorkflowPreparation(workspaceRoot, ref, options.workflow, options.recoverOnly, options.retryNotSent);
+    checkWorkflow();
     const state = readPreparedState(directory, ref, rootAgent);
     const { request, preparation, existing } = state;
     const { evidence_sha256: digest, evidence_mode: channel } = preparation;
@@ -816,8 +1016,13 @@ export async function runPreparedConsultation(
             );
         }
     }
+    if (options.retryNotSent && (options.recoverOnly || !options.sanitizeReportQuestion || !existing))
+        throw new PreparationError(
+            'PREPARATION_RETRY_UNAVAILABLE',
+            'Retomada exige falha pré-envio já registrada e relatório. Confira a reserva da mesma referência.',
+        );
     if (options.recoverOnly && !existing) return recoverPreparedState(state);
-    if (existing) return finish(existing);
+    if (existing && !(options.retryNotSent && retryable(existing))) return finish(existing);
     if (preparation.resolved_notebook_id === null) {
         throw new PreparationError(
             'PREPARATION_TARGET_UNBOUND',
@@ -832,7 +1037,33 @@ export async function runPreparedConsultation(
         );
     }
     const { selection } = state;
+    if ((selection || digest || preparation.investigation.parent_checkpoint) && !options.sanitizeReportQuestion)
+        throw new PreparationError(
+            'PREPARATION_REPORT_REQUIRED',
+            'Esta preparação exige --receipt-only --report. Preserve a referência e confira a reserva.',
+        );
+    const env = options.evidenceEnv ?? process.env;
+    const settings: BrowserSettings = browserSettings(env, 'prepared');
+    if (selection && clearHistoryEnabled(env, target) && !options.retryNotSent) {
+        settings.clearHistory = { notebook: target, requestId: ref.request_id };
+    }
     const submit = (temporary: string[] = []) => {
+        // Inventory and evidence helpers may await. Recheck the current attempt before reserving an effect.
+        checkWorkflow();
+        const parent = preparation.investigation.parent_request_id;
+        if (parent) {
+            const binding = ref.request_id + ':' + ref.sha256;
+            let claimed = claimRound(directory, parent, binding);
+            if (claimed === undefined) {
+                const slot = path.join(runtimeDirectory(directory, ['rounds'], true), parent + '.next');
+                claimed = publishLocalExclusive(slot, binding) || readLocalBytes(slot, 160).toString() === binding;
+            }
+            if (!claimed)
+                throw new PreparationError(
+                    'ROUND_ALREADY_LINKED',
+                    'Retome a rodada vinculada a este pai antes de aprofundar.',
+                );
+        }
         const sourcePlan = selection
             ? {
                   available: [...selection.catalog.groups.flatMap((g) => g.ids), ...temporary],
@@ -843,22 +1074,19 @@ export async function runPreparedConsultation(
         return runConsultationOnce(
             directory,
             ref.request_id,
-            () => run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }),
+            () => {
+                checkWorkflow();
+                return run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }, settings);
+            },
             ref.sha256,
+            options.retryNotSent,
         );
     };
-    const env = options.evidenceEnv ?? process.env;
-    if (selection && (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh'))
-        return invalid('Seleção vinculada exige relatório e histórico fresh.');
-    if (preparation.investigation.parent_checkpoint) {
-        if (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh')
-            return invalid('Aprofundamento exige relatório e conversa fresh.');
-        verifyFollowUp(directory, ref.request_id, preparation, options.sanitizeReportQuestion);
+    let previousSession: ReturnType<typeof verifyFollowUp>;
+    if (preparation.investigation.parent_checkpoint && options.sanitizeReportQuestion) {
+        previousSession = verifyFollowUp(directory, ref.request_id, preparation, options.sanitizeReportQuestion);
     }
     if (digest) {
-        if (!options.sanitizeReportQuestion || (env.CONSULT_BROWSER_HISTORY ?? 'fresh') !== 'fresh') {
-            return invalid('Evidências exigem relatório e conversa fresh.');
-        }
         let pack;
         try {
             pack = loadPack(directory, ref.request_id, rootAgent, digest);
@@ -875,7 +1103,7 @@ export async function runPreparedConsultation(
                         digest,
                         ...(selection ? { catalog: selection.catalog } : {}),
                     },
-                    env,
+                    { ...env, CONSULT_BROWSER_HISTORY: settings.history },
                     options.evidenceRemote ?? evidenceClient(),
                 );
                 const receipt = await session.consult(pack, submit);
@@ -890,7 +1118,28 @@ export async function runPreparedConsultation(
             }
         }
     }
-    if (isolated(target, env) || fs.existsSync(path.join(directory, 'source-sessions', target + '.owner'))) {
+    if (previousSession?.evidence_sha256 && selection && isolated(target, env)) {
+        try {
+            const session = sourceSession(
+                {
+                    base: directory,
+                    ref: previousSession.prepared_ref,
+                    notebook: target,
+                    digest: previousSession.evidence_sha256,
+                },
+                env,
+                options.evidenceRemote ?? evidenceClient(),
+            );
+            return finish(await session.afterCleanup(selection.catalog, submit));
+        } catch (error) {
+            if (error instanceof PreparationError) throw error;
+            throw new PreparationError('EVIDENCE_SESSION', 'Confira limpeza e seleção do notebook dedicado.', {
+                phase: 'local',
+                submission: 'unknown',
+            });
+        }
+    }
+    if (previousSession || isolated(target, env) || hasSourceOwner(directory, target)) {
         return invalid('Destino reservado para investigações com fontes.');
     }
     if (selection) {

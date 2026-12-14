@@ -66,6 +66,10 @@ test('receipt-only output preserves status and omissions without returning the s
 test('browser failures expose only known diagnostics and never fabricate an answer', () => {
     for (const [category, code] of [
         ['browser_auth', 'BROWSER_AUTH_REQUIRED'],
+        ['browser_sources_ids', 'BROWSER_SOURCES'],
+        ['browser_sources_master', 'BROWSER_SOURCES'],
+        ['browser_sources_composer', 'BROWSER_SOURCES'],
+        ['browser_sources_total', 'BROWSER_SOURCES'],
         ['browser_limit', 'OUTPUT_LIMIT'],
         ['__proto__', 'BROWSER_UI'],
         ['private-token', 'BROWSER_UI'],
@@ -79,6 +83,15 @@ test('browser failures expose only known diagnostics and never fabricate an answ
         assert.equal(result.code, code);
         assert.deepEqual(result.diagnostic, { phase: 'query', submission: 'reply_received' });
         assert.doesNotMatch(JSON.stringify(result), /private-token/);
+    }
+    for (const check_sources of [true, false]) {
+        const response = normalizeReply(
+            { status: 'error', category: 'browser_auth', before_submit: true, check_sources },
+            notebookId,
+            (v) => v,
+        );
+        assert(response.status === 'BLOQUEADO');
+        assert.equal(response.diagnostic?.submission, check_sources ? 'reply_received' : 'not_sent');
     }
     const empty = normalizeReply({ status: 'success' }, notebookId, (value) => value);
     assert('code' in empty);

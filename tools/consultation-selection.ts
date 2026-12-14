@@ -2,9 +2,10 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { STATE_VERSION, validId, type NotebookSource } from '../src/domain/publication.ts';
 import { isRecord } from '../src/shared/validation.ts';
-import { digestPattern } from './agent-communication.ts';
+import { digestPattern, validSourceGroups } from './agent-communication.ts';
 import { invalid, runtimeDirectory } from './consultation-paths.ts';
 import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
+import { catalogBytes, consultationDb, insertCatalog } from './consultation-storage.ts';
 
 const catalogLimit = 512 * 1024;
 const maxSources = 1000;
@@ -25,12 +26,11 @@ export function fingerprint(value: unknown) {
 
 export function saveCatalog(directory: string, value: object) {
     const hash = fingerprint(value);
-    const file = path.join(runtimeDirectory(directory, ['catalogs'], true), hash + '.json');
     const bytes = Buffer.from(JSON.stringify(value));
-    if (
-        bytes.length > catalogLimit ||
-        (!publishLocalExclusive(file, bytes) && !readLocalBytes(file, catalogLimit).equals(bytes))
-    )
+    if (bytes.length > catalogLimit) return invalid('Catálogo acima do limite ou divergente.');
+    if (consultationDb(directory, (db) => insertCatalog(db, hash, bytes))) return hash;
+    const file = path.join(runtimeDirectory(directory, ['catalogs'], true), hash + '.json');
+    if (!publishLocalExclusive(file, bytes) && !readLocalBytes(file, catalogLimit).equals(bytes))
         return invalid('Catálogo acima do limite ou divergente.');
     return hash;
 }
@@ -38,8 +38,9 @@ export function saveCatalog(directory: string, value: object) {
 export function loadCatalog(directory: string, hash: unknown): unknown {
     if (typeof hash !== 'string' || !digestPattern.test(hash)) return invalid('Referência de catálogo inválida.');
     try {
-        const file = path.join(runtimeDirectory(directory, ['catalogs'], false), hash + '.json');
-        const bytes = readLocalBytes(file, catalogLimit);
+        const bytes =
+            consultationDb(directory, (db) => catalogBytes(db, hash)) ??
+            readLocalBytes(path.join(runtimeDirectory(directory, ['catalogs'], false), hash + '.json'), catalogLimit);
         if (createHash('sha256').update(bytes).digest('hex') === hash) return JSON.parse(bytes.toString());
     } catch {
         /* No path or provider data in diagnostics. */
@@ -243,14 +244,7 @@ export function resolveChoice(catalog: SourceCatalog, choice: unknown, stored = 
         return invalid('Informe método, catálogo e grupos selecionados.');
     const groups = choice.groups;
     const available = catalog.groups.flatMap((g) => g.ids);
-    if (
-        (choice.method === 'single' && available.length !== 1) ||
-        (groups !== 'all' &&
-            (!Array.isArray(groups) ||
-                !groups.length ||
-                new Set(groups).size !== groups.length ||
-                groups.some((i) => !Number.isSafeInteger(i) || i < 1 || i > catalog.groups.length)))
-    )
+    if ((choice.method === 'single' && available.length !== 1) || !validSourceGroups(groups, catalog.groups.length))
         return invalid('Selecione grupos distintos do catálogo ou todas as fontes.');
     const indexes: 'all' | number[] = groups === 'all' ? groups : [...groups].sort((a, b) => a - b);
     const picked = catalog.groups.filter((_, i) => indexes === 'all' || indexes.includes(i + 1));

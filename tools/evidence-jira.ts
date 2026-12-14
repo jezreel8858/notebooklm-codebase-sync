@@ -1,16 +1,36 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { isRecord } from '../src/shared/validation.ts';
-import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
-import { check, maxAttachment, maxTotal, sha } from './evidence-content.ts';
+import { evidenceMetadata, saveOnce } from './evidence-storage.ts';
+import { check, imageType, maxAttachment, maxTotal, sha } from './evidence-content.ts';
 
 export const jiraKey = /^[A-Z][A-Z0-9_]{1,48}-[1-9]\d{0,15}$/;
 export const jiraId = /^[1-9]\d{0,19}$/;
-export function saveOnce(file: string, bytes: Buffer) {
-    check(
-        publishLocalExclusive(file, bytes) || readLocalBytes(file, bytes.length).equals(bytes),
-        'Arquivo existente divergente. Preserve a investigação.',
-    );
+
+/** Local prerequisites only. Never expose a setting, test credentials or contact the server. */
+function jiraBlockers(issue: string, env: NodeJS.ProcessEnv) {
+    const blockers: string[] = [];
+    if (!jiraKey.test(issue)) blockers.push('JIRA_KEY_INVALID');
+    if (
+        !/^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(env.EVIDENCE_JIRA_ORIGIN ?? '') ||
+        !URL.canParse(env.EVIDENCE_JIRA_ORIGIN ?? '')
+    )
+        blockers.push('JIRA_HTTPS_ORIGIN_REQUIRED');
+    if (!/^(Basic|Bearer) [^\s]+$/.test(env.EVIDENCE_JIRA_AUTHORIZATION ?? ''))
+        blockers.push('JIRA_AUTH_FORMAT_REQUIRED');
+    if (!(env.EVIDENCE_JIRA_PROJECTS ?? '').split(',').some((s) => s.trim() === issue.split('-')[0]))
+        blockers.push('JIRA_PROJECT_NOT_ALLOWED');
+    return blockers;
+}
+
+export function jiraConfigured(issue: string, env: NodeJS.ProcessEnv) {
+    return jiraBlockers(issue, env).length === 0;
+}
+
+export function imageRecoveryStatus(issue: string, env: NodeJS.ProcessEnv, platform = process.platform) {
+    const blockers = jiraBlockers(issue, env);
+    if (platform !== 'win32') blockers.unshift('WINDOWS_REQUIRED');
+    return { image_recovery: blockers.length === 0, image_recovery_blockers: blockers };
 }
 
 /** Read only selected IDs from the exact issue. Never follow attachment URLs or redirects. */
@@ -20,26 +40,19 @@ export async function collectJira(
     ids: string[],
     env: NodeJS.ProcessEnv,
     request = fetch,
+    purpose: 'operator' | 'ocr' = 'operator',
 ) {
+    const recovery = purpose === 'ocr';
     check(
         jiraKey.test(issue) &&
             ids.length > 0 &&
-            ids.length <= 32 &&
+            ids.length <= (recovery ? 3 : 32) &&
             ids.every((x) => jiraId.test(x)) &&
             new Set(ids).size === ids.length,
     );
     const origin = env.EVIDENCE_JIRA_ORIGIN;
     const authorization = env.EVIDENCE_JIRA_AUTHORIZATION;
-    check(
-        origin &&
-            /^https:\/\/[a-z0-9.-]+(?::\d+)?$/i.test(origin) &&
-            authorization &&
-            /^(Basic|Bearer) [^\s]+$/.test(authorization) &&
-            env.EVIDENCE_JIRA_PROJECTS?.split(',')
-                .map((s) => s.trim())
-                .includes(issue.split('-')[0]!),
-        'Configure a origem HTTPS, projeto e autorização Jira do operador.',
-    );
+    check(jiraConfigured(issue, env), 'Configure a origem HTTPS, projeto e autorização Jira do operador.');
     async function get(route: string, limit: number) {
         const response = await request(origin + '/rest/api/3/' + route, {
             redirect: 'error',
@@ -47,6 +60,10 @@ export async function collectJira(
             signal: AbortSignal.timeout(60000),
         });
         const stream = response.body;
+        check(
+            response.status !== 401 && response.status !== 403,
+            'Jira negou acesso. Interrompa sem repetir a leitura.',
+        );
         check(response.status === 200 && stream && !response.redirected, 'Falha na leitura seletiva do Jira.');
         let total = 0;
         const chunks: Buffer[] = [];
@@ -65,6 +82,19 @@ export async function collectJira(
         return Buffer.concat(chunks);
     }
     check(!fs.existsSync(path.join(inbox, 'jira.json')), 'Coleta já registrada. Reuse o inventário da investigação.');
+    const marker = evidenceMetadata(path.dirname(inbox), 'image-recovery');
+    if (recovery) {
+        check(
+            !fs.existsSync(path.join(inbox, '..', 'inventory.json')) &&
+                !evidenceMetadata(path.dirname(inbox), 'manifest').exists() &&
+                !fs.readdirSync(inbox).length,
+            'Preserve o inventário, a decisão e os arquivos existentes.',
+        );
+        check(
+            marker.create(Buffer.from(JSON.stringify({ issue, ids }))),
+            'Recuperação de imagem já iniciada. Não repita a coleta.',
+        );
+    } else check(!marker.exists(), 'Recuperação já iniciada. Reconcilie a investigação.');
     const raw = await get('issue/' + issue + '?fields=attachment', 2 * 1024 * 1024);
     const ticket: unknown = JSON.parse(raw.toString('utf8'));
     check(
@@ -84,6 +114,12 @@ export async function collectJira(
                 typeof item.mimeType === 'string',
         );
         const ext = path.extname(item.filename).slice(1).toLowerCase();
+        if (recovery)
+            check(
+                /^(png|jpe?g|webp)$/.test(ext) &&
+                    item.mimeType.toLowerCase() === 'image/' + ext.replace(/^jpg$/, 'jpeg'),
+                'Recuperação exige imagem com MIME compatível.',
+            );
         check(
             /^(json|ndjson|jsonl|log|txt|md|csv|png|jpe?g|webp)$/.test(ext) &&
                 /^(text\/[\w.+-]+|application\/(json|x-ndjson|octet-stream)|image\/(png|jpeg|webp))$/i.test(
@@ -97,10 +133,11 @@ export async function collectJira(
         inventory.length <= 128 &&
             new Set(inventory.map((i) => i.id)).size === inventory.length &&
             ids.every((id) => inventory.some((i) => i.id === id)) &&
-            inventory.reduce((n, i) => n + (i.size ?? 0), 0) <= maxTotal,
+            inventory.reduce((n, i) => n + (i.size ?? 0), 0) <= (recovery ? 2 * 1024 * 1024 : maxTotal),
         'Inventário Jira inconsistente ou excessivo.',
     );
     const receipts = [];
+    const staged = new Map<string, Buffer>();
     for (const item of inventory) {
         if (!item.selected) {
             receipts.push(item);
@@ -109,9 +146,16 @@ export async function collectJira(
         const bytes = await get('attachment/content/' + item.id + '?redirect=false', item.size);
         check(bytes.length === item.size, 'Anexo incompleto.');
         const file = 'jira-' + item.id + '.' + item.ext;
-        saveOnce(path.join(inbox, file), bytes);
+        if (recovery) {
+            check(imageType(bytes) === item.ext.replace('jpeg', 'jpg'), 'Assinatura da imagem divergente.');
+            staged.set(file, bytes);
+        } else saveOnce(path.join(inbox, file), bytes);
         receipts.push({ ...item, file, sha256: sha(bytes) });
     }
-    saveOnce(path.join(inbox, 'jira.json'), Buffer.from(JSON.stringify({ issue, items: receipts })));
-    return { issue, items: receipts };
+    for (const [file, bytes] of staged) saveOnce(path.join(inbox, file), bytes);
+    saveOnce(
+        path.join(inbox, 'jira.json'),
+        Buffer.from(JSON.stringify({ issue, items: receipts, ...(recovery ? { ocr: true } : {}) })),
+    );
+    return { issue, items: recovery ? receipts.filter((item) => item.selected) : receipts };
 }

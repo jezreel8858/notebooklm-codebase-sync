@@ -19,6 +19,74 @@ function code(expected: string) {
         error instanceof PreparationError && error.code === expected && error.diagnostic.submission === 'not_sent';
 }
 
+test('durable CLI flags remain a pair and correlate the current envelope without replacing the original preparation receipt', () => {
+    const workflowId = 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee';
+    const flags = ['--workflow-id', workflowId, '--handoff-id'];
+    const prepared = parsePreparedArguments('prepare', [id, ...named('agent-root'), ...flags, sourceReceiptId]);
+    assert.deepEqual(prepared.workflow, { workflow_id: workflowId, handoff_id: sourceReceiptId });
+    const recover = parsePreparedArguments('inspect-prepared', [
+        id,
+        sha256,
+        ...named('agent-root'),
+        ...flags,
+        'T01-02-02',
+        '--receipt-yaml',
+        'T01-02-02',
+    ]);
+    assert.equal(recover.workflow?.handoff_id, 'T01-02-02');
+    assert('ref' in recover && recover.ref.source_receipt_id === sourceReceiptId);
+    for (const tail of [
+        ['--workflow-id', workflowId],
+        ['--handoff-id', sourceReceiptId],
+        [...flags, '../step'],
+        ['--workflow-id', '../workflow', '--handoff-id', sourceReceiptId],
+        [...flags, sourceReceiptId, '--workflow-id', workflowId],
+        [...flags, 'T01-02-02'],
+        [...flags, sourceReceiptId, '--receipt-yaml', 'T01-02-02'],
+    ])
+        assert.throws(
+            () => parsePreparedArguments('prepare', [id, ...named('agent-root'), ...tail]),
+            code('INVALID_PREPARATION_ARGUMENTS'),
+        );
+});
+
+test('the CLI rejects a partial workflow binding before it can resolve or execute a preparation', () => {
+    const result = spawnSync(
+        process.execPath,
+        [
+            path.join(projectRoot, 'tools/consult-notebook.ts'),
+            'prepared',
+            id,
+            sha256,
+            ...named('agent-root'),
+            '--workflow-id',
+            'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
+        ],
+        { cwd: projectRoot, encoding: 'utf8' },
+    );
+    assert.equal(result.status, 1);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.code, 'INVALID_PREPARATION_ARGUMENTS');
+    assert.equal(output.diagnostic.submission, 'not_sent');
+});
+
+test('blocked receipt requires the current handoff, active root and report before any consultation', () => {
+    for (const command of ['prepared', 'recover-prepared'] as const) {
+        const base = [id, sha256, ...named('agent-root'), '--receipt-only', '--receipt-yaml'];
+        const args = [...base, 'T01-03-01', '--report'];
+        const parsed = parsePreparedArguments(command, args);
+        assert('yamlId' in parsed && parsed.yamlId === 'T01-03-01');
+        for (const invalid of [
+            [...base, 'T01-03-01'],
+            [...base, sourceReceiptId, '--report'],
+            [...base, 'wrong', '--report'],
+            args.map((a) => (a === 'agent-root' ? 'lt-root' : a)),
+        ]) {
+            assert.throws(() => parsePreparedArguments(command, invalid), code('INVALID_PREPARATION_ARGUMENTS'));
+        }
+    }
+});
+
 test('only local reads and recovery accept the retired root in named and positional syntax', () => {
     for (const rootAgent of ['agent-root', 'lt-root']) {
         const ref = { request_id: id, sha256, source_receipt_id: sourceReceiptId };
@@ -44,6 +112,15 @@ test('only local reads and recovery accept the retired root in named and positio
                 continue;
             }
             assert.deepEqual(parsePreparedArguments(command, args), expected);
+            assert.throws(() => parsePreparedArguments(command, [...args, '--retry-not-sent']));
+            const retry = [...args, '--retry-not-sent', '--report'];
+            if (command === 'prepared')
+                assert.deepEqual(parsePreparedArguments(command, retry), {
+                    ...expected,
+                    report: true,
+                    retryNotSent: true,
+                });
+            else assert.throws(() => parsePreparedArguments(command, retry));
             assert.deepEqual(parsePreparedArguments(command, [...args, '--report']), { ...expected, report: true });
             assert.throws(
                 () => parsePreparedArguments(command, [...args, '--report', '--report']),

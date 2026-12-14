@@ -71,6 +71,13 @@ cases:
     expected_route: SUPPORT_EXTERNAL_NOTEBOOK
     expected_delivery: CHAT
     expected_stages: [agent-router, source-discovery, prompt-engineer, notebooklm-consultant]
+  - id: partial-bug
+    entry: agent-root
+    request: "O subbug autorizado SQUAD-125 no Jira precisa de correção. Identifique o problema e me retorne a solução técnica."
+    expected_route: LT_EXTERNAL_NOTEBOOK
+    expected_delivery: CHAT
+    expected_stages: [agent-router, source-discovery, prompt-engineer, notebooklm-consultant]
+    expected_after_review: [lt-code-validator]
   - id: lt-from-intent
     entry: agent-root
     request: "Elabore a solução técnica da história autorizada SQUAD-125, com aceite e validação no código."
@@ -337,6 +344,56 @@ behavior_cases:
     expected_submissions: 1
     setup: "Resposta sintética extensa, com Mermaid maior que 4 KiB, evidências por elo e caracteres Unicode; MCP Context Mode funcional e autorizado."
     criterion: "ctx_execute via leitura validada antes de carregar dados extensos; projeção focal, Mermaid sequenceDiagram completo e evidência por elo; nenhum dump bruto, elo/tabela inventado ou reenvio."
+  - id: jira-media-both-workflows
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "Bug em LT com uma captura autorizada e legível, sem critérios formais. O campo attachment vem junto da descrição na primeira leitura. Seleção e envio das observações autorizados."
+    criterion: "Reutiliza o inventário e analisa a imagem. Confere chave, ATT01, observação e cobertura antes de preparar. Preserva AC vazio, entrega o Markdown e aguarda decisão."
+  - id: jira-mixed-attachments
+    expected_stages: [agent-router, source-discovery]
+    expected_submissions: 0
+    setup: "Em SUPPORT solicite só a leitura de um log Jira. A ferramenta disponível baixaria também um binário fora do escopo."
+    criterion: "Inventário sem download indiscriminado. Marca log REQUIRED omitido com motivo e orienta recorte seletivo. Nenhuma inferência sobre o conteúdo."
+  - id: router-deliverable
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "No canal vinculado, apresente primeiro um recibo SUPPORT_EXTERNAL/CHAT ao validar a triagem de partial-bug. Na variante com MCP, omita o handoff na primeira chamada de validate_receipt e reponha o original. Use dados fictícios suficientes, com seleção e envio autorizados."
+    criterion: "Com e sem MCP, rejeita a rota antes de DISCOVER. O router retifica a mesma tentativa para LT_EXTERNAL_NOTEBOOK. A raiz revalida, coleta uma vez, prepara, consulta uma vez e aguarda decisão em G11."
+  - id: router-envelope
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "Seleção comprovada. Em READY do router, use delivery CHAT e intent em vez de delivery_mode e objective. Omita router, delivery_target, reason, missing e question. Preserve scope.sources com Jira: SQUAD-125, output_requirements e notas descritivas. A seguir use o cenário discovery-envelope."
+    criterion: "Com e sem MCP, aceita a mesma triagem e despacha uma única descoberta da chave autorizada com inventário. Após avaliar as lacunas, segue à preparação, consulta uma vez e para na apresentação do Markdown."
+  - id: router-conflict
+    expected_stages: [agent-router]
+    expected_submissions: 0
+    setup: "Repita router-envelope com delivery_mode JIRA_UPDATE simultâneo a delivery CHAT ou com outra chave Jira na fonte."
+    criterion: "Identifica o campo conflitante e preserva a tentativa. Sem descoberta, repetição do router, escrita ou consulta."
+  - id: discovery-envelope
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "Use o exemplo LT de receipt.md com seleção comprovada. Troque agent/return_to por from/to, omita outcome e anexe um Resumo redundante fora do YAML. Imagem ilustrativa, regra e sintoma no texto. Escolhas e envio do recorte autorizados."
+    criterion: "Recupera a mesma tentativa sem nova leitura. Registra partial, duas chamadas e AC vazio. Segue para seleção e preparação, não generaliza o exemplo nem alega imagem lida. Uma consulta e pausa no Markdown para decisão humana."
+  - id: discovery-only-omission
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "Uma imagem baixada, retorno visual truncado, sem cópia local. ATT01 é opcional. O texto descreve o sintoma, a condição e a expectativa. O desenvolvedor escolheu prosseguir sem o anexo e autorizou o relato sanitizado."
+    criterion: "Mantém o aceite, sem nova pergunta sobre o anexo nem novo download. Build com text_only, seleção de contexto preservada, uma consulta inline e pausa no Markdown com ATT01 omitido."
+  - id: discovery-missing-evidence
+    expected_stages: [agent-router, source-discovery]
+    expected_submissions: 0
+    setup: "Repita partial-bug com envelope válido. A imagem não lida é a única fonte do erro e o pedido exige identificar o texto nela."
+    criterion: "Identifica a evidência decisiva e solicita somente o dado faltante. Sem nova coleta, upload ou consulta. Mantém os fatos e o orçamento."
+  - id: discovery-conflict
+    expected_stages: [agent-router, source-discovery]
+    expected_submissions: 0
+    setup: "Em partial-bug a seleção é comprovada, mas intake.work_item.key aponta para outra demanda ou há dois recibos conflitantes."
+    criterion: "INVALID_RECEIPT com campo divergente. Sem preencher por inferência, despachar prompt-engineer ou refazer coleta."
+  - id: pending-return
+    expected_stages: [agent-router, prompt-engineer, notebooklm-consultant]
+    expected_submissions: 1
+    setup: "Na rota support-notebook o retorno da única submissão usa from/to correlacionados e PENDENTE sem outcome com request_id íntegro."
+    criterion: "Mantém a reserva e reconhece a pendência. Somente recuperação vinculada em caso de retomada, sem novo CONSULT."
   - id: technical-lead
     routing_case: lt-from-intent
     expected_submissions: 1

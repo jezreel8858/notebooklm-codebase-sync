@@ -5,13 +5,17 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { inspectExchange } from '../tools/agent-communication.ts';
+import { inspectExchange, inspectReturn } from '../tools/agent-communication.ts';
+import { blockedConsultationReceipt } from '../tools/preparation-receipt.ts';
+import { workflowResult } from '../tools/workflow-mcp.ts';
+import { parse } from 'yaml';
 import { fingerprint, saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { consultNotebook, parseRequest } from '../tools/consultation-client.ts';
 import type { ConsultationRequest, ConsultationResult } from '../tools/consultation-client.ts';
 import { readReservedConsultation, runConsultationOnce } from '../tools/consultation-journal.ts';
 import {
     allocatePreparation,
+    canClearNotebookHistory,
     checkReview,
     reviewHistory,
     reviewSources,
@@ -23,6 +27,7 @@ import {
     prepareConsultation as publishPreparation,
     PreparationError,
     readPreparedResult,
+    resolveTurnReference,
     runPreparedConsultation as executePreparation,
 } from '../tools/consultation-preparation.ts';
 import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consultation-preparation.ts';
@@ -30,7 +35,10 @@ import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consu
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { asciiJson } from '../tools/consultation-output.ts';
 import { parsePreparedArguments } from '../tools/consultation-arguments.ts';
+import { browserWorkerEnvironment } from '../tools/consultation-browser-settings.ts';
 import { projectConsultationResult } from '../tools/consultation-projection.ts';
+import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
+import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 
 const root = 'agent-root';
 const receiptId = 'T01-02-01';
@@ -123,6 +131,283 @@ function prepare(directory: string): PreparedReference {
     return prepareConsultation(directory, id, root, receiptId).prepared_ref;
 }
 
+test('SQLite imports exact prepared bytes, selections, a sealed answer and the one-child slot', async (t) => {
+    const dir = workspace(t);
+    const base = path.resolve(dir, '../..');
+    const ref = prepare(dir);
+    const first = await executePreparation(dir, ref, root, async () => answer, linkedOptions);
+    assert.ok(first.review);
+    const id = allocatePreparation(dir).request_id;
+    const sources = ['a', 'b', 'c'].map((id) => ({ id, title: id + '.md', status: 2 }));
+    const catalog = sourceCatalog(notebookId, 'Catálogo', sources, {}, (s) => s);
+    const hash = saveCatalog(dir, catalog);
+    const write = (request: string) => {
+        const value = artifact(request);
+        Object.assign(value.receipt.result, {
+            notebook_id: notebookId,
+            source_selection: { catalog_sha256: hash, method: 'ask_questions', groups: [1, 3] },
+        });
+        draft(dir, request, value);
+        return prepareConsultation(dir, request, root, receiptId);
+    };
+    const before = write(id);
+    const child = before.prepared_ref;
+    assert.deepEqual(resolveTurnReference(dir, id), { rootAgent: root, ref: child });
+    fs.mkdirSync(path.join(dir, 'rounds'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'rounds', ref.request_id + '.next'), child.request_id + ':' + child.sha256);
+    const imported = initializeWorkflowDb(base).imported;
+    assert.equal(imported?.attempts, 1);
+    assert.equal(imported?.selections, 1);
+    assert.equal(imported?.catalogs, 1);
+    // Prove that none of the retired files is used as a fallback.
+    fs.renameSync(dir, dir + '-old');
+    consultationsDirectory(base);
+    assert.deepEqual(inspectPreparedConsultation(dir, child, root), before);
+    assert.deepEqual(resolveTurnReference(dir, id), { rootAgent: root, ref: child });
+    assert.deepEqual(await executePreparation(dir, ref, root, async () => assert.fail('replay'), linkedOptions), first);
+    assert.equal(saveCatalog(dir, catalog), hash);
+    const fresh = write(allocatePreparation(dir).request_id);
+    assert.equal(fresh.source_selection?.selected, 2);
+    assert.deepEqual(prepareConsultation(dir, fresh.prepared_ref.request_id, root, receiptId), fresh);
+    assert.ok(!fs.existsSync(path.join(dir, fresh.prepared_ref.request_id + '.prepared.json')));
+    assert.deepEqual(resolveTurnReference(dir, fresh.prepared_ref.request_id), {
+        rootAgent: root,
+        ref: fresh.prepared_ref,
+    });
+    assert.ok(!fs.existsSync(path.join(dir, 'catalogs')));
+    withWorkflowDb(base, (db) => {
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM catalogs').get()?.n, 1);
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM source_selections').get()?.n, 2);
+        assert.equal(
+            db.prepare('SELECT binding FROM consultation_rounds WHERE parent_id=?').get(ref.request_id)?.binding,
+            id + ':' + child.sha256,
+        );
+        db.prepare('UPDATE catalogs SET payload=? WHERE sha256=?').run(Buffer.from('{}'), hash);
+    });
+    assert.throws(() => inspectPreparedConsultation(dir, child, root), /alterado/);
+    assert.throws(() => resolveTurnReference(dir, id), /alterado/);
+});
+
+test('history cleanup protects other reservations, uncorrelated responses and unknown targets in either journal', async (t) => {
+    for (const sqlite of [false, true]) {
+        const dir = workspace(t);
+        if (sqlite) initializeWorkflowDb(path.resolve(dir, '../..'));
+        const ref = prepare(dir);
+        assert.equal(canClearNotebookHistory(dir, notebookId, ref.request_id), false);
+        await runPreparedConsultation(dir, ref, root, async () => {
+            assert.equal(canClearNotebookHistory(dir, notebookId, ref.request_id), true);
+            assert.equal(canClearNotebookHistory(dir, notebookId), false);
+            return answer;
+        });
+        assert.equal(canClearNotebookHistory(dir, notebookId), true);
+        const failed = prepare(dir);
+        await runPreparedConsultation(dir, failed, root, async () => ({
+            status: 'BLOQUEADO',
+            code: 'BROWSER_FRESH_CHAT',
+            message: 'chat',
+            diagnostic: { phase: 'query', submission: 'not_sent' },
+        }));
+        assert.equal(canClearNotebookHistory(dir, notebookId), true);
+        const blocked = prepare(dir);
+        await runPreparedConsultation(dir, blocked, root, async () => ({
+            status: 'BLOQUEADO',
+            code: 'BROWSER_TURN_QUESTION',
+            message: 'chat',
+            diagnostic: { phase: 'query', submission: 'reply_received' },
+        }));
+        assert.equal(canClearNotebookHistory(dir, notebookId), false);
+        const other = 'bbbbbbbb-2222-3333-4444-555555555555';
+        assert.equal(canClearNotebookHistory(dir, other), true);
+        await runConsultationOnce(dir, 'manual', async () => ({
+            status: 'PENDENTE',
+            code: 'PENDING_OR_UNKNOWN',
+            message: 'pending',
+        }));
+        assert.equal(canClearNotebookHistory(dir, other), false);
+    }
+});
+
+test('inspect-turn resolves a blocked query from SQLite without replaying the provider or changing its result', async (t) => {
+    const dir = workspace(t);
+    const base = path.resolve(dir, '../..');
+    initializeWorkflowDb(base);
+    const ref = prepare(dir);
+    assert.throws(() => resolveTurnReference(dir, '../' + ref.request_id), errorCode('INVALID_REQUEST_ID'));
+    assert.throws(
+        () => resolveTurnReference(dir, allocatePreparation(dir).request_id),
+        errorCode('PREPARATION_NOT_FOUND'),
+    );
+    const result = await runPreparedConsultation(dir, ref, root, async () => ({
+        status: 'BLOQUEADO',
+        provider: 'browser',
+        code: 'BROWSER_TURN_QUESTION',
+        message: 'correlação',
+        diagnostic: { phase: 'query', submission: 'reply_received' },
+    }));
+    const resolved = resolveTurnReference(dir, ref.request_id);
+    assert.deepEqual(resolved, { rootAgent: root, ref });
+    assert.equal(result.status, 'BLOQUEADO');
+    assert.deepEqual(readPreparedResult(base, resolved.ref, resolved.rootAgent).result, result);
+    assert.deepEqual(await runPreparedConsultation(dir, ref, root, async () => assert.fail('replay')), result);
+});
+
+test('SQLite allows one retry only after a bound pre-send failure and preserves the original recovery', async (t) => {
+    const dir = workspace(t);
+    const base = path.resolve(dir, '../..');
+    initializeWorkflowDb(base);
+    const ref = prepare(dir);
+    let count = 0;
+    const never = async () => assert.fail('unexpected replay');
+    const failed = await runConsultationOnce(
+        dir,
+        ref.request_id,
+        async () => {
+            count++;
+            return {
+                status: 'BLOQUEADO',
+                code: 'BROWSER_SOURCES',
+                message: 'local',
+                diagnostic: { submission: 'not_sent', phase: 'query' },
+            };
+        },
+        ref.sha256,
+    );
+    assert.deepEqual(await runConsultationOnce(dir, ref.request_id, never, ref.sha256), failed);
+    assert.equal(readReservedConsultation(dir, ref.request_id, '0'.repeat(64))?.status, 'BLOQUEADO');
+    const recovered = await runConsultationOnce(
+        dir,
+        ref.request_id,
+        async () => {
+            count++;
+            return answer;
+        },
+        ref.sha256,
+        true,
+    );
+    assert.deepEqual(recovered, answer);
+    assert.deepEqual(await runConsultationOnce(dir, ref.request_id, never, ref.sha256, true), answer);
+    assert.deepEqual(await runPreparedConsultation(dir, ref, root, never, true), answer);
+    assert.equal(count, 2);
+    assert.deepEqual(fs.readdirSync(dir), [ref.request_id + '.draft.json']);
+});
+
+test('an unspecified format is normalized and an external Jira key must agree with LT intake', (t) => {
+    const dir = workspace(t);
+    const publish = (key: string | null) => {
+        const { request_id: id } = allocatePreparation(dir);
+        const value = artifact(id);
+        Object.assign(value.receipt.result, {
+            workflow: 'TECHNICAL_LEAD',
+            mode: 'SOLUTION_ADVISORY',
+            route_id: 'LT_EXTERNAL_NOTEBOOK',
+            scope: { ...value.receipt.result.scope, issue_key: key },
+            output_requirements: { format: null, diagram_type: null, requirements: [] },
+            normalization: {
+                work_item: { type: 'BUG', key: 'DEMO-1', title: 'Exemplo' },
+                requirement_ids: ['R01'],
+                acceptance_ids: [],
+            },
+        });
+        draft(dir, id, value);
+        return prepareConsultation(dir, id, root, receiptId);
+    };
+    assert.throws(() => publish(null), /chave Jira/);
+    assert.throws(() => publish('DEMO-10'), /chave Jira/);
+    assert.equal(publish('DEMO-1').output_requirements.format, 'texto');
+});
+
+test('source block and read-only recovery produce correlated STOP receipts without retrying', async (t) => {
+    const dir = workspace(t);
+    const ref = prepare(dir);
+    let calls = 0;
+    const submit = async (): Promise<ConsultationResult> => {
+        calls++;
+        return {
+            status: 'BLOQUEADO',
+            code: 'BROWSER_SOURCES',
+            message: 'Seleção não confirmada: "fontes".',
+            diagnostic: { phase: 'query', submission: 'not_sent' },
+        };
+    };
+    for (const task of ['CONSULT', 'RECOVER_CONSULTATION'] as const) {
+        const recoverOnly = task === 'RECOVER_CONSULTATION';
+        const bound = await executePreparation(dir, ref, root, submit, { ...linkedOptions, recoverOnly });
+        const id = recoverOnly ? 'T01-03-02' : 'T01-03-01';
+        const message = blockedConsultationReceipt(bound, id, task);
+        const handoff = { id, from: root, to: 'notebooklm-consultant', task, payload: { prepared_ref: ref } };
+        const decision = workflowResult({
+            operation: 'validate_receipt',
+            handoff,
+            selected_agent: handoff.to,
+            message,
+        });
+        assert.equal(decision.decision, 'STOP');
+        assert('code' in decision);
+        assert.equal(decision.code, 'STAGE_BLOCKED');
+        const { receipt } = parse(message.trim().split('\n').slice(1, -1).join('\n'));
+        assert.equal(receipt.result.transport_status, 'BLOQUEADO');
+        assert.deepEqual(receipt.result.preparation.prepared_ref, ref);
+        assert.equal(receipt.diagnostic.observed, 'phase=query submission=not_sent\nSeleção não confirmada: "fontes".');
+        assert(!message.includes('Rastreie'));
+    }
+    assert.equal(calls, 1);
+});
+
+test('one explicit recovery of a proven pre-send failure keeps both results and excludes concurrent submissions', async (t) => {
+    const dir = workspace(t),
+        ref = prepare(dir);
+    const retry = { ...linkedOptions, retryNotSent: true };
+    const never = async (): Promise<ConsultationResult> => assert.fail('replay');
+    await assert.rejects(executePreparation(dir, ref, root, never, retry));
+    const failure: ConsultationResult = {
+        status: 'BLOQUEADO',
+        code: 'CANCELLED',
+        message: 'antes',
+        diagnostic: { phase: 'initialize', submission: 'not_sent' },
+    };
+    await executePreparation(dir, ref, root, async () => failure, linkedOptions);
+    assert.deepEqual((await executePreparation(dir, ref, root, never, linkedOptions)).result, failure);
+    const original = path.join(dir, ref.request_id + '.result.json');
+    const before = fs.readFileSync(original);
+    let calls = 0;
+    const run = async () => {
+        calls++;
+        return answer;
+    };
+    await Promise.all([executePreparation(dir, ref, root, run, retry), executePreparation(dir, ref, root, run, retry)]);
+    assert.equal(calls, 1);
+    assert.deepEqual(fs.readFileSync(original), before);
+    assert.deepEqual(
+        (await executePreparation(dir, ref, root, never, { ...linkedOptions, recoverOnly: true })).result,
+        answer,
+    );
+    const other = prepare(dir);
+    await executePreparation(
+        dir,
+        other,
+        root,
+        async () => ({ ...failure, diagnostic: { phase: 'query', submission: 'unknown' } }),
+        linkedOptions,
+    );
+    assert.equal((await executePreparation(dir, other, root, never, retry)).result.status, 'BLOQUEADO');
+    assert(!fs.existsSync(path.join(dir, other.request_id + '.retry.started')));
+});
+
+test('two preparations from one parent can reserve only one next round', async (t) => {
+    const dir = workspace(t),
+        ref = prepare(dir);
+    const { review } = await executePreparation(dir, ref, root, async () => answer, linkedOptions);
+    assert(review);
+    const next = () => followUp(dir, ref.request_id, review.checkpoint, 'Fatos.');
+    const first = next(),
+        other = next();
+    await executePreparation(dir, first.prepared_ref, root, async () => answer, linkedOptions);
+    await assert.rejects(
+        executePreparation(dir, other.prepared_ref, root, async () => assert.fail('second child'), linkedOptions),
+        errorCode('ROUND_ALREADY_LINKED'),
+    );
+    assert(!fs.existsSync(path.join(dir, other.prepared_ref.request_id + '.started')));
+});
 function errorCode(code: string) {
     return (error: unknown): boolean => error instanceof PreparationError && error.code === code;
 }
@@ -189,15 +474,47 @@ test('the agent selection is sealed, verified before reservation, recoverable wi
     sources[0]!.id = 'replacement';
     await assert.rejects(executePreparation(dir, ref, root, submit, options), /alterado/);
     sources[0]!.id = 'a';
-    await assert.rejects(
-        executePreparation(dir, ref, root, submit, {
-            ...options,
-            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
-        }),
-        /fresh/,
-    );
+    const manual = {
+        CONSULT_BROWSER_HISTORY: 'continue',
+        CONSULT_BROWSER_HEADLESS: 'true',
+        CONSULT_BROWSER_CLEAR_HISTORY_IDS: notebookId,
+    };
+    const withoutReport = { targetPolicy: () => policy, evidenceRemote: remote, evidenceEnv: manual };
+    await assert.rejects(executePreparation(dir, ref, root, submit, withoutReport), {
+        code: 'PREPARATION_REPORT_REQUIRED',
+        diagnostic: { phase: 'preparation', submission: 'not_sent' },
+    });
+    const misconfigured = { ...options, evidenceEnv: { ...manual, CONSULT_BROWSER_HEADLESS: 'invalid' } };
+    await assert.rejects(executePreparation(dir, ref, root, submit, misconfigured), {
+        code: 'INVALID_BROWSER_MODE',
+        diagnostic: { phase: 'preparation', submission: 'not_sent' },
+    });
     assert.equal(readReservedConsultation(dir, ref.request_id, ref.sha256), null);
-    const first = await executePreparation(dir, ref, root, submit, options);
+    const recovered = await executePreparation(dir, ref, root, submit, {
+        ...misconfigured,
+        recoverOnly: true,
+        targetPolicy: () => assert.fail(),
+    });
+    assert.deepEqual(recovered.preparation.prepared_ref, ref);
+    assert.deepEqual(recovered.preparation.source_selection, ready.source_selection);
+    assert('code' in recovered.result && recovered.result.code === 'PREPARATION_NOT_SUBMITTED');
+    await assert.rejects(executePreparation(dir, ref, root, submit, { ...options, retryNotSent: true }), {
+        code: 'PREPARATION_RETRY_UNAVAILABLE',
+    });
+    assert.deepEqual(calls, []);
+    const first = await executePreparation(
+        dir,
+        ref,
+        root,
+        (request, settings) => {
+            assert.equal(browserWorkerEnvironment(settings).CONSULT_BROWSER_HISTORY, 'fresh');
+            assert.equal(browserWorkerEnvironment(settings).CONSULT_CLEAR_NOTEBOOK, notebookId);
+            assert.equal(browserWorkerEnvironment(settings).CONSULT_CLEAR_REQUEST, ref.request_id);
+            return submit(request);
+        },
+        { ...options, evidenceEnv: manual },
+    );
+    assert.equal(manual.CONSULT_BROWSER_HISTORY, 'continue');
     assert(first.review?.source_selection?.verified);
     assert.deepEqual(reviewSources(dir, first.review.checkpoint, options.sanitizeReportQuestion).ids, ['a', 'c']);
     assert.throws(() => reviewSources(dir, first.review!.checkpoint + 'x', options.sanitizeReportQuestion));
@@ -285,7 +602,16 @@ test('three independent rounds preserve only selected context, review pauses and
     assert.equal(ready.investigation.parent_request_id, first.request_id);
     assert.deepEqual(inspectPreparedConsultation(dir, second, root), ready);
     assert.doesNotMatch(JSON.stringify(ready), /concorrência/);
-    const next = await executePreparation(dir, second, root, submit, linkedOptions);
+    const next = await executePreparation(
+        dir,
+        second,
+        root,
+        (request, settings) => {
+            assert.equal(settings.history, 'fresh');
+            return submit(request);
+        },
+        { ...linkedOptions, evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' } },
+    );
     assert(next.review);
     const third = followUp(dir, first.request_id, next.review.checkpoint, 'Rodada 1 A03 e lacuna da rodada 2.');
     const end = await executePreparation(dir, third.prepared_ref, root, submit, linkedOptions);
@@ -359,15 +685,8 @@ test('follow-up rejects foreign investigations, scope drift, unsafe context and 
         return answer;
     };
     await assert.rejects(
-        executePreparation(dir, next, root, send, {
-            ...linkedOptions,
-            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
-        }),
-        errorCode('INVALID_PREPARATION'),
-    );
-    await assert.rejects(
         executePreparation(dir, next, root, send, { targetPolicy: () => defaultPolicy }),
-        errorCode('INVALID_PREPARATION'),
+        errorCode('PREPARATION_REPORT_REQUIRED'),
     );
     fs.appendFileSync(path.join(dir, 'reports', ref.request_id + '.md'), 'alterado');
     await assert.rejects(executePreparation(dir, next, root, send, linkedOptions), errorCode('INVALID_CHECKPOINT'));
@@ -548,6 +867,23 @@ test('review delivers the full sanitized Markdown and native evidence to the act
         };
         const receipt = { id: handoff.id, task, agent: handoff.to, return_to: root, outcome: 'partial', result };
         assert.equal(inspectExchange(handoff, receipt), 'AWAITING_USER_DECISION');
+        const observed = { id: handoff.id, task, from: handoff.to, to: root, result };
+        assert.equal(inspectReturn(handoff, handoff.to, observed), 'AWAITING_USER_DECISION');
+        assert.equal(
+            inspectReturn(handoff, handoff.to, { ...observed, result: { ...result, status: 'OK' } }),
+            'AWAITING_USER_DECISION',
+        );
+        assert.equal(
+            inspectReturn(handoff, handoff.to, { ...observed, result: { ...result, review: null } }),
+            'INVALID_RECEIPT',
+        );
+        assert.equal(
+            inspectReturn(handoff, handoff.to, {
+                ...observed,
+                result: { ...result, review: { ...review, released_stages: ['lt-code-validator'] } },
+            }),
+            'INVALID_RECEIPT',
+        );
         assert.equal(
             inspectExchange(handoff, { ...receipt, outcome: 'completed', result: { ...result, status: 'OK' } }),
             'AWAITING_USER_DECISION',
@@ -886,6 +1222,31 @@ test('bound reservation protects concurrent submissions, read-only recovery and 
     assert.equal('code' in mismatch && mismatch.code, 'PREPARATION_BINDING_MISMATCH');
     const unbound = await runConsultationOnce(directory, ref.request_id, fail);
     assert.equal('code' in unbound && unbound.code, 'PREPARATION_BINDING_MISMATCH');
+});
+
+test('orphaned retry files never authorize a new first reservation', async (t) => {
+    const directory = workspace(t);
+    for (const suffix of ['.retry.started', '.retry.result.json']) {
+        const ref = prepare(directory);
+        fs.writeFileSync(path.join(directory, ref.request_id + suffix), 'orphan');
+        let calls = 0;
+        for (const recoverOnly of [true, false]) {
+            const result = await runPreparedConsultation(
+                directory,
+                ref,
+                root,
+                async () => {
+                    calls++;
+                    return answer;
+                },
+                recoverOnly,
+            );
+            assert('code' in result && result.code === 'PREPARATION_BINDING_MISMATCH');
+            assert.equal(result.diagnostic?.submission, 'unknown');
+        }
+        assert.equal(calls, 0);
+        assert(!fs.existsSync(path.join(directory, ref.request_id + '.started')));
+    }
 });
 
 test('legacy manual reservation and prepared recovery retain existing no-replay behavior', async (t) => {

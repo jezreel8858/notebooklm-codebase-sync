@@ -8,6 +8,7 @@ export type BrowserFailureCode =
     | 'browser_auth'
     | 'browser_target'
     | 'browser_fresh_chat'
+    | 'browser_history_protected'
     | 'browser_history_unstable'
     | 'browser_draft_present'
     | 'browser_history_changed'
@@ -18,6 +19,10 @@ export type BrowserFailureCode =
     | 'browser_turn_newness'
     | 'browser_chat_layout'
     | 'browser_sources'
+    | 'browser_sources_ids'
+    | 'browser_sources_master'
+    | 'browser_sources_composer'
+    | 'browser_sources_total'
     | 'browser_ui'
     | 'browser_timeout'
     | 'browser_limit';
@@ -35,7 +40,7 @@ export interface BrowserSnapshot {
     answer: string;
     codeBlocks: string[];
     codeDisplayTexts?: string[];
-    history?: { policy: BrowserHistoryPolicy; previousUserTurns: number; previousAnswers: number };
+    history?: { policy: BrowserHistoryPolicy; previousUserTurns: number; previousAnswers: number; cleared?: boolean };
     references: Array<{ text: string; label: string | null }>;
     complete: boolean;
 }
@@ -369,7 +374,12 @@ export function renderBrowserAnswer(snapshot: BrowserSnapshot) {
 }
 
 /** Stability alone is not completion. Require a positive, answer-scoped UI completion signal. */
-export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clock: BrowserClock = realClock) {
+export async function queryBrowserChat(
+    chat: BrowserChat,
+    timeoutMs: number,
+    clock: BrowserClock = realClock,
+    beforeSubmit?: () => void,
+) {
     const started = clock.now();
     const deadline = started + timeoutMs;
     const checkDeadline = (): void => {
@@ -382,6 +392,7 @@ export async function queryBrowserChat(chat: BrowserChat, timeoutMs: number, clo
     }
     // Exactly one submit attempt. No retries even if the click or subsequent observation fails.
     const sending = clock.now();
+    beforeSubmit?.();
     await chat.submit();
     let previous = '';
     let stable = 0;
