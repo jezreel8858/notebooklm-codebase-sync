@@ -1,10 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import type { DatabaseSync } from 'node:sqlite';
+import { transaction } from '../src/infrastructure/persistence/workflow-db.ts';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { blocked, isConsultationDiagnostic, type ConsultationResult } from './consultation-client.ts';
 import { CONSULTATION_MAX_RESULT_BYTES } from './consultation-output.ts';
 import { consultationDb, recordDuration } from './consultation-storage.ts';
+import { workflowContractHash } from './workflow-contract-version.ts';
 
 /** Read a bounded regular file and reject symbolic links or a changed file identity. */
 export function readLocalBytes(file: string, limit: number): Buffer {
@@ -136,6 +140,90 @@ function reservationMarker(binding?: string): string {
     return binding === undefined ? 'RESERVED\n' : 'RESERVED\n' + binding + '\n';
 }
 
+export function recoverableTurn(result: ConsultationResult) {
+    return (
+        result.status === 'BLOQUEADO' &&
+        result.provider === 'browser' &&
+        result.diagnostic?.phase === 'query' &&
+        result.diagnostic.submission === 'reply_received' &&
+        ['BROWSER_TURN_CORRELATION', 'BROWSER_TURN_QUESTION', 'BROWSER_TURN_ORDER', 'BROWSER_TURN_NEWNESS'].includes(
+            result.code,
+        )
+    );
+}
+
+function recoveryDigest(name: string, marker: string, original: string, result: string) {
+    return createHash('sha256')
+        .update(JSON.stringify([name, marker, original, result]))
+        .digest('hex');
+}
+
+// Only the current durable recovery may add an observation. Check before
+// opening the browser and again in the write transaction after confirmation.
+export function canRecoverTurn(directory: string, name: string, binding: string) {
+    return consultationDb(directory, (db) => recoveryOwner(db, name, binding));
+}
+function recoveryOwner(db: DatabaseSync, name: string, binding: string) {
+    return !!db
+        .prepare(
+            `
+        SELECT 1 FROM workflow_preparations p JOIN investigations i ON p.workflow_id=i.id
+        WHERE p.request_id=? AND p.preparation_sha256=? AND i.status='RECOVER_ONLY' AND i.contract_sha256=?
+    `,
+        )
+        .get(name, binding, workflowContractHash());
+}
+
+/** Operator-confirmed history is a separate, limited observation. Never replace a send or its failure. */
+export function saveRecoveredTurn(
+    directory: string,
+    name: string,
+    binding: string,
+    original: ConsultationResult,
+    result: ConsultationResult,
+) {
+    const marker = reservationMarker(binding);
+    const bytes = JSON.stringify(result);
+    if (
+        !recoverableTurn(original) ||
+        result.status !== 'PARCIAL' ||
+        result.provider !== 'browser' ||
+        !result.answer.trim() ||
+        Buffer.byteLength(bytes) > CONSULTATION_MAX_RESULT_BYTES
+    )
+        throw new Error('Recuperação inválida.');
+    const saved = consultationDb(directory, (db) =>
+        transaction(db, () => {
+            if (!recoveryOwner(db, name, binding)) throw new Error('Retomada incompatível com o fluxo.');
+            const row = db
+                .prepare(
+                    'SELECT marker,retry,status,result FROM consultations WHERE request_id=? ORDER BY retry DESC LIMIT 1',
+                )
+                .get(name);
+            if (
+                row?.marker !== marker ||
+                row.status !== 'BLOQUEADO' ||
+                typeof row.result !== 'string' ||
+                !isDeepStrictEqual(parseJournalResult(JSON.parse(row.result)), original)
+            )
+                throw new Error('Reserva alterada. Preserve o resultado original.');
+            db.exec(`CREATE TABLE IF NOT EXISTS consultation_recoveries (
+            request_id TEXT PRIMARY KEY, retry INTEGER NOT NULL, result TEXT NOT NULL, digest TEXT NOT NULL,
+            recorded_at INTEGER NOT NULL, FOREIGN KEY(request_id,retry) REFERENCES consultations(request_id,retry)
+        ) STRICT`);
+            db.prepare('INSERT INTO consultation_recoveries VALUES (?,?,?,?,?)').run(
+                name,
+                row.retry!,
+                bytes,
+                recoveryDigest(name, marker, row.result, bytes),
+                Date.now(),
+            );
+            return true;
+        }),
+    );
+    if (!saved) throw new Error('Recuperação de histórico exige a reserva SQLite.');
+}
+
 /** Read only existing reservation/result; a prepared result is never returned with a different binding. */
 function readAttempt(directory: string, name: string, binding?: string, retry = false): ConsultationResult | null {
     if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error('Identificador de consulta inválido.');
@@ -156,6 +244,27 @@ function readAttempt(directory: string, name: string, binding?: string, retry = 
             throw new Error('Resultado local inválido.');
         const result = parseJournalResult(JSON.parse(row.result));
         if (result.status !== row.status) throw new Error('Estado da consulta divergente.');
+        if (
+            binding &&
+            recoverableTurn(result) &&
+            db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='consultation_recoveries'").get()
+        ) {
+            const recovered = db
+                .prepare('SELECT result,digest FROM consultation_recoveries WHERE request_id=? AND retry=?')
+                .get(name, Number(retry));
+            if (recovered) {
+                if (
+                    typeof recovered.result !== 'string' ||
+                    Buffer.byteLength(recovered.result) > CONSULTATION_MAX_RESULT_BYTES ||
+                    recovered.digest !== recoveryDigest(name, marker, row.result, recovered.result)
+                )
+                    throw new Error('Recuperação divergente. Preserve a reserva.');
+                const observation = parseJournalResult(JSON.parse(recovered.result));
+                if (observation.status !== 'PARCIAL' || observation.provider !== 'browser')
+                    throw new Error('Recuperação inválida.');
+                return observation;
+            }
+        }
         return result;
     });
     if (stored !== undefined) return stored;

@@ -3,6 +3,9 @@ import { sourceGroups, sourceRows, type GroupMaster } from './consultation-brows
 import fs from 'node:fs';
 import path from 'node:path';
 import { createRequire } from 'node:module';
+import { setTimeout as delay } from 'node:timers/promises';
+import { isDeepStrictEqual } from 'node:util';
+import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 import { acquireLock, commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import {
@@ -15,6 +18,7 @@ import {
     correlateBrowserTranscript,
     compareBrowserQuestion,
     matchesBrowserInput,
+    renderBrowserAnswer,
     isComposerGenerating,
     summarizeBrowserTranscript,
     type BrowserChat,
@@ -26,7 +30,7 @@ import {
     type ComposerState,
 } from './consultation-browser-core.ts';
 import { hasErrorCode } from '../src/shared/validation.ts';
-import type { ConsultationRequest } from './consultation-client.ts';
+import { normalizeReply, type ConsultationRequest } from './consultation-client.ts';
 import {
     browserChatDom,
     inspectBrowserAnswer,
@@ -535,6 +539,83 @@ async function clickSend(
 /** The same DOM observation serves read-only diagnostics and final-answer capture. */
 function inspectAnswer(answer: Locator, capture: boolean) {
     return answer.evaluate(inspectBrowserAnswer, { selectors: browserChatDom, capture });
+}
+
+/** Read only the unique, complete final pair. Content alone cannot attribute an old turn. */
+async function historicalTurn(page: Page, notebookId: string, expectedQuestion: string) {
+    const composer = page.locator(ui.question);
+    await uniqueVisible(composer);
+    const capture = async () => {
+        checkTarget(page, notebookId);
+        if (!knownLayout(await readChatLayout(page)) || !(await composerIdle(composer)))
+            throw new BrowserFailure('browser_history_unstable');
+        const turns = await observeTranscript(page, expectedQuestion);
+        const { matchingUsers, latestUserMatches, latestAnswerIndex, userTurns } = summarizeBrowserTranscript(turns);
+        if (matchingUsers !== 1 || !latestUserMatches || latestAnswerIndex === null)
+            throw new BrowserFailure('browser_turn_correlation');
+        const candidate = page.locator(ui.answers).nth(latestAnswerIndex);
+        if (
+            !(await page
+                .locator(ui.userTurns)
+                .nth(userTurns - 1)
+                .isVisible()) ||
+            !(await candidate.isVisible())
+        )
+            throw new BrowserFailure('browser_turn_correlation');
+        const snapshot = await inspectAnswer(candidate, true);
+        checkTarget(page, notebookId);
+        if (
+            !snapshot.complete ||
+            JSON.stringify(await observeTranscript(page, expectedQuestion)) !== JSON.stringify(turns)
+        )
+            throw new BrowserFailure('browser_history_unstable');
+        if (Buffer.byteLength(JSON.stringify(snapshot)) > CONSULTATION_MAX_TRANSPORT_BYTES)
+            throw new BrowserFailure('browser_limit');
+        return { turns, snapshot };
+    };
+    const first = await capture();
+    for (let i = 0; i < 2; i++) {
+        await delay(500);
+        if (JSON.stringify(first) !== JSON.stringify(await capture()))
+            throw new BrowserFailure('browser_history_unstable');
+    }
+    return first.snapshot;
+}
+
+export async function recoverBrowserTurn(
+    page: Page,
+    target: string,
+    question: string,
+    originalCode: string,
+    confirm: () => Promise<boolean>,
+    sanitize: (text: string) => string,
+) {
+    const candidate = await historicalTurn(page, target, question);
+    if (!(await confirm())) return;
+    if (!isDeepStrictEqual(candidate, await historicalTurn(page, target, question)))
+        throw new BrowserFailure('browser_history_changed');
+    const rendered = renderBrowserAnswer(candidate);
+    const observation = normalizeReply(
+        {
+            status: 'success',
+            partial: true,
+            answer: rendered.answer,
+            references: candidate.references,
+            browser_capture: {
+                capture_version: 1,
+                capture_integrity: 'LIMITED',
+                response_complete: true,
+                request_attribution: 'OPERATOR_CONFIRMED',
+                original_code: originalCode,
+                code_blocks: candidate.codeBlocks,
+                unplaced_code_blocks: rendered.unplacedBlocks,
+            },
+        },
+        target,
+        sanitize,
+    );
+    if (observation.status !== 'PARCIAL') throw new BrowserFailure('browser_ui');
+    return { ...observation, provider: 'browser' as const };
 }
 
 /** Read-only check. No fresh-chat click, source changes, prompt, or query. */

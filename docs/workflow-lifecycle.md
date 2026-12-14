@@ -10,7 +10,7 @@ Conserve objetivo, escopo, revisão, escolhas e decisões humanas necessárias. 
 
 O serviço verifica correlação, revisão, ordem e conteúdo declarado. Os campos `agent` e `selected_agent` não autenticam o perfil executado nem uma aprovação humana. A seleção e os controles de acesso efetivos pertencem ao host. Só a evidência do executor pertinente comprova um efeito externo. SQLite não torna atômicos um commit local e uma chamada ao Jira, NotebookLM ou host.
 
-O fluxo fixa o hash das regras na criação. Se o checkout mudar com o servidor aberto, o MCP confere a revisão em disco e encaminha a chamada ainda não executada a um processo limpo. Uma demanda nova usa as regras atualizadas. Em fluxo existente, `WORKFLOW_CONTRACT_CHANGED` bloqueia alterações. Use `resume_workflow` para conferir o estado e retome na revisão original. Reiniciar o servidor não migra o fluxo.
+O fluxo fixa o hash das regras na criação. Se o checkout mudar com o servidor aberto, o MCP confere a revisão em disco e encaminha a chamada ainda não executada a um processo limpo. Uma demanda nova usa as regras atualizadas. Em fluxo existente, `WORKFLOW_CONTRACT_CHANGED` bloqueia alterações. A raiz confere a compatibilidade com `resume_workflow` conforme a seção de retomada. Reiniciar o servidor apenas atualiza as ferramentas disponíveis.
 
 Em `WORKFLOW_CONTRACT_UNAVAILABLE` ou `WORKFLOW_RELOAD_FAILED`, confira a atualização do checkout confiável e reinicie o MCP. Se a criação ficou sem confirmação, repita `start` com os mesmos `start_key` e `payload`. Para as demais operações, confira o estado salvo antes de agir. Nunca repita um despacho por perda de resposta.
 
@@ -68,6 +68,10 @@ Em repetição da mesma gravação, preserve os mesmos vínculos e conteúdo. Re
 
 Na perda de contexto, a raiz chama `resume_workflow` com o `workflow_id` exato. A projeção contém a etapa, a revisão, a tentativa pendente, referências, resumo e `attention` quando há pergunta, diagnóstico ou revisão humana. Com retorno salvo ainda não aceito, registre o `result_ref`; não repita o especialista. Sem ID confiável, solicite a referência da demanda. Não selecione o fluxo mais recente por suposição.
 
+Ao pedir nova tentativa após atualização, use `resume_workflow` antes de delegar. Se vier `contract_upgrade`, passe esse objeto intacto a `prepare_workflow` (operação `upgrade`). O serviço confere revisão e os dois hashes autorizados. `UPGRADED` preserva etapa, revisão, resultados e decisões. Não despache nessa resposta. Confira `pending_attempt` antes de usar `next`. Registre `RESULT_READY` pela referência já salva. Uma reserva aberta passa a `UNCERTAIN` e requer reconciliação. Se a resposta se perder, confira `resume_workflow` novamente. Se o conflito persistir sem oferta, preserve o fluxo e solicite uma versão compatível.
+
+“Tente novamente” retoma a etapa pendente da mesma demanda. Use a tarefa que o serviço indicar. Não volte a uma etapa aceita, não refaça a triagem e não crie outra demanda para repetir um efeito. Em `AWAITING_USER_DECISION`, preserve a pausa de avaliação.
+
 Uma tentativa pendente sem resultado não comprova que o host deixou de executar. Use `prepare_workflow` com `operation: reconcile`, revisão, `handoff_id` e `disposition: unknown` para preservar a incerteza. `disposition: not_run` exige `evidence` da não execução; timeout, ausência de resposta ou silêncio não bastam. A reconciliação não apaga nem repete efeitos externos. Use o journal e a recuperação do executor, quando aplicáveis.
 
 Após `STOP`, `CHECK_GAPS`, `WAIT_FOR_ANSWER` ou `WAIT_FOR_AUTHORIZATION`, `next` exige `resolution` não vazia com a correção ou decisão observada. Em `WAIT_FOR_ANSWER`, envie a resposta humana em `payload.user_answer`. Para `NEEDS_SELECTION`, inclua o mesmo `payload.catalog_sha256` do recibo pendente. Para `NEEDS_CLARIFICATION`, o serviço acrescenta a resposta à pergunta de origem no histórico e incrementa a rodada. Se fornecer o histórico completo, preserve o prefixo e a correlação com o handoff. A justificativa não autentica aprovação nem substitui a validação.
@@ -77,6 +81,8 @@ Se `REFINE_PROMPT` publicou a preparação e o retorno se perdeu, confira a `pre
 Em `RECOVER_ONLY` na etapa de consulta, reserve primeiro `RECOVER_CONSULTATION` com a mesma `prepared_ref`. Somente depois de aceitar esse retorno, corrigir a causa e confirmar pelo estado local que não houve envio, solicite `next` com `task: CONSULT`, a mesma referência e `resolution`. O serviço verifica essa exceção. O relato do agente ou a reserva da etapa não comprovam ausência de submissão.
 
 Se o journal original registra `BLOQUEADO` com `submission: not_sent` elegível, essa retomada exige `payload.retry_not_sent: true` e nenhuma segunda tentativa já reservada. Ela permite apenas a tentativa adicional prevista pelo helper. Se a recuperação comprova `PREPARATION_NOT_SUBMITTED`, use a mesma referência sem a flag. PENDENTE, efeito incerto ou recuperação não aceita não liberam envio. Pedido exclusivo de recuperação termina na leitura; cancelamento exige nova solicitação humana antes de consultar.
+
+Se a própria recuperação devolveu `BROWSER_TURN_*` após envio, reler o mesmo erro não aplica o novo comparador à conversa. Oriente o operador a conferir a [conversa original](notebooklm-web-parity.md#recuperar-uma-conversa-após-falha-de-correlação) com `node tools/consultation-browser-worker.ts recover-turn <request_id>`, usando o ID da `prepared_ref`. Só o operador pode reconhecer o par no Chrome. Após a confirmação e gravação local, use `next` sem payload para reservar outra `RECOVER_CONSULTATION`. Registre o retorno parcial e pare em G11. Sem confirmação ou com ambiguidade, preserve a reserva e informe o impedimento.
 
 Em `APPLY` ou `PUBLISH_PR`, falha ou retorno parcial não provam ausência de efeito. `RECONCILE_ONLY` permite somente `RECONCILE_PUBLICATION` ou `RECONCILE_PR`, com o alvo e os dados originais, para leitura e conferência. `resolution` não libera outro envio nem transforma timeout em não execução.
 
@@ -91,6 +97,8 @@ Os IDs do workflow ficam fora do payload de `CONSULT` e `RECOVER_CONSULTATION`: 
 Acrescente `--retry-not-sent` somente quando o handoff reservado de CONSULT contiver `payload.retry_not_sent: true`. O helper confere a correspondência entre a flag e o handoff; não adicione nem retire a flag para contornar uma rejeição. RECOVER_CONSULTATION nunca usa essa opção.
 
 ## Ativação e compatibilidade
+
+Na manutenção, confira as mudanças de regras, armazenamento, vínculos e efeitos antes de declarar compatibilidade em `tools/workflow-upgrades.json`. O campo `to` é o hash exato devolvido por `workflowContractHash()` no checkout de destino. Inclua em `from` apenas versões revisadas que preservam a interpretação dos dados existentes. Para uma versão incompatível, remova a origem da lista. A transição registra os dois hashes e a revisão em `workflow_upgrades` na mesma transação.
 
 Atualize o checkout, migre o armazenamento e reinicie o MCP conforme [armazenamento local](workflow-storage.md). Habilite `prepare_workflow`, `record_workflow`, `resume_workflow`, `check_workflow` e `read_workflow_context` para a raiz. Especialistas recebem somente `read_workflow_context` e `submit_workflow_result` do serviço, além das ferramentas de domínio já autorizadas.
 

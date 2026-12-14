@@ -12,7 +12,7 @@ import {
 import { compareBrowserQuestion, matchesBrowserInput, queryBrowserChat } from './consultation-browser-core.ts';
 import { literal } from './evidence-content.ts';
 import { sourceControls, sourceIdentityCheck } from './consultation-browser-sources.ts';
-import { browserChat, checkBrowserNotebook } from './consultation-browser-ui.ts';
+import { browserChat, checkBrowserNotebook, recoverBrowserTurn } from './consultation-browser-ui.ts';
 import { browserReadiness } from './consultation-browser-preflight.ts';
 import { browserSettings } from './consultation-browser-settings.ts';
 
@@ -259,6 +259,42 @@ async function verifySubmitSelection(page: SmokePage) {
         { text: '1', label: 'Fonte 1' },
     ]);
     assert.equal(await chat.restoreSources?.(), 'RESTORED');
+    const recover = (confirm = async () => true, target = request.notebookId, question = request.question) =>
+        recoverBrowserTurn(local, target, question, 'BROWSER_TURN_QUESTION', confirm, (s) =>
+            s.replace('verificado.', 'sanitizado.'),
+        );
+    const historical = await recover();
+    assert(historical);
+    assert.equal(historical.status, 'PARCIAL');
+    assert.equal(historical.answer.includes('TEST-123 [2] sanitizado.'), true);
+    assert.deepEqual(JSON.parse(historical.evidence).references, result.references);
+    assert.equal(JSON.parse(historical.evidence).browser_capture.request_attribution, 'OPERATOR_CONFIRMED');
+    assert.equal(await recover(async () => false), undefined);
+    assert.equal(await submitted(), 1);
+    await assert.rejects(recover(undefined, 'another'), /browser_target/);
+    await assert.rejects(recover(undefined, request.notebookId, request.question + '!'), /browser_turn_correlation/);
+    await assert.rejects(
+        recover(async () => {
+            await page.setContent(inlineCard + answer + html);
+            return true;
+        }),
+        /browser_history_changed/,
+    );
+    for (const invalid of [
+        inlineCard + answer + inlineCard + answer,
+        inlineCard + answer + answer,
+        inlineCard + answer + user,
+        inlineCard,
+    ]) {
+        await page.setContent(invalid + html);
+        await assert.rejects(recover(), /browser_turn_correlation/);
+        assert.equal(await submitted(), 0);
+    }
+    await page.setContent(inlineCard + answer + html);
+    await page.locator('textarea').fill('rascunho');
+    await assert.rejects(recover(), /browser_history_unstable/);
+    assert.equal(await page.locator('textarea').inputValue(), 'rascunho');
+    assert.equal(await submitted(), 0);
     await verifyInlineQuestion(page);
     const changed = browserChat(local, request, 'fresh');
     await changed.prepare();

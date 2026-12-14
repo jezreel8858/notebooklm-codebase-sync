@@ -230,6 +230,11 @@ export function consultationReport(
         '- Origem `' + rootAgent + '` · recibo `' + ref.source_receipt_id + '`',
         '- Notebook `' + result.notebookId + '`',
         '- Transporte `' + result.status + '` · captura `' + integrity + '`',
+        ...(capture?.request_attribution === 'OPERATOR_CONFIRMED'
+            ? [
+                  '- Histórico recuperado sem reenvio. O operador reconheceu o par. O provedor não confirmou o vínculo com a tentativa nem a seleção original de fontes.',
+              ]
+            : []),
         ...(result.provider === 'browser'
             ? [
                   '- A captura web preserva o conteúdo renderizado. O Markdown nativo e o vínculo das citações às fontes dependem do que o provedor disponibilizou.',

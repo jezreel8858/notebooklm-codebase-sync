@@ -23,7 +23,12 @@ import {
     readPreparedResult,
     runPreparedConsultation,
 } from '../tools/consultation-preparation.ts';
-import { readReservedConsultation, retryable } from '../tools/consultation-journal.ts';
+import {
+    canRecoverTurn,
+    readReservedConsultation,
+    retryable,
+    saveRecoveredTurn,
+} from '../tools/consultation-journal.ts';
 import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { blocked, type ConsultationResult } from '../tools/consultation-client.ts';
 import type { WorkflowBinding } from '../tools/workflow-binding.ts';
@@ -809,6 +814,122 @@ test('an uncertain live consultation recovers its original journal through a new
         release(answer);
         await original;
     }
+});
+
+test('a blocked browser turn survives a failed recovery and release change, then reaches G11 without a second send', async (t) => {
+    const { root, directory, rpc, accept, consultation, consultant, ref, remote } = throughPreparation(t);
+    const { workflow_id } = consultant;
+    let sends = 0;
+    const options = { targetPolicy: () => policy, evidenceRemote: remote, sanitizeReportQuestion: (s: string) => s };
+    const first = await runPreparedConsultation(
+        directory,
+        ref,
+        'agent-root',
+        async () => {
+            sends++;
+            return {
+                ...blocked('BROWSER_TURN_QUESTION', 'Divergência após envio.', {
+                    phase: 'query',
+                    submission: 'reply_received',
+                }),
+                provider: 'browser',
+            };
+        },
+        { ...options, workflow: consultant },
+    );
+    const waiting = accept(
+        consultation,
+        receiptFromYaml(blockedConsultationReceipt(first, consultant.handoff_id, 'CONSULT')),
+        'RECOVER_ONLY',
+    );
+    const next = (state: Fields, args: Fields = {}) =>
+        rpc('prepare_workflow', { operation: 'next', workflow_id, revision: revision(state), ...args });
+    const readOnly = async (reservation: Fields) => {
+        assert.equal(object(reservation.dispatch).task, 'RECOVER_CONSULTATION');
+        return runPreparedConsultation(directory, ref, 'agent-root', async () => assert.fail('no second send'), {
+            ...options,
+            workflow: binding(reservation),
+            recoverOnly: true,
+        });
+    };
+    const retry = next(waiting);
+    const unchanged = await readOnly(retry);
+    assert.deepEqual(unchanged.result, first.result);
+    const blockedAgain = accept(
+        retry,
+        receiptFromYaml(blockedConsultationReceipt(unchanged, binding(retry).handoff_id, 'RECOVER_CONSULTATION')),
+        'RECOVER_ONLY',
+    );
+    assert.match(String(object(object(blockedAgain.history).attention).next_step), /recover-turn/);
+    withWorkflowDb(root, (db) =>
+        db
+            .prepare('UPDATE investigations SET contract_sha256=? WHERE id=?')
+            .run('fd9ffc3a2386b6928edd8e5967dd5a10bf6c3136d395a0e68fdf8aa79793de4c', workflow_id),
+    );
+    assert.equal(next(blockedAgain).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
+    assert.equal(canRecoverTurn(directory, ref.request_id, ref.sha256), false);
+    const resumed = rpc('resume_workflow', { workflow_id });
+    const upgraded = rpc('prepare_workflow', object(resumed.contract_upgrade), true);
+    assert.equal(upgraded.decision, 'UPGRADED');
+    assert.equal(upgraded.can_dispatch, false);
+    assert.deepEqual(upgraded.history, JSON.parse(JSON.stringify(blockedAgain.history)));
+    assert.equal(canRecoverTurn(directory, ref.request_id, ref.sha256), true);
+    const force = { task: 'CONSULT', payload: { retry_not_sent: true }, resolution: 'Correção instalada.' };
+    assert.equal(next(upgraded, force).workflow_error, 'WORKFLOW_RETRY_UNAVAILABLE');
+    const partial: ConsultationResult = {
+        ...answer,
+        status: 'PARCIAL',
+        provider: 'browser',
+        evidence: JSON.stringify({
+            browser_capture: {
+                capture_version: 1,
+                capture_integrity: 'LIMITED',
+                request_attribution: 'OPERATOR_CONFIRMED',
+            },
+        }),
+    };
+    const save = (value: ConsultationResult, sha = ref.sha256) =>
+        saveRecoveredTurn(directory, ref.request_id, sha, unchanged.result, value);
+    assert.throws(() => save(answer));
+    assert.throws(() => save(partial, 'a'.repeat(64)));
+    save(partial);
+    assert.throws(() => save(partial));
+    assert.equal(next(upgraded, force).workflow_error, 'WORKFLOW_RETRY_UNAVAILABLE');
+    const reservation = next(upgraded);
+    assert.notEqual(binding(reservation).handoff_id, binding(retry).handoff_id);
+    const recovered = await readOnly(reservation);
+    assert.deepEqual(recovered.result, partial);
+    assert(recovered.review);
+    assert.equal(recovered.review.source_selection?.verified, false);
+    assert.equal(recovered.review.report.capture_integrity, 'LIMITED');
+    assert.match(fs.readFileSync(path.join(root, recovered.review.report.path), 'utf8'), /operador reconheceu/);
+    const done = accept(
+        reservation,
+        envelope(
+            binding(reservation),
+            'notebooklm-consultant',
+            'RECOVER_CONSULTATION',
+            {
+                status: 'PARCIAL',
+                transport_status: 'PARCIAL',
+                request_id: ref.request_id,
+                review: recovered.review,
+            },
+            'partial',
+        ),
+        'AWAITING_USER_DECISION',
+    );
+    assert.equal(next(done).workflow_error, 'WORKFLOW_WAITING');
+    assert.equal(canRecoverTurn(directory, ref.request_id, ref.sha256), false);
+    assert.equal(sends, 1);
+    withWorkflowDb(root, (db) => {
+        const journal = db.prepare('SELECT status,result FROM consultations WHERE request_id=?').all(ref.request_id);
+        assert.equal(journal.length, 1);
+        assert.equal(journal[0]?.status, 'BLOQUEADO');
+        assert.equal(JSON.parse(String(journal[0]?.result)).code, 'BROWSER_TURN_QUESTION');
+        db.prepare("UPDATE consultation_recoveries SET result='{}'").run();
+    });
+    assert.throws(() => readPreparedResult(root, ref, 'agent-root'), /divergente/);
 });
 
 test('a confirmed pre-reservation failure can consult the same reference only after local recovery and explicit resolution', async (t) => {

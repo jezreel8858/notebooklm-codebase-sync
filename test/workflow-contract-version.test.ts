@@ -4,6 +4,22 @@ import path from 'node:path';
 import test from 'node:test';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { workflowContractHash } from '../tools/workflow-contract-version.ts';
+import { reviewedUpgrade } from '../tools/workflow-upgrades.ts';
+
+test('migration policy fails closed on a different target, missing or malformed release manifest', (t) => {
+    const current = workflowContractHash();
+    const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
+    assert.equal(reviewedUpgrade(previous, current), true);
+    assert.equal(reviewedUpgrade(previous, 'f'.repeat(64)), false);
+    const read = fs.readFileSync;
+    let manifest = JSON.stringify({ to: current, from: previous });
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) =>
+        args[0] === path.join(projectRoot, 'tools/workflow-upgrades.json') ? manifest : read(...args),
+    );
+    assert.equal(reviewedUpgrade(previous, current), false);
+    manifest = 'invalid';
+    assert.equal(reviewedUpgrade(previous, current), false);
+});
 
 // Select guards independently of the fingerprint manifest. Only the reads made by
 // the verifier see the changed bytes, leaving the checkout and other tests intact.
@@ -35,6 +51,7 @@ for (const [file, before, after] of [
         url.searchParams.set('changed', file);
         const restarted = (await import(url.href)) as { workflowContractHash(): string };
         assert.notEqual(restarted.workflowContractHash(), original);
+        assert.equal(reviewedUpgrade(original, restarted.workflowContractHash()), false);
         available = false;
         assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);
         assert.throws(restarted.workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);

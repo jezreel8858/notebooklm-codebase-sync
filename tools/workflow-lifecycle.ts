@@ -14,6 +14,7 @@ import {
     publicationKeys,
 } from './workflow-rules.ts';
 import { workflowContractHash, WorkflowContractChanged } from './workflow-contract-version.ts';
+import { applyUpgrade, upgradeOffer } from './workflow-upgrades.ts';
 import {
     context,
     HistoryError,
@@ -44,10 +45,12 @@ export const lifecycleTools = [
     {
         name: 'prepare_workflow',
         description:
-            'Antes de delegar ao router, use start com start_key UUID e payload.request original sanitizado. Só despache com can_dispatch=true e dispatch.context_ref. next usa a sequência persistida. Reconcile conserva efeitos incertos.',
+            'Antes de delegar ao router, use start com start_key UUID e payload.request original sanitizado. Só despache com can_dispatch=true e dispatch.context_ref. next usa a sequência persistida. Reconcile conserva efeitos incertos. Em WORKFLOW_CONTRACT_CHANGED use resume_workflow e somente o upgrade indicado.',
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
         inputSchema: schema(['operation'], {
-            operation: { type: 'string', enum: ['start', 'next', 'reconcile'] },
+            operation: { type: 'string', enum: ['start', 'next', 'reconcile', 'upgrade'] },
+            from_sha256: { type: 'string', pattern: digestPattern.source },
+            to_sha256: { type: 'string', pattern: digestPattern.source },
             start_key: identifier,
             ...refProperties,
             revision: { type: 'integer', minimum: 0 },
@@ -146,7 +149,7 @@ function object(value: unknown): Fields {
 function run(db: DatabaseSync, workflowId: string) {
     const row = db.prepare('SELECT contract_sha256,intake,start_key FROM investigations WHERE id=?').get(workflowId);
     ensure(row && typeof row.contract_sha256 === 'string', 'WORKFLOW_NOT_DURABLE');
-    return row;
+    return { intake: row.intake, contract_sha256: row.contract_sha256 };
 }
 function sameContract(db: DatabaseSync, workflowId: string) {
     ensure(run(db, workflowId).contract_sha256 === workflowContractHash(), 'WORKFLOW_CONTRACT_CHANGED');
@@ -184,6 +187,14 @@ function attention(receipt: Fields, workflowId: string) {
     // Point to the producer's observation without copying untrusted text into the index.
     if (receipt.diagnostic)
         fields.diagnostic_ref = { workflow_id: workflowId, handoff_id: receipt.id, agent: 'agent-root' };
+    if (
+        receipt.task === 'RECOVER_CONSULTATION' &&
+        result.status === 'BLOQUEADO' &&
+        result.provider === 'browser' &&
+        String(result.code).startsWith('BROWSER_TURN_')
+    )
+        fields.next_step =
+            'Se o operador já confirmou o histórico via recover-turn, use next para RECOVER_CONSULTATION. Caso contrário, oriente a conferência interativa em PFduravel. Não reenvie.';
     return fields;
 }
 function compact(db: DatabaseSync, workflowId: string) {
@@ -220,6 +231,23 @@ function currentRevision(db: DatabaseSync, workflowId: string, expected: unknown
     const state = snapshot(db, workflowId);
     ensure(state && state.revision === expected, 'WORKFLOW_REVISION');
     return state;
+}
+
+function compatibleRelease(history: ReturnType<typeof compact>) {
+    if (history.status === 'END') return;
+    return upgradeOffer(history.workflow_id, Number(history.revision), history.contract_sha256);
+}
+
+function upgrade(db: DatabaseSync, workflowId: string, args: Fields) {
+    keys(args, ['operation', 'workflow_id', 'revision', 'from_sha256', 'to_sha256']);
+    currentRevision(db, workflowId, args.revision);
+    const offer = compatibleRelease(compact(db, workflowId));
+    ensure(
+        offer && args.from_sha256 === offer.from_sha256 && args.to_sha256 === offer.to_sha256,
+        'WORKFLOW_UPGRADE_UNAVAILABLE',
+    );
+    applyUpgrade(db, offer);
+    return { decision: 'UPGRADED', history: compact(db, workflowId), can_dispatch: false };
 }
 function ready(db: DatabaseSync, workflowId: string, row: Fields) {
     return {
@@ -1053,6 +1081,7 @@ export function lifecycleAction(root: string, name: string, args: Fields, check:
                     run(db, workflowId);
                     switch (name) {
                         case 'prepare_workflow':
+                            if (args.operation === 'upgrade') return upgrade(db, workflowId, args);
                             if (args.operation === 'next') return next(db, workflowId, args, check);
                             if (args.operation === 'reconcile') return reconcile(db, workflowId, args);
                             throw new LifecycleError('WORKFLOW_OPERATION');
@@ -1062,9 +1091,17 @@ export function lifecycleAction(root: string, name: string, args: Fields, check:
                             return submit(db, workflowId, args, check);
                         case 'record_workflow':
                             return finish(db, workflowId, args, check);
-                        case 'resume_workflow':
+                        case 'resume_workflow': {
                             keys(args, ['workflow_id']);
-                            return { decision: 'RESUMED', history: compact(db, workflowId), can_dispatch: false };
+                            const history = compact(db, workflowId);
+                            const offer = compatibleRelease(history);
+                            return {
+                                decision: 'RESUMED',
+                                history,
+                                can_dispatch: false,
+                                ...(offer && { contract_upgrade: offer }),
+                            };
+                        }
                         default:
                             throw new LifecycleError('WORKFLOW_OPERATION');
                     }
@@ -1077,6 +1114,11 @@ export function lifecycleAction(root: string, name: string, args: Fields, check:
     } catch (error) {
         return {
             decision: 'INVALID_WORKFLOW',
+            ...(error instanceof LifecycleError &&
+                error.message === 'WORKFLOW_CONTRACT_CHANGED' && {
+                    next_step:
+                        'Use resume_workflow com o mesmo workflow_id. Se houver contract_upgrade, passe esse objeto a prepare_workflow. Sem oferta, preserve a execução e confira a versão. Não reinicie a demanda.',
+                }),
             ...(error instanceof DiscoveryConflict && {
                 field: error.field,
                 next_step:

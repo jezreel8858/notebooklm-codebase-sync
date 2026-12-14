@@ -23,6 +23,7 @@ const files = [
     'tools/workflow-contract-version.ts',
     'tools/workflow-mcp.ts',
     'tools/workflow-lifecycle.ts',
+    'tools/workflow-upgrades.ts',
     'tools/workflow-history.ts',
     'tools/workflow-binding.ts',
     'tools/workflow-schema.ts',

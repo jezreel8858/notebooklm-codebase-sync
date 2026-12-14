@@ -290,11 +290,75 @@ test('a changed pinned contract blocks mutations while retaining explicit inspec
     );
     const resumed = f.resume(started);
     assert.equal(resumed.decision, 'RESUMED');
+    assert.equal(resumed.contract_upgrade, undefined);
     const before = history(resumed);
     assert.equal(f.call('read_workflow_context', ref(started)).decision, 'CONTEXT');
     assert.equal(f.submit(started).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
     assert.equal(f.call('prepare_workflow', f.nextArgs(started)).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
     assert.deepEqual(history(f.resume(started)), before);
+});
+
+test('only the reviewed release pair can upgrade and an old reservation never becomes executable', (t) => {
+    const f = fixture(t);
+    const started = f.start();
+    const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
+    withWorkflowDb(f.root, (db) => db.prepare('UPDATE investigations SET contract_sha256=?').run(previous));
+    const prepare = (args: Fields) => f.call('prepare_workflow', args);
+    const resumed = f.resume(started);
+    const offer = fields(resumed.contract_upgrade);
+    assert.equal(offer.from_sha256, previous);
+    assert.equal(offer.to_sha256, history(started).contract_sha256);
+    for (const change of [
+        { from_sha256: 'a'.repeat(64) },
+        { to_sha256: 'b'.repeat(64) },
+        { revision: 0 },
+        { payload: {} },
+    ]) {
+        assert.equal(prepare({ ...offer, ...change }).decision, 'INVALID_WORKFLOW');
+        assert.deepEqual(f.resume(started), resumed);
+    }
+    const upgraded = prepare(offer);
+    assert.equal(upgraded.decision, 'UPGRADED');
+    assert.equal(upgraded.can_dispatch, false);
+    assert.equal(fields(history(upgraded).pending_attempt).status, 'UNCERTAIN');
+    assert.equal(prepare(offer).workflow_error, 'WORKFLOW_UPGRADE_UNAVAILABLE');
+    assert.equal(f.resume(started).contract_upgrade, undefined);
+    assert.equal(f.next(upgraded).workflow_error, 'WORKFLOW_ATTEMPT_ACTIVE');
+    const args = {
+        operation: 'reconcile',
+        workflow_id: offer.workflow_id,
+        handoff_id: ref(started).handoff_id,
+        revision: offer.revision,
+        disposition: 'not_run',
+    };
+    assert.equal(prepare(args).workflow_error, 'WORKFLOW_EVIDENCE_REQUIRED');
+    const closed = prepare({ ...args, evidence: 'Host comprovou ausência de despacho.' });
+    const replacement = f.next(closed);
+    assert.equal(fields(replacement.dispatch).task, 'CLASSIFY_INTENT');
+    assert.notEqual(ref(replacement).handoff_id, ref(started).handoff_id);
+    assert.equal(f.submit(started).workflow_error, 'WORKFLOW_ATTEMPT_INACTIVE');
+    assert.equal(
+        withWorkflowDb(f.root, (db) => db.prepare('SELECT count(*) n FROM workflow_upgrades').get()?.n),
+        1,
+    );
+});
+
+test('upgrade preserves a saved return and retries only the blocked stage after resolution', (t) => {
+    const f = fixture(t);
+    const started = f.start();
+    const saved = f.submit(started, receipt(started, null, 'blocked'));
+    withWorkflowDb(f.root, (db) =>
+        db
+            .prepare('UPDATE investigations SET contract_sha256=?')
+            .run('fd9ffc3a2386b6928edd8e5967dd5a10bf6c3136d395a0e68fdf8aa79793de4c'),
+    );
+    const upgraded = f.call('prepare_workflow', fields(f.resume(started).contract_upgrade));
+    assert.deepEqual(history(upgraded).result_ref, saved.result_ref);
+    assert.equal(fields(history(upgraded).pending_attempt).status, 'RESULT_READY');
+    const blocked = f.call('record_workflow', f.finishArgs(started, saved));
+    assert.equal(history(blocked).status, 'STOP');
+    assert.equal(f.next(blocked).workflow_error, 'WORKFLOW_RESOLUTION_REQUIRED');
+    assert.equal(f.next(blocked, {}, 'Esclarecimento recebido.').decision, 'PREPARED');
 });
 
 test('a new contract cannot reinterpret prior results, including a completed reference replay', (t) => {

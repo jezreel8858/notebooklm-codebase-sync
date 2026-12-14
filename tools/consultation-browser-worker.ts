@@ -1,4 +1,6 @@
 import { createInterface } from 'node:readline/promises';
+import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
+import { canRecoverTurn, recoverableTurn, saveRecoveredTurn } from './consultation-journal.ts';
 import { evidenceClient } from './evidence-sources.ts';
 import { fingerprint } from './consultation-selection.ts';
 import {
@@ -7,7 +9,13 @@ import {
     parseBrowserHistory,
     queryBrowserChat,
 } from './consultation-browser-core.ts';
-import { browserChat, browserPage, checkBrowserNotebook, openBrowser } from './consultation-browser-ui.ts';
+import {
+    browserChat,
+    browserPage,
+    checkBrowserNotebook,
+    recoverBrowserTurn,
+    openBrowser,
+} from './consultation-browser-ui.ts';
 import { browserSettings } from './consultation-browser-settings.ts';
 import { inspectBrowser } from './consultation-browser-preflight.ts';
 import { PreparationError } from './consultation-paths.ts';
@@ -126,8 +134,10 @@ async function check(): Promise<void> {
     if (failure) process.exitCode = 1;
 }
 
-/** Operator-only, read-only diagnosis of an existing failed browser consultation. */
+/** Operator only. Inspection never writes. Recovery additionally needs interactive attribution. */
 async function inspectTurn(): Promise<void> {
+    const recover = command === 'recover-turn';
+    if (recover && (!process.stdin.isTTY || !process.stdout.isTTY)) throw new BrowserFailure('browser_start');
     const directory = consultationsDirectory(projectRoot, false);
     const args = process.argv.slice(3);
     const parsed =
@@ -152,15 +162,55 @@ async function inspectTurn(): Promise<void> {
         throw new BrowserFailure('browser_turn_correlation');
     }
     const { request, summary } = loadPreparedConsultation(directory, ref, rootAgent);
-    loadEnvFile(path.join(projectRoot, '.env'));
+    if (recover && (!recoverableTurn(result) || !canRecoverTurn(directory, ref.request_id, ref.sha256)))
+        throw new BrowserFailure('browser_turn_correlation');
+    const env = loadEnvFile(path.join(projectRoot, '.env'));
     const target = summary.resolved_notebook_id;
     if (!target || !consultationTargetPolicy(process.env).allowedNotebookIds.includes(target)) {
         throw new BrowserFailure('browser_target');
     }
     const { headless, history } = browserSettings(process.env, 'prepared');
-    const context = await openBrowser(headless);
+    const context = await openBrowser(recover ? false : headless);
     try {
-        const observed = await checkBrowserNotebook(await browserPage(context), target, history, request.question);
+        const page = await browserPage(context);
+        if (recover) {
+            await page.goto('https://notebook.google.com/notebook/' + target, {
+                waitUntil: 'domcontentloaded',
+                timeout: 30000,
+            });
+            const terminal = createInterface({ input: process.stdin, output: process.stdout });
+            try {
+                await terminal.question(
+                    'Abra a conversa original no Chrome sem enviar mensagens. Pressione Enter para conferir o último par. ',
+                );
+                const token = ref.sha256.slice(0, 12);
+                const confirm = async () =>
+                    (await terminal.question(
+                        'Confira no Chrome a pergunta e a resposta da tentativa ' +
+                            ref.request_id +
+                            '. A origem e a seleção de fontes não são comprovadas pelo histórico. Só se reconhecer o par original, digite ' +
+                            token +
+                            ' para salvá-lo como PARCIAL. Enter cancela. ',
+                    )) === token;
+                const observation = await recoverBrowserTurn(
+                    page,
+                    target,
+                    request.question,
+                    result.code,
+                    confirm,
+                    createDiagnosticSanitizer(env.secrets),
+                );
+                if (!observation) return;
+                saveRecoveredTurn(directory, ref.request_id, ref.sha256, result, observation);
+                console.log(
+                    'Histórico salvo como PARCIAL. Retome RECOVER_CONSULTATION com a mesma preparação. Nenhuma pergunta enviada.',
+                );
+                return;
+            } finally {
+                terminal.close();
+            }
+        }
+        const observed = await checkBrowserNotebook(page, target, history, request.question);
         console.log(JSON.stringify({ headless, original_code: result.code, ...observed }, null, 2));
     } finally {
         await context.close();
@@ -175,14 +225,14 @@ const operation =
           ? login
           : command === 'check'
             ? check
-            : command === 'inspect-turn'
+            : command === 'inspect-turn' || command === 'recover-turn'
               ? inspectTurn
               : undefined;
 if (
     !operation ||
-    (command !== 'inspect-turn' && process.argv.length !== 3 && !(command === 'check' && process.argv.length === 4))
+    (operation !== inspectTurn && process.argv.length !== 3 && !(command === 'check' && process.argv.length === 4))
 ) {
-    process.stderr.write('Use login/check/inspect-turn (operador) ou serve (helper interno).\n');
+    process.stderr.write('Use login/check/inspect-turn/recover-turn (operador) ou serve (helper interno).\n');
     process.exitCode = 1;
 } else {
     operation().catch((error: unknown) => {
