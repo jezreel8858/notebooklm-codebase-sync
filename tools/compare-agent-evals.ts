@@ -174,14 +174,13 @@ export function compareAgentEvals(corpus: BehaviorCorpus, baseline: unknown, can
     }
     const left = indexRun(before.observations, cases);
     const right = indexRun(after.observations, cases);
-    if (left.size !== right.size || [...left.keys()].some((key) => !right.has(key))) {
-        throw new Error('Compare os mesmos casos e repetições; não descarte tentativas.');
-    }
+    const mismatch = 'Compare os mesmos casos e repetições; não descarte tentativas.';
+    if (left.size !== right.size) throw new Error(mismatch);
     const missing = new Set(cases.keys());
     const pairs = [...left].map(([key, a]) => {
         const b = right.get(key);
-        const expected = cases.get(a.case_id);
-        if (!b || !expected) throw new Error('Par de avaliação ausente.');
+        if (!b) throw new Error(mismatch);
+        const expected = cases.get(a.case_id)!; // indexRun already validated both case IDs.
         missing.delete(a.case_id);
         const previous = verdict(a, expected);
         const current = verdict(b, expected);

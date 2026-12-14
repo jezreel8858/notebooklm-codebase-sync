@@ -884,6 +884,7 @@ test('discovery separates faulty inputs, unverified evidence and the materiality
         ],
         [received('DISCOVER', { ...discovery, ...alternate }, { ...result, ...alternate }), 'RECEIPT_WORKFLOW'],
         [received('DISCOVER', support, report, { outcome: 'partial' }), 'DISCOVERY_COVERAGE'],
+        [received('DISCOVER', support, { ...report, findings: [] }, { outcome: 'partial' }), 'DISCOVERY_FINDINGS'],
         [discover({ sources: [] }), 'DISCOVERY_SOURCES'],
         [discover({ findings: undefined }), 'DISCOVERY_FINDINGS'],
         [discover({ findings: null }), 'DISCOVERY_FINDINGS'],

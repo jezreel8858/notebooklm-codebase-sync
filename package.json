@@ -21,6 +21,7 @@
         "typecheck": "tsc --noEmit",
         "evidence": "node tools/evidence.ts",
         "test": "node --test \"test/*.test.ts\"",
+        "test:workflow-coverage": "node test/coverage-workflow.ts",
         "help": "node pipeline.ts --help",
         "lint": "eslint .",
         "format": "prettier --write \"**/*.ts\" \"*.json\" \"*.mjs\"",

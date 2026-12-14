@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { DatabaseSync } from 'node:sqlite';
-import { withWorkflowDb, workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
+import { transaction, withWorkflowDb, workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
+import { projectRoot } from '../src/shared/project-root.ts';
 import { backupWorkflowDb, collectStorage, initializeWorkflowDb, storageStatus } from '../tools/workflow-storage.ts';
 import { consultationsDirectory } from '../tools/consultation-preparation.ts';
 import { readReservedConsultation, runConsultationOnce } from '../tools/consultation-journal.ts';
@@ -29,6 +31,94 @@ const reply = {
     truncated: false,
 } as const;
 const never = async () => assert.fail('an existing attempt must not run again');
+
+test('storage CLI reports activation, snapshot and GC only for the explicit workspace', (t) => {
+    const { root, dir, file } = workspace(t);
+    const invoke = (...args: string[]) =>
+        spawnSync(process.execPath, [path.join(projectRoot, 'tools/workflow-storage.ts'), ...args], {
+            cwd: root,
+            encoding: 'utf8',
+            timeout: 30000,
+        });
+    function run(...args: string[]) {
+        const result = invoke('--root', root, ...args);
+        assert.equal(result.status, 0, result.stderr);
+        return JSON.parse(result.stdout) as Record<string, unknown>;
+    }
+    for (const invalid of [['gc'], ['--root', root, 'gc', '30', '--force']]) {
+        const result = invoke(...invalid);
+        assert.equal(result.status, 1);
+        assert.match(result.stderr, /Uso:/);
+    }
+    const marker = path.join(dir, 'broken.started');
+    const reply = path.join(dir, 'broken.result.json');
+    fs.writeFileSync(marker, 'RESERVED\n');
+    fs.writeFileSync(reply, 'private broken body');
+    const failed = invoke('--root', root, 'migrate');
+    assert.equal(failed.status, 1);
+    assert.match(failed.stderr, /importação de consultations/);
+    assert.doesNotMatch(failed.stderr, /private broken body/);
+    assert.equal(fs.existsSync(file), false);
+    fs.unlinkSync(reply);
+    fs.unlinkSync(marker);
+    assert.equal(run('migrate').schema, 2);
+    const status = run('status');
+    assert.equal(status.storage, 'sqlite');
+    assert.equal(status.schema, 2);
+    assert.deepEqual(status.metrics, []);
+    const snapshot = run('backup');
+    assert.equal(snapshot.verified, true);
+    assert.equal(typeof snapshot.backup, 'string');
+    assert(fs.existsSync(path.join(root, String(snapshot.backup))));
+    const preview = run('gc', '90');
+    assert.equal(preview.applied, false);
+    assert.deepEqual(run('gc', '90', '--apply'), { ...preview, applied: true });
+});
+
+test('a missing root cannot be created implicitly by a status, backup or collection request', (t) => {
+    const missing = path.join(workspace(t).root, 'missing');
+    assert.deepEqual(storageStatus(missing), { storage: 'files' });
+    assert.throws(() => backupWorkflowDb(missing), /SQLite inativo/);
+    assert.throws(() => collectStorage(missing, 30, true), /SQLite inativo/);
+    assert.equal(fs.existsSync(missing), false);
+});
+
+test('a failed SQLite setup closes the connection and releases both migration locks', (t) => {
+    const { root, file, runtime } = workspace(t);
+    const failure = new Error('failed to configure connection');
+    const injection = t.mock.method(DatabaseSync.prototype, 'exec', () => {
+        throw failure;
+    });
+    assert.throws(() => initializeWorkflowDb(root), failure);
+    const opened = injection.mock.calls[0]?.this;
+    injection.mock.restore();
+    assert.ok(opened instanceof DatabaseSync);
+    assert.throws(() => opened.prepare('SELECT 1'), { code: 'ERR_INVALID_STATE' });
+    assert.equal(fs.existsSync(file), false);
+    assert.equal(fs.existsSync(path.join(root, 'pipeline.lock')), false);
+    assert.equal(fs.existsSync(path.join(runtime, 'workflow.migrating')), false);
+    assert.equal(initializeWorkflowDb(root).schema, 2);
+});
+
+test('an automatic SQLite rollback preserves the cause and the session stays usable', async (t) => {
+    const { root } = workspace(t);
+    initializeWorkflowDb(root);
+    await workflowSession(root, async () => {
+        assert.throws(() => initializeWorkflowDb(root), /inconsistente/);
+        withWorkflowDb(root, (db) => {
+            db.exec('CREATE TEMP TABLE pending (id INTEGER PRIMARY KEY)');
+            assert.throws(
+                () => transaction(db, () => db.exec('INSERT OR ROLLBACK INTO pending VALUES (1),(1)')),
+                /UNIQUE constraint failed/,
+            );
+            assert.equal(db.prepare('SELECT count(*) n FROM pending').get()?.n, 0);
+            assert.equal(
+                transaction(db, () => db.prepare('INSERT INTO pending VALUES (2)').run().changes),
+                1,
+            );
+        });
+    });
+});
 
 test('activation is exclusive, atomic and preserves existing files including incomplete and historical attempts', async (t) => {
     const { root, dir, file } = workspace(t);

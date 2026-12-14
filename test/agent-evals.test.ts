@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { parse, stringify } from 'yaml';
@@ -45,6 +47,13 @@ function run(revision: string, observations: unknown[] = [observation]) {
 
 function fenced(body: string) {
     return '```yaml\n' + body.trimEnd() + '\n```';
+}
+
+function compareCli(args: string[], input = '') {
+    const script = path.join(projectRoot, 'tools/compare-agent-evals.ts');
+    const child = spawnSync(process.execPath, [script, ...args], { input, encoding: 'utf8', timeout: 30_000 });
+    assert.ifError(child.error);
+    return child;
 }
 
 test('individual messages cover every active task and outcome independently of domain checks', () => {
@@ -149,6 +158,79 @@ test('offline exchange check rejects malformed YAML, ambiguous fields and incomp
     }
 });
 
+test('the CLI emits only the disposition for stdin fixtures, even on private malformed YAML', () => {
+    const handoff = {
+        id: 'T01-01-01',
+        from: activeRoot,
+        to: 'agent-router',
+        task: 'CLASSIFY_INTENT',
+        payload: { request: 'private-fixture' },
+    };
+    const receipt = {
+        id: handoff.id,
+        agent: handoff.to,
+        return_to: activeRoot,
+        task: handoff.task,
+        outcome: 'blocked',
+        result: null,
+        diagnostic: { code: 'OFFLINE', observed: 'Unavailable', next_step: 'Verify' },
+    };
+    for (const [mode, input, expected, exit] of [
+        ['--message', fenced(stringify({ handoff })), 'HANDOFF', 0],
+        ['--exchange', stringify({ handoff, receipt }), 'STOP', 0],
+        ['--return', 'private-fixture: [', 'INVALID_RECEIPT', 1],
+        ['--message', 'private-fixture', 'INVALID_MESSAGE', 1],
+    ] as const) {
+        const result = compareCli([mode], input);
+        assert.equal(result.status, exit);
+        assert.equal(result.stdout.trim(), expected);
+        assert.doesNotMatch(result.stderr, /private-fixture/);
+    }
+});
+
+test('the CLI compares paired files and omits paths and private values from errors', (t) => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-comparison-'));
+    t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+    const before = path.join(dir, 'before.json');
+    const after = path.join(dir, 'after.json');
+    const candidate = run('b', [{ ...observation, acceptance: 'fail' }]);
+    fs.writeFileSync(before, JSON.stringify(run('a')));
+    fs.writeFileSync(after, JSON.stringify(candidate));
+    const result = compareCli([before, after]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout), compareAgentEvals(corpus, run('a'), candidate));
+    fs.writeFileSync(after, '{private-fixture');
+    for (const args of [[before], [before, after]]) {
+        const invalid = compareCli(args);
+        assert.equal(invalid.status, 1);
+        assert.equal(invalid.stdout, '');
+        assert.match(invalid.stderr, /Compara.+inválida/);
+        assert.doesNotMatch(invalid.stderr, /agent-comparison-|private-fixture/);
+    }
+});
+
+test('evaluation rejects unpaired metadata, ambiguous case definitions and invalid observations', () => {
+    const compare = (input: BehaviorCorpus) => compareAgentEvals(input, run('a'), run('b'));
+    assert.throws(() => compare({ ...corpus, behavior_cases: [] }), /Corpus comparativo vazio/);
+    const invalid = { id: 'unresolved', criterion: 'No decision', expected_submissions: 0, routing_case: 'missing' };
+    assert.throws(() => compare({ ...corpus, behavior_cases: [invalid] }), /Caso comparativo inválido/);
+    assert.throws(() => compareAgentEvals(corpus, run('a'), { ...run('b'), host: '  ' }), /Execução inválida/);
+    for (const patch of [{ repetition: 0 }, { evidence: ' ' }, { acceptance: 'ok' }, { stages: [''] }]) {
+        const candidate = run('b', [{ ...observation, ...patch }]);
+        assert.throws(() => compareAgentEvals(corpus, run('a'), candidate), /Observação inválida/);
+    }
+});
+
+test('an unknown verdict is not a failure and fractional credits remain comparable', () => {
+    const measured = (credits: number) => ({ ...observation, metrics: { ...observation.metrics, credits } });
+    const baseline = run('a', [measured(1.5)]);
+    const candidate = run('b', [{ ...measured(1.25), acceptance: null }]);
+    const report = compareAgentEvals(corpus, baseline, candidate);
+    assert.equal(report.pairs[0]?.delta.credits, -0.25);
+    assert.equal(report.candidate_unverified, 1);
+    assert.equal(report.candidate_failures, 0);
+});
+
 test('paired comparison detects regression and missing corpus coverage without inventing token or credit savings', () => {
     const result = compareAgentEvals(
         corpus,
@@ -184,7 +266,14 @@ test('missing evidence or observation cannot pass; paired conditions and repetit
     assert.equal(result.pairs[0]?.after, 'unverified');
     assert.equal(result.pairs[0]?.delta.tool_calls, null);
     assert.throws(() => compareAgentEvals(corpus, run('a'), { ...run('b'), fixture: 'different' }));
-    assert.throws(() => compareAgentEvals(corpus, run('a'), run('b', [{ ...observation, repetition: 2 }])));
+    const repeated = { ...observation, repetition: 2 };
+    for (const rows of [[repeated], [observation, repeated]]) {
+        assert.throws(() => compareAgentEvals(corpus, run('a'), run('b', rows)), /mesmos casos e repetições/);
+    }
+    assert.throws(
+        () => compareAgentEvals(corpus, run('a'), run('b', [{ ...observation, case_id: 'unknown' }])),
+        /Caso desconhecido/,
+    );
     assert.throws(() => compareAgentEvals(corpus, run('a'), run('b', [observation, observation])));
     assert.throws(() => compareAgentEvals(corpus, run('a'), run('b', [])));
     assert.throws(() =>

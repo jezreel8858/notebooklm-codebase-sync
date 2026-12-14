@@ -140,6 +140,65 @@ test('routing aliases are independent and only the original briefing can establi
     }
 });
 
+test('a single Jira issue in the intake cannot become a list of additional authorized sources', () => {
+    const { delivery, intent, ...rest } = decision;
+    const result = { ...rest, router: triage.to, delivery_mode: delivery, objective: intent };
+    const issue_key = 'SQUAD-125';
+    const explicit = { ...triage, payload: { ...triage.payload, issue_key } };
+    const scope = { ...result.scope, issue_key };
+    assert.equal(inspectExchange(explicit, { ...routed, result: { ...result, scope } }), 'COMPLETE');
+    assert.equal(inspectExchange(explicit, { ...routed, result: { ...result, scope: { issue_key } } }), 'COMPLETE');
+    const broader = { ...scope, sources: [...scope.sources, 'Jira: SQUAD-126'] };
+    assert.equal(inspectExchange(explicit, { ...routed, result: { ...result, scope: broader } }), 'INVALID_RECEIPT');
+});
+
+test('Jira creation reconciliation checks key provenance and the complete ordered read-back', () => {
+    const fields = ['First', 'Second'].map((summary) => ({
+        project: 'ABC',
+        type: 'Task',
+        summary,
+        description: 'Synthetic',
+    }));
+    const preview = { operation: 'CREATE', target: 'ABC', fields, baseline: { project: 'ABC', types: ['Task'] } };
+    const keys = ['ABC-1', 'ABC-2'];
+    const read = fields.map((item, index) => ({ key: keys[index], fields: item, updated: 'now' }));
+    const request = { id: 'T01-04-01', from: 'agent-root', to: 'jira-publisher', task: 'RECONCILE_PUBLICATION' };
+    const verify = (read_back: unknown, known: string[] = keys) =>
+        inspectExchange(
+            { ...request, payload: { ...preview, preview, keys: known } },
+            {
+                id: request.id,
+                agent: request.to,
+                return_to: request.from,
+                task: request.task,
+                outcome: 'completed',
+                result: { ...preview, status: 'VERIFIED', read_back },
+            },
+        );
+    assert.equal(verify(read), 'COMPLETE');
+    assert.equal(verify(read, []), 'INVALID_RECEIPT');
+    assert.equal(verify([read[0], { ...read[1], key: 'ABC-1' }], []), 'INVALID_RECEIPT');
+    for (const malformed of [
+        { key: 'ABC-1' },
+        [...read, { key: 'ABC-3' }],
+        [read[0], null],
+        [read[0], { ...read[1], key: 'DEF-2' }],
+    ])
+        assert.equal(verify(malformed), 'INVALID_RECEIPT');
+});
+
+test('uncertain Jira replies reject malformed and conflicting key evidence before reconciliation', () => {
+    const task = 'APPLY';
+    const payload = { operation: 'UPDATE', target: 'ABC-1', fields: { summary: 'Updated' } };
+    const sent = { id: 'T01-04-01', from: 'agent-root', to: 'jira-publisher', task, payload };
+    const reply = { id: sent.id, agent: sent.to, return_to: sent.from, task, outcome: 'pending' };
+    const check = (read_back: unknown) =>
+        inspectExchange(sent, { ...reply, result: { status: 'UNVERIFIED_EFFECT', read_back } });
+    assert.equal(check([{ key: 'ABC-1' }]), 'RECONCILE_ONLY');
+    assert.equal(check({ key: 'ABC-1' }), 'INVALID_RECEIPT');
+    assert.equal(check([{ key: 'ABC-2' }]), 'INVALID_RECEIPT');
+});
+
 test('a routing projection cannot invent a decision, change the issue, authorize effects or resolve a conflict', () => {
     for (const change of [
         { router: null },

@@ -6,8 +6,8 @@ import test, { type TestContext } from 'node:test';
 import { parse, stringify } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { createWorkflowDb, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
-import { historySchema } from '../tools/workflow-history.ts';
-import { workflowServer } from '../tools/workflow-mcp.ts';
+import { historyAction, historySchema } from '../tools/workflow-history.ts';
+import { workflowResult, workflowServer } from '../tools/workflow-mcp.ts';
 
 const request = 'private-test-only-text';
 const prepared_ref = {
@@ -109,6 +109,7 @@ function setup(t: TestContext) {
             }
         ).result.tools.map((t) => t.name);
     assert.deepEqual(list(), ['check_workflow']);
+    const disabled = workflowServer(root);
     createWorkflowDb(root, (db) => db.exec(historySchema));
     assert.deepEqual(list(), [
         'check_workflow',
@@ -138,8 +139,42 @@ function setup(t: TestContext) {
     assert.equal(envelope.revision, 0);
     const record = (revision: number, data: object) => call('record_workflow', { workflow_id, revision, ...data });
     const resume = () => call('resume_workflow', { workflow_id });
-    return { root, call, record, resume, workflow_id };
+    return { root, call, record, resume, workflow_id, disabled };
 }
+
+test('MCP exposes history only on the active server and preserves error details for text clients', (t) => {
+    const { root, disabled, workflow_id } = setup(t);
+    const enabled = workflowServer(root);
+    const rpc = (name: unknown, args: object) =>
+        JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
+    for (const reply of [
+        disabled(rpc('resume_workflow', { workflow_id })),
+        enabled(rpc('unknown_tool', {})),
+        enabled(rpc(null, {})),
+    ]) {
+        assert(reply && 'error' in reply);
+        assert.equal(reply.error.code, -32602);
+        assert.equal(reply.error.data.code, 'RPC_PARAMS');
+    }
+    const router = rpc('check_workflow', { operation: 'validate_handoff', handoff: classification.handoff });
+    const legacy = disabled(router);
+    assert(legacy && 'result' in legacy);
+    assert.deepEqual(legacy.result, {
+        content: [{ type: 'text', text: 'HANDOFF' }],
+        structuredContent: { decision: 'HANDOFF' },
+        isError: false,
+    });
+    const missing = enabled(rpc('resume_workflow', { workflow_id }));
+    assert(missing && 'result' in missing);
+    assert.deepEqual(missing.result, {
+        content: [
+            { type: 'text', text: 'INVALID_HISTORY' },
+            { type: 'text', text: JSON.stringify({ history_error: 'HISTORY_NOT_FOUND' }) },
+        ],
+        structuredContent: { decision: 'INVALID_HISTORY', history_error: 'HISTORY_NOT_FOUND' },
+        isError: true,
+    });
+});
 
 test('SQLite history stores only correlated projections, is append-only and resumes by exact ID', (t) => {
     const { root, call, record, resume } = setup(t);
@@ -205,6 +240,38 @@ test('a blocked refinement keeps bounded references for local recovery without a
     assert.equal(state.prepared_ref, undefined);
 });
 
+test('an incomplete or untrusted selection never promotes more than the validated allocation', (t) => {
+    const { record, resume } = setup(t);
+    assert.equal(record(0, classification).decision, 'COMPLETE');
+    const allocation = { request_id: prepared_ref.request_id, evidence_sha256: '1'.repeat(64) };
+    const choice = {
+        ...allocation,
+        notebook_id: '11111111-2222-4333-8444-555555555555',
+        source_selection: { catalog_sha256: '2'.repeat(64), method: 'unknown', groups: [1] },
+    };
+    const invalid = { ...allocation, evidence_sha256: 'invalid' };
+    for (const [index, hints] of [invalid, allocation, choice].entries()) {
+        const failure = observation(
+            'T01-02-0' + (index + 1),
+            'prompt-engineer',
+            'REFINE_PROMPT',
+            { route_id: 'SUPPORT_NOTEBOOK' },
+            { ...hints, status: 'BLOCKED' },
+            'blocked',
+        );
+        assert.equal(record(index + 1, failure).decision, 'STOP');
+        assert.deepEqual(resume().history.pending_preparation, index === 0 ? undefined : allocation);
+    }
+    assert.deepEqual(resume().history.accepted_stages, ['agent-router']);
+});
+
+test('a storage failure in legacy history stays distinct from a missing workflow', (t) => {
+    const { root, workflow_id } = setup(t);
+    fs.unlinkSync(path.join(root, '.pipeline-runtime', 'workflow.active'));
+    const result = historyAction(root, 'resume_workflow', { workflow_id }, workflowResult);
+    assert.deepEqual(result, { decision: 'INVALID_HISTORY', history_error: 'HISTORY_UNAVAILABLE' });
+});
+
 test('a gap assessment can accept exactly the previously recorded discovery without a second dispatch', (t) => {
     const { record, resume } = setup(t);
     const contract = fs.readFileSync(
@@ -219,7 +286,9 @@ test('a gap assessment can accept exactly the previously recorded discovery with
         message: classification.message.replace('SUPPORT_NOTEBOOK', 'LT_EXTERNAL_NOTEBOOK'),
     };
     assert.equal(record(0, route).history.status, 'source-discovery');
-    assert.equal(record(1, observed).history.status, 'CHECK_GAPS');
+    const pending = record(1, observed);
+    assert.equal(pending.history.status, 'CHECK_GAPS');
+    assert.deepEqual(record(1, observed), pending);
     const accept = { ...observed, gaps_resolved: true };
     assert.equal(record(2, { ...accept, message: observed.message + '\n' }).decision, 'INVALID_HISTORY');
     const accepted = record(2, accept);
@@ -264,4 +333,42 @@ test('uncertain consultation keeps its reference and requires recovery before th
     assert.deepEqual(record(4, close), last);
     assert.equal(record(5, { review_decision: 'DELIVER', checkpoint }).decision, 'INVALID_HISTORY');
     assert.equal(resume().history.review_decision, 'CLOSE');
+});
+
+test('legacy LT delivery requires the validated stage and the same human checkpoint', (t) => {
+    const { record, resume } = setup(t);
+    const route_id = 'LT_NOTEBOOK';
+    const route = {
+        ...classification,
+        message: classification.message.replace('SUPPORT_NOTEBOOK', route_id).replace('CHAT', 'JIRA_DRAFT'),
+    };
+    const ready = {
+        ...preparation,
+        handoff: { ...preparation.handoff, payload: { route_id } },
+        message: preparation.message.replace('SUPPORT_NOTEBOOK', route_id).replace('SUPPORT', 'TECHNICAL_LEAD'),
+    };
+    assert.equal(record(0, route).decision, 'COMPLETE');
+    assert.equal(record(1, ready).decision, 'COMPLETE');
+    const consult = observation('T01-03-01', 'notebooklm-consultant', 'CONSULT', { prepared_ref }, answer);
+    assert.equal(record(2, consult).decision, 'AWAITING_USER_DECISION');
+    const deliver = { checkpoint, review_decision: 'DELIVER' };
+    assert.equal(record(3, deliver).decision, 'INVALID_HISTORY');
+    assert.equal(record(3, { checkpoint, review_decision: 'VALIDATE' }).history.status, 'lt-code-validator');
+    assert.equal(record(4, deliver).decision, 'INVALID_HISTORY');
+    const validation = observation(
+        'T01-04-01',
+        'lt-code-validator',
+        'VALIDATE_CODE',
+        { checkpoint },
+        {
+            request_id: prepared_ref.request_id,
+            baseline: 'synthetic revision',
+            local_evidence: ['example.ts'],
+            validation_status: 'COMPLETE',
+            readiness: 'READY_FOR_LT_REVIEW',
+        },
+    );
+    assert.equal(record(4, validation).history.status, 'END');
+    assert.equal(record(5, deliver).history.status, 'docs-engineer');
+    assert.equal(resume().history.review_decision, 'DELIVER');
 });

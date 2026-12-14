@@ -1,16 +1,18 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import test, { type TestContext } from 'node:test';
+import { parse, stringify } from 'yaml';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
-import { workflowServer } from '../tools/workflow-mcp.ts';
+import { lifecycleAction } from '../tools/workflow-lifecycle.ts';
+import { workflowResult, workflowServer } from '../tools/workflow-mcp.ts';
 
 type Fields = Record<string, unknown>;
 const request = 'private-synthetic-intake-7e54';
@@ -238,6 +240,7 @@ test('restart with an unresolved reservation requires evidence before retry and 
         handoff_id: ref(started).handoff_id,
         disposition: 'not_run',
     };
+    assert.deepEqual(f.call('prepare_workflow', { ...args, disposition: 'unknown' }), unknown);
     assert.equal(f.call('prepare_workflow', args).decision, 'INVALID_WORKFLOW');
     const reconciled = f.call('prepare_workflow', {
         ...args,
@@ -506,6 +509,196 @@ test('review derives the accepted implementation proof and rejects substitutions
         findings: [],
     });
     assert.equal(history(reviewed).status, 'END');
+});
+
+test('a source choice preserves the prior clarification and cannot change its round or route', (t) => {
+    const f = fixture(t);
+    const prompt = f.next(f.complete(f.start(), ready()));
+    const answer = {
+        handoff_id: ref(prompt).handoff_id,
+        channel: 'ask_questions',
+        question: 'Fluxo?',
+        answer: 'Login',
+    };
+    const catalog_sha256 = 'd'.repeat(64);
+    const waiting = f.complete(
+        prompt,
+        {
+            status: 'NEEDS_SELECTION',
+            question: 'Fonte?',
+            selection_type: 'sources',
+            options: ['A', 'B'],
+            catalog_sha256,
+            clarification_history: [answer],
+            refinement_round: 2,
+        },
+        'pending',
+    );
+    const response = { user_answer: 'A', catalog_sha256 };
+    assert.equal(
+        f.next(waiting, { ...response, clarification_history: [] }, 'A').workflow_error,
+        'WORKFLOW_ANSWER_REQUIRED',
+    );
+    assert.equal(f.next(waiting, { ...response, refinement_round: 1 }, 'A').workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    assert.equal(f.next(waiting, { ...response, route_id: 'DIRECT' }, 'A').workflow_error, 'WORKFLOW_SCOPE');
+    const next = f.next(waiting, response, 'A');
+    assert.deepEqual(f.payload(next).clarification_history, [answer]);
+    assert.equal(f.payload(next).refinement_round, 2);
+});
+
+test('missing checksums and structurally invalid stored receipts never advance the durable workflow', (t) => {
+    const f = fixture(t);
+    const started = f.start();
+    const saved = f.submit(started);
+    const args = f.finishArgs(started, saved);
+    const workflowId = String(args.workflow_id);
+    withWorkflowDb(f.root, (db) =>
+        db.prepare('UPDATE workflow_attempts SET receipt_sha256=NULL WHERE workflow_id=?').run(workflowId),
+    );
+    assert.equal(history(f.resume(started)).result_ref, undefined);
+    assert.equal(f.call('read_workflow_context', ref(started)).workflow_error, 'WORKFLOW_RESULT_INVALID');
+    // Even a matching digest cannot replace the domain validation on record.
+    const invalid = '{}';
+    const sha256 = createHash('sha256').update(invalid).digest('hex');
+    withWorkflowDb(f.root, (db) =>
+        db
+            .prepare('UPDATE workflow_attempts SET receipt=?,receipt_sha256=? WHERE workflow_id=?')
+            .run(invalid, sha256, workflowId),
+    );
+    const rejected = f.call('record_workflow', { ...args, result_ref: { ...fields(saved.result_ref), sha256 } });
+    assert.equal(rejected.decision, 'INVALID_RECEIPT', JSON.stringify(rejected));
+    assert.equal(history(f.resume(started)).revision, args.revision);
+});
+
+test('inline recording uses the reserved context and supports replay after losing the response', (t) => {
+    const f = fixture(t);
+    const started = f.start();
+    const { workflow_id, revision } = history(started);
+    const handoff = fields(fields(f.call('read_workflow_context', ref(started)).context).handoff);
+    const args = {
+        workflow_id,
+        revision,
+        selected_agent: handoff.to,
+        handoff,
+        message: stringify({ receipt: receipt(started, ready({ route_id: 'NOTEBOOK_CATALOG' })) }),
+    };
+    const invalid = f.call('record_workflow', { ...args, message: 'invalid' });
+    assert.match(String(invalid.decision), /^INVALID_/);
+    const changed = f.call('record_workflow', { ...args, handoff: { ...handoff, payload: { request: 'Changed' } } });
+    assert.equal(changed.workflow_error, 'WORKFLOW_HANDOFF');
+    assert.equal(history(f.resume(started)).result_ref, undefined);
+    const accepted = f.call('record_workflow', { ...args, summary_redundant: false });
+    assert.equal(accepted.decision, 'COMPLETE', JSON.stringify(accepted));
+    assert.equal(f.call('record_workflow', args).decision, 'REPLAYED');
+    assert.equal(fields(f.next(accepted).dispatch).task, 'SELECT_CONTEXT');
+    assert.equal(
+        lifecycleAction(f.root, 'unsupported', { workflow_id }, workflowResult).workflow_error,
+        'WORKFLOW_OPERATION',
+    );
+    assert.equal(
+        f.call('prepare_workflow', { operation: 'invalid', workflow_id }).workflow_error,
+        'WORKFLOW_OPERATION',
+    );
+});
+
+test('a second gap assessment accepts the recorded discovery without a new dispatch', (t) => {
+    const f = fixture(t);
+    const contract = fs.readFileSync(
+        path.join(projectRoot, '.github/skills/source-discovery/references/receipt.md'),
+        'utf8',
+    );
+    const [sent, returned] = [
+        ...contract.matchAll(/^\x60{3}yaml\r?\n((?:handoff|receipt):[\s\S]*?)\r?\n\x60{3}\r?$/gm),
+    ];
+    assert(sent?.[1] && returned?.[1]);
+    const input = fields(fields(fields(parse(sent[1])).handoff).payload);
+    const output = fields(fields(parse(returned[1])).receipt);
+    const scope = { issue_key: input.issue_key, sources: input.sources };
+    const discovery = f.next(f.complete(f.start(), ready({ route_id: 'LT_EXTERNAL_NOTEBOOK', scope })));
+    const saved = f.submit(discovery, { ...output, id: ref(discovery).handoff_id });
+    assert.equal(saved.decision, 'RESULT_STORED', JSON.stringify(saved));
+    const args = f.finishArgs(discovery, saved);
+    const waiting = f.call('record_workflow', args);
+    assert.equal(history(waiting).status, 'CHECK_GAPS');
+    const resolved = { ...args, revision: history(waiting).revision, gaps_resolved: true };
+    const accepted = f.call('record_workflow', resolved);
+    assert.equal(history(accepted).status, 'prompt-engineer');
+    assert.equal(f.call('record_workflow', resolved).decision, 'REPLAYED');
+    assert.equal(history(f.resume(discovery)).completed_stages, 2);
+});
+
+test('implementation is pinned to the plan accepted from code validation', (t) => {
+    const f = fixture(t);
+    const route = f.complete(f.start(), ready({ route_id: 'IMPLEMENTATION' }));
+    const request_id = 'prep-' + randomUUID();
+    const checkpoint = request_id + ':verified';
+    const finding_ids = ['A1'];
+    const validate = f.next(route, { intent: 'IMPLEMENT', checkpoint, finding_ids });
+    const plan_sha256 = '2'.repeat(64);
+    const approved = f.complete(validate, {
+        request_id,
+        checkpoint,
+        finding_ids,
+        plan_sha256,
+        request,
+        unchanged: true,
+        validation_status: 'COMPLETE',
+        readiness: 'READY_FOR_LT_REVIEW',
+        baseline: 'main',
+        local_evidence: ['src/index.ts'],
+        test_strategy: 'npm test',
+        targets: [
+            { source_id: 'code', repository: 'abc', branch: 'fix', head: 'a'.repeat(40), files: ['src/index.ts'] },
+        ],
+    });
+    assert.equal(approved.decision, 'COMPLETE', JSON.stringify(approved));
+    const authorization = { unchanged: true, implementation_authorized: true };
+    assert.equal(f.next(approved, { ...authorization, plan_sha256: '3'.repeat(64) }).workflow_error, 'WORKFLOW_SCOPE');
+    const implement = f.next(approved, authorization);
+    assert.equal(fields(implement.dispatch).task, 'IMPLEMENT');
+    assert.equal(f.payload(implement).plan_sha256, plan_sha256);
+});
+
+test('an uncertain PR retains its original target and revision for read-only reconciliation', (t) => {
+    const f = fixture(t);
+    const routed = f.complete(f.start(), ready({ route_id: 'PULL_REQUEST' }));
+    const repo = {
+        repository: 'https://example.test/org/project',
+        base: 'main',
+        branch: 'fix',
+        head: '1'.repeat(40),
+        baseline: '0'.repeat(40),
+        paths: ['src/index.ts'],
+    };
+    const proof = { plan_sha256: 'a'.repeat(64), revision_sha256: 'b'.repeat(64) };
+    const publish = f.next(routed, {
+        ...proof,
+        repositories: [repo],
+        pr_authorized: true,
+        reviewed_revision: proof.revision_sha256,
+    });
+    assert.equal(fields(publish.dispatch).task, 'PUBLISH_PR');
+    const pending = f.complete(publish, { ...proof, status: 'UNVERIFIED_EFFECT' }, 'pending');
+    assert.equal(pending.decision, 'RECONCILE_ONLY');
+    assert.equal(f.next(pending, { repositories: [{ ...repo, branch: 'other' }] }).workflow_error, 'WORKFLOW_SCOPE');
+    const read = f.next(pending, { repositories: [repo] });
+    assert.equal(fields(read.dispatch).task, 'RECONCILE_PR');
+    assert.deepEqual(f.payload(read), f.payload(publish));
+    const done = f.complete(read, {
+        ...proof,
+        status: 'PR_VERIFIED',
+        pull_requests: [
+            {
+                ...repo,
+                base_sha: repo.baseline,
+                url: repo.repository + '/pull/1',
+                state: 'OPEN',
+                draft: true,
+                number: 1,
+            },
+        ],
+    });
+    assert.equal(history(done).status, 'END');
 });
 
 test('oversized recoverable context is rejected atomically and compact responses omit intake', (t) => {

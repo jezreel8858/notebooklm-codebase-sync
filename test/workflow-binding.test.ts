@@ -5,9 +5,15 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
+import { projectRoot } from '../src/shared/project-root.ts';
 import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
 import { workflowContractHash } from '../tools/workflow-contract-version.ts';
-import { assertWorkflowBinding, assertWorkflowRead, validateWorkflowBinding } from '../tools/workflow-binding.ts';
+import {
+    assertWorkflowBinding,
+    assertWorkflowRead,
+    preparationInScope,
+    validateWorkflowBinding,
+} from '../tools/workflow-binding.ts';
 import {
     allocatePreparation,
     consultationsDirectory,
@@ -245,6 +251,45 @@ test('recovery of a preparation preserves the original source receipt and cannot
         () => inspectPreparedConsultation(directory, ref, rootAgent, other),
         errorCode('WORKFLOW_PREPARATION_MISMATCH'),
     );
+});
+
+test('the preparation must preserve earlier answers, its selected source groups and the pinned destination', () => {
+    const answer = { handoff_id: 'T1-2-2', channel: 'root_chat', question: 'Which flow?', answer: 'Login' };
+    const pinned = {
+        clarification_history: [answer],
+        notebook_id: notebook,
+        source_selection: { catalog_sha256: 'a'.repeat(64), groups: [2] },
+    };
+    const extended = {
+        ...pinned,
+        clarification_history: [answer, { ...answer, handoff_id: 'T1-2-3', question: 'Environment?', answer: 'Test' }],
+    };
+    assert(preparationInScope(pinned, extended));
+    for (const change of [
+        { clarification_history: null },
+        { clarification_history: [{ ...answer, answer: 'Logout' }] },
+        { notebook_id: randomUUID() },
+        { source_selection: null },
+        { source_selection: { ...pinned.source_selection, groups: [1, 2] } },
+    ]) {
+        assert.equal(preparationInScope(pinned, { ...extended, ...change }), false);
+    }
+    assert.equal(preparationInScope({ scope: 'invalid' }, { scope: {} }), false);
+});
+
+test('unavailable local contract blocks a bound attempt while preserving its read-only reference', (t) => {
+    const { root, binding, ref } = prepared(t);
+    const catalog = path.join(projectRoot, '.github/agents/catalog.yaml');
+    const read = fs.readFileSync;
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+        if (args[0] === catalog) throw new Error('synthetic local read failure');
+        return read(...args);
+    });
+    assert.throws(
+        () => assertWorkflowBinding(root, binding, 'prompt-engineer', 'REFINE_PROMPT', true),
+        errorCode('WORKFLOW_CONTRACT_CHANGED'),
+    );
+    assert.doesNotThrow(() => assertWorkflowRead(root, binding, ref));
 });
 
 test('a changed workflow contract blocks a prepared effect without discarding the original reference', async (t) => {

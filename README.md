@@ -755,10 +755,15 @@ Instale as ferramentas de desenvolvimento com `npm ci`. O lockfile fixa as vers�
 npm run typecheck
 npm run lint
 npm run format:check
+npm run test:workflow-coverage
 
 # Exemplo de regressão focal de publicação e recuperação
 node --test test/publication.test.ts test/pending-recovery.test.ts
 ```
+
+O job `workflow-contract (100%)` roda em cada push e pull request com Node 24.15.0. Use essa versão para reproduzir a medição do V8. Cada arquivo precisa atingir **100% de linhas, funções e ramificações**. O CI compara as contagens inteiras, sem arredondamento. Uma única linha, função ou ramificação sem cobertura já reprova o job, assim como um módulo ausente do relatório.
+
+O comando inclui automaticamente `tools/workflow-*.ts` e cobre também `src/infrastructure/persistence/workflow-db.ts`, `tools/agent-communication.ts`, `tools/compare-agent-evals.ts` e `tools/discovery-receipt.ts`. Ao extrair lógica do MCP para outro caminho, inclua o módulo em `sharedModules` em [test/coverage-workflow.ts](test/coverage-workflow.ts). O relatório mede execução de código com testes locais e integrações simuladas. A homologação no host continua separada.
 
 Escolha localmente os testes afetados pela mudança. A validação ampla roda no GitHub Actions: checagem de tipos, lint, formatação e a suíte completa em Windows e Linux com Node 22.18 e 24. A integração instala a versão real do Repomix 1.19.0 e usa uma CLI NotebookLM simulada; não publica fontes em uma conta real. Os testes de terminal executam Bash no Linux e Git Bash e CMD no Windows, incluindo caminhos com espaços e acentos, argumentos, ambiente UTF-8 e códigos de término. `npm test` é o comando da suíte utilizado pelo CI.
 

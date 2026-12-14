@@ -295,6 +295,27 @@ test('invalid READY references and false projections never freeze the result, an
     assert.equal(record().decision, 'COMPLETE');
 });
 
+test('loss of the publication link during recovery never permits a new prompt or a guessed reference', (t) => {
+    const { rpc, root, publish, prompt, promptBinding: binding } = beforePreparation(t);
+    const { prepared_ref } = publish();
+    const closed = rpc('prepare_workflow', {
+        operation: 'reconcile',
+        ...binding,
+        revision: revision(prompt),
+        disposition: 'unknown',
+    });
+    assert.equal(object(closed.history).status, 'RECOVER_ONLY');
+    withWorkflowDb(root, (db) =>
+        db.prepare('DELETE FROM workflow_preparations WHERE request_id=?').run(prepared_ref.request_id),
+    );
+    const next = { operation: 'next', workflow_id: binding.workflow_id, revision: revision(closed) };
+    assert.equal(
+        rpc('prepare_workflow', { ...next, payload: { prepared_ref } }).workflow_error,
+        'WORKFLOW_PREPARATION_REQUIRED',
+    );
+    assert.equal(rpc('prepare_workflow', { ...next, task: 'REFINE_PROMPT' }).can_dispatch, false);
+});
+
 test('a published prompt survives a lost helper response or a projection failure with read-only recovery', (t) => {
     for (const crashed of [true, false]) {
         const { rpc, accept, publish, directory, prompt, promptBinding: b } = beforePreparation(t);

@@ -20,13 +20,22 @@ for (const [file, before, after] of [
         const source = read(target, 'utf8');
         assert(source.includes(before));
         const updated = Buffer.from(source.replace(before, after));
-        t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) =>
-            args[0] === target ? updated : read(...args),
-        );
+        let available = true;
+        const guard = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+            if (args[0] !== target) return read(...args);
+            if (!available) throw new Error('guard unavailable during checkout update');
+            return updated;
+        });
         assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_CHANGED/);
         const url = new URL('../tools/workflow-contract-version.ts', import.meta.url);
         url.searchParams.set('changed', file);
         const restarted = (await import(url.href)) as { workflowContractHash(): string };
         assert.notEqual(restarted.workflowContractHash(), original);
+        available = false;
+        assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);
+        assert.throws(restarted.workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);
+        guard.mock.restore();
+        assert.equal(workflowContractHash(), original);
+        assert.throws(restarted.workflowContractHash, /WORKFLOW_CONTRACT_CHANGED/);
     });
 }

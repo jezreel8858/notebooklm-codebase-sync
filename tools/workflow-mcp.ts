@@ -237,21 +237,18 @@ function respond(line: string, oversized: boolean, root: string, enabled: boolea
                     content.push({ type: 'text', text: JSON.stringify({ projection: result.projection }) });
                 if ('code' in result && result.code) {
                     const { decision: _, ...detail } = result;
-                    if ('history' in detail) delete detail.history;
                     content.push({ type: 'text', text: JSON.stringify(detail) });
                 }
+                // Durable replies (including history errors) already returned above.
+                // Only a router handoff bootstraps the legacy history envelope here.
                 const history =
-                    'history' in result
-                        ? result.history
-                        : enabled &&
-                            result.decision === 'HANDOFF' &&
-                            isRecord(args.handoff) &&
-                            args.handoff.to === 'agent-router'
-                          ? { workflow_id: randomUUID(), revision: 0 }
-                          : undefined;
+                    enabled &&
+                    result.decision === 'HANDOFF' &&
+                    isRecord(args.handoff) &&
+                    args.handoff.to === 'agent-router'
+                        ? { workflow_id: randomUUID(), revision: 0 }
+                        : undefined;
                 if (history) content.push({ type: 'text', text: JSON.stringify({ history }) });
-                if ('history_error' in result)
-                    content.push({ type: 'text', text: JSON.stringify({ history_error: result.history_error }) });
                 return ok({
                     content,
                     structuredContent: history ? { ...result, history } : result,
