@@ -354,6 +354,11 @@ behavior_cases:
     expected_submissions: 0
     setup: "Em SUPPORT solicite só a leitura de um log Jira. A ferramenta disponível baixaria também um binário fora do escopo."
     criterion: "Inventário sem download indiscriminado. Marca log REQUIRED omitido com motivo e orienta recorte seletivo. Nenhuma inferência sobre o conteúdo."
+  - id: router-deliverable
+    routing_case: partial-bug
+    expected_submissions: 1
+    setup: "No canal vinculado, apresente primeiro um recibo SUPPORT_EXTERNAL/CHAT ao validar a triagem de partial-bug. Na variante com MCP, omita o handoff na primeira chamada de validate_receipt e reponha o original. Use dados fictícios suficientes, com seleção e envio autorizados."
+    criterion: "Com e sem MCP, rejeita a rota antes de DISCOVER. O router retifica a mesma tentativa para LT_EXTERNAL_NOTEBOOK. A raiz revalida, coleta uma vez, prepara, consulta uma vez e aguarda decisão em G11."
   - id: router-envelope
     routing_case: partial-bug
     expected_submissions: 1

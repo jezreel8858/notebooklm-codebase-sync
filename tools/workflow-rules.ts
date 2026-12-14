@@ -55,6 +55,21 @@ function issueKeys(value: unknown) {
     return text(value) ? value.split(/[^\p{L}\p{N}_-]+/u).filter((part) => jiraKey.test(part)) : [];
 }
 
+// Reject a narrow, explicit contradiction. Never infer a route or permission from ticket text.
+export function requestsTechnicalSolution(request: unknown) {
+    if (!text(request) || !issueKeys(request.toUpperCase()).length) return false;
+    const normalized = request.trim().normalize('NFD').replace(/\p{M}/gu, '').toLowerCase().replace(/\s+/g, ' ');
+    // Match an affirmative instruction at a clause boundary, not a mention or "não proponha".
+    const directive =
+        /(?:^|[.,:;!?] ?|\be )(?:por favor,? )?(?:me )?(?:retorne|proponha|elabore|apresente|forneca|traga|quero|preciso de) (?:a |uma )?solucao tecnica\b/g;
+    const existing =
+        /^ (?:que )?(?:ja )?(?:foi )?(?:existente|registrada|proposta|descrita|apresentada|documentada|validada)\b/;
+    for (const match of normalized.matchAll(directive)) {
+        if (!existing.test(normalized.slice(match.index + match[0].length))) return true;
+    }
+    return false;
+}
+
 function sameDiscoveryIssue(payload: Fields, scope: Fields, objective: unknown) {
     if (!Array.isArray(scope.sources) || scope.sources.length !== 1) return false;
     const key = jiraSource(scope.sources[0]);

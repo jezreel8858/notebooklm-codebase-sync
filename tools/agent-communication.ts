@@ -10,6 +10,7 @@ import {
     workflow,
     routingView,
     routeProblem,
+    requestsTechnicalSolution,
     publicationProblem,
     validProposal,
     validRepositories,
@@ -573,7 +574,7 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
             if (result.validation_status !== 'COMPLETE') return invalidReceipt('VALIDATION_STATUS');
             return outcome === 'completed' ? 'COMPLETE' : invalidReceipt('RECEIPT_OUTCOME');
         }
-        case 'agent-router':
+        case 'agent-router': {
             if (status !== 'READY') return invalidReceipt('ROUTER_STATUS');
             if (outcome !== 'completed') return invalidReceipt('RECEIPT_OUTCOME');
             if (result.router !== h.to) return invalidReceipt('ROUTER_PROFILE');
@@ -583,12 +584,16 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 return invalidReceipt('RESULT_TARGET');
             if (routeProblem(result.route_id, result.delivery_mode) === 'ROUTE_UNKNOWN')
                 return invalidReceipt('RESULT_ROUTE');
-            if (!workflow(result.route_id, result.delivery_mode)) return invalidReceipt('RESULT_MODE');
+            const choice = workflow(result.route_id, result.delivery_mode);
+            if (!choice) return invalidReceipt('RESULT_MODE');
             if (!text(result.objective)) return invalidReceipt('RECEIPT_OBJECTIVE');
             if (!isRecord(result.scope)) return invalidReceipt('RESULT_SCOPE');
             if (!isRecord(result.output_requirements)) return invalidReceipt('ROUTER_OUTPUT');
             if (result.route_id === 'CLARIFY' && !text(result.question)) return invalidReceipt('RESULT_QUESTION');
+            if ((choice.workflow === 'SUPPORT' || result.route_id === 'DIRECT') && requestsTechnicalSolution(p.request))
+                return invalidReceipt('ROUTE_DELIVERABLE');
             return 'COMPLETE';
+        }
         case 'prompt-engineer': {
             if ((h.task === 'SELECT_CONTEXT' || h.task === 'REFINE_PROMPT') && status === 'NEEDS_SELECTION') {
                 if (outcome !== 'pending') return invalidReceipt('RECEIPT_OUTCOME');

@@ -387,6 +387,11 @@ export const workflowProblems = {
         'VERIFY_BINDING',
     ],
     RESULT_ROUTE: ['receipt.result.route_id', 'Rota existente, compatível com o despacho e a etapa.', 'VERIFY_BINDING'],
+    ROUTE_DELIVERABLE: [
+        'receipt.result.route_id',
+        'Solução técnica nova exige liderança técnica. Confira o pedido original e use LT_EXTERNAL_NOTEBOOK se precisar coletar no Jira.',
+        'REQUEST_CORRECTION',
+    ],
     RESULT_MODE: [
         'receipt.result.delivery_mode',
         'Modalidade permitida pela rota e correspondente ao despacho.',

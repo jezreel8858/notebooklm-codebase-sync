@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { stringify } from 'yaml';
+import { parse, stringify } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { assessReturn, consultationProblem, tasks, validReceipt } from '../tools/agent-communication.ts';
 import { validDiscovery } from '../tools/discovery-receipt.ts';
@@ -53,6 +53,22 @@ const request_id = 'prep-' + notebook_id;
 const prepared_ref = { request_id, sha256: hash, source_receipt_id: id };
 const key = 'TEAM-1',
     workflow = 'TECHNICAL_LEAD';
+function jiraTriage(request: string, route_id: string, alias = false) {
+    const objective = route_id === 'LT_EXTERNAL_NOTEBOOK' ? request : 'Ler o chamado';
+    return received(
+        'CLASSIFY_INTENT',
+        { request },
+        {
+            status: 'READY',
+            route_id,
+            ...(alias
+                ? { delivery: 'CHAT', intent: objective }
+                : { router: 'agent-router', delivery_mode: 'CHAT', objective }),
+            scope: { sources: ['Jira: SQUAD-125'] },
+            output_requirements: {},
+        },
+    );
+}
 const discovery = {
     workflow,
     issue_key: key,
@@ -256,6 +272,13 @@ function envelopeFaults() {
         ROUTER_MISSING: correct('missing', triage({ missing: secret })),
         RESULT_SCOPE: verify('scope', triage({ scope: null })),
         RESULT_ROUTE: verify('route_id', triage({ route_id: secret })),
+        ROUTE_DELIVERABLE: correct(
+            'route_id',
+            jiraTriage(
+                'Identifique o problema do subbug SQUAD-125 no Jira e me retorne a solução técnica.',
+                'SUPPORT_EXTERNAL',
+            ),
+        ),
         RESULT_MODE: verify('delivery_mode', triage({ delivery_mode: secret })),
         RESULT_TARGET: verify('delivery_target', triage({ delivery_target: secret })),
         RESULT_PREVIOUS: verify('previous_route', triage({ previous_route: secret })),
@@ -971,6 +994,65 @@ test('standalone host validators also reject missing envelopes and conflicting p
     assert.equal(previewProblem({ ...apply, operation: 'CREATE' }), 'HANDOFF_OPERATION');
     assert.equal(publicationProblem('APPLY', apply, { ...preview, operation: 'CREATE' }), 'PUBLICATION_OPERATION');
     assert.equal(publicationProblem('APPLY', apply, { ...preview, target: 'TEAM-2' }), 'PUBLICATION_TARGET');
+});
+
+test('partial-bug rejects a Jira-only answer and follows the corrected route through consultation and G11', () => {
+    const corpus = parse(fs.readFileSync(path.join(projectRoot, 'eval/agent-routing/cases.yaml'), 'utf8'));
+    const scenario = corpus.cases.find((item: { id: string }) => item.id === 'partial-bug');
+    assert.ok(scenario);
+    const { request, expected_route: route_id, expected_delivery: delivery_mode } = scenario;
+    const original = jiraTriage(request, 'SUPPORT_EXTERNAL');
+    rejects({ ...original, handoff: undefined }, 'INVALID_RECEIPT', 'HANDOFF_SHAPE');
+    rejects(original, 'INVALID_RECEIPT', 'ROUTE_DELIVERABLE');
+    const corrected = jiraTriage(request, route_id);
+    assert.deepEqual(corrected.handoff, original.handoff);
+    assert.deepEqual(workflowResult(corrected), {
+        decision: 'COMPLETE',
+        route: { route_id: 'LT_EXTERNAL_NOTEBOOK', delivery_mode: 'CHAT', workflow, next_stage: 'source-discovery' },
+    });
+    const accepted_stages = ['agent-router'];
+    const next = () => checkWorkflow({ operation: 'evaluate_transition', route_id, delivery_mode, accepted_stages });
+    for (const stage of ['source-discovery', 'prompt-engineer', 'notebooklm-consultant']) {
+        assert.equal(next(), stage);
+        accepted_stages.push(stage);
+    }
+    assert.equal(next(), 'AWAITING_USER_DECISION');
+});
+
+test('the original Jira request governs the deliverable even when the router summarizes it as reading', () => {
+    for (const request of [
+        'existe um subbug SQUAD-125 no jira que preciso corrigir, identifique o problema e me retorne a solucao tecnica',
+        'Proponha uma SOLUÇÃO TÉCNICA para o bug SQUAD-125.',
+        'Leia a solução técnica registrada no Jira SQUAD-125 e elabore uma solução técnica para o novo problema.',
+    ]) {
+        for (const alias of [false, true]) {
+            for (const route_id of ['SUPPORT_EXTERNAL', 'DIRECT', 'SUPPORT_EXTERNAL_NOTEBOOK', 'SUPPORT_NOTEBOOK'])
+                rejects(jiraTriage(request, route_id, alias), 'INVALID_RECEIPT', 'ROUTE_DELIVERABLE');
+            assert.equal(checkWorkflow(jiraTriage(request, 'LT_EXTERNAL_NOTEBOOK', alias)), 'COMPLETE');
+        }
+    }
+});
+
+test('Jira reading, quoted requests, existing solutions and explicit limits do not force a new consultation', () => {
+    for (const request of [
+        'Leia o bug SQUAD-125 e identifique o erro exibido.',
+        'Leia o Jira SQUAD-125. Não me retorne a solução técnica.',
+        'Leia o bug SQUAD-125 e retorne a solução técnica já registrada no chamado.',
+        'Retorne a solução técnica descrita no chamado SQUAD-125.',
+        'O título do bug SQUAD-125 é “Proponha uma solução técnica”. Informe o autor.',
+        'Leia SQUAD-125. Ainda não decidi se quero elaborar uma solução técnica.',
+    ]) {
+        assert.equal(checkWorkflow(jiraTriage(request, 'SUPPORT_EXTERNAL')), 'COMPLETE', request);
+    }
+    assert.equal(
+        checkWorkflow({
+            operation: 'evaluate_transition',
+            route_id: 'SUPPORT_EXTERNAL',
+            delivery_mode: 'CHAT',
+            accepted_stages: ['agent-router', 'source-discovery'],
+        }),
+        'END',
+    );
 });
 
 test('canonical router receipts and aliases point to the same faulty field', () => {

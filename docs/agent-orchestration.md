@@ -131,6 +131,8 @@ O [catálogo de diagnósticos](../tools/workflow-diagnostics.ts) define os códi
 
 O servidor confere também os tipos e campos declarados em `inputSchema`, inclusive quando o cliente não faz essa verificação. A raiz deve distinguir erros em `handoff.payload` de erros em `receipt.result`. Quando o vínculo original é inválido, confira a tentativa preservada antes de solicitar qualquer retificação.
 
+Na triagem, `validate_receipt` compara o pedido original em `handoff.payload.request` com a rota. `ROUTE_DELIVERABLE` detecta pedidos explícitos em português de solução técnica para uma chave Jira encaminhados a suporte ou resposta direta. É uma verificação parcial. A raiz ainda confere o sentido do pedido completo e segue a [conferência da triagem](../.github/skills/agent-orchestration/references/execution.md#conferência-da-triagem) inclusive sem MCP. O cenário `router-deliverable` cobre a retificação no host.
+
 A [matriz de rejeições](../test/workflow-diagnostics.test.ts) exige um cenário executável por código. Rode `node --test test/workflow-diagnostics.test.ts` para conferir a decisão, o campo, o responsável e a ação. O teste usa o servidor stdio para chamadas e erros JSON-RPC. A comparação com recibos já aceitos pertence ao host, que mantém esse histórico. A matriz cobre o vocabulário versionado e não mede a execução de cada cliente na IDE.
 
 Em DISCOVER, `FINDING_KIND` aponta `receipt.result.findings[].kind` e informa os quatro tipos permitidos. Quando há outros problemas relacionados nos achados e anexos, `related` reúne diagnósticos distintos para a mesma conferência. O código principal continua disponível. A lista não libera a consulta e não substitui a revalidação integral do retorno.

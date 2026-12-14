@@ -21,7 +21,11 @@ const tool = {
             operation: { type: 'string', enum: operations },
             route_id: { type: 'string' },
             delivery_mode: { type: 'string' },
-            handoff: { type: 'object' },
+            handoff: {
+                type: 'object',
+                description:
+                    'Obrigatório em validate_handoff e validate_receipt. Objeto original com id, from, to, task e payload, sem outro nível handoff.',
+            },
             message: { type: 'string' },
             selected_agent: { type: 'string' },
             summary_redundant: { type: 'boolean' },

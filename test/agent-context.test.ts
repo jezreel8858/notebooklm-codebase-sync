@@ -86,7 +86,11 @@ test('activation, triage and the Jira route keep gates while deferring unrelated
     assert.match(start, /validate_handoff/);
     assert.doesNotMatch(start, /## (Conferência da triagem|Handoffs de domínio|Outras continuidades|Preparação)/);
     assert.match(rootContext('PFretorno'), /## Conferência da triagem/);
+    assert.match(rootContext('PFretorno'), /ROUTE_DELIVERABLE/);
+    assert.match(agentContext('agent-router', 'PFtriagem'), /subbug SQUAD-125.*LT_EXTERNAL_NOTEBOOK/);
+    assert.match(agentContext('agent-router', 'PFretificar'), /ROUTE_DELIVERABLE/);
     assert.match(rootContext('PFfalha'), /REQUEST_CORRECTION/);
+    assert.match(rootContext('PFfalha'), /HANDOFF_SHAPE.*ROUTE_DELIVERABLE/);
     assert.match(rootContext('PFlt'), /## Estrutura mínima de intake/);
     assert.match(rootContext('PFdescoberta'), /## Decisão de suficiência/);
     assert.doesNotMatch(rootContext('PFdescoberta'), /Exemplo completo de DISCOVER/);
