@@ -160,7 +160,7 @@ export function generationMetadata(
         source: task.sourceName,
         coverage_mode: task.enableRepomix ? (task.enableCodegraph ? 'code_and_graph' : 'code_only') : 'graph_only',
         packaging: {
-            policy: 'consolidated',
+            policy: task.packaging ?? 'consolidated',
             ...effectiveLimits(task),
             ...(task.enableRepomix ? { moduleRoots: task.moduleRoots } : {}),
         },
@@ -315,6 +315,7 @@ function packProject(
     header: string,
     records: (fits: FitsSection) => Generator<ArtifactRecord>,
     recordEvidence: (block: Evidence) => void,
+    category?: 'code' | 'context',
 ): GeneratedArtifact[] {
     const { maxBytes, maxWords } = meta.packaging;
     const append = (size: { bytes: number; counter: WordCounter }, text: string): PartSize | null => {
@@ -340,6 +341,7 @@ function packProject(
             temporary,
             artifactKey,
             kind: 'projeto',
+            ...(category && { category }),
             sections: [...sections],
             digest: hash.digest('hex'),
             uploadBytes: size.bytes,
@@ -369,7 +371,7 @@ function packProject(
                     hash: createHash('sha256').update(header),
                     sections: new Set(),
                     size,
-                    artifactKey: hashIdentity(['projeto', parts.length]),
+                    artifactKey: hashIdentity([category ?? 'projeto', parts.length]),
                 };
                 fs.writeFileSync(fd, header);
             }
@@ -382,7 +384,11 @@ function packProject(
         if (part) closePart();
 
         const namedParts = parts.map(({ temporary, ...artifact }, index) => {
-            const displayTitle = artifactTitle(meta.source, index, parts.length);
+            const displayTitle = artifactTitle(
+                category ? meta.source + '-' + category : meta.source,
+                index,
+                parts.length,
+            );
             const filename = path.join(directory, displayTitle);
             if (fs.lstatSync(filename, { throwIfNoEntry: false }))
                 throw new Error(`Colisão de nome público: ${displayTitle}`);
@@ -458,28 +464,32 @@ export function generateArtifacts({
         evidenceByPath.get(block.path)!.push(block);
     }
 
-    function* records(fits: FitsSection): Generator<ArtifactRecord> {
-        if (integrations) {
+    function* records(fits: FitsSection, category?: 'code' | 'context'): Generator<ArtifactRecord> {
+        if (integrations && category !== 'code') {
             for (const text of renderIntegrationRecords(integrations, (text) => fits('integracoes', text))) {
                 yield { section: 'integracoes', text };
             }
         }
-        let previousModule;
-        for (const file of [...selected.values()].sort((a, b) => compare(a.path, b.path))) {
-            const module = task.moduleRoots.find((root) => file.path.startsWith(`${root}/`));
-            const moduleHeading = module && module !== previousModule ? `### Módulo ${JSON.stringify(module)}\n\n` : '';
-            previousModule = module;
-            let prefix =
-                moduleHeading +
-                `Arquivo: ${JSON.stringify(file.path)} · ${file.line_count} linhas · SHA-256 ${file.raw_sha256}\n\n`;
-            if (!file.line_count) yield { section: 'codigo', text: prefix };
-            for (const block of codeBlocks(file, meta, symbolsByFile.get(file.path) ?? [], (text) =>
-                fits('codigo', prefix + text),
-            )) {
-                yield { ...block, section: 'codigo', text: prefix + block.text };
-                prefix = '';
+        if (category !== 'context') {
+            let previousModule;
+            for (const file of [...selected.values()].sort((a, b) => compare(a.path, b.path))) {
+                const module = task.moduleRoots.find((root) => file.path.startsWith(`${root}/`));
+                const moduleHeading =
+                    module && module !== previousModule ? `### Módulo ${JSON.stringify(module)}\n\n` : '';
+                previousModule = module;
+                let prefix =
+                    moduleHeading +
+                    `Arquivo: ${JSON.stringify(file.path)} · ${file.line_count} linhas · SHA-256 ${file.raw_sha256}\n\n`;
+                if (!file.line_count) yield { section: 'codigo', text: prefix };
+                for (const block of codeBlocks(file, meta, symbolsByFile.get(file.path) ?? [], (text) =>
+                    fits('codigo', prefix + text),
+                )) {
+                    yield { ...block, section: 'codigo', text: prefix + block.text };
+                    prefix = '';
+                }
             }
         }
+        if (category === 'code') return;
         for (const symbol of symbols) yield { section: 'grafo', text: `Símbolo ${JSON.stringify(symbol)}\n\n` };
         for (const relation of relations) yield { section: 'grafo', text: `Relação ${JSON.stringify(relation)}\n\n` };
         if (graph && !symbols.length && !relations.length) {
@@ -489,6 +499,8 @@ export function generateArtifacts({
         if (!inventory.length) yield { section: 'indice', text: 'Nenhum arquivo inventariado no snapshot.\n\n' };
         for (const entry of inventory) {
             const detail = entry.inclusion === 'included' ? `incluído, ${entry.line_count} linhas` : entry.reason;
+            const module = category && task.moduleRoots.find((root) => entry.path.startsWith(root + '/'));
+            if (module) yield { section: 'indice', text: 'Módulo ' + JSON.stringify(module) + '\n\n' };
             yield { section: 'indice', text: `Arquivo: ${JSON.stringify(entry.path)} · ${detail}\n\n` };
             for (const block of evidenceByPath.get(entry.path) ?? []) {
                 const lines = `${lineLabel(block.first)}–${lineLabel(block.last)}`;
@@ -512,8 +524,28 @@ export function generateArtifacts({
         }
     }
 
-    const artifacts = packProject(directory, meta, header, records, recordEvidence);
-    const manifest = { ...meta, coverage, inventory, artifacts, evidence, ...(integrations ? { integrations } : {}) };
+    // Collect evidence while writing code, then render its coordinates in the structural index.
+    const artifacts =
+        meta.packaging.policy === 'hybrid'
+            ? (['code', 'context'] as const).flatMap((category) =>
+                  packProject(directory, meta, header, (fits) => records(fits, category), recordEvidence, category),
+              )
+            : packProject(directory, meta, header, records, recordEvidence);
+    const manifest = {
+        ...meta,
+        coverage,
+        inventory,
+        artifacts,
+        evidence,
+        ...(symbols.length && {
+            symbols: symbols.map(({ name, qualified_name, file }) => ({
+                name,
+                qualified_name: qualified_name ?? null,
+                file,
+            })),
+        }),
+        ...(integrations ? { integrations } : {}),
+    };
     writeJsonAtomic(path.join(directory, MANIFEST), manifest);
     return manifest;
 }

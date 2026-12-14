@@ -71,6 +71,7 @@ export interface PendingPublication {
 }
 
 export interface PublicationRecord {
+    manifestSha256?: string;
     generationId: string;
     snapshotId: string;
     notebookId: string;

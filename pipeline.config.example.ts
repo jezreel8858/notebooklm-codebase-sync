@@ -27,6 +27,7 @@ export default defineConfig<ExampleProfile>({
     },
     defaults: {
         branch: '${DEFAULT_BRANCH:-develop}',
+        // --publication-target intelligent reutiliza estes projetos. Não duplique grupos.
         notebookId: '${NOTEBOOK_ID}',
         profile: 'springboot',
         enableCodegraph: true,

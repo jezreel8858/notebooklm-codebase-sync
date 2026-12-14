@@ -4,6 +4,8 @@ Use `agent-root`. Para começar, peça “Liste os notebooks e deixe-me escolher
 
 ## Como escolher
 
+No [modo inteligente](intelligent-context.md), o lote comum identifica o notebook experimental e o prompt-engineer oferece uma recomendação local antes da decisão. A página de projetos reúne as categorias confirmadas do projeto. A página de grupos permite escolher só contexto ou código. Confira as limitações e a cobertura, especialmente com símbolos homônimos. Uma escolha explícita autorizada em outro notebook segue o seletor convencional.
+
 - Escolha o notebook pelo título. Se houver homônimos, confira o identificador. Uma indicação inequívoca ou um único destino elegível dispensa a pergunta de notebook. Um destino explícito indisponível bloqueia a investigação.
 - Com uma fonte, o agente informa e seleciona essa fonte. Com várias, escolha primeiro **Escolher por projeto**, **Usar todas**, **Pesquisar por título** ou **Escolher por grupo original**. Usar todas inclui todas as páginas e encerra a escolha. A pesquisa aceita um termo do título ou do nome exibido.
 - Por projeto, marque uma ou mais opções, como **Backend · Arquivo (2 fontes)** e **UI · Orçamento (8 fontes)**. A lista segue a ordem alfabética dos nomes exibidos. Ações e navegação ficam separadas. Se dois nomes coincidirem, o número do primeiro grupo distingue as opções. Para conferir os títulos completos e seus números, use a visão de grupos originais.

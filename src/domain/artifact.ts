@@ -1,4 +1,5 @@
-import type { GraphCoverage } from './graph.ts';
+import type { Packaging } from './notebook.ts';
+import type { GraphCoverage, GraphSymbol } from './graph.ts';
 import type { IntegrationProjection } from './integration.ts';
 import type { InventoryEntry, SnapshotMetadata } from './snapshot.ts';
 
@@ -20,6 +21,7 @@ export interface SelectedFile extends InventoryEntry, Omit<DecodedFile, 'repomix
 }
 
 export interface Artifact {
+    category?: 'code' | 'context';
     artifactKey: string;
     displayTitle: string;
     localPath: string;
@@ -71,7 +73,12 @@ export interface GenerationMetadata extends SnapshotMetadata {
     generator: string;
     source: string;
     coverage_mode: CoverageMode;
-    packaging: { policy: 'consolidated'; maxBytes: number; maxWords: number; moduleRoots?: string[] };
+    packaging: {
+        policy: Packaging;
+        maxBytes: number;
+        maxWords: number;
+        moduleRoots?: string[];
+    };
     generation_id: string;
 }
 
@@ -100,6 +107,7 @@ export interface ArtifactCoverage {
 }
 
 export interface ArtifactManifest extends GenerationMetadata {
+    symbols?: Pick<GraphSymbol, 'name' | 'qualified_name' | 'file'>[];
     integrations?: IntegrationProjection;
     artifacts: Artifact[];
     coverage: ArtifactCoverage;
@@ -112,6 +120,7 @@ export interface GeneratedManifest extends ArtifactManifest {
 }
 
 export interface GenerationTask {
+    packaging?: Packaging;
     sourceName: string;
     profile: string;
     enableRepomix: boolean;

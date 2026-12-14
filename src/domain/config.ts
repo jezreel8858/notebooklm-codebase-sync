@@ -1,3 +1,4 @@
+import type { NotebookMode, Packaging } from './notebook.ts';
 import type { ProfileConfig } from '../../pipeline.types.ts';
 import type { IntegrationSettings } from './integration.ts';
 import type { NlmReadPolicy } from './nlm.ts';
@@ -5,6 +6,7 @@ import type { NlmReadPolicy } from './nlm.ts';
 export type ToolName = 'git' | 'nlm' | 'codegraph' | 'repomix';
 
 export interface CliOptions {
+    publicationTarget?: NotebookMode;
     configPath: string;
     envPath: string;
     force: boolean;
@@ -33,6 +35,7 @@ export interface ResolvedLimits {
 }
 
 export interface ResolvedTask {
+    packaging?: Packaging;
     groupId: string;
     groupDescription: string;
     repoSlug: string;

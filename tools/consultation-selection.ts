@@ -1,10 +1,13 @@
+import type { NotebookMode } from '../src/domain/notebook.ts';
+import { existsSync } from 'node:fs';
+import { readPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
 import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { STATE_VERSION, validId, type NotebookSource } from '../src/domain/publication.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { digestPattern, validSourceGroups } from './agent-communication.ts';
 import { invalid, runtimeDirectory } from './consultation-paths.ts';
-import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
+import { publishLocalExclusive, readLocalBytes, readLocalJson } from './consultation-journal.ts';
 import { catalogBytes, consultationDb, insertCatalog } from './consultation-storage.ts';
 
 const catalogLimit = 512 * 1024;
@@ -12,10 +15,11 @@ const maxSources = 1000;
 
 export interface SourceCatalog {
     kind: 'sources';
+    query_mode?: NotebookMode;
     notebook_id: string;
     title: string;
     inventory_sha256: string;
-    groups: { title: string; ids: string[] }[];
+    groups: { title: string; ids: string[]; category?: 'code' | 'context'; project?: string }[];
     /** Immutable link to a confirmed publication, never a local path or write permission. */
     publications?: Record<string, string>;
 }
@@ -84,7 +88,17 @@ export function sameIds(ids: string[], expected: string[]) {
 export function publicationIndex(state: unknown, notebook: string) {
     const index = new Map<
         string,
-        { key: string; generation: string; snapshot: string; title: string; pin: string } | null | undefined
+        | {
+              key: string;
+              generation: string;
+              snapshot: string;
+              title: string;
+              pin: string;
+              digest: string;
+              artifactKey: unknown;
+          }
+        | null
+        | undefined
     >();
     for (const [key, entry] of Object.entries(isRecord(state) ? state : {})) {
         if (!isRecord(entry) || entry.notebookId !== notebook || !isRecord(entry.active)) continue;
@@ -118,10 +132,21 @@ export function publicationIndex(state: unknown, notebook: string) {
             }
             index.set(id, {
                 key,
+                digest,
+                artifactKey: item.artifactKey,
                 generation,
                 snapshot,
                 title,
-                pin: fingerprint([notebook, id, key, generation, snapshot, title, digest]),
+                pin: fingerprint([
+                    notebook,
+                    id,
+                    key,
+                    generation,
+                    snapshot,
+                    title,
+                    digest,
+                    ...(entry.manifestSha256 ? [entry.manifestSha256, item.artifactKey] : []),
+                ]),
             });
         }
     }
@@ -166,10 +191,46 @@ export function sourceCatalog(
         }
         if (ids.length > 1 && ids.length === items.length) candidates.push(ids.sort());
     }
+    const publicationsById = publicationIndex(state, notebook);
     const grouped = new Set<string>();
     const groups: SourceCatalog['groups'] = [];
     for (const ids of candidates) {
         if (ids.some((id) => claims.get(id) !== 1)) continue;
+        // Hybrid keys encode category and ordinal. Require the complete confirmed set.
+        const first = publicationsById.get(ids[0]!);
+        if (
+            first &&
+            ids.every((id) => {
+                const p = publicationsById.get(id);
+                return p && p.key === first.key && remote.get(id) === p.title;
+            })
+        ) {
+            const byKey = new Map(ids.map((id) => [publicationsById.get(id)!.artifactKey, id]));
+            const parts = (category: 'code' | 'context') => {
+                const members: string[] = [];
+                for (let i = 0; i < ids.length; i++) {
+                    const id = byKey.get(fingerprint([category, i]));
+                    if (!id) break;
+                    members.push(id);
+                }
+                return members;
+            };
+            const code = parts('code'),
+                context = parts('context');
+            if (code.length && context.length && code.length + context.length === ids.length) {
+                for (const category of ['code', 'context'] as const) {
+                    const members = category === 'code' ? code : context;
+                    groups.push({
+                        ids: members,
+                        category,
+                        project: fingerprint(first.key),
+                        title: label(remote.get(members[0]!)!.replace(/-parte-[a-z]+\.md$/i, '')),
+                    });
+                }
+                for (const id of ids) grouped.add(id);
+                continue;
+            }
+        }
         const names = new Set(ids.map((id) => remote.get(id)!.replace(/-parte-[a-z]+\.md$/i, '')));
         if (names.size !== 1) continue;
         groups.push({ title: label([...names][0]!), ids });
@@ -181,9 +242,7 @@ export function sourceCatalog(
     for (const group of groups) counts.set(group.title, (counts.get(group.title) ?? 0) + 1);
     for (const group of groups) if (counts.get(group.title)! > 1) group.title += ' · ' + group.ids[0]!.slice(-8);
     const publications = Object.fromEntries(
-        [...publicationIndex(state, notebook)].flatMap(([id, p]) =>
-            p && remote.get(id) === p.title ? [[id, p.pin]] : [],
-        ),
+        [...publicationsById].flatMap(([id, p]) => (p && remote.get(id) === p.title ? [[id, p.pin]] : [])),
     );
     return {
         kind: 'sources',
@@ -199,6 +258,7 @@ export function readSourceCatalog(value: unknown, notebook: string): SourceCatal
     if (
         !isRecord(value) ||
         value.kind !== 'sources' ||
+        (value.query_mode !== undefined && value.query_mode !== 'baseline' && value.query_mode !== 'intelligent') ||
         value.notebook_id !== notebook ||
         typeof value.title !== 'string' ||
         typeof value.inventory_sha256 !== 'string' ||
@@ -211,7 +271,11 @@ export function readSourceCatalog(value: unknown, notebook: string): SourceCatal
                 typeof g.title === 'string' &&
                 Array.isArray(g.ids) &&
                 g.ids.length &&
-                g.ids.every(validId),
+                g.ids.every(validId) &&
+                ((g.category === undefined && g.project === undefined) ||
+                    ((g.category === 'code' || g.category === 'context') &&
+                        typeof g.project === 'string' &&
+                        digestPattern.test(g.project))),
         )
     )
         return invalid('Catálogo de fontes inválido ou de outro notebook.');
@@ -289,4 +353,17 @@ export function bindChoice(directory: string, notebook: string, choice: unknown,
     }
     if (!isRecord(choice)) return invalid('Seleção de fontes obrigatória.');
     return resolveChoice(readSourceCatalog(loadCatalog(directory, choice.catalog_sha256), notebook), choice);
+}
+
+export function publicationState(file: string, notebook: string): unknown {
+    const limit = 16 * 1024 * 1024;
+    return readPipelineState(file, limit, notebook) ?? (existsSync(file) ? readLocalJson(file, limit) : undefined);
+}
+
+export function checkPublicationPins(catalog: SourceCatalog, state: unknown) {
+    const index = publicationIndex(state, catalog.notebook_id);
+    for (const [id, pin] of Object.entries(catalog.publications ?? {})) {
+        if (index.get(id)?.pin !== pin) return invalid('Publicação alterada. Atualize o catálogo e confira a seleção.');
+    }
+    return index;
 }

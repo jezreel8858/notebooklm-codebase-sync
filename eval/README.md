@@ -13,6 +13,10 @@ Use um perfil Repomix com `include: ["**/*.js"]`, respeite `.repomixignore` e ha
 3. Transcreva as coordenadas e os identificadores que a resposta fornecer. Deixe campos ausentes sem preencher. Registre as métricas por versão, incluindo cobertura de citação e campos ausentes.
 4. Compare verificações mecânicas e revisão humana separadamente. Revise se a resposta é sustentada, se atende ao pedido e se reconhece cobertura insuficiente quando necessário.
 
+## Comparação de contexto
+
+O [protocolo A–E](context/README.md) cruza os casos deste diretório e as integrações com as estratégias manual, inteligente e híbrida. O comparador roda offline.
+
 ## Avaliador local
 
 ```sh

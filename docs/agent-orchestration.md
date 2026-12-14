@@ -166,6 +166,8 @@ Exemplo: "Quero o Mermaid sequencial do login do frontend sistema-x, integraçõ
 
 ## Seleção por investigação
 
+A [decisão de arquitetura sobre contexto inteligente](intelligent-context.md#decisão-de-arquitetura) mantém descoberta e expansão no serviço local. O prompt-engineer interpreta o pedido na etapa existente. O workflow verifica a tentativa e conserva a decisão. O consultor continua operando a referência autorizada.
+
 Para listar ou escolher o contexto sem fazer uma consulta, peça ao agent-root “Liste os notebooks disponíveis”. O router seleciona NOTEBOOK_CATALOG e a raiz despacha SELECT_CONTEXT ao prompt-engineer, com entrega CHAT. A decisão vale para a próxima investigação indicada. Em rotas com consulta, REFINE_PROMPT inclui a [escolha de notebook e fontes](notebook-selection.md) após a descoberta pertinente. O consultor recebe apenas prepared_ref. Uma seleção nunca autoriza publicação ou execução de etapas após G11.
 
 ## Preparação da pergunta

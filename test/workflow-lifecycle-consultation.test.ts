@@ -1,3 +1,4 @@
+import { contextTarget } from '../tools/consultation-target.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
@@ -131,7 +132,13 @@ function harness(t: TestContext) {
     return { root, directory, rpc, accept, commands };
 }
 
-function beforePreparation(t: TestContext, pinned: Fields = scope, draft: Fields = scope, freshProcess = false) {
+function beforePreparation(
+    t: TestContext,
+    pinned: Fields = scope,
+    draft: Fields = scope,
+    freshProcess = false,
+    intelligent = false,
+) {
     const context = harness(t);
     const { directory, rpc, accept } = context;
     const started = rpc('prepare_workflow', {
@@ -172,10 +179,24 @@ function beforePreparation(t: TestContext, pinned: Fields = scope, draft: Fields
     const restored = rpc('read_workflow_context', { ...promptBinding, agent: 'prompt-engineer' }, freshProcess);
     assert.equal(object(object(restored.context).intake).request, request);
     assert.equal(object(object(restored.context).handoff).id, promptBinding.handoff_id);
-    const sourceHash = saveCatalog(
-        directory,
-        sourceCatalog(notebookId, 'Fontes sintéticas', sources, {}, (s) => s),
-    );
+    const catalog = sourceCatalog(notebookId, 'Fontes sintéticas', sources, {}, (s) => s);
+    if (intelligent) {
+        const baseline = '22222222-2222-4333-8444-555555555555';
+        const target = contextTarget(
+            directory,
+            { defaultNotebookId: baseline, allowedNotebookIds: [baseline, notebookId] },
+            {
+                NOTEBOOK_ID: baseline,
+                NOTEBOOK_QUERY_MODE: 'intelligent',
+                NOTEBOOK_INTELLIGENT_ID: notebookId,
+                CONSULT_ALLOWED_NOTEBOOK_IDS: notebookId,
+            },
+            promptBinding,
+        );
+        assert(target);
+        catalog.query_mode = target.query_mode;
+    }
+    const sourceHash = saveCatalog(directory, catalog);
     const { request_id: id } = allocatePreparation(directory);
     fs.writeFileSync(
         path.join(directory, id + '.draft.json'),
@@ -1209,4 +1230,48 @@ test('an eligible journal failure permits one explicitly resolved retry after re
             1,
         );
     });
+});
+
+test('intelligent context preserves authorized selection, recovery by reference and G11 across a mode change', async (t) => {
+    const f = beforePreparation(t, scope, scope, false, true);
+    const ready = f.publish();
+    const { ref, consultant, remote, consultation } = reserveConsultation(f, f.prompt, ready);
+    const options = {
+        workflow: consultant,
+        targetPolicy: () => ({ ...policy, defaultNotebookId: '22222222-2222-4333-8444-555555555555' }),
+        evidenceEnv: { NOTEBOOK_QUERY_MODE: 'baseline' },
+        evidenceRemote: remote,
+        sanitizeReportQuestion: (s: string) => s,
+    };
+    const result = await runPreparedConsultation(
+        f.directory,
+        ref,
+        'agent-root',
+        async (request) => {
+            assert.equal(request.notebookId, notebookId);
+            assert.deepEqual(request.sourcePlan?.selected, ['test-source-1']);
+            return answer;
+        },
+        options,
+    );
+    const recovered = await runPreparedConsultation(
+        f.directory,
+        ref,
+        'agent-root',
+        async () => assert.fail('no replay'),
+        { ...options, recoverOnly: true },
+    );
+    assert.deepEqual(recovered.review, result.review);
+    assert.equal(result.review?.status, 'AWAITING_USER_DECISION');
+    const waiting = f.accept(
+        consultation,
+        envelope(consultant, 'notebooklm-consultant', 'CONSULT', {
+            status: result.result.status,
+            transport_status: result.result.status,
+            request_id: ref.request_id,
+            review: result.review,
+        }),
+        'AWAITING_USER_DECISION',
+    );
+    assert.equal(object(waiting.history).status, 'AWAITING_USER_DECISION');
 });

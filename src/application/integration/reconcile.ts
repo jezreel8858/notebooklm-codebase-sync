@@ -52,6 +52,7 @@ function canonical(value: unknown): unknown {
 }
 
 const identity = (value: unknown): string => hashIdentity(canonical(value));
+export { identity as integrationIdentity };
 const compare = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 const sortByIdentity = <T>(items: T[]): T[] => [...items].sort((a, b) => compare(identity(a), identity(b)));
 const distinct = <T>(items: T[]): T[] =>

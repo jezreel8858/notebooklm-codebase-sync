@@ -90,6 +90,8 @@ No Jira, preserve a prévia integral, a instância e a estratégia de publicaç�
 
 ## Vínculo nos helpers de consulta
 
+Em REFINE_PROMPT durável, use o mesmo par de IDs em `prepare-context`, `list-sources` e `resolve-context`. O destino comum inteligente fica fixado antes da listagem. No seletor com vários notebooks, a escolha explícita fixa o destino antes da listagem de fontes. Outra tentativa do mesmo fluxo recupera esse vínculo e verifica a autorização atual. A recomendação é consultiva. O workflow continua recebendo o recibo de seleção original e a referência da preparação.
+
 Em `prepare`, `inspect-prepared`, `prepared` e `recover-prepared`, acrescente `--workflow-id <workflow_id> --handoff-id <handoff_id>` da tentativa recebida. O helper confere o vínculo antes de operar; os parâmetros são obrigatórios para referências já ligadas a um fluxo. Não retire essas flags para tratar um bloqueio como consulta manual.
 
 Os IDs do workflow ficam fora do payload de `CONSULT` e `RECOVER_CONSULTATION`: esse payload continua usando a `prepared_ref` original. `--root-agent` deriva de `handoff.from`, e `--receipt-yaml` usa `handoff.id` conforme o contrato do helper. Pergunta, seleção, evidências e relatório conservam suas referências e validações próprias.

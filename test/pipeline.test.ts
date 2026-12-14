@@ -1,3 +1,6 @@
+import { sourceCatalog, saveCatalog } from '../tools/consultation-selection.ts';
+import { consultationsDirectory, consultationTargetPolicy } from '../tools/consultation-preparation.ts';
+import { recommendSources } from '../tools/consultation-discovery.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import type { SpawnSyncOptionsWithStringEncoding, SpawnSyncReturns } from 'node:child_process';
@@ -1983,8 +1986,8 @@ test('streamed word counts match unsplit counts and tool credentials are isolate
     assert.deepEqual(gitAuthEnvironment('https://one.example.invalid/project.git', false), {});
 });
 
-function integrationPipelineFixture(t: TestContext) {
-    const f = fixture(t);
+function integrationPipelineFixture(t: TestContext, env: NodeJS.ProcessEnv = {}) {
+    const f = fixture(t, env);
     f.config.defaults.integrations = { enabled: true };
     const backend = path.join(f.dir, 'backend origin');
     fs.mkdirSync(backend);
@@ -2547,4 +2550,60 @@ test('integration pipeline marks a project with extraction disabled as outside t
             .complete,
         false,
     );
+});
+
+test('intelligent publication isolates ownership, resolves a live fixture HTTP pair locally and rejects stale IDs', (t) => {
+    const baseline = '11111111-2222-4333-8444-555555555555',
+        experimental = '22222222-2222-4333-8444-555555555555';
+    const env = {
+        NOTEBOOK_ID: baseline,
+        NOTEBOOK_INTELLIGENT_ID: experimental,
+        CONSULT_ALLOWED_NOTEBOOK_IDS: experimental,
+        NOTEBOOK_QUERY_MODE: 'intelligent',
+        NOTEBOOK_INTELLIGENT_PACKAGING: 'hybrid',
+    };
+    const f = integrationPipelineFixture(t, env);
+    f.config.defaults.notebookId = baseline;
+    writeJson(f.configPath, f.config);
+    f.saveRemote({ sources: [], expectedNotebookId: baseline });
+    expectExit(f.pipeline(), 0);
+    const original = f.readState();
+    const remote = f.readRemote();
+    assert.equal(original.length, 2);
+    assert(remote.sources.some((s) => s.title === 'sample.md'));
+    f.saveRemote({ sources: [], expectedNotebookId: experimental, events: [] });
+    expectExit(f.pipeline('--publication-target', 'intelligent'), 0);
+    assert.deepEqual(
+        f.readState().filter((s) => s.notebookId === baseline),
+        original,
+    );
+    const published = f.readState().filter((s) => s.notebookId === experimental);
+    assert.equal(published.length, 2);
+    const directory = consultationsDirectory(f.dir);
+    const catalog = sourceCatalog(
+        experimental,
+        'fixture',
+        f.readRemote().sources.map((s) => ({ ...s, status: 2 })),
+        JSON.parse(fs.readFileSync(f.stateFile, 'utf8')),
+        (s) => s,
+    );
+    catalog.query_mode = 'intelligent';
+    assert.deepEqual(catalog.groups.map((g) => g.category).sort(), ['code', 'code', 'context', 'context']);
+    const hash = saveCatalog(directory, catalog);
+    const lookup = (intent: string) =>
+        recommendSources(directory, f.stateFile, consultationTargetPolicy(env), hash, { intent, terms: ['sample'] });
+    const result = lookup('http');
+    assert.equal(result.metrics.remote_queries, 0);
+    assert.deepEqual(result.recommended_groups, [1, 2, 3, 4], JSON.stringify(result));
+    assert.equal(result.dependencies[0]?.protocol, 'http');
+    assert.equal(lookup('architecture').recommended_groups.length, 2);
+    assert.equal(lookup('visual').recommended_groups.length, 2);
+    f.saveRemote(remote);
+    expectExit(f.pipeline('--publication-target', 'baseline'), 0);
+    assert.deepEqual(
+        f.readState().filter((s) => s.notebookId === experimental),
+        published,
+    );
+    writeJson(f.stateFile, {});
+    assert.throws(() => lookup('http'), /divergente/);
 });
