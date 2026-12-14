@@ -41,7 +41,7 @@ import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { consultationReport } from './consultation-report.ts';
-import { browserSettings, type BrowserSettings } from './consultation-browser-settings.ts';
+import { browserSettings, clearHistoryEnabled, type BrowserSettings } from './consultation-browser-settings.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
@@ -499,6 +499,58 @@ function requirePublishedBytes(directory: string, id: string) {
     const bytes = publishedBytes(directory, id);
     if (!bytes) throw new PreparationError('PREPARATION_NOT_FOUND', 'Artefato da preparação não encontrado.');
     return bytes;
+}
+
+/** Do not destroy the last copy of a turn awaiting reconciliation. The worker
+ * repeats this check under the Chrome profile lock, excluding only its own reservation. */
+export function canClearNotebookHistory(directory: string, notebook: string, current?: string): boolean {
+    try {
+        const unresolved =
+            consultationDb(directory, (db) =>
+                db
+                    .prepare(
+                        "SELECT DISTINCT request_id FROM consultations WHERE status IN ('RESERVED','PENDENTE','BLOQUEADO')",
+                    )
+                    .all()
+                    .map((row) => String(row.request_id)),
+            ) ??
+            fs.readdirSync(directory).flatMap((file) => {
+                const match = /^([a-z0-9-]+)(?:\.retry)?\.(?:started|result\.json)$/.exec(file);
+                return match ? [match[1]!] : [];
+            });
+        let reserved = current === undefined;
+        for (const id of new Set(unresolved)) {
+            const bytes = isPreparedId(id) ? requirePublishedBytes(directory, id) : null;
+            const target = bytes && JSON.parse(bytes.toString()).resolvedNotebookId;
+            if (isConsultationNotebookId(target) && target.toLowerCase() !== notebook.toLowerCase()) continue;
+            const binding = bytes ? digest(bytes) : undefined;
+            const result = readReservedConsultation(directory, id, binding);
+            if (id === current) {
+                reserved =
+                    !!bytes &&
+                    target === notebook &&
+                    result?.status === 'PENDENTE' &&
+                    (consultationDb(
+                        directory,
+                        (db) =>
+                            db
+                                .prepare(
+                                    'SELECT status FROM consultations WHERE request_id=? ORDER BY retry DESC LIMIT 1',
+                                )
+                                .get(id)?.status === 'RESERVED',
+                    ) ??
+                        !fs.existsSync(path.join(directory, id + '.result.json')));
+            } else if (
+                !result ||
+                result.status === 'PENDENTE' ||
+                (result.status === 'BLOQUEADO' && result.diagnostic?.submission !== 'not_sent')
+            )
+                return false;
+        }
+        return reserved;
+    } catch {
+        return false;
+    }
 }
 
 /** Operator shorthand only. The caller must still verify the reservation with readPreparedResult. */
@@ -991,7 +1043,10 @@ export async function runPreparedConsultation(
             'Esta preparação exige --receipt-only --report. Preserve a referência e confira a reserva.',
         );
     const env = options.evidenceEnv ?? process.env;
-    const settings = browserSettings(env, 'prepared');
+    const settings: BrowserSettings = browserSettings(env, 'prepared');
+    if (selection && clearHistoryEnabled(env, target) && !options.retryNotSent) {
+        settings.clearHistory = { notebook: target, requestId: ref.request_id };
+    }
     const submit = (temporary: string[] = []) => {
         // Inventory and evidence helpers may await. Recheck the current attempt before reserving an effect.
         checkWorkflow();

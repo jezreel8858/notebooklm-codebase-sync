@@ -137,7 +137,11 @@ export const browserErrors: Readonly<Record<string, readonly [string, string]>> 
     browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],
     browser_fresh_chat: [
         'BROWSER_FRESH_CHAT',
-        'Conversa vazia não comprovada. Abra uma nova conversa no perfil dedicado e confira com check <uuid>.',
+        'Conversa vazia não comprovada. Confira o perfil dedicado e a configuração CONSULT_BROWSER_CLEAR_HISTORY_IDS. Se necessário, abra uma conversa vazia manualmente, verifique com check <uuid> e retome o mesmo fluxo.',
+    ],
+    browser_history_protected: [
+        'BROWSER_HISTORY_PROTECTED',
+        'Preserve o histórico. Há uma reserva ou resposta sem reconciliação segura. Confira a investigação anterior antes de retomar a mesma etapa.',
     ],
     browser_history_unstable: [
         'BROWSER_HISTORY_UNSTABLE',

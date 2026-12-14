@@ -47,7 +47,8 @@ Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` com
 | `CATALOG_UNAVAILABLE` | Confira os metadados e as permissões dos arquivos do catálogo. |
 | `CATALOG_CANCELLED` | Retome somente a pedido do desenvolvedor. |
 | `INVALID_BROWSER_MODE` | Ajuste `CONSULT_BROWSER_HEADLESS` para `true` ou `false` no ambiente do operador. |
-| `BROWSER_FRESH_CHAT` | Abra uma conversa vazia no perfil dedicado e valide com `check <uuid>`. Preserve o histórico. |
+| `BROWSER_FRESH_CHAT` | Confira o perfil e a [limpeza automática](notebooklm-web-parity.md#limpeza-automática-do-chat). Se precisar, abra uma conversa vazia manualmente e valide com `check <uuid>`. Retome o mesmo fluxo. |
+| `BROWSER_HISTORY_PROTECTED` | Preserve o histórico e reconcilie a consulta anterior antes da retomada. |
 | `BROWSER_SOURCES` | Preserve as contagens e o motivo do [diagnóstico de identidade](notebooklm-web-parity.md#browser_sources-durante-a-homologação). Confira o painel, o perfil ou o layout conforme o motivo. |
 | Demais `BROWSER_*` | Confira o [diagnóstico do navegador](notebooklm-web-parity.md#diagnóstico-e-limites) no perfil dedicado. |
 | `CATALOG_UNKNOWN` | Preserve o código de saída. Confira a instalação com `npm run doctor`. A causa continua indeterminada. |

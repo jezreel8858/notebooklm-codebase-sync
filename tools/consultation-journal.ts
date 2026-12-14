@@ -298,6 +298,7 @@ export function retryable(result: ConsultationResult | null) {
                     'BROWSER_BUSY',
                     'BROWSER_SOURCES',
                     'BROWSER_FRESH_CHAT',
+                    'BROWSER_HISTORY_PROTECTED',
                     'BROWSER_HISTORY_UNSTABLE',
                     'BROWSER_DRAFT_PRESENT',
                 ].includes(result.code)))

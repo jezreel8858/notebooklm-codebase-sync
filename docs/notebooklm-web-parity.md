@@ -28,7 +28,7 @@ $chromeNotebook = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.
 
 Entre na conta autorizada, abra o notebook de destino e use o menu **Sair** do Chrome dedicado. O fechamento da última janela pode deixar o processo ativo em segundo plano. Depois da saída, execute o `check` em headless para confirmar o acesso e o destino antes da consulta.
 
-No diagnóstico legado sem UUID, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige chat observado vazio ou controle de nova conversa reconhecido; com histórico existente e sem esse controle, bloqueia. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. O adaptador não apaga conversas, não altera a configuração do chat e não marca fontes automaticamente. Os seletores do compositor e das fontes ficam em `consultation-browser-ui.ts`; as raízes de mensagem ficam em `consultation-browser-dom.ts`.
+No diagnóstico legado sem UUID, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige conversa vazia antes do envio. O helper prefere abrir uma conversa nova quando há um controle reconhecido. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. A consulta manual preserva o histórico e a seleção. Os seletores do compositor e das fontes ficam em `consultation-browser-ui.ts`; as raízes de mensagem ficam em `consultation-browser-dom.ts`.
 
 Edite **apenas como operador** o .env local:
 
@@ -46,6 +46,20 @@ node tools/consultation-browser-worker.ts check
 
 O JSON mostra estado do compositor, contagem de fontes selecionadas, turnos anteriores e controles de nova conversa/histórico. `source_selection` projeta somente contagens, estado do seletor global e motivo da validação, sem nomes/conteúdo de fontes; não prova que a geração funciona. `CONSULT_BROWSER_HEADLESS=false` abre janela somente para diagnóstico explícito; o login sempre é visível. Use o mesmo comando de consulta existente. O perfil fica sob controle do operador. Para teste manual, crie um ID independente e o pedido local conforme [guia](copilot-notebook-support.md). Variáveis antigas de seleção de provedor podem ser removidas da configuração local. O helper recupera os IDs anteriores pela reserva original.
 
+## Limpeza automática do chat
+
+Para dispensar a limpeza manual, o operador pode autorizar uma vez cada notebook no `.env` local. Use o UUID do destino escolhido e separe vários UUIDs por vírgula. Exemplo com um ID fictício
+
+```dotenv
+CONSULT_BROWSER_CLEAR_HISTORY_IDS=11111111-2222-3333-4444-555555555555
+```
+
+**Essa permissão autoriza excluir todo o histórico privado da conta conectada naquele notebook**, inclusive conversas manuais. Use apenas destinos cujo histórico seja descartável. O perfil dedicado isola a sessão local, mas a conversa pertence à conta. A lista vazia, inválida ou ausente desativa a exclusão. A autorização de consulta continua independente.
+
+`check <uuid>` e `list-sources ... --preflight` apenas diagnosticam a possibilidade de limpeza. Consultas manuais, inspeção e recuperação preservam o histórico. Uma consulta preparada com fontes vinculadas prefere o chat já vazio ou o controle de nova conversa. Na ausência deles, o worker confere destino, inventário, reserva, histórico e compositor antes de usar **Configuração do notebook → Excluir histórico de conversa**. Só confirma uma caixa identificada como exclusão de histórico. Não altera as fontes permanentes nem apaga o registro local.
+
+O envio aguarda três leituras estáveis de chat vazio e a seleção verificada. Uma limpeza observada fica em `browser_capture.history.cleared`. Em `BROWSER_HISTORY_PROTECTED`, preserve a conversa e reconcilie o resultado anterior. Em `BROWSER_FRESH_CHAT`, confira o perfil, abra um chat vazio manualmente se necessário e valide com `check <uuid>`. Retome a mesma investigação. A retomada de uma consulta reservada segue o diagnóstico e o limite de tentativas do helper, sem repetir a exclusão.
+
 ## Diagnóstico e limites
 
 BROWSER_START: Playwright/Chrome/perfil indisponível; BROWSER_BUSY: perfil ocupado ou lock não recuperável; BROWSER_AUTH_REQUIRED: sessão redirecionada para login; BROWSER_TARGET: destino diferente; BROWSER_FRESH_CHAT: política fresh sem conversa vazia/nova comprovada antes do envio; BROWSER_HISTORY_UNSTABLE, BROWSER_DRAFT_PRESENT, BROWSER_HISTORY_CHANGED e BROWSER_PROMPT_CHANGED: bloqueios anteriores ao clique; BROWSER_TURN_CORRELATION: falha de correlação após tentativa de envio; BROWSER_SOURCES: seleção não comprovada; BROWSER_UI: interface incompatível/efeito incerto; BROWSER_TIMEOUT: não houve conclusão comprovada. A observação query/reply_received é do adaptador local, não prova de envio/efeito no Google. TIMEOUT, CANCELLED e erros do transporte existente mantêm seus significados. Nunca faça fallback ou retry após reserva, nem trate texto estável como conclusão técnica.
@@ -58,7 +72,7 @@ Compare a consulta Playwright com o cenário manual na mesma conta e com as mesm
 
 ### BROWSER_SOURCES durante a homologação
 
-**Preparação com [seleção vinculada](notebook-selection.md).** O operador pode comparar os IDs da CLI com os IDs observados no navegador por `node tools/consultation-browser-worker.ts check <uuid>`. O diagnóstico com UUID exige destino autorizado e usa a mesma política `fresh` das consultas preparadas. Em `fresh_chat`, `empty` indica conversa vazia, `new_chat` indica o controle visível e `menu` indica somente a possibilidade de acesso pelo histórico. O envio exige comprovação de conversa vazia mesmo nesses dois últimos casos. O helper preserva o histórico e a configuração manual.
+**Preparação com [seleção vinculada](notebook-selection.md).** O operador pode comparar os IDs da CLI com os IDs observados no navegador por `node tools/consultation-browser-worker.ts check <uuid>`. O diagnóstico com UUID exige destino autorizado e usa a mesma política `fresh` das consultas preparadas. Em `fresh_chat`, `empty` indica conversa vazia, `new_chat` indica o controle visível e `menu` indica somente a possibilidade de acesso pelo histórico. O valor `clear_history` indica que a limpeza foi autorizada e o controle de configuração foi localizado. O envio sempre exige comprovação de conversa vazia.
 
 O diagnóstico e o `--preflight` aguardam duas leituras consecutivas com os mesmos IDs do catálogo, com orçamento de 12 s. A seleção inicial pode ser parcial. Confira `source_identity.matched` e, em caso de falha, `source_identity.reason`. O valor null em `observed_count` indica leitura inconclusiva. O diagnóstico omite nomes e IDs.
 

@@ -24,7 +24,11 @@ import {
 import { isNotebookTarget } from '../tools/consultation-browser-ui.ts';
 import { sourceControls } from '../tools/consultation-browser-sources.ts';
 import { browserReadiness, preflightBrowser } from '../tools/consultation-browser-preflight.ts';
-import { browserSettings, browserWorkerEnvironment } from '../tools/consultation-browser-settings.ts';
+import {
+    browserSettings,
+    browserWorkerEnvironment,
+    clearHistoryEnabled,
+} from '../tools/consultation-browser-settings.ts';
 import { normalizeReply } from '../tools/consultation-client.ts';
 
 function sample(answer: string, complete: boolean): BrowserSnapshot {
@@ -156,6 +160,26 @@ test('prepared worker always starts fresh independently of the manual history se
     assert.throws(() => browserSettings({ CONSULT_BROWSER_HEADLESS: '1' }, 'prepared'), {
         code: 'INVALID_BROWSER_MODE',
     });
+});
+
+test('permission to query never grants deletion and manual workers never inherit notebook clearance', () => {
+    const id = 'aaaaaaaa-2222-3333-4444-555555555555';
+    const other = 'bbbbbbbb-2222-3333-4444-555555555555';
+    for (const value of [undefined, '', '*', other, id + ',*', id + ',']) {
+        assert.equal(
+            clearHistoryEnabled(
+                { NOTEBOOK_ID: id, CONSULT_ALLOWED_NOTEBOOK_IDS: id, CONSULT_BROWSER_CLEAR_HISTORY_IDS: value },
+                id,
+            ),
+            false,
+        );
+    }
+    const env = { CONSULT_BROWSER_CLEAR_HISTORY_IDS: other + ', ' + id.toUpperCase() };
+    assert.equal(clearHistoryEnabled(env, id), true);
+    const manual = browserWorkerEnvironment(browserSettings(env, 'manual'));
+    assert.equal(manual.CONSULT_CLEAR_NOTEBOOK, undefined);
+    assert.equal(manual.CONSULT_CLEAR_REQUEST, undefined);
+    assert.equal(manual.CONSULT_BROWSER_CLEAR_HISTORY_IDS, undefined);
 });
 
 test('browser preflight distinguishes history capability, identity, layout and drafts without sending', async () => {

@@ -15,6 +15,7 @@ import type { ConsultationRequest, ConsultationResult } from '../tools/consultat
 import { readReservedConsultation, runConsultationOnce } from '../tools/consultation-journal.ts';
 import {
     allocatePreparation,
+    canClearNotebookHistory,
     checkReview,
     reviewHistory,
     reviewSources,
@@ -185,6 +186,45 @@ test('SQLite imports exact prepared bytes, selections, a sealed answer and the o
     });
     assert.throws(() => inspectPreparedConsultation(dir, child, root), /alterado/);
     assert.throws(() => resolveTurnReference(dir, id), /alterado/);
+});
+
+test('history cleanup protects other reservations, uncorrelated responses and unknown targets in either journal', async (t) => {
+    for (const sqlite of [false, true]) {
+        const dir = workspace(t);
+        if (sqlite) initializeWorkflowDb(path.resolve(dir, '../..'));
+        const ref = prepare(dir);
+        assert.equal(canClearNotebookHistory(dir, notebookId, ref.request_id), false);
+        await runPreparedConsultation(dir, ref, root, async () => {
+            assert.equal(canClearNotebookHistory(dir, notebookId, ref.request_id), true);
+            assert.equal(canClearNotebookHistory(dir, notebookId), false);
+            return answer;
+        });
+        assert.equal(canClearNotebookHistory(dir, notebookId), true);
+        const failed = prepare(dir);
+        await runPreparedConsultation(dir, failed, root, async () => ({
+            status: 'BLOQUEADO',
+            code: 'BROWSER_FRESH_CHAT',
+            message: 'chat',
+            diagnostic: { phase: 'query', submission: 'not_sent' },
+        }));
+        assert.equal(canClearNotebookHistory(dir, notebookId), true);
+        const blocked = prepare(dir);
+        await runPreparedConsultation(dir, blocked, root, async () => ({
+            status: 'BLOQUEADO',
+            code: 'BROWSER_TURN_QUESTION',
+            message: 'chat',
+            diagnostic: { phase: 'query', submission: 'reply_received' },
+        }));
+        assert.equal(canClearNotebookHistory(dir, notebookId), false);
+        const other = 'bbbbbbbb-2222-3333-4444-555555555555';
+        assert.equal(canClearNotebookHistory(dir, other), true);
+        await runConsultationOnce(dir, 'manual', async () => ({
+            status: 'PENDENTE',
+            code: 'PENDING_OR_UNKNOWN',
+            message: 'pending',
+        }));
+        assert.equal(canClearNotebookHistory(dir, other), false);
+    }
 });
 
 test('inspect-turn resolves a blocked query from SQLite without replaying the provider or changing its result', async (t) => {
@@ -434,7 +474,11 @@ test('the agent selection is sealed, verified before reservation, recoverable wi
     sources[0]!.id = 'replacement';
     await assert.rejects(executePreparation(dir, ref, root, submit, options), /alterado/);
     sources[0]!.id = 'a';
-    const manual = { CONSULT_BROWSER_HISTORY: 'continue', CONSULT_BROWSER_HEADLESS: 'true' };
+    const manual = {
+        CONSULT_BROWSER_HISTORY: 'continue',
+        CONSULT_BROWSER_HEADLESS: 'true',
+        CONSULT_BROWSER_CLEAR_HISTORY_IDS: notebookId,
+    };
     const withoutReport = { targetPolicy: () => policy, evidenceRemote: remote, evidenceEnv: manual };
     await assert.rejects(executePreparation(dir, ref, root, submit, withoutReport), {
         code: 'PREPARATION_REPORT_REQUIRED',
@@ -464,6 +508,8 @@ test('the agent selection is sealed, verified before reservation, recoverable wi
         root,
         (request, settings) => {
             assert.equal(browserWorkerEnvironment(settings).CONSULT_BROWSER_HISTORY, 'fresh');
+            assert.equal(browserWorkerEnvironment(settings).CONSULT_CLEAR_NOTEBOOK, notebookId);
+            assert.equal(browserWorkerEnvironment(settings).CONSULT_CLEAR_REQUEST, ref.request_id);
             return submit(request);
         },
         { ...options, evidenceEnv: manual },

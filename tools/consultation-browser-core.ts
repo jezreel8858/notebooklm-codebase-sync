@@ -8,6 +8,7 @@ export type BrowserFailureCode =
     | 'browser_auth'
     | 'browser_target'
     | 'browser_fresh_chat'
+    | 'browser_history_protected'
     | 'browser_history_unstable'
     | 'browser_draft_present'
     | 'browser_history_changed'
@@ -39,7 +40,7 @@ export interface BrowserSnapshot {
     answer: string;
     codeBlocks: string[];
     codeDisplayTexts?: string[];
-    history?: { policy: BrowserHistoryPolicy; previousUserTurns: number; previousAnswers: number };
+    history?: { policy: BrowserHistoryPolicy; previousUserTurns: number; previousAnswers: number; cleared?: boolean };
     references: Array<{ text: string; label: string | null }>;
     complete: boolean;
 }

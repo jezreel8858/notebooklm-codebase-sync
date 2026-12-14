@@ -1,5 +1,7 @@
 import { BrowserFailure, type BrowserFailureCode } from './consultation-browser-core.ts';
-import { browserSettings, type BrowserSettings } from './consultation-browser-settings.ts';
+import { browserSettings, clearHistoryEnabled, type BrowserSettings } from './consultation-browser-settings.ts';
+import { canClearNotebookHistory, consultationsDirectory } from './consultation-preparation.ts';
+import { projectRoot } from '../src/shared/project-root.ts';
 import { browserPage, checkBrowserNotebook, openBrowser } from './consultation-browser-ui.ts';
 import { browserErrors } from './consultation-client.ts';
 import { PreparationError } from './consultation-paths.ts';
@@ -17,12 +19,31 @@ type Observation = Pick<
     | 'selected_sources'
     | 'source_identity'
     | 'previous_answer'
->;
+> & { clear_history_control?: boolean };
 
 /** A history menu is only a possible route. Submission still has to prove an empty chat. */
-export function browserReadiness(result: Observation, history: BrowserSettings['history'], linked: boolean) {
+export function browserReadiness(
+    result: Observation,
+    history: BrowserSettings['history'],
+    linked: boolean,
+    clear?: () => boolean,
+) {
     const empty = result.prior_user_turns === 0 && result.prior_answers === 0;
-    const fresh = empty ? 'empty' : result.fresh_chat_control ? 'new_chat' : result.history_control ? 'menu' : null;
+    const mayClear =
+        linked &&
+        clear &&
+        result.clear_history_control &&
+        result.prior_user_turns === result.prior_answers &&
+        result.previous_answer?.complete;
+    const fresh = empty
+        ? 'empty'
+        : result.fresh_chat_control
+          ? 'new_chat'
+          : result.history_control
+            ? 'menu'
+            : mayClear
+              ? 'clear_history'
+              : null;
     let failure: BrowserFailureCode | undefined;
     if (!result.chat_layout_known) failure = 'browser_chat_layout';
     else if (!result.history_stable) failure = 'browser_history_unstable';
@@ -30,6 +51,7 @@ export function browserReadiness(result: Observation, history: BrowserSettings['
     else if ((linked && history !== 'fresh') || (history === 'fresh' && !fresh)) failure = 'browser_fresh_chat';
     else if (linked ? !result.source_identity?.matched : !result.selected_sources) failure = 'browser_sources';
     else if (!result.composer_idle || result.previous_answer?.complete === false) failure = 'browser_ui';
+    else if (fresh === 'clear_history' && !clear?.()) failure = 'browser_history_protected';
     return { fresh: failure ? null : fresh, failure, source_identity: result.source_identity };
 }
 
@@ -43,7 +65,11 @@ export async function inspectBrowser(notebook: string, settings: BrowserSettings
             undefined,
             ids,
         );
-        return { observation, ...browserReadiness(observation, settings.history, ids !== undefined) };
+        const clear =
+            ids && clearHistoryEnabled(process.env, notebook)
+                ? () => canClearNotebookHistory(consultationsDirectory(projectRoot, false), notebook)
+                : undefined;
+        return { observation, ...browserReadiness(observation, settings.history, ids !== undefined, clear) };
     } finally {
         await context.close();
     }

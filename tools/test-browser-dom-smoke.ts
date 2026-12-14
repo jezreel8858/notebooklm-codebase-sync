@@ -229,7 +229,89 @@ async function verifySubmitSelection(page: SmokePage) {
     assert.equal(await page.locator('textarea').inputValue(), '');
     assert.equal(await page.locator('.from-user-message-card-content').count(), 1);
     assert.equal(await submitted(), 0);
-    const chat = browserChat(local, request, 'fresh');
+    // The notebook settings menu, not the overflow menu of a source or a response.
+    const clear = 'document.querySelector("#prior")?.remove();document.body.dataset.cleared="1"';
+    const menu =
+        '<nb-icon-button fonticonname="more_vert" aria-label="Configuração do notebook">' +
+        '<button aria-haspopup="menu" aria-expanded="false" aria-label="Configuração do notebook" onclick="document.querySelector(\'#menu\').hidden=false">⋮</button></nb-icon-button>' +
+        '<div class="mat-mdc-menu-content" hidden id="menu"><button role="menuitem">Copiar notebook</button>' +
+        '<button mat-menu-item role="menuitem" onclick="this.parentElement.hidden=true;document.querySelector(\'#confirm\').hidden=false">' +
+        '<mat-icon aria-hidden="true">delete</mat-icon><span class="mat-mdc-menu-item-text"><div class="chat-history-menu-item">' +
+        '<span>Excluir histórico de conversa</span><span class="chat-history-menu-item-subtitle">O histórico de conversas é particular.</span>' +
+        '</div></span></button></div>' +
+        '<div id="confirm" hidden role="dialog"><h2>Excluir histórico de conversa?</h2><button>Cancelar</button>' +
+        "<button onclick='this.parentElement.hidden=true;" +
+        clear +
+        "'>Excluir</button></div>" +
+        '<button onclick="document.body.dataset.wrong=1">Excluir</button>';
+    const withMenu = (options = menu) => ({
+        ...local,
+        goto: () =>
+            page.setContent(
+                '<div id="prior">' +
+                    user +
+                    answer +
+                    '</div>' +
+                    options +
+                    '<div class="cover-subtitle-source-count">2 fontes</div>' +
+                    html,
+            ),
+    });
+    const capable = await checkBrowserNotebook(
+        withMenu(),
+        request.notebookId,
+        history,
+        undefined,
+        request.sourcePlan.available,
+    );
+    assert.equal(capable.clear_history_control, true);
+    assert.equal(browserReadiness(capable, history, true).failure, 'browser_fresh_chat');
+    assert.equal(browserReadiness(capable, history, true, () => false).failure, 'browser_history_protected');
+    assert.equal(browserReadiness(capable, history, true, () => true).fresh, 'clear_history');
+    assert.equal(await page.locator('#menu:visible, body[data-cleared]').count(), 0);
+    await assert.rejects(browserChat(withMenu(), request, history).prepare(), /browser_fresh_chat/);
+    await assert.rejects(browserChat(withMenu(), request, history, () => false).prepare(), /browser_history_protected/);
+    for (const unsafe of [
+        menu
+            .replace('Excluir histórico de conversa?', 'Excluir notebook?')
+            .replace(
+                '</span><span class="chat-history-menu-item-subtitle">',
+                '</span> <span class="chat-history-menu-item-subtitle">',
+            ),
+        menu.replace('<button>Cancelar</button>', '<button>Excluir</button>'),
+        menu.replace(
+            'this.parentElement.hidden=true;document',
+            "document.querySelector('textarea').value='draft';this.parentElement.hidden=true;document",
+        ),
+    ]) {
+        await assert.rejects(
+            browserChat(withMenu(unsafe), request, history, () => true).prepare(),
+            /browser_fresh_chat|browser_draft_present/,
+        );
+        assert.equal(await page.locator('#prior').count(), 1);
+        assert.equal(await page.locator('#confirm:visible').count(), 1);
+        assert.equal(await page.locator('body[data-cleared],body[data-wrong],button[data-submitted]').count(), 0);
+    }
+    const newChat = browserChat(
+        withMenu(menu + '<button onclick="document.querySelector(\'#prior\').remove()">Nova conversa</button>'),
+        request,
+        history,
+        () => assert.fail(),
+    );
+    assert.equal(await newChat.prepare(), 1);
+    assert.equal(await page.locator('body[data-cleared],#menu:visible').count(), 0);
+    assert.equal(await newChat.restoreSources?.(), 'RESTORED');
+    const immediate = browserChat(
+        withMenu(menu.replace("document.querySelector('#confirm').hidden=false", clear.replaceAll('"', "'"))),
+        request,
+        history,
+        () => true,
+    );
+    assert.equal(await immediate.prepare(), 1);
+    assert.equal(await page.locator('body[data-cleared]').count(), 1);
+    assert.equal(await submitted(), 0);
+    assert.equal(await immediate.restoreSources?.(), 'RESTORED');
+    const chat = browserChat(withMenu(), request, 'fresh', () => true);
     const result = await queryBrowserChat(
         {
             ...chat,
@@ -250,6 +332,8 @@ async function verifySubmitSelection(page: SmokePage) {
     );
     assert.equal(await submitted(), 1);
     assert.equal(result.browser_capture.selected_source_count, 1);
+    assert.equal(result.browser_capture.history?.cleared, true);
+    assert.equal(await page.locator('body[data-cleared]:not([data-wrong])').count(), 1);
     assert.equal(result.partial, false);
     assert(result.answer.includes('TEST-123 [2] verificado.'));
     assert(!result.answer.includes('more_horiz'));

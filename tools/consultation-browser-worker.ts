@@ -26,6 +26,7 @@ import { projectRoot } from '../src/shared/project-root.ts';
 import { CONSULTATION_MAX_TRANSPORT_BYTES } from './consultation-output.ts';
 import { parsePreparedArguments } from './consultation-arguments.ts';
 import {
+    canClearNotebookHistory,
     consultationTargetPolicy,
     consultationsDirectory,
     loadPreparedConsultation,
@@ -56,7 +57,17 @@ async function serve(): Promise<void> {
                 context = await openBrowser(parseBrowserHeadless(process.env.CONSULT_BROWSER_HEADLESS));
                 const page = await browserPage(context);
                 const history = parseBrowserHistory(process.env.CONSULT_BROWSER_HISTORY);
-                const chat = browserChat(page, request, history);
+                const current = process.env.CONSULT_CLEAR_REQUEST;
+                const clear =
+                    current && process.env.CONSULT_CLEAR_NOTEBOOK === request.notebookId
+                        ? () =>
+                              canClearNotebookHistory(
+                                  consultationsDirectory(projectRoot, false),
+                                  request.notebookId,
+                                  current,
+                              )
+                        : undefined;
+                const chat = browserChat(page, request, history, clear);
                 let result;
                 try {
                     result = await queryBrowserChat(chat, request.timeoutSeconds * 1000, undefined, () => {
