@@ -73,7 +73,8 @@ export function matchesRoutingScope(payload: Fields, scope: Fields) {
         if (key !== 'issue_key' && key !== 'sources' && value != null && !isDeepStrictEqual(value, scope[key]))
             return false;
     }
-    for (const input of [payload, original]) {
+    const inputs = [payload, original];
+    for (const input of inputs) {
         if (input.issue_key != null && input.issue_key !== routed.issue_key) return false;
         if (input.sources != null && !isDeepStrictEqual(discoveryScope(input).sources, routed.sources)) return false;
         if (
@@ -82,6 +83,15 @@ export function matchesRoutingScope(payload: Fields, scope: Fields) {
             routed.sources.some((source) => jiraSource(source) !== input.issue_key)
         )
             return false;
+    }
+    // Without a structured binding, names in the request can veto a different Jira key.
+    // Never create a source, choose a primary issue or grant access from prose.
+    if (text(payload.request) && inputs.every((input) => input.sources == null && input.issue_key == null)) {
+        const mentioned = new Set(issueKeys(payload.request.toUpperCase()));
+        for (const source of routed.sources) {
+            const key = jiraSource(source);
+            if (mentioned.size && text(key) && jiraKey.test(key.toUpperCase()) && !mentioned.has(key)) return false;
+        }
     }
     return routed.issue_key == null || routed.sources.some((source) => jiraSource(source) === routed.issue_key);
 }

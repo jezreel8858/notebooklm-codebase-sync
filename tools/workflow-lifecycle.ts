@@ -170,7 +170,7 @@ function compact(db: DatabaseSync, workflowId: string) {
         .get(workflowId);
     const latest = db
         .prepare(
-            'SELECT handoff_id,agent,task,status,receipt_sha256,receipt,summary FROM workflow_attempts WHERE workflow_id=? AND receipt IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1',
+            'SELECT handoff_id,agent,task,status,receipt_sha256,receipt,summary FROM workflow_attempts WHERE workflow_id=? AND receipt IS NOT NULL ORDER BY revision DESC,rowid DESC LIMIT 1',
         )
         .get(workflowId);
     const last = pending?.receipt_sha256 ? pending : latest;
@@ -850,6 +850,7 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
     }
     let ref = args.result_ref;
     if (ref === undefined) {
+        sameContract(db, workflowId);
         ensure(validHandoff(args.handoff) && typeof args.message === 'string', 'WORKFLOW_RESULT_REF');
         const existing = attempt(db, workflowId, args.handoff.id);
         ensure(isDeepStrictEqual(existing.handoff, args.handoff), 'WORKFLOW_HANDOFF');
@@ -885,6 +886,16 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
         row.receipt_sha256 === ref.sha256 && args.selected_agent === row.agent && row.receipt,
         'WORKFLOW_RESULT_REF',
     );
+    // A completed reference is read-only. Never reinterpret its receipt under a newer contract.
+    const state = snapshot(db, workflowId)!;
+    if (
+        row.status === 'COMPLETED' &&
+        !(args.gaps_resolved === true && state.status === 'CHECK_GAPS' && state.last?.handoff_id === row.handoff_id)
+    ) {
+        ensure(args.gaps_resolved === undefined || args.gaps_resolved === true, 'WORKFLOW_INPUT');
+        return { decision: 'REPLAYED', history: compact(db, workflowId), can_dispatch: false, replayed: true };
+    }
+    sameContract(db, workflowId);
     const receipt = object(row.receipt);
     const message = receiptMessage(receipt);
     let checked = check({ operation: 'validate_receipt', handoff, selected_agent: args.selected_agent, message });
@@ -898,15 +909,6 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
         checked = { ...checked, decision: 'RECONCILE_ONLY' };
     if (handoff.to === 'notebooklm-consultant' && checked.decision === 'STOP')
         checked = { ...checked, decision: 'RECOVER_ONLY' };
-    const state = snapshot(db, workflowId)!;
-    if (
-        row.status === 'COMPLETED' &&
-        !(args.gaps_resolved === true && state.status === 'CHECK_GAPS' && state.last?.handoff_id === row.handoff_id)
-    ) {
-        ensure(args.gaps_resolved === undefined || args.gaps_resolved === true, 'WORKFLOW_INPUT');
-        return { decision: 'REPLAYED', history: compact(db, workflowId), can_dispatch: false, replayed: true };
-    }
-    sameContract(db, workflowId);
     currentRevision(db, workflowId, args.revision);
     ensure(
         row.status === 'RESULT_READY' || (row.status === 'COMPLETED' && args.gaps_resolved === true),

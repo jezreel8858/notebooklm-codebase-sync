@@ -1,9 +1,11 @@
 import { pathToFileURL } from 'node:url';
+import childProcess from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { historyTools } from './workflow-history.ts';
 import { lifecycleAction, lifecycleTools } from './workflow-lifecycle.ts';
+import { workflowContractRevision } from './workflow-contract-version.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { diagnostic, problem, type Problem } from './workflow-diagnostics.ts';
 import { consultationProblem, handoffProblem, validHandoff, digestPattern } from './agent-communication.ts';
@@ -177,7 +179,33 @@ function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>)
 }
 
 const protocolVersion = '2025-06-18';
-function respond(line: string, oversized: boolean, root: string, enabled: boolean) {
+// A new ESM graph is essential: changing the recorded hash alone would keep the
+// old validators and cached catalog. Forward only an unprocessed frame, once,
+// before opening a transaction. A lost reply is never a reason to run it again.
+function reload(line: string, id: unknown, root: string, enabled: boolean, digest: string) {
+    const child = childProcess.spawnSync(
+        process.execPath,
+        [import.meta.filename, '--pinned', digest, String(enabled), root],
+        {
+            input: line + '\n',
+            encoding: 'utf8',
+            windowsHide: true,
+            timeout: 15000,
+            maxBuffer: 2 * 1024 * 1024,
+        },
+    );
+    if (child.status !== 0) return;
+    try {
+        const reply: unknown = JSON.parse(child.stdout);
+        if (isRecord(reply) && reply.id === id && reply.jsonrpc === '2.0' && isRecord(reply.result))
+            return { jsonrpc: '2.0', id, result: reply.result };
+    } catch {
+        // No stderr, parser errors or raw data from a partially updated checkout.
+    }
+    return undefined;
+}
+
+function respond(line: string, oversized: boolean, root: string, enabled: boolean, pin?: string) {
     let id: unknown = null;
     const error = (code: number, message: string, reason: Problem) => ({
         jsonrpc: '2.0',
@@ -217,8 +245,7 @@ function respond(line: string, oversized: boolean, root: string, enabled: boolea
                         !(enabled && [...historyTools, ...lifecycleTools].some((t) => t.name === name)))
                 )
                     return error(-32602, 'Invalid params', 'RPC_PARAMS');
-                if (name !== tool.name) {
-                    const result = lifecycleAction(root, name, args, workflowResult);
+                const durableReply = (result: Record<string, unknown>) => {
                     const { decision, ...detail } = result;
                     return ok({
                         content: [
@@ -228,7 +255,25 @@ function respond(line: string, oversized: boolean, root: string, enabled: boolea
                         structuredContent: result,
                         isError: String(decision).startsWith('INVALID_'),
                     });
-                }
+                };
+                const unavailable = (workflow_error: string) =>
+                    name === tool.name
+                        ? error(-32603, 'Internal error', 'INTERNAL_FAILURE')
+                        : durableReply({
+                              decision: 'INVALID_WORKFLOW',
+                              workflow_error,
+                              can_dispatch: false,
+                              next_step:
+                                  'Confira a atualização e reinicie workflow-contract. Para start, preserve start_key e payload. Para fluxo existente, confira resume_workflow antes de avançar.',
+                          });
+                const { loaded, current } = workflowContractRevision();
+                if (!loaded || !current) return unavailable('WORKFLOW_CONTRACT_UNAVAILABLE');
+                if (pin && (pin !== loaded || pin !== current)) return unavailable('WORKFLOW_RELOAD_FAILED');
+                if (current !== loaded)
+                    return (
+                        reload(JSON.stringify(req), id, root, enabled, current) ?? unavailable('WORKFLOW_RELOAD_FAILED')
+                    );
+                if (name !== tool.name) return durableReply(lifecycleAction(root, name, args, workflowResult));
                 const result = workflowResult(args);
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)
@@ -269,7 +314,12 @@ export function workflowServer(root: string) {
 }
 
 async function serve() {
-    const respond = workflowServer(projectRoot);
+    const [, , mode, pin, enabled, root] = process.argv;
+    // Keep the capabilities negotiated with the host even across a storage migration.
+    const handle =
+        mode === '--pinned'
+            ? (line: string, oversized: boolean) => respond(line, oversized, root!, enabled === 'true', pin)
+            : workflowServer(projectRoot);
     let line = '',
         oversized = false;
     process.stdin.setEncoding('utf8');
@@ -279,7 +329,7 @@ async function serve() {
             if (!oversized) line += part;
             if (Buffer.byteLength(line) > 256 * 1024) oversized = true;
             if (i === parts.length - 1) break;
-            const answer = respond(line, oversized);
+            const answer = handle(line, oversized);
             if (answer) process.stdout.write(JSON.stringify(answer) + '\n');
             oversized = false;
             line = '';

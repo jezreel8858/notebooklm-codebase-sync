@@ -10,7 +10,9 @@ Conserve objetivo, escopo, revisão, escolhas e decisões humanas necessárias. 
 
 O serviço verifica correlação, revisão, ordem e conteúdo declarado. Os campos `agent` e `selected_agent` não autenticam o perfil executado nem uma aprovação humana. A seleção e os controles de acesso efetivos pertencem ao host. Só a evidência do executor pertinente comprova um efeito externo. SQLite não torna atômicos um commit local e uma chamada ao Jira, NotebookLM ou host.
 
-O fluxo fixa o hash dos contratos mecânicos na criação. Mudança incompatível nas regras bloqueia novas mutações com `WORKFLOW_CONTRACT_CHANGED`; preserve o estado e confira a revisão. Reiniciar o servidor após atualizar arquivos não converte automaticamente os fluxos existentes para o contrato novo.
+O fluxo fixa o hash das regras na criação. Se o checkout mudar com o servidor aberto, o MCP confere a revisão em disco e encaminha a chamada ainda não executada a um processo limpo. Uma demanda nova usa as regras atualizadas. Em fluxo existente, `WORKFLOW_CONTRACT_CHANGED` bloqueia alterações. Use `resume_workflow` para conferir o estado e retome na revisão original. Reiniciar o servidor não migra o fluxo.
+
+Em `WORKFLOW_CONTRACT_UNAVAILABLE` ou `WORKFLOW_RELOAD_FAILED`, confira a atualização do checkout confiável e reinicie o MCP. Se a criação ficou sem confirmação, repita `start` com os mesmos `start_key` e `payload`. Para as demais operações, confira o estado salvo antes de agir. Nunca repita um despacho por perda de resposta.
 
 ## Execução pela raiz
 

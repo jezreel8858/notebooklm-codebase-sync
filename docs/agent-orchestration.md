@@ -114,7 +114,7 @@ Todos os dez perfis seguem a mesma organização: Perfil operacional, Escopo e G
 
 Com [SQLite ativo e atualizado](workflow-storage.md), o serviço controla o [ciclo durável](workflow-lifecycle.md): persiste a demanda e reserva a tentativa antes do despacho, guarda contexto e resultados sanitizados, valida o retorno e determina a próxima etapa. A raiz usa prepare_workflow, record_workflow, resume_workflow, check_workflow e read_workflow_context. Especialistas usam somente read_workflow_context e submit_workflow_result desse serviço. O host deve limitar a exposição por perfil; campos enviados na chamada não autenticam a identidade. O contrato das APIs e da retomada fica em workflow-lifecycle.md.
 
-Configure o servidor stdio no host com Node compatível com o projeto e dependências instaladas no checkout confiável. Ajuste o caminho absoluto e a chave de servidores conforme o cliente. Reinicie o servidor ao mudar de revisão ou catálogo. check_workflow permanece uma ferramenta de leitura para diagnóstico e protocolo legado; sua validação não substitui a reserva de uma tentativa durável.
+Configure o servidor stdio no host com Node compatível com o projeto e dependências instaladas no checkout confiável. Ajuste o caminho absoluto e a chave de servidores conforme o cliente. Se as regras ou o catálogo mudarem durante a sessão, o serviço usa um processo Node isolado por chamada até o próximo reinício. Mantenha o checkout confiável durante toda a sessão. Consulte a [compatibilidade de fluxos existentes](workflow-lifecycle.md#identidade-e-limites). check_workflow permanece uma ferramenta de leitura para diagnóstico e protocolo legado. Sua validação não substitui a reserva de uma tentativa durável.
 
 ```json
 {

@@ -9,6 +9,7 @@ import { projectRoot } from '../src/shared/project-root.ts';
 const version = 'workflow-lifecycle-2';
 const files = [
     '.github/agents/catalog.yaml',
+    'src/shared/project-root.ts',
     'src/shared/validation.ts',
     'src/domain/publication.ts',
     'src/infrastructure/persistence/workflow-db.ts',
@@ -29,6 +30,7 @@ const files = [
     'tools/consult-notebook.ts',
     'tools/consultation-arguments.ts',
     'tools/consultation-client.ts',
+    'tools/consultation-catalog.ts',
     'tools/consultation-paths.ts',
     'tools/consultation-output.ts',
     'tools/consultation-mode-validation.ts',
@@ -38,23 +40,32 @@ const files = [
     'tools/consultation-journal.ts',
     'tools/consultation-storage.ts',
     'tools/consultation-report.ts',
+    'tools/consultation-projection.ts',
+    'tools/consultation-mermaid.ts',
     'tools/consultation-validation.ts',
     'tools/consultation-browser-settings.ts',
     'tools/consultation-browser-preflight.ts',
     'tools/consultation-browser-core.ts',
+    'tools/consultation-browser-worker.ts',
+    'tools/consultation-browser-ui.ts',
+    'tools/consultation-browser-dom.ts',
+    'tools/consultation-browser-groups.ts',
+    'tools/consultation-browser-sources.ts',
     'tools/evidence-content.ts',
     'tools/evidence-pack.ts',
     'tools/evidence-sources.ts',
     'tools/evidence-storage.ts',
 ];
 
+const utf8 = new TextDecoder('utf8', { fatal: true, ignoreBOM: true });
 function fingerprint() {
     try {
         const hash = createHash('sha256').update(version);
         for (const file of files)
             hash.update(file)
                 .update('\0')
-                .update(fs.readFileSync(path.join(projectRoot, file)));
+                // Git may materialize the same text as CRLF on Windows.
+                .update(utf8.decode(fs.readFileSync(path.join(projectRoot, file))).replaceAll('\r\n', '\n'));
         return hash.digest('hex');
     } catch {
         // Keep the server available for diagnostics without leaking filesystem errors.
@@ -67,8 +78,12 @@ const loaded = fingerprint();
 
 export class WorkflowContractChanged extends Error {}
 
+export function workflowContractRevision() {
+    return { loaded, current: fingerprint() };
+}
+
 export function workflowContractHash() {
-    const current = fingerprint();
+    const { current } = workflowContractRevision();
     if (!loaded || !current) throw new WorkflowContractChanged('WORKFLOW_CONTRACT_UNAVAILABLE');
     if (current !== loaded) throw new WorkflowContractChanged('WORKFLOW_CONTRACT_CHANGED');
     return loaded;

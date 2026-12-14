@@ -9,6 +9,10 @@ import { workflowContractHash } from '../tools/workflow-contract-version.ts';
 // the verifier see the changed bytes, leaving the checkout and other tests intact.
 for (const [file, before, after] of [
     ['tools/evidence-jira.ts', '{1,48}', '{0,48}'],
+    ['tools/consultation-browser-sources.ts', '!sameIds(selected, plan.selected)', 'false'],
+    ['tools/consultation-browser-ui.ts', '!isNotebookTarget(url, notebookId)', 'false'],
+    ['tools/consultation-browser-worker.ts', 'verified: true', 'verified: false'],
+    ['tools/consultation-catalog.ts', '!policy.allowedNotebookIds.includes(id)', 'false'],
     ['tools/consultation-paths.ts', 'preparedIdPattern.test(id)', 'true'],
     ['tools/consultation-arguments.ts', "values['retry-not-sent'] === true", 'false'],
     ['tools/consultation-output.ts', 'CONSULTATION_MAX_RESULT_BYTES = 32', 'CONSULTATION_MAX_RESULT_BYTES = 16'],
@@ -39,3 +43,17 @@ for (const [file, before, after] of [
         assert.throws(restarted.workflowContractHash, /WORKFLOW_CONTRACT_CHANGED/);
     });
 }
+
+test('Git CRLF conversion preserves the contract, while invalid UTF-8 never establishes a revision', (t) => {
+    const original = workflowContractHash();
+    const file = path.join(projectRoot, 'tools/workflow-rules.ts');
+    const read = fs.readFileSync;
+    const lf = read(file, 'utf8').replaceAll('\r\n', '\n');
+    let bytes = Buffer.from(lf);
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => (args[0] === file ? bytes : read(...args)));
+    assert.equal(workflowContractHash(), original);
+    bytes = Buffer.from(lf.replaceAll('\n', '\r\n'));
+    assert.equal(workflowContractHash(), original);
+    bytes = Buffer.from([0xff]);
+    assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);
+});

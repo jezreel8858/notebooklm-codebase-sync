@@ -615,7 +615,8 @@ function run(lines: string[], options: string[] = []) {
     const child = spawnSync(process.execPath, [...options, path.join(projectRoot, 'tools/workflow-mcp.ts')], {
         encoding: 'utf8',
         input: lines.join('\n') + '\n',
-        timeout: 20000,
+        // The complete matrix sends over a hundred frames, each checking the checkout on disk.
+        timeout: 60000,
         windowsHide: true,
     });
     assert.equal(child.status, 0, child.stderr);
@@ -698,7 +699,7 @@ test('an internal catalog read failure stops the workflow without leaking the ex
     const preload = `import fs from 'node:fs';
         const read = fs.readFileSync;
         fs.readFileSync = function (file,...args) {
-            if (String(file).endsWith('catalog.yaml')) throw new Error('${secret}');
+            if (String(file).endsWith('catalog.yaml') && args[0] === 'utf8') throw new Error('${secret}');
             return read(file,...args);
         };`;
     const [reply, receipt] = run(

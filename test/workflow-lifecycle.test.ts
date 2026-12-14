@@ -172,6 +172,26 @@ test('saving a result does not advance; recording and replay preserve exactly on
     assert(!JSON.stringify(f.resume(started)).includes(request));
 });
 
+test('resume selects the latest receipt by revision even if the clock moves backwards', (t) => {
+    const f = fixture(t);
+    const routed = f.complete(f.start(), ready());
+    t.mock.method(Date, 'now', () => 1);
+    const prepared = f.next(routed);
+    const saved = f.call('submit_workflow_result', {
+        workflow_id: history(prepared).workflow_id,
+        handoff_id: ref(prepared).handoff_id,
+        receipt: receipt(prepared, null, 'blocked'),
+        summary: 'Contexto ausente.',
+    });
+    const recorded = f.call('record_workflow', f.finishArgs(prepared, saved));
+    assert.equal(recorded.decision, 'STOP');
+    for (const state of [history(recorded), history(f.resume(prepared))]) {
+        assert.deepEqual(state.result_ref, saved.result_ref);
+        assert.equal(state.summary, saved.summary);
+        assert.deepEqual(state.attention, {});
+    }
+});
+
 test('two independent processes competing for the same revision obtain only one next dispatch', async (t) => {
     const f = fixture(t),
         started = f.start();
@@ -271,6 +291,31 @@ test('a changed pinned contract blocks mutations while retaining explicit inspec
     assert.equal(f.submit(started).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
     assert.equal(f.call('prepare_workflow', f.nextArgs(started)).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
     assert.deepEqual(history(f.resume(started)), before);
+});
+
+test('a new contract cannot reinterpret prior results, including a completed reference replay', (t) => {
+    const f = fixture(t);
+    const completed = f.start();
+    const recorded = f.finishArgs(completed, f.submit(completed));
+    assert.equal(f.call('record_workflow', recorded).decision, 'COMPLETE');
+    const pending = f.start();
+    const args = f.finishArgs(pending, f.submit(pending));
+    const handoff = fields(f.call('read_workflow_context', ref(pending)).context).handoff;
+    withWorkflowDb(f.root, (db) => db.prepare('UPDATE investigations SET contract_sha256=?').run('0'.repeat(64)));
+    const before = history(f.resume(pending));
+    const check = t.mock.fn(workflowResult);
+    const record = (input: Fields) => lifecycleAction(f.root, 'record_workflow', input, check);
+    assert.equal(record(args).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
+    assert.equal(
+        record({ ...args, result_ref: undefined, handoff, message: stringify({ receipt: receipt(pending) }) })
+            .workflow_error,
+        'WORKFLOW_CONTRACT_CHANGED',
+    );
+    assert.deepEqual(history(f.resume(pending)), before);
+    const replay = record(recorded);
+    assert.equal(replay.decision, 'REPLAYED');
+    assert.equal(replay.can_dispatch, false);
+    assert.equal(check.mock.callCount(), 0);
 });
 
 test('loss of an active database cannot silently recreate storage or enable legacy execution', (t) => {
