@@ -342,6 +342,68 @@ test('canonical routing cannot replace the intake source or other pinned scope, 
     assert.equal(f.payload(f.next(routed)).issue_key, 'ABC-1');
 });
 
+test('Jira prefix punctuation preserves the same issue from check_workflow through DISCOVER', (t) => {
+    const f = fixture(t);
+    const objective = 'Identificar o problema no subbug SQUAD-125 e retornar a solução técnica';
+    const output_requirements = { format: 'chat', requirements: ['solução técnica'] };
+    const scope = { sources: ['Jira SQUAD-125'], repositories: [], target_hints: [], discover_integrations: true };
+    const payload = {
+        request:
+            'existe um subbug SQUAD-125 no jira que preciso corrigir, identifique o problema e me retorne a solucao tecnica',
+        objective,
+        output_requirements,
+        scope,
+        known_facts: [],
+        constraints: [],
+        missing: [],
+    };
+    const router = f.start(payload);
+    const result = ready({
+        route_id: 'LT_EXTERNAL_NOTEBOOK',
+        delivery_target: null,
+        objective,
+        output_requirements: { ...output_requirements, diagram_type: null },
+        scope: { ...scope, sources: ['Jira: SQUAD-125'], notebook_id: null, revision: null, environment: null },
+        missing: [],
+        question: null,
+    });
+    const returned = receipt(router, result);
+    const validate = (sources: string[]) =>
+        f.call('check_workflow', {
+            operation: 'validate_receipt',
+            handoff: {
+                id: returned.id,
+                from: returned.return_to,
+                to: returned.agent,
+                task: returned.task,
+                payload: { ...payload, scope: { ...scope, sources } },
+            },
+            selected_agent: returned.agent,
+            message: '```yaml\n' + stringify({ receipt: returned }) + '```',
+        });
+    assert.deepEqual(validate(scope.sources), {
+        decision: 'COMPLETE',
+        route: {
+            route_id: 'LT_EXTERNAL_NOTEBOOK',
+            delivery_mode: 'CHAT',
+            workflow: 'TECHNICAL_LEAD',
+            next_stage: 'source-discovery',
+        },
+    });
+    for (const sources of [
+        ['Jira SQUAD-126'],
+        ['JIRASQUAD-125'],
+        ['Jira SQUAD-125 extra'],
+        [...scope.sources, 'Jira SQUAD-126'],
+    ])
+        assert.equal(validate(sources).code, 'RESULT_SCOPE');
+    const discovery = f.next(f.complete(router, result));
+    assert.equal(fields(discovery.dispatch).task, 'DISCOVER');
+    const context = f.payload(discovery);
+    assert.equal(context.issue_key, 'SQUAD-125');
+    assert.deepEqual(context.sources, [{ type: 'JIRA', reference: 'SQUAD-125' }]);
+});
+
 test('Jira aliases reserve a structured discovery from the single authorized source, with or without repeated inputs', (t) => {
     const f = fixture(t);
     const sources = [{ type: 'JIRA', reference: 'SQUAD-125' }];

@@ -47,7 +47,7 @@ function oid(v: unknown) {
 // A target hint may name a project or an example. Only a source can identify the issue.
 function jiraSource(source: unknown) {
     if (isRecord(source) && source.type === 'JIRA') return source.reference;
-    if (text(source)) return source.replace(/^Jira:\s*/i, '');
+    if (text(source)) return source.replace(/^Jira(?::\s*|[ \t]+)/i, '');
     return undefined;
 }
 
