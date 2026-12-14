@@ -9,6 +9,8 @@ import {
 } from './consultation-selection.ts';
 import { jiraKey } from './evidence-jira.ts';
 import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
+import { hasSourceOwner } from './evidence-storage.ts';
+import { claimRound, consultationDb, readPreparation, readRound, savePreparation } from './consultation-storage.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
 import {
     runtimeDirectory,
@@ -450,6 +452,26 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     return { artifact: value, receipt, result, request, summary, clarificationHistory, selection };
 }
 
+export function validateLegacyPreparation(bytes: Buffer, id: string) {
+    const parsed: unknown = JSON.parse(bytes.toString());
+    if (
+        !isRecord(parsed) ||
+        !isRecord(parsed.receipt) ||
+        !nonempty(parsed.receipt.return_to) ||
+        !nonempty(parsed.receipt.id)
+    )
+        return invalid('Identidade legada inválida.');
+    validatePreparationIdentity(id, parsed.receipt.return_to, parsed.receipt.id, 'stored');
+    return parseArtifact(bytes, id, parsed.receipt.return_to, parsed.receipt.id).selection;
+}
+
+function publishedBytes(directory: string, id: string) {
+    const bytes = consultationDb(directory, (db) => readPreparation(db, id));
+    if (bytes !== undefined) return bytes;
+    const file = path.join(directory, id + '.prepared.json');
+    return fs.existsSync(file) ? readArtifact(file) : null;
+}
+
 /** Seal the task, selected follow-up context and any explicitly bound evidence, in this order. */
 export function prepareConsultation(
     directory: string,
@@ -501,7 +523,8 @@ export function prepareConsultation(
         result.follow_up = link;
         result.question = request.question;
     }
-    if (!policy.legacyAllSources && result.source_selection === undefined && !fs.existsSync(target))
+    const existing = publishedBytes(directory, id);
+    if (!policy.legacyAllSources && result.source_selection === undefined && !existing)
         return invalid('Selecione as fontes para esta investigação antes de preparar.');
     if (previousSelection && result.source_selection === undefined)
         return invalid('Indique reuso ou uma nova decisão de fontes.');
@@ -556,14 +579,12 @@ export function prepareConsultation(
         ...(previousSelection ? { previousSources: previousSelection.ids } : {}),
     };
     const legacy = Buffer.from(JSON.stringify(bound));
-    const bytes =
-        fs.existsSync(target) && readArtifact(target).equals(legacy)
-            ? legacy
-            : Buffer.from(JSON.stringify({ ...bound, reportVersion: 2 }));
+    const bytes = existing?.equals(legacy) ? legacy : Buffer.from(JSON.stringify({ ...bound, reportVersion: 2 }));
     if (bytes.length > (selection ? maxPreparationBytes : maxDraftBytes))
         return invalid('Preparação publicada acima do limite.');
     const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
-    if (!publishLocalExclusive(target, bytes) && !readArtifact(target).equals(bytes)) {
+    const saved = savePreparation(directory, id, bytes, selection) ?? publishLocalExclusive(target, bytes);
+    if (!saved && !publishedBytes(directory, id)?.equals(bytes)) {
         throw new PreparationError(
             'PREPARATION_CONFLICT',
             'Preparação já publicada com conteúdo ou destino diferente.',
@@ -580,7 +601,8 @@ export function prepareConsultation(
 /** Validate the original artifact by reference; no prompt or target supplied by the consumer can replace it. */
 export function loadPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
     validatePreparedReference(ref, rootAgent, 'stored');
-    const bytes = readArtifact(path.join(directory, ref.request_id + '.prepared.json'));
+    const bytes = publishedBytes(directory, ref.request_id);
+    if (!bytes) throw new PreparationError('PREPARATION_NOT_FOUND', 'Artefato da preparação não encontrado.');
     if (digest(bytes) !== ref.sha256) {
         throw new PreparationError('PREPARATION_INTEGRITY', 'SHA-256 não confere com a preparação original.');
     }
@@ -741,22 +763,19 @@ export function verifyFollowUp(
         const chain = verifiedChain(directory, root_agent, investigation.parent_checkpoint, sanitize);
         checkParent(chain, investigation, scope, resolved_notebook_id, id);
         // Prevent an upload for a competing child. Submission still claims the slot atomically.
-        if (fs.existsSync(path.join(directory, 'rounds'))) {
+        let linked = readRound(directory, investigation.parent_request_id!);
+        if (linked === undefined && fs.existsSync(path.join(directory, 'rounds'))) {
             const slot = path.join(
                 runtimeDirectory(directory, ['rounds'], false),
                 investigation.parent_request_id + '.next',
             );
-            if (
-                fs.existsSync(slot) &&
-                !readLocalBytes(slot, 160)
-                    .toString()
-                    .startsWith(id + ':')
-            )
-                throw new PreparationError(
-                    'ROUND_ALREADY_LINKED',
-                    'Retome a rodada vinculada a este pai antes de aprofundar.',
-                );
+            if (fs.existsSync(slot)) linked = readLocalBytes(slot, 160).toString();
         }
+        if (linked != null && (typeof linked !== 'string' || !linked.startsWith(id + ':')))
+            throw new PreparationError(
+                'ROUND_ALREADY_LINKED',
+                'Retome a rodada vinculada a este pai antes de aprofundar.',
+            );
         if (
             summary.source_selection?.method === 'reuse' &&
             chain.at(-1)?.preparation.source_selection?.selected_sha256 !== summary.source_selection.selected_sha256
@@ -894,9 +913,13 @@ export async function runPreparedConsultation(
     const submit = (temporary: string[] = []) => {
         const parent = preparation.investigation.parent_request_id;
         if (parent) {
-            const slot = path.join(runtimeDirectory(directory, ['rounds'], true), parent + '.next');
             const binding = ref.request_id + ':' + ref.sha256;
-            if (!publishLocalExclusive(slot, binding) && readLocalBytes(slot, 160).toString() !== binding)
+            let claimed = claimRound(directory, parent, binding);
+            if (claimed === undefined) {
+                const slot = path.join(runtimeDirectory(directory, ['rounds'], true), parent + '.next');
+                claimed = publishLocalExclusive(slot, binding) || readLocalBytes(slot, 160).toString() === binding;
+            }
+            if (!claimed)
                 throw new PreparationError(
                     'ROUND_ALREADY_LINKED',
                     'Retome a rodada vinculada a este pai antes de aprofundar.',
@@ -974,11 +997,7 @@ export async function runPreparedConsultation(
             });
         }
     }
-    if (
-        previousSession ||
-        isolated(target, env) ||
-        fs.existsSync(path.join(directory, 'source-sessions', target + '.owner'))
-    ) {
+    if (previousSession || isolated(target, env) || hasSourceOwner(directory, target)) {
         return invalid('Destino reservado para investigações com fontes.');
     }
     if (selection) {

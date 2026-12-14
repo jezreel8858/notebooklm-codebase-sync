@@ -12,7 +12,7 @@
 
 ## Verificação local pela raiz
 
-Quando configurado e autorizado, use exclusivamente o MCP local workflow-contract/check_workflow para conferir o fluxo, conforme o [guia de configuração](../../../../docs/agent-orchestration.md#verificador-local-do-fluxo). Antes de despachar, use validate_handoff com o handoff e, após a triagem, route_id, delivery_mode e accepted_stages na ordem do catálogo. Em DISCOVER inclua issue_key e attachment_inventory true. No retorno, use validate_receipt com o mesmo objeto handoff original (id, from, to, task e payload), selected_agent efetivamente observado e message textual sanitizada. Só marque summary_redundant após a conferência abaixo. Preserve o original. Nunca inclua dados brutos ou credenciais. Confira separadamente intenção, evidência, duplicidade, escopo e autorização.
+Quando configurado e autorizado, use o MCP local workflow-contract/check_workflow conforme o [guia de configuração](../../../../docs/agent-orchestration.md#verificador-local-do-fluxo). Antes de despachar, use validate_handoff com o handoff e, após a triagem, route_id, delivery_mode e accepted_stages na ordem do catálogo. Em DISCOVER inclua issue_key e attachment_inventory true. No retorno, use validate_receipt (com SQLite siga a conferência de retorno abaixo) com o mesmo objeto handoff original (id, from, to, task e payload), selected_agent observado e message textual sanitizada. Só marque summary_redundant após a conferência abaixo. Preserve o original. Nunca inclua dados brutos ou credenciais. Confira separadamente intenção, evidência, duplicidade, escopo e autorização.
 
 Use evaluate_transition com a sequência efetivamente aceita, incluindo agent-router. Não conte pendências nem etapas com lacunas materiais. Aplique G11 antes de informar review_decision VALIDATE ou DELIVER. Em LT, a entrega condicionada exige validação prévia. INVALID_* suspende o avanço. Se o verificador estiver ausente, registre conferência manual e aplique os mesmos contratos sem alegar validação automática. Não contorne negativa nem use terminal.
 
@@ -35,6 +35,8 @@ Em DISCOVER, confira também `related` quando presente. Reúna os campos e regra
 Limite a uma correção de entrada ou retificação por tentativa. Revalide a operação completa antes de avançar e confira os demais campos contra o original. Nova rejeição suspende a etapa. Há uma exceção em CLASSIFY_INTENT quando a raiz omitiu o handoff em validate_receipt. Repor o original exato após `HANDOFF_SHAPE` permite tratar `ROUTE_DELIVERABLE` uma vez se aparecer na primeira validação do recibo com esse vínculo. Nunca repita coleta, consulta, implementação ou publicação para sanar formato. Valem sempre a autorização humana, a identidade observada e o contrato de efeito.
 
 ## Conferência de retorno
+
+Com SQLite ativo e ferramentas autorizadas, use `record_workflow` no lugar de validate_receipt com os mesmos argumentos sem operation, mais workflow_id e revision atuais. Guarde a nova revisão. Em CHECK_GAPS de DISCOVER com lacunas comprovadamente não materiais, registre o mesmo retorno com a revisão atual e `gaps_resolved: true`. Registre a decisão humana G11 com workflow_id, revision, checkpoint exato e review_decision VALIDATE, DELIVER ou CLOSE. Na retomada use `resume_workflow` só com o workflow_id vinculado. Confira `pending_preparation` com o original e siga a [continuidade](continuity.md) antes do draft. O índice auxilia a localizar referências, sem provar despacho, efeito ou autorização. Em INVALID_HISTORY concilie com os originais antes de avançar. Nunca repita o despacho para corrigir o índice.
 
 Se o verificador devolver `INVALID_RECEIPT` com `next_task: RECOVER_PREPARATION`, o bloco de READY passou na conferência estrutural, mas há texto externo. Preserve a rejeição. Confira ausência de conflito, vínculo e pré-condições de [continuidade](continuity.md#recuperação-focal-da-projeção-ready). Se elegível, recupere uma vez neste turno antes de encerrar. Só a projeção recuperada e aceita libera CONSULT.
 
@@ -115,7 +117,7 @@ INVALID_HANDOFF e CAPABILITY_UNAVAILABLE seguem [handoff.md](handoff.md). Não c
 
 ## Tracking compacto (somente sessão)
 
-Guarde somente turno, raiz, decisão/escopo/formato, etapa, estado, handoff_id/tentativa, origem do despacho, recibos/IDs necessários, lacunas, prepared_ref publicada e request_id quando observado. Estados de etapa: not_started, running, completed, partial, pending, blocked, failed. Antes da triagem válida, route_id/delivery_mode são null. Exemplo fictício:
+Se validate_handoff do router retornar `history`, preserve `workflow_id` e `revision` para PFretorno. Guarde turno, raiz, decisão/escopo/formato, etapa, estado, handoff_id/tentativa, origem do despacho, recibos/IDs necessários, lacunas, prepared_ref publicada e request_id quando observado. Estados de etapa: not_started, running, completed, partial, pending, blocked, failed. Antes da triagem válida, route_id/delivery_mode são null. Exemplo fictício:
 
 ```yaml
 workflow_tracking:

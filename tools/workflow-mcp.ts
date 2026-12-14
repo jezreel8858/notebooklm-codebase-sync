@@ -1,4 +1,8 @@
 import { pathToFileURL } from 'node:url';
+import { randomUUID } from 'node:crypto';
+import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
+import { projectRoot } from '../src/shared/project-root.ts';
+import { historyAction, historyTools } from './workflow-history.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { diagnostic, problem, type Problem } from './workflow-diagnostics.ts';
 import { consultationProblem, handoffProblem, validHandoff, digestPattern } from './agent-communication.ts';
@@ -55,8 +59,8 @@ export function checkWorkflow(input: unknown) {
     return workflowResult(input).decision;
 }
 
-export function workflowResult(input: unknown) {
-    const result = evaluate(input);
+export function workflowResult(input: unknown, onChecked?: (receipt: Record<string, unknown>) => void) {
+    const result = evaluate(input, onChecked);
     if (typeof result === 'string') return { decision: result };
     if ('code' in result && result.code) return { ...result, ...diagnostic(result.code) };
     return result;
@@ -66,7 +70,7 @@ const invalidHandoff = (code: Problem) => problem('INVALID_HANDOFF', code);
 const transition = (code: Problem) => problem('INVALID_TRANSITION', code);
 
 // Some stdio clients call the tool without checking its advertised schema.
-function evaluate(input: unknown) {
+function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>) => void) {
     if (!isRecord(input) || Object.keys(input).some((k) => !Object.hasOwn(tool.inputSchema.properties, k)))
         return problem('INVALID_INPUT', 'INPUT_SHAPE');
     const { operation, route_id, delivery_mode, handoff: h, accepted_stages: done } = input;
@@ -84,7 +88,7 @@ function evaluate(input: unknown) {
     if ('route_id' in input && typeof route_id !== 'string') return problem('INVALID_ROUTE', 'ROUTE_UNKNOWN');
     if ('delivery_mode' in input && typeof delivery_mode !== 'string')
         return problem('INVALID_ROUTE', 'DELIVERY_UNKNOWN');
-    if (operation === 'validate_receipt') return assessReturnMessage(input);
+    if (operation === 'validate_receipt') return assessReturnMessage(input, onChecked);
     if ('handoff' in input && !isRecord(h)) return invalidHandoff('HANDOFF_SHAPE');
     if ('selected_agent' in input && typeof input.selected_agent !== 'string')
         return problem('INVALID_INPUT', 'SELECTED_AGENT');
@@ -172,7 +176,7 @@ function evaluate(input: unknown) {
 }
 
 const protocolVersion = '2025-06-18';
-function respond(line: string, oversized = false) {
+function respond(line: string, oversized: boolean, root: string, enabled: boolean) {
     let id: unknown = null;
     const error = (code: number, message: string, reason: Problem) => ({
         jsonrpc: '2.0',
@@ -201,11 +205,18 @@ function respond(line: string, oversized = false) {
             case 'ping':
                 return ok({});
             case 'tools/list':
-                return ok({ tools: [tool] });
+                return ok({ tools: enabled ? [tool, ...historyTools] : [tool] });
             case 'tools/call': {
-                if (!isRecord(req.params) || req.params.name !== tool.name || !isRecord(req.params.arguments))
+                if (!isRecord(req.params) || !isRecord(req.params.arguments))
                     return error(-32602, 'Invalid params', 'RPC_PARAMS');
-                const result = workflowResult(req.params.arguments);
+                const { name, arguments: args } = req.params;
+                if (
+                    typeof name !== 'string' ||
+                    (name !== tool.name && !(enabled && historyTools.some((t) => t.name === name)))
+                )
+                    return error(-32602, 'Invalid params', 'RPC_PARAMS');
+                const result =
+                    name !== tool.name ? historyAction(root, name, args, workflowResult) : workflowResult(args);
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)
                     content.push({ type: 'text', text: JSON.stringify(result.route) });
@@ -213,9 +224,26 @@ function respond(line: string, oversized = false) {
                     content.push({ type: 'text', text: JSON.stringify({ projection: result.projection }) });
                 if ('code' in result && result.code) {
                     const { decision: _, ...detail } = result;
+                    if ('history' in detail) delete detail.history;
                     content.push({ type: 'text', text: JSON.stringify(detail) });
                 }
-                return ok({ content, structuredContent: result, isError: result.decision.startsWith('INVALID_') });
+                const history =
+                    'history' in result
+                        ? result.history
+                        : enabled &&
+                            result.decision === 'HANDOFF' &&
+                            isRecord(args.handoff) &&
+                            args.handoff.to === 'agent-router'
+                          ? { workflow_id: randomUUID(), revision: 0 }
+                          : undefined;
+                if (history) content.push({ type: 'text', text: JSON.stringify({ history }) });
+                if ('history_error' in result)
+                    content.push({ type: 'text', text: JSON.stringify({ history_error: result.history_error }) });
+                return ok({
+                    content,
+                    structuredContent: history ? { ...result, history } : result,
+                    isError: result.decision.startsWith('INVALID_'),
+                });
             }
             default:
                 return error(-32601, 'Method not found', 'RPC_METHOD');
@@ -225,7 +253,13 @@ function respond(line: string, oversized = false) {
     }
 }
 
+export function workflowServer(root: string) {
+    const enabled = withWorkflowDb(root, () => true) === true;
+    return (line: string, oversized = false) => respond(line, oversized, root, enabled);
+}
+
 async function serve() {
+    const respond = workflowServer(projectRoot);
     let line = '',
         oversized = false;
     process.stdin.setEncoding('utf8');

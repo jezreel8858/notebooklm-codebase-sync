@@ -383,7 +383,7 @@ export default config;
 | `concurrency` | `1` | Número de repositórios processados simultaneamente no worker pool. |
 | `uploadConcurrency` | `3` | Limite global de uploads paralelos (`nlm source add`) em toda a execução. |
 | `maxLogFiles` | `30` | Quantidade máxima de arquivos de log preservados na pasta `logs/`. |
-| `stateFile` | `.pipeline-state.json` | Arquivo de controle de estado incremental por grupo/repositório. |
+| `stateFile` | `.pipeline-state.json` | Estado incremental por grupo/repositório. O nome padrão também identifica a base no [modo SQLite](docs/workflow-storage.md). |
 | `binaries` | `git`, `nlm`, `codegraph`, `repomix` | Mapa de caminhos/comandos dos binários externos utilizados. |
 | `nlm` | Política descrita abaixo | Configura as [leituras do NotebookLM](#leituras-do-notebooklm) executadas pela pipeline. |
 
@@ -542,6 +542,19 @@ run-pipeline.bat --no-pause
 ---
 
 ## Artefatos Gerados e Convenção de Nomes
+
+### Estado incremental e histórico em SQLite
+
+O [armazenamento local em SQLite](docs/workflow-storage.md) é opcional por diretório. Ele grava cada tarefa separadamente, preserva as reservas de consulta e permite ao `agent-root` recuperar o andamento por identificador. O modo por arquivos continua ativo até a migração. Com os processos parados e uma cópia de segurança, execute na raiz do checkout atualizado
+
+```sh
+node tools/workflow-storage.ts migrate
+node tools/workflow-storage.ts status
+```
+
+Reinicie o servidor `workflow-contract` para habilitar o histórico. O guia cobre bases externas, backup, métricas e limpeza. Os arquivos de entrada, anexos e relatórios continuam necessários.
+
+### Fontes publicadas
 
 Cada tarefa gera uma fonte `<sourceName>.md` com as seções de integrações, código, grafo e índice aplicáveis. Se o próximo registro ultrapassar o limite efetivo de palavras ou bytes, a pipeline abre outra parte. Nesse caso, os nomes passam a ser `<sourceName>-parte-a.md`, `<sourceName>-parte-b.md` e assim por diante, com `-parte-aa` depois de `-parte-z`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
 

@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../src/shared/validation.ts';
+import { consultationDb } from './consultation-storage.ts';
 import type { ConsultationDiagnostic } from './consultation-client.ts';
 const preparedIdPattern = /^prep-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 
@@ -34,6 +35,16 @@ export function draftAllocation(id: string) {
 
 export function hasPreparationState(directory: string, id: string) {
     if (!isPreparedId(id)) return invalid('Identificador de preparação inválido.');
+    const stored = consultationDb(
+        directory,
+        (db) =>
+            !!db
+                .prepare(
+                    'SELECT 1 FROM preparations WHERE request_id=? UNION ALL SELECT 1 FROM consultations WHERE request_id=? LIMIT 1',
+                )
+                .get(id, id),
+    );
+    if (stored) return true;
     const suffixes = [
         '.draft.json',
         '.prepared.json',

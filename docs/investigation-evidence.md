@@ -141,6 +141,6 @@ npm run --silent evidence -- cleanup $id $root $sourceReceiptId $preparedSha256 
 
 Para [consultas históricas](agent-orchestration.md#consultas-históricas) de `lt-root`, use essa identidade apenas em `cleanup` com confirmação explícita e journal vinculado às fontes antigas. Montagem e publicação exigem `agent-root`.
 
-A limpeza não apaga o histórico remoto nem os dados locais. Consulte o registro em `.pipeline-runtime/consultations/source-sessions/<id>.json`. Em falha, preserve também a reserva e evite nova consulta. A recuperação pelo consultor é local.
+A limpeza não apaga o histórico remoto nem os dados locais. No modo por arquivos, a sessão fica em `.pipeline-runtime/consultations/source-sessions/<id>.json`. Com [SQLite ativo](workflow-storage.md), os helpers consultam a tabela `source_sessions` e as provas vinculadas. Preserve também a reserva em caso de falha e evite nova consulta. A recuperação pelo consultor é local.
 
 O Markdown inclui solicitação, contexto fornecido, evidências textuais, descrição das imagens, lacunas, modo de envio, menções explícitas aos IDs, pergunta, resposta integral sanitizada e referências disponíveis. Não incorpora binários. Menção a ATTxx não comprova que o modelo analisou o arquivo. A raiz aguarda o desenvolvedor antes de validar, documentar ou encaminhar implementação.

@@ -26,6 +26,7 @@ import type { ArtifactManifest, TransportIdentity } from '../src/domain/artifact
 import type { IntegrationCatalog } from '../src/domain/integration.ts';
 import type { ProfileConfig, PipelineIntegrationConfig } from '../pipeline.types.ts';
 import { required } from './helpers/required.ts';
+import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
 
 type AssertModule = typeof assert;
 type FsModule = typeof fs;
@@ -528,6 +529,21 @@ test('publication passes the notebook resolved from .env and records the list ta
     assert(log.includes(`source list "${notebookId}" --json`));
     assert.doesNotMatch(log, /PRIVATE_NOTEBOOK_SOURCE_BODY|nlm-fixture|git-fixture/);
     assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 1);
+});
+
+test('SQLite activation keeps a published task reusable across CLI processes without new uploads', (t) => {
+    const f = fixture(t);
+    expectExit(f.pipeline(), 0);
+    const legacy = path.join(f.dir, '.pipeline-state.json');
+    const before = fs.readFileSync(legacy);
+    const remote = f.readRemote();
+    assert.equal(initializeWorkflowDb(f.dir).imported?.pipeline_state, 1);
+    const repeated = f.pipeline();
+    expectExit(repeated, 0);
+    assert.match(repeated.stdout, /workflow\.db/);
+    assert.match(repeated.stdout, /PULADO/);
+    expectReadOnlyRemote(remote, f.readRemote());
+    assert.deepEqual(fs.readFileSync(legacy), before);
 });
 
 test('validation rejects unreadable or invalid profiles and empty selections', (t) => {

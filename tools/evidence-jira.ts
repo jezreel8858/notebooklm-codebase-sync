@@ -1,17 +1,11 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { isRecord } from '../src/shared/validation.ts';
-import { publishLocalExclusive, readLocalBytes } from './consultation-journal.ts';
+import { evidenceMetadata, saveOnce } from './evidence-storage.ts';
 import { check, imageType, maxAttachment, maxTotal, sha } from './evidence-content.ts';
 
 export const jiraKey = /^[A-Z][A-Z0-9_]{1,48}-[1-9]\d{0,15}$/;
 export const jiraId = /^[1-9]\d{0,19}$/;
-export function saveOnce(file: string, bytes: Buffer) {
-    check(
-        publishLocalExclusive(file, bytes) || readLocalBytes(file, bytes.length).equals(bytes),
-        'Arquivo existente divergente. Preserve a investigação.',
-    );
-}
 
 /** Local prerequisites only. Never expose a setting, test credentials or contact the server. */
 function jiraBlockers(issue: string, env: NodeJS.ProcessEnv) {
@@ -88,19 +82,19 @@ export async function collectJira(
         return Buffer.concat(chunks);
     }
     check(!fs.existsSync(path.join(inbox, 'jira.json')), 'Coleta já registrada. Reuse o inventário da investigação.');
-    const marker = path.join(inbox, '..', 'image-recovery.json');
+    const marker = evidenceMetadata(path.dirname(inbox), 'image-recovery');
     if (recovery) {
         check(
             !fs.existsSync(path.join(inbox, '..', 'inventory.json')) &&
-                !fs.existsSync(path.join(inbox, '..', 'manifest.json')) &&
+                !evidenceMetadata(path.dirname(inbox), 'manifest').exists() &&
                 !fs.readdirSync(inbox).length,
             'Preserve o inventário, a decisão e os arquivos existentes.',
         );
         check(
-            publishLocalExclusive(marker, JSON.stringify({ issue, ids })),
+            marker.create(Buffer.from(JSON.stringify({ issue, ids }))),
             'Recuperação de imagem já iniciada. Não repita a coleta.',
         );
-    } else check(!fs.existsSync(marker), 'Recuperação já iniciada. Reconcilie a investigação.');
+    } else check(!marker.exists(), 'Recuperação já iniciada. Reconcilie a investigação.');
     const raw = await get('issue/' + issue + '?fields=attachment', 2 * 1024 * 1024);
     const ticket: unknown = JSON.parse(raw.toString('utf8'));
     check(

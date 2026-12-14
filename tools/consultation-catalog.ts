@@ -4,6 +4,7 @@ import path from 'node:path';
 import type { NlmCommandRunner } from '../src/domain/ports.ts';
 import { DEFAULT_NLM_READ_POLICY } from '../src/domain/nlm.ts';
 import { parseSourcesJson } from '../src/infrastructure/notebooklm/client.ts';
+import { readPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
 import { classifyNlmFailure, createNlmCommandRunner } from '../src/infrastructure/notebooklm/resilient-runner.ts';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { isRecord } from '../src/shared/validation.ts';
@@ -19,6 +20,7 @@ import {
 import { activeRoot, digestPattern } from './agent-communication.ts';
 import { buildPack, evidenceReceipt, loadPack } from './evidence-pack.ts';
 import { readLocalJson } from './consultation-journal.ts';
+import { consultationDb, recordDuration } from './consultation-storage.ts';
 import { loadCatalog, readSourceCatalog, saveCatalog, sourceCatalog } from './consultation-selection.ts';
 import { projectOptions, sourceLabel, sourcePicker } from './consultation-source-picker.ts';
 
@@ -317,6 +319,18 @@ export async function prepareContext(args: string[], options: Options) {
 }
 
 export async function catalogCommand(name: string, args: string[], options: Options & { projectSources?: boolean }) {
+    const start = performance.now();
+    let ok = false;
+    try {
+        const result = await runCatalogCommand(name, args, options);
+        ok = true;
+        return result;
+    } finally {
+        if (catalogCommands.includes(name)) recordDuration(options.directory, name, ok, start);
+    }
+}
+
+async function runCatalogCommand(name: string, args: string[], options: Options & { projectSources?: boolean }) {
     const { directory, policy, run, sanitize, stateFile } = options;
     const label = (text: string, max = 160) =>
         sanitize(text)
@@ -353,7 +367,13 @@ export async function catalogCommand(name: string, args: string[], options: Opti
                 if (seen.has(id) || typeof row.title !== 'string') return invalid('Inventário de notebooks ambíguo.');
                 seen.add(id);
                 const local = descriptions[id];
-                const saved = optionalFile(cache(id));
+                const cached = consultationDb(
+                    directory,
+                    (db) =>
+                        db.prepare('SELECT notebook AS id, summary FROM notebook_summaries WHERE notebook=?').get(id) ??
+                        null,
+                );
+                const saved = cached === undefined ? optionalFile(cache(id)) : cached;
                 const custom = typeof local === 'string' && !!local.trim();
                 const description = custom ? local : isRecord(saved) && saved.id === id ? saved.summary : undefined;
                 return [
@@ -380,7 +400,8 @@ export async function catalogCommand(name: string, args: string[], options: Opti
             const sources = await readCatalog(run, ['source', 'list', id, '--json'], parseSourcesJson);
             if (sources.some((s) => /^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title)))
                 return invalid('Há fontes de investigação no destino. Confira a limpeza antes de escolher.');
-            const catalog = sourceCatalog(id, notebook.title, sources, optionalFile(stateFile), label);
+            const state = readPipelineState(stateFile, 16 * 1024 * 1024, id) ?? optionalFile(stateFile);
+            const catalog = sourceCatalog(id, notebook.title, sources, state, label);
             if (args.length === 2) return publish(catalog);
             if (!options.preflight) return invalid('Verificação do navegador indisponível.');
             const preflight = await options.preflight(
@@ -396,7 +417,14 @@ export async function catalogCommand(name: string, args: string[], options: Opti
             if (!isRecord(data) || typeof data.summary !== 'string' || !data.summary.trim())
                 return invalid('Resumo indisponível.');
             const result = { id, summary: label(data.summary, 280), description_source: 'cached_ai' };
-            writeJsonAtomic(cache(id), result);
+            if (
+                !consultationDb(directory, (db) =>
+                    db
+                        .prepare('INSERT OR REPLACE INTO notebook_summaries VALUES (?,?,?)')
+                        .run(id, result.summary, Date.now()),
+                )
+            )
+                writeJsonAtomic(cache(id), result);
             return result;
         }
         return invalid('Comando de catálogo inválido.');

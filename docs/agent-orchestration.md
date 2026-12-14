@@ -112,6 +112,8 @@ Todos os dez perfis seguem a mesma organização: Perfil operacional, Escopo e G
 
 ### Verificador local do fluxo
 
+Com [SQLite ativo](workflow-storage.md), reinicie o servidor e habilite `workflow-contract/record_workflow` e `workflow-contract/resume_workflow` somente para `agent-root`. A primeira ferramenta confere o recibo e grava uma projeção ou registra a decisão G11 vinculada. A segunda lê o andamento pelo UUID do fluxo. `check_workflow` continua sem gravar estado. A gravação é explícita e segue o [protocolo da raiz](../.github/skills/agent-orchestration/references/execution.md#verificação-local-pela-raiz).
+
 O `agent-root` pode usar uma ferramenta local de leitura para conferir o mesmo contrato exercitado pelos testes. Configure o servidor stdio no host com Node compatível com o projeto e dependências instaladas no checkout confiável. Ajuste o caminho absoluto e a chave de servidores conforme o cliente. Reinicie o servidor ao mudar de revisão ou catálogo.
 
 ```json

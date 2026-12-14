@@ -35,6 +35,8 @@ import { asciiJson } from '../tools/consultation-output.ts';
 import { parsePreparedArguments } from '../tools/consultation-arguments.ts';
 import { browserWorkerEnvironment } from '../tools/consultation-browser-settings.ts';
 import { projectConsultationResult } from '../tools/consultation-projection.ts';
+import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
+import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 
 const root = 'agent-root';
 const receiptId = 'T01-02-01';
@@ -126,6 +128,96 @@ function prepare(directory: string): PreparedReference {
     draft(directory, id, artifact(id));
     return prepareConsultation(directory, id, root, receiptId).prepared_ref;
 }
+
+test('SQLite imports exact prepared bytes, selections, a sealed answer and the one-child slot', async (t) => {
+    const dir = workspace(t);
+    const base = path.resolve(dir, '../..');
+    const ref = prepare(dir);
+    const first = await executePreparation(dir, ref, root, async () => answer, linkedOptions);
+    assert.ok(first.review);
+    const id = allocatePreparation(dir).request_id;
+    const sources = ['a', 'b', 'c'].map((id) => ({ id, title: id + '.md', status: 2 }));
+    const catalog = sourceCatalog(notebookId, 'Catálogo', sources, {}, (s) => s);
+    const hash = saveCatalog(dir, catalog);
+    const write = (request: string) => {
+        const value = artifact(request);
+        Object.assign(value.receipt.result, {
+            notebook_id: notebookId,
+            source_selection: { catalog_sha256: hash, method: 'ask_questions', groups: [1, 3] },
+        });
+        draft(dir, request, value);
+        return prepareConsultation(dir, request, root, receiptId);
+    };
+    const before = write(id);
+    const child = before.prepared_ref;
+    fs.mkdirSync(path.join(dir, 'rounds'), { recursive: true });
+    fs.writeFileSync(path.join(dir, 'rounds', ref.request_id + '.next'), child.request_id + ':' + child.sha256);
+    const imported = initializeWorkflowDb(base).imported;
+    assert.equal(imported?.attempts, 1);
+    assert.equal(imported?.selections, 1);
+    assert.equal(imported?.catalogs, 1);
+    // Prove that none of the retired files is used as a fallback.
+    fs.renameSync(dir, dir + '-old');
+    consultationsDirectory(base);
+    assert.deepEqual(inspectPreparedConsultation(dir, child, root), before);
+    assert.deepEqual(await executePreparation(dir, ref, root, async () => assert.fail('replay'), linkedOptions), first);
+    assert.equal(saveCatalog(dir, catalog), hash);
+    const fresh = write(allocatePreparation(dir).request_id);
+    assert.equal(fresh.source_selection?.selected, 2);
+    assert.deepEqual(prepareConsultation(dir, fresh.prepared_ref.request_id, root, receiptId), fresh);
+    assert.ok(!fs.existsSync(path.join(dir, fresh.prepared_ref.request_id + '.prepared.json')));
+    assert.ok(!fs.existsSync(path.join(dir, 'catalogs')));
+    withWorkflowDb(base, (db) => {
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM catalogs').get()?.n, 1);
+        assert.equal(db.prepare('SELECT COUNT(*) n FROM source_selections').get()?.n, 2);
+        assert.equal(
+            db.prepare('SELECT binding FROM consultation_rounds WHERE parent_id=?').get(ref.request_id)?.binding,
+            id + ':' + child.sha256,
+        );
+        db.prepare('UPDATE catalogs SET payload=? WHERE sha256=?').run(Buffer.from('{}'), hash);
+    });
+    assert.throws(() => inspectPreparedConsultation(dir, child, root), /alterado/);
+});
+
+test('SQLite allows one retry only after a bound pre-send failure and preserves the original recovery', async (t) => {
+    const dir = workspace(t);
+    const base = path.resolve(dir, '../..');
+    initializeWorkflowDb(base);
+    const ref = prepare(dir);
+    let count = 0;
+    const never = async () => assert.fail('unexpected replay');
+    const failed = await runConsultationOnce(
+        dir,
+        ref.request_id,
+        async () => {
+            count++;
+            return {
+                status: 'BLOQUEADO',
+                code: 'BROWSER_SOURCES',
+                message: 'local',
+                diagnostic: { submission: 'not_sent', phase: 'query' },
+            };
+        },
+        ref.sha256,
+    );
+    assert.deepEqual(await runConsultationOnce(dir, ref.request_id, never, ref.sha256), failed);
+    assert.equal(readReservedConsultation(dir, ref.request_id, '0'.repeat(64))?.status, 'BLOQUEADO');
+    const recovered = await runConsultationOnce(
+        dir,
+        ref.request_id,
+        async () => {
+            count++;
+            return answer;
+        },
+        ref.sha256,
+        true,
+    );
+    assert.deepEqual(recovered, answer);
+    assert.deepEqual(await runConsultationOnce(dir, ref.request_id, never, ref.sha256, true), answer);
+    assert.deepEqual(await runPreparedConsultation(dir, ref, root, never, true), answer);
+    assert.equal(count, 2);
+    assert.deepEqual(fs.readdirSync(dir), [ref.request_id + '.draft.json']);
+});
 
 test('an unspecified format is normalized and an external Jira key must agree with LT intake', (t) => {
     const dir = workspace(t);

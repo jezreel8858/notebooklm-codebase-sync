@@ -484,9 +484,10 @@ test('local workflow verifier enforces the catalog prefix, human pause and host 
                 },
         );
     assert.equal(replies[0]?.result.protocolVersion, '2025-06-18');
+    const toolNames = replies[1]?.result.tools.map((t) => t.name);
     assert.deepEqual(
-        replies[1]?.result.tools.map((t) => t.name),
-        ['check_workflow'],
+        toolNames,
+        toolNames?.length === 1 ? ['check_workflow'] : ['check_workflow', 'record_workflow', 'resume_workflow'],
     );
     assert.deepEqual(
         replies.slice(2).map((r) => r.result.content[0]?.text),

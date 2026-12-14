@@ -219,9 +219,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
         log(`.env: ${envInfo.loadedPath || '(nao encontrado, usando variaveis de ambiente)'}`);
         log(`Config: ${config.configPath}`);
         log(`BaseDir: ${config.baseDir}`);
-        log(
-            `Estado incremental: ${config.runtime.stateFile} | ${repository.entries().length} tarefa(s) registrada(s).`,
-        );
+        log(`Estado incremental: ${repository.location()} | ${repository.entries().length} tarefa(s) registrada(s).`);
         log(
             `Flags: force=${cli.force}, dryRun=${cli.dryRun}, verbose=${cli.verbose}, concurrency=${config.runtime.concurrency}, uploadConcurrency=${config.runtime.uploadConcurrency}, groups=${cli.onlyGroups.join(',') || 'todos'}, repos=${cli.onlyRepos.join(',') || 'todos'}`,
         );
@@ -480,6 +478,7 @@ export async function runPipeline(cli: CliOptions): Promise<void> {
             }
         }
         try {
+            repository.close();
             if (logStream) {
                 logStream.end();
                 await logDone;

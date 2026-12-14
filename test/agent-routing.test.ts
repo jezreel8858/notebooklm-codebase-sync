@@ -530,7 +530,13 @@ test('catalog covers every workspace agent exactly once with real profile and co
 test('every profile has exactly its authorized tools; new capabilities require an explicit test change', () => {
     const shared = ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume'];
     const expected: Record<string, string[]> = {
-        'agent-root': ['read_file', 'run_subagent', 'workflow-contract/check_workflow'],
+        'agent-root': [
+            'read_file',
+            'run_subagent',
+            'workflow-contract/check_workflow',
+            'workflow-contract/record_workflow',
+            'workflow-contract/resume_workflow',
+        ],
         'agent-router': ['read_file'],
         'prompt-engineer': ['ask_questions', 'context-mode/ctx_execute', 'create_file', 'read_file', 'run_in_terminal'],
         'notebooklm-consultant': ['context-mode/ctx_execute', 'read_file', 'run_in_terminal'],

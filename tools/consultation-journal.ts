@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { blocked, isConsultationDiagnostic, type ConsultationResult } from './consultation-client.ts';
 import { CONSULTATION_MAX_RESULT_BYTES } from './consultation-output.ts';
+import { consultationDb, recordDuration } from './consultation-storage.ts';
 
 /** Read a bounded regular file and reject symbolic links or a changed file identity. */
 export function readLocalBytes(file: string, limit: number): Buffer {
@@ -73,8 +74,7 @@ function pending(): ConsultationResult {
     };
 }
 
-function readResult(file: string): ConsultationResult {
-    const value = readLocalJson(file, CONSULTATION_MAX_RESULT_BYTES);
+export function parseJournalResult(value: unknown): ConsultationResult {
     if (typeof value !== 'object' || value === null || !('status' in value)) {
         throw new Error('Resultado local inválido; preserve a reserva.');
     }
@@ -140,6 +140,25 @@ function reservationMarker(binding?: string): string {
 function readAttempt(directory: string, name: string, binding?: string, retry = false): ConsultationResult | null {
     if (!/^[a-z0-9][a-z0-9-]{0,79}$/.test(name)) throw new Error('Identificador de consulta inválido.');
     const marker = reservationMarker(binding);
+    const stored = consultationDb(directory, (db) => {
+        const row = db
+            .prepare('SELECT marker,result,status FROM consultations WHERE request_id=? AND retry=?')
+            .get(name, Number(retry));
+        if (!row) return null;
+        if (row.marker !== marker)
+            return blocked(
+                'PREPARATION_BINDING_MISMATCH',
+                'Reserva ou resultado não pertence à preparação informada.',
+                { phase: 'journal', submission: 'unknown' },
+            );
+        if (row.result === null) return pending();
+        if (typeof row.result !== 'string' || Buffer.byteLength(row.result) > CONSULTATION_MAX_RESULT_BYTES)
+            throw new Error('Resultado local inválido.');
+        const result = parseJournalResult(JSON.parse(row.result));
+        if (result.status !== row.status) throw new Error('Estado da consulta divergente.');
+        return result;
+    });
+    if (stored !== undefined) return stored;
     if (retry) name += '.retry';
     const resultFile = path.join(directory, name + '.result.json');
     const startedFile = path.join(directory, name + '.started');
@@ -154,7 +173,7 @@ function readAttempt(directory: string, name: string, binding?: string, retry = 
             submission: 'unknown',
         });
     }
-    if (resultExists) return readResult(resultFile);
+    if (resultExists) return parseJournalResult(readLocalJson(resultFile, CONSULTATION_MAX_RESULT_BYTES));
     return started ? pending() : null;
 }
 
@@ -182,7 +201,13 @@ export function readReservedConsultation(directory: string, name: string, bindin
     if (
         binding &&
         !original &&
-        ['.retry.started', '.retry.result.json'].some((suffix) => fs.existsSync(path.join(directory, name + suffix)))
+        (consultationDb(
+            directory,
+            (db) => !!db.prepare('SELECT 1 FROM consultations WHERE request_id=? AND retry=1').get(name),
+        ) ??
+            ['.retry.started', '.retry.result.json'].some((suffix) =>
+                fs.existsSync(path.join(directory, name + suffix)),
+            ))
     )
         return blocked(
             'PREPARATION_BINDING_MISMATCH',
@@ -212,9 +237,20 @@ export async function runConsultationOnce(
     if (existing) return existing;
     const attempt = retry ? name + '.retry' : name;
     const startedFile = path.join(directory, attempt + '.started');
-    if (!publishLocalExclusive(startedFile, reservationMarker(binding))) {
+    const marker = reservationMarker(binding);
+    const reserved = consultationDb(
+        directory,
+        (db) =>
+            !!db
+                .prepare(
+                    'INSERT INTO consultations(request_id,retry,marker) VALUES (?,?,?) ON CONFLICT(request_id,retry) DO NOTHING',
+                )
+                .run(name, Number(retry), marker).changes,
+    );
+    if (!(reserved ?? publishLocalExclusive(startedFile, marker))) {
         return readReservedConsultation(directory, name, binding) ?? pending();
     }
+    const start = performance.now();
     let result: ConsultationResult;
     try {
         result = await run();
@@ -228,6 +264,24 @@ export async function runConsultationOnce(
     if (Buffer.byteLength(JSON.stringify(result, null, 2)) > CONSULTATION_MAX_RESULT_BYTES) {
         throw new Error('Resultado acima do limite seguro de persistência; preserve a reserva.');
     }
-    writeJsonAtomic(path.join(directory, attempt + '.result.json'), result);
+    if (reserved === undefined) writeJsonAtomic(path.join(directory, attempt + '.result.json'), result);
+    else {
+        const completed = consultationDb(directory, (db) =>
+            db
+                .prepare(
+                    "UPDATE consultations SET result=?,status=?,duration_ms=? WHERE request_id=? AND retry=? AND marker=? AND status='RESERVED'",
+                )
+                .run(
+                    JSON.stringify(result),
+                    result.status,
+                    Math.round(performance.now() - start),
+                    name,
+                    Number(retry),
+                    marker,
+                ),
+        );
+        if (!completed?.changes) throw new Error('Reserva local ausente ou divergente. Não reenvie.');
+        recordDuration(directory, 'consult', 'answer' in result, start);
+    }
     return result;
 }

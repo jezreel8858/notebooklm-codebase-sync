@@ -1,5 +1,6 @@
 import path from 'node:path';
-import fs from 'node:fs';
+import { workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
+import { hasSourceOwner } from './evidence-storage.ts';
 import { catalogCommand, catalogCommands, prepareContext, suggestNotebookPolicy } from './consultation-catalog.ts';
 import { consultationNlm, isolated } from './evidence-sources.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
@@ -79,15 +80,7 @@ async function execute(input: () => unknown, prepared?: BrowserSettings): Promis
         if (
             !prepared &&
             (isolated(request.notebookId, process.env) ||
-                fs.existsSync(
-                    path.join(
-                        projectRoot,
-                        '.pipeline-runtime',
-                        'consultations',
-                        'source-sessions',
-                        request.notebookId + '.owner',
-                    ),
-                ))
+                hasSourceOwner(path.join(projectRoot, '.pipeline-runtime', 'consultations'), request.notebookId))
         ) {
             return blocked('EVIDENCE_SESSION', 'Destino reservado para fontes de investigação.', {
                 phase: 'preparation',
@@ -287,7 +280,7 @@ async function main(): Promise<void> {
     output(result, flag === '--receipt-only');
 }
 
-main().catch((error: unknown) => {
+(process.argv[2] === '--help' ? main() : workflowSession(projectRoot, main)).catch((error: unknown) => {
     output(
         error instanceof PreparationError
             ? blocked(error.code, error.message, error.diagnostic)

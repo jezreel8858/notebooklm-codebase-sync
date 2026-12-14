@@ -262,7 +262,7 @@ export function checkReturnFixture(input: string) {
     }
 }
 
-export function assessReturnMessage(observed: unknown) {
+export function assessReturnMessage(observed: unknown, onChecked?: (receipt: Record<string, unknown>) => void) {
     try {
         if (!isRecord(observed) || typeof observed.message !== 'string') return invalidReceipt('MESSAGE_REQUIRED');
         if (!validHandoff(observed.handoff)) return invalidReceipt(handoffProblem(observed.handoff) ?? 'HANDOFF_SHAPE');
@@ -283,6 +283,7 @@ export function assessReturnMessage(observed: unknown) {
                 ...(recover ? { next_task: 'RECOVER_PREPARATION' } : {}),
             };
         }
+        onChecked?.(original);
         return checked;
     } catch {
         return invalidReceipt('INTERNAL_FAILURE');

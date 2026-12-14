@@ -1,4 +1,5 @@
 import { activeRoot } from './agent-communication.ts';
+import { workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
 import path from 'node:path';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
@@ -82,7 +83,7 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
     return session.publish(loadPack(base, id, root, digest));
 }
 
-main(process.argv.slice(2))
+workflowSession(projectRoot, () => main(process.argv.slice(2)))
     .then((result) => console.log(asciiJson(result)))
     .catch((error: unknown) => {
         // Neither remote diagnostics nor parser exceptions may echo content or credentials.

@@ -15,7 +15,8 @@ import {
     sanitizer,
     sha,
 } from './evidence-content.ts';
-import { jiraId, jiraKey, saveOnce } from './evidence-jira.ts';
+import { jiraId, jiraKey } from './evidence-jira.ts';
+import { evidenceMetadata, saveOnce } from './evidence-storage.ts';
 import { recognizeImageText } from './evidence-ocr.ts';
 
 interface Entry {
@@ -339,7 +340,11 @@ export function buildPack(
     const manifest: Manifest = { version: 1, request: id, root, issue, items, assets };
     const bytes = Buffer.from(JSON.stringify(manifest, null, 2));
     check(bytes.length <= 512 * 1024);
-    saveOnce(path.join(directory, 'manifest.json'), bytes);
+    const record = evidenceMetadata(directory, 'manifest');
+    check(
+        record.create(bytes) || record.read().equals(bytes),
+        'Manifesto existente divergente. Preserve a investigação.',
+    );
     return evidenceReceipt({ directory, manifest, digest: sha(bytes), markdown }, ocrFailures);
 }
 
@@ -366,7 +371,7 @@ export function evidenceReceipt(pack: EvidencePack, ocrFailures = new Map<string
 
 export function loadPack(base: string, id: string, root: string, digest: string): EvidencePack {
     const directory = evidenceDirectory(base, id);
-    const bytes = readLocalBytes(path.join(directory, 'manifest.json'), 512 * 1024);
+    const bytes = evidenceMetadata(directory, 'manifest').read();
     check(sha(bytes) === digest, 'Manifesto divergente.');
     const manifest = JSON.parse(bytes.toString('utf8')) as Manifest;
     check(
