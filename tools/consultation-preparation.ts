@@ -10,7 +10,21 @@ import {
 import { jiraKey } from './evidence-jira.ts';
 import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
 import { hasSourceOwner } from './evidence-storage.ts';
-import { claimRound, consultationDb, readPreparation, readRound, savePreparation } from './consultation-storage.ts';
+import {
+    claimRound,
+    consultationDb,
+    readPreparation,
+    readRound,
+    savePreparation,
+    storePreparation,
+} from './consultation-storage.ts';
+import {
+    assertPreparationOwner,
+    assertWorkflowBinding,
+    assertWorkflowPreparation,
+    bindWorkflowPreparation,
+    type WorkflowBinding,
+} from './workflow-binding.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
 import {
     runtimeDirectory,
@@ -480,8 +494,19 @@ export function prepareConsultation(
     receiptId: string,
     policy: ConsultationTargetPolicy,
     sanitize?: (text: string) => string,
+    workflow?: WorkflowBinding,
 ) {
     validatePreparationIdentity(id, rootAgent, receiptId);
+    const workspaceRoot = path.resolve(directory, '../..');
+    if (workflow) {
+        assertWorkflowBinding(workspaceRoot, workflow, 'prompt-engineer', 'REFINE_PROMPT');
+        if (workflow.handoff_id !== receiptId)
+            throw new PreparationError(
+                'WORKFLOW_PREPARATION_MISMATCH',
+                'A preparação deve usar a tentativa reservada.',
+            );
+    }
+    assertPreparationOwner(workspaceRoot, id, workflow);
     const target = path.join(directory, id + '.prepared.json');
     const draft = path.join(directory, id + '.draft.json');
     const {
@@ -583,14 +608,22 @@ export function prepareConsultation(
     if (bytes.length > (selection ? maxPreparationBytes : maxDraftBytes))
         return invalid('Preparação publicada acima do limite.');
     const { summary, clarificationHistory } = parseArtifact(bytes, id, rootAgent, receiptId);
-    const saved = savePreparation(directory, id, bytes, selection) ?? publishLocalExclusive(target, bytes);
-    if (!saved && !publishedBytes(directory, id)?.equals(bytes)) {
-        throw new PreparationError(
-            'PREPARATION_CONFLICT',
-            'Preparação já publicada com conteúdo ou destino diferente.',
-        );
-    }
     const prepared_ref: PreparedReference = { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId };
+    const verifySaved = (saved: boolean, original: () => Buffer | null) => {
+        if (!saved && !original()?.equals(bytes))
+            throw new PreparationError(
+                'PREPARATION_CONFLICT',
+                'Preparação já publicada com conteúdo ou destino diferente.',
+            );
+    };
+    if (workflow) {
+        bindWorkflowPreparation(workspaceRoot, workflow, prepared_ref, (db) => {
+            verifySaved(storePreparation(db, id, bytes, selection), () => readPreparation(db, id));
+        });
+    } else {
+        const saved = savePreparation(directory, id, bytes, selection) ?? publishLocalExclusive(target, bytes);
+        verifySaved(saved, () => publishedBytes(directory, id));
+    }
     return {
         ...summary,
         ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
@@ -610,8 +643,22 @@ export function loadPreparedConsultation(directory: string, ref: PreparedReferen
 }
 
 /** Reproject the same published preparation without reading the draft, policy or provider. */
-export function inspectPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
+export function inspectPreparedConsultation(
+    directory: string,
+    ref: PreparedReference,
+    rootAgent: string,
+    workflow?: WorkflowBinding,
+) {
+    validatePreparedReference(ref, rootAgent, 'stored');
+    const workspaceRoot = path.resolve(directory, '../..');
+    if (workflow) {
+        const handoff = assertWorkflowBinding(workspaceRoot, workflow, 'prompt-engineer', 'RECOVER_PREPARATION');
+        if (!isDeepStrictEqual(handoff.payload.prepared_ref, ref))
+            throw new PreparationError('WORKFLOW_PREPARATION_MISMATCH', 'Recupere somente a preparação vinculada.');
+    }
+    assertPreparationOwner(workspaceRoot, ref.request_id, workflow);
     const { summary, clarificationHistory } = loadPreparedConsultation(directory, ref, rootAgent);
+    if (workflow) bindWorkflowPreparation(workspaceRoot, workflow, ref);
     return {
         ...summary,
         ...(clarificationHistory ? { clarification_history: clarificationHistory } : {}),
@@ -856,13 +903,18 @@ export async function runPreparedConsultation(
         evidenceEnv?: NodeJS.ProcessEnv;
         evidenceRemote?: Pick<NotebookClient, 'add' | 'delete' | 'get' | 'list'>;
         sanitizeReportQuestion?: (text: string) => string;
+        workflow?: WorkflowBinding;
     },
 ): Promise<{
     result: ConsultationResult;
     preparation: ReturnType<typeof readPreparedState>['preparation'];
     review?: ReturnType<typeof buildReview>;
 }> {
-    if (!options.recoverOnly) validatePreparedReference(ref, rootAgent);
+    validatePreparedReference(ref, rootAgent, options.recoverOnly ? 'stored' : 'active');
+    const workspaceRoot = path.resolve(directory, '../..');
+    const checkWorkflow = () =>
+        assertWorkflowPreparation(workspaceRoot, ref, options.workflow, options.recoverOnly, options.retryNotSent);
+    checkWorkflow();
     const state = readPreparedState(directory, ref, rootAgent);
     const { request, preparation, existing } = state;
     const { evidence_sha256: digest, evidence_mode: channel } = preparation;
@@ -911,6 +963,8 @@ export async function runPreparedConsultation(
     const env = options.evidenceEnv ?? process.env;
     const settings = browserSettings(env, 'prepared');
     const submit = (temporary: string[] = []) => {
+        // Inventory and evidence helpers may await. Recheck the current attempt before reserving an effect.
+        checkWorkflow();
         const parent = preparation.investigation.parent_request_id;
         if (parent) {
             const binding = ref.request_id + ':' + ref.sha256;
@@ -935,7 +989,10 @@ export async function runPreparedConsultation(
         return runConsultationOnce(
             directory,
             ref.request_id,
-            () => run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }, settings),
+            () => {
+                checkWorkflow();
+                return run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }, settings);
+            },
             ref.sha256,
             options.retryNotSent,
         );

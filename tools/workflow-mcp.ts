@@ -2,7 +2,8 @@ import { pathToFileURL } from 'node:url';
 import { randomUUID } from 'node:crypto';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
-import { historyAction, historyTools } from './workflow-history.ts';
+import { historyTools } from './workflow-history.ts';
+import { lifecycleAction, lifecycleTools } from './workflow-lifecycle.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { diagnostic, problem, type Problem } from './workflow-diagnostics.ts';
 import { consultationProblem, handoffProblem, validHandoff, digestPattern } from './agent-communication.ts';
@@ -200,23 +201,35 @@ function respond(line: string, oversized: boolean, root: string, enabled: boolea
                 return ok({
                     protocolVersion,
                     capabilities: { tools: {} },
-                    serverInfo: { name: 'workflow-contract', version: '1.1.0' },
+                    serverInfo: { name: 'workflow-contract', version: '2.0.0' },
                 });
             case 'ping':
                 return ok({});
             case 'tools/list':
-                return ok({ tools: enabled ? [tool, ...historyTools] : [tool] });
+                return ok({ tools: enabled ? [tool, ...historyTools, ...lifecycleTools] : [tool] });
             case 'tools/call': {
                 if (!isRecord(req.params) || !isRecord(req.params.arguments))
                     return error(-32602, 'Invalid params', 'RPC_PARAMS');
                 const { name, arguments: args } = req.params;
                 if (
                     typeof name !== 'string' ||
-                    (name !== tool.name && !(enabled && historyTools.some((t) => t.name === name)))
+                    (name !== tool.name &&
+                        !(enabled && [...historyTools, ...lifecycleTools].some((t) => t.name === name)))
                 )
                     return error(-32602, 'Invalid params', 'RPC_PARAMS');
-                const result =
-                    name !== tool.name ? historyAction(root, name, args, workflowResult) : workflowResult(args);
+                if (name !== tool.name) {
+                    const result = lifecycleAction(root, name, args, workflowResult);
+                    const { decision, ...detail } = result;
+                    return ok({
+                        content: [
+                            { type: 'text', text: String(decision) },
+                            { type: 'text', text: JSON.stringify(detail) },
+                        ],
+                        structuredContent: result,
+                        isError: String(decision).startsWith('INVALID_'),
+                    });
+                }
+                const result = workflowResult(args);
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)
                     content.push({ type: 'text', text: JSON.stringify(result.route) });

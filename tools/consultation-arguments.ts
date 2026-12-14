@@ -1,6 +1,7 @@
 import { parseArgs } from 'node:util';
 import { activeRoot, receiptIdPattern } from './agent-communication.ts';
 import { validPreparationReceiptId } from './preparation-receipt.ts';
+import { validateWorkflowBinding, type WorkflowBinding } from './workflow-binding.ts';
 import {
     PreparationError,
     validatePreparationIdentity,
@@ -16,7 +17,7 @@ export type PreparedCommand =
     | 'read-prepared'
     | 'project-prepared';
 
-export type PreparedArguments =
+export type PreparedArguments = (
     | { command: 'prepare'; requestId: string; rootAgent: string; sourceReceiptId: string; yamlId?: string }
     | { command: 'inspect-prepared'; ref: PreparedReference; rootAgent: string; yamlId?: string }
     | {
@@ -35,7 +36,8 @@ export type PreparedArguments =
           rootAgent: string;
           field: 'answer' | 'evidence';
           offset: number;
-      };
+      }
+) & { workflow?: WorkflowBinding };
 
 export function isPreparedCommand(value: string | undefined): value is PreparedCommand {
     return (
@@ -72,6 +74,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
     let field: string | undefined;
     let offset: string | undefined;
     let unit: string | undefined;
+    let workflow: WorkflowBinding | undefined;
 
     if (tail.length === 0 || tail[0]?.startsWith('--')) {
         try {
@@ -80,6 +83,8 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
                 options: {
                     'root-agent': { type: 'string' },
                     'source-receipt-id': { type: 'string' },
+                    'workflow-id': { type: 'string' },
+                    'handoff-id': { type: 'string' },
                     'receipt-only': { type: 'boolean' },
                     'receipt-yaml': { type: 'string' },
                     report: { type: 'boolean' },
@@ -110,6 +115,18 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
             rootAgent = typeof values['root-agent'] === 'string' ? values['root-agent'] : '';
             sourceReceiptId = typeof values['source-receipt-id'] === 'string' ? values['source-receipt-id'] : '';
             yamlId = values['receipt-yaml'];
+            if (seen.has('workflow-id') !== seen.has('handoff-id')) return invalidArguments();
+            if (seen.has('workflow-id')) {
+                const candidate = { workflow_id: values['workflow-id'], handoff_id: values['handoff-id'] };
+                validateWorkflowBinding(candidate);
+                workflow = candidate;
+                if (
+                    rootAgent !== activeRoot ||
+                    (yamlId !== undefined && yamlId !== workflow.handoff_id) ||
+                    (command === 'prepare' && sourceReceiptId !== workflow.handoff_id)
+                )
+                    return invalidArguments();
+            }
             if (
                 yamlId !== undefined &&
                 (rootAgent !== activeRoot ||
@@ -146,9 +163,10 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         }
     }
 
+    const binding = workflow ? { workflow } : {};
     if (command === 'prepare') {
         validatePreparationIdentity(requestId, rootAgent, sourceReceiptId);
-        return { command, requestId, rootAgent, sourceReceiptId, ...(yamlId ? { yamlId } : {}) };
+        return { command, requestId, rootAgent, sourceReceiptId, ...(yamlId ? { yamlId } : {}), ...binding };
     }
     const ref = { request_id: requestId, sha256, source_receipt_id: sourceReceiptId };
     validatePreparedReference(ref, rootAgent, command === 'prepared' ? 'active' : 'stored');
@@ -161,7 +179,7 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         ) {
             throw new PreparationError('INVALID_RESULT_RANGE', 'Campo ou offset de resultado inválido.');
         }
-        return { command, ref, rootAgent, field, offset: Number(offset) };
+        return { command, ref, rootAgent, field, offset: Number(offset), ...binding };
     }
     if (command === 'project-prepared') {
         const selected = unit ?? 'index';
@@ -174,9 +192,9 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         ) {
             throw new PreparationError('INVALID_RESULT_RANGE', 'Unidade ou offset de projeção inválido.');
         }
-        return { command, ref, rootAgent, unit: selected, offset: Number(start) };
+        return { command, ref, rootAgent, unit: selected, offset: Number(start), ...binding };
     }
-    if (command === 'inspect-prepared') return { command, ref, rootAgent, ...(yamlId ? { yamlId } : {}) };
+    if (command === 'inspect-prepared') return { command, ref, rootAgent, ...(yamlId ? { yamlId } : {}), ...binding };
     return {
         command,
         ref,
@@ -185,5 +203,6 @@ export function parsePreparedArguments(command: PreparedCommand, args: string[])
         ...(yamlId ? { yamlId } : {}),
         ...(report ? { report: true } : {}),
         ...(retryNotSent ? { retryNotSent: true } : {}),
+        ...binding,
     };
 }

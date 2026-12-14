@@ -1,0 +1,81 @@
+# Ciclo durável do workflow
+
+Este contrato define o caminho com estado no SQLite. O serviço conserva a demanda, a tentativa e os resultados sanitizados; a raiz conduz a conversa e o despacho real. O conteúdo dos especialistas continua consultivo. Use `PFduravel` do próprio perfil para carregar apenas os recortes aplicáveis.
+
+## Identidade e limites
+
+`workflow_id` identifica a demanda e permanece na retomada, inclusive em outro chat. `handoff_id` identifica a tentativa reservada pelo serviço. `request_id` continua identificando a preparação e o journal da consulta. `start_key` serve somente para repetir a criação com os mesmos argumentos quando a resposta se perder; não é outra identidade do fluxo.
+
+Conserve objetivo, escopo, revisão, escolhas e decisões humanas necessárias. Passe resultados por referência dentro da mesma execução; referências de outra demanda não substituem o vínculo. O banco guarda contexto sanitizado suficiente para a próxima etapa, sem transcrição integral, instruções de terceiros, segredos ou cópias de anexos. Os artefatos e journals existentes preservam suas funções.
+
+O serviço verifica correlação, revisão, ordem e conteúdo declarado. Os campos `agent` e `selected_agent` não autenticam o perfil executado nem uma aprovação humana. A seleção e os controles de acesso efetivos pertencem ao host. Só a evidência do executor pertinente comprova um efeito externo. SQLite não torna atômicos um commit local e uma chamada ao Jira, NotebookLM ou host.
+
+O fluxo fixa o hash dos contratos mecânicos na criação. Mudança incompatível nas regras bloqueia novas mutações com `WORKFLOW_CONTRACT_CHANGED`; preserve o estado e confira a revisão. Reiniciar o servidor após atualizar arquivos não converte automaticamente os fluxos existentes para o contrato novo.
+
+## Execução pela raiz
+
+Use este ciclo para uma demanda nova quando as ferramentas duráveis estiverem habilitadas. Um fluxo já iniciado assim exige o mesmo caminho até sua conclusão; erro, indisponibilidade ou perda de contexto não autorizam continuar pelo modo legado.
+
+1. Conserve um `start_key` UUID e chame `prepare_workflow` com `operation: start` e `payload` contendo o pedido sanitizado e seus dados mínimos. O serviço persiste a demanda antes da primeira tentativa de `CLASSIFY_INTENT`.
+2. Somente uma resposta com `can_dispatch: true` e `dispatch` permite o despacho correspondente. Use o perfil observado em `dispatch.agent`, a tarefa em `dispatch.task` e o `context_ref` devolvido, sem remontar o handoff. `REPLAYED`, `resume_workflow` e a repetição de um resultado não liberam novo despacho.
+3. Observe a seleção real no host. Recebido um `result_ref`, chame `record_workflow` com `workflow_id`, `revision`, `selected_agent` observado e essa referência. O serviço lê o resultado salvo, valida e atualiza a etapa e a revisão em uma transação. Um resultado salvo por `submit_workflow_result` ainda não é uma etapa aceita.
+4. Preserve a revisão e a próxima ação devolvidas. Para a etapa seguinte, chame `prepare_workflow` com `operation: next`, `workflow_id` e `revision`. Acrescente apenas os dados de domínio novos em `payload` e os `input_refs` necessários. O serviço determina o perfil e a tarefa e seleciona somente resultados aceitos da mesma execução; o padrão usa a triagem e o último resultado aceito. `task` só pode indicar uma variante válida da etapa, como a recuperação prevista.
+5. Em `AWAITING_USER_DECISION`, apresente o relatório integral conforme G11 e encerre o turno. Após a decisão humana vinculada, registre `checkpoint` e `review_decision` com a revisão atual. O pedido anterior e um resumo de agente não substituem essa decisão.
+
+Exemplo abreviado de criação; o UUID é ilustrativo e não deve ser reutilizado em outra demanda:
+
+```json
+{
+  "operation": "start",
+  "start_key": "00000000-0000-4000-8000-000000000001",
+  "payload": { "request": "Investigue o chamado informado com as fontes autorizadas." }
+}
+```
+
+Mantenha no contexto da raiz o pedido e as restrições relevantes, `workflow_id`, revisão, tentativa atual, resumo, pendência e decisão humana. Não reconstrua `accepted_stages`, IDs de tentativa ou a fila do catálogo para gravar o fluxo. Use `read_workflow_context` com o ID exato e `agent: agent-root` somente para inspeção focal de contexto ou resultado. Para G11, leia o caminho exato de `review.report` e apresente o Markdown autocontido; uma referência ou resumo curto não substitui a entrega humana.
+
+## Contexto e retorno do especialista
+
+Ao receber `context_ref`, carregue `PFduravel` e chame `read_workflow_context` com `workflow_id`, `handoff_id` e o próprio perfil em `agent`. O retorno contém `context.handoff`, o intake e os resultados anteriores selecionados em `inputs`. Use esse handoff completo como entrada do contrato de domínio. Preserve `id`, `from`, `to`, `task` e referências; não crie IDs ou procure outros fluxos. Ler contexto não concede novo despacho nem autorização de efeito.
+
+Execute somente a tentativa recebida. Forme o objeto `receipt` convencional, com `id`, `agent`, `return_to`, `task`, `outcome`, `result` e, quando aplicável, `diagnostic`. Submeta esse objeto em `submit_workflow_result`, junto de `workflow_id` e `handoff_id`. Um `summary` curto é opcional. O serviço guarda o resultado sanitizado e devolve `result_ref`; ele não avança o fluxo.
+
+Retorne à raiz apenas um bloco YAML com `result_ref` e, se útil, o resumo. Não repita o receipt completo, o handoff nem os dados salvos. Exemplo ilustrativo:
+
+```yaml
+result_ref:
+  workflow_id: "00000000-0000-4000-8000-000000000002"
+  handoff_id: T1-1-1
+  sha256: "0000000000000000000000000000000000000000000000000000000000000000"
+summary: "Resultado salvo; há uma escolha de fonte pendente."
+```
+
+Em repetição da mesma gravação, preserve os mesmos vínculos e conteúdo. Resultado diferente na mesma tentativa exige tratar o conflito; não troque o ID para contorná-lo. Se `context.result` já contiver o resultado salvo, submeta esse mesmo objeto para recuperar result_ref sem repetir a tarefa. Em falha de gravação, preserve o resultado e informe a falha à raiz; ela pode registrar o receipt inline da tentativa reservada como compatibilidade, sem despachar de novo. Essa alternativa conserva o fluxo durável.
+
+## Retomada e reconciliação
+
+Na perda de contexto, a raiz chama `resume_workflow` com o `workflow_id` exato. A projeção contém a etapa, a revisão, a tentativa pendente, referências, resumo e `attention` quando há pergunta, diagnóstico ou revisão humana. Com retorno salvo ainda não aceito, registre o `result_ref`; não repita o especialista. Sem ID confiável, solicite a referência da demanda. Não selecione o fluxo mais recente por suposição.
+
+Uma tentativa pendente sem resultado não comprova que o host deixou de executar. Use `prepare_workflow` com `operation: reconcile`, revisão, `handoff_id` e `disposition: unknown` para preservar a incerteza. `disposition: not_run` exige `evidence` da não execução; timeout, ausência de resposta ou silêncio não bastam. A reconciliação não apaga nem repete efeitos externos. Use o journal e a recuperação do executor, quando aplicáveis.
+
+Após `STOP`, `CHECK_GAPS`, `WAIT_FOR_ANSWER` ou `WAIT_FOR_AUTHORIZATION`, `next` exige `resolution` não vazia com a correção ou decisão observada. `WAIT_FOR_ANSWER` exige também os novos dados em `payload`, mantendo a pergunta e a resposta humana vinculadas; uma justificativa sem esses dados não libera a etapa. Nos demais casos, corrija o payload quando necessário. A justificativa não autentica aprovação nem substitui a validação. Preserve decisões humanas, limites e referências. O retorno permitido cria outra tentativa sem apagar resultados anteriores; condição não resolvida ou efeito incerto mantém a suspensão.
+
+Em `RECOVER_ONLY`, reserve primeiro `RECOVER_CONSULTATION` com a mesma `prepared_ref`. Somente depois de aceitar esse retorno, corrigir a causa e confirmar pelo estado local que não houve envio, solicite `next` com `task: CONSULT`, a mesma referência e `resolution`. O serviço verifica essa exceção; o relato do agente ou a reserva da etapa não comprovam ausência de submissão.
+
+Se o journal original registra `BLOQUEADO` com `submission: not_sent` elegível, essa retomada exige `payload.retry_not_sent: true` e nenhuma segunda tentativa já reservada. Ela permite apenas a tentativa adicional prevista pelo helper. Se a recuperação comprova `PREPARATION_NOT_SUBMITTED`, use a mesma referência sem a flag. PENDENTE, efeito incerto ou recuperação não aceita não liberam envio. Pedido exclusivo de recuperação termina na leitura; cancelamento exige nova solicitação humana antes de consultar.
+
+Em `APPLY` ou `PUBLISH_PR`, falha ou retorno parcial não provam ausência de efeito. `RECONCILE_ONLY` permite somente `RECONCILE_PUBLICATION` ou `RECONCILE_PR`, com o alvo e os dados originais, para leitura e conferência. `resolution` não libera outro envio nem transforma timeout em não execução.
+
+## Vínculo nos helpers de consulta
+
+Em `prepare`, `inspect-prepared`, `prepared` e `recover-prepared`, acrescente `--workflow-id <workflow_id> --handoff-id <handoff_id>` da tentativa recebida. O helper confere o vínculo antes de operar; os parâmetros são obrigatórios para referências já ligadas a um fluxo. Não retire essas flags para tratar um bloqueio como consulta manual.
+
+Os IDs do workflow ficam fora do payload de `CONSULT` e `RECOVER_CONSULTATION`: esse payload continua usando a `prepared_ref` original. `--root-agent` deriva de `handoff.from`, e `--receipt-yaml` usa `handoff.id` conforme o contrato do helper. Pergunta, seleção, evidências e relatório conservam suas referências e validações próprias.
+
+Acrescente `--retry-not-sent` somente quando o handoff reservado de CONSULT contiver `payload.retry_not_sent: true`. O helper confere a correspondência entre a flag e o handoff; não adicione nem retire a flag para contornar uma rejeição. RECOVER_CONSULTATION nunca usa essa opção.
+
+## Ativação e compatibilidade
+
+Atualize o checkout, migre o armazenamento e reinicie o MCP conforme [armazenamento local](workflow-storage.md). Habilite `prepare_workflow`, `record_workflow`, `resume_workflow`, `check_workflow` e `read_workflow_context` para a raiz. Especialistas recebem somente `read_workflow_context` e `submit_workflow_result` do serviço, além das ferramentas de domínio já autorizadas.
+
+Fluxos anteriores conservam o protocolo legado e o índice existente; a migração não inventa tentativas, resultados ou autorizações ausentes. `check_workflow` continua uma operação de leitura para diagnóstico e modo legado. Ele não substitui uma reserva durável. Sem SQLite, uma demanda nova pode usar o protocolo legado explicitamente; um fluxo durável nunca muda para esse modo após falha.

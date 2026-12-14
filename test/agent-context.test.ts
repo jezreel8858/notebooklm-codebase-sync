@@ -47,7 +47,10 @@ for (const { id, text, phases, files } of profiles) {
                 assert.deepEqual([key, Number(part), Number(count)], [phase, i + 1, blocks.length]);
                 assert.equal(lines.pop(), `${phase} FIM ${i + 1}`);
                 assert(
-                    file && /^(AGENTS\.md|\.github\/agents\/catalog\.yaml|\.github\/skills\/[\w/-]+\.md)$/.test(file),
+                    file &&
+                        /^(AGENTS\.md|docs\/workflow-lifecycle\.md|\.github\/agents\/catalog\.yaml|\.github\/skills\/[\w/-]+\.md)$/.test(
+                            file,
+                        ),
                 );
                 assert.equal(role, id);
                 loaded.add(file);

@@ -33,6 +33,7 @@ import { preflightBrowser } from './consultation-browser-preflight.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
 import { blockedConsultationReceipt, preparationReceipt } from './preparation-receipt.ts';
+import { assertWorkflowRead } from './workflow-binding.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -125,6 +126,7 @@ async function main(): Promise<void> {
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
                 'Para prepare e inspect-prepared, --receipt-yaml <id-handoff-atual> emite o recibo pronto.',
+                'Fluxo durável: informe juntos --workflow-id <uuid> --handoff-id <tentativa-reservada>. Preparações vinculadas exigem esse par para preparar, recuperar ou consultar.',
                 'Em prepared e recover-prepared com --receipt-only --report, a mesma opção emite YAML para bloqueio vinculado.',
                 'Leitura: read-prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --field <answer|evidence> --offset <n>',
                 'Conferência local: consult -- check-review <root-agent> <checkpoint>',
@@ -181,6 +183,8 @@ async function main(): Promise<void> {
     if (isPreparedCommand(name)) {
         // Reject malformed input before resolving the local directory, policy or provider.
         const parsed = parsePreparedArguments(name, args);
+        if (parsed.workflow && (parsed.command === 'project-prepared' || parsed.command === 'read-prepared'))
+            assertWorkflowRead(projectRoot, parsed.workflow, parsed.ref);
         if (parsed.command === 'project-prepared') {
             const projection = await projectPreparedResult(
                 projectRoot,
@@ -201,6 +205,7 @@ async function main(): Promise<void> {
                 parsed.sourceReceiptId,
                 targetPolicy(),
                 sanitizeReportQuestion,
+                parsed.workflow,
             );
             if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'REFINE_PROMPT'));
             else emit(ready);
@@ -208,7 +213,7 @@ async function main(): Promise<void> {
         }
         const { ref, rootAgent } = parsed;
         if (parsed.command === 'inspect-prepared') {
-            const ready = inspectPreparedConsultation(directory, ref, rootAgent);
+            const ready = inspectPreparedConsultation(directory, ref, rootAgent, parsed.workflow);
             if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'RECOVER_PREPARATION'));
             else emit(ready);
             return;
@@ -251,6 +256,7 @@ async function main(): Promise<void> {
                 recoverOnly: parsed.command === 'recover-prepared',
                 retryNotSent: parsed.retryNotSent === true,
                 ...(parsed.report ? { sanitizeReportQuestion } : {}),
+                ...(parsed.workflow ? { workflow: parsed.workflow } : {}),
             },
         );
         if (parsed.yamlId && consultation.result.status === 'BLOQUEADO') {

@@ -110,7 +110,14 @@ function setup(t: TestContext) {
         ).result.tools.map((t) => t.name);
     assert.deepEqual(list(), ['check_workflow']);
     createWorkflowDb(root, (db) => db.exec(historySchema));
-    assert.deepEqual(list(), ['check_workflow', 'record_workflow', 'resume_workflow']);
+    assert.deepEqual(list(), [
+        'check_workflow',
+        'record_workflow',
+        'resume_workflow',
+        'prepare_workflow',
+        'read_workflow_context',
+        'submit_workflow_result',
+    ]);
     // New handler per call models an IDE restart. No session memory is needed.
     function call(name: string, args: object) {
         const response = workflowServer(root)(

@@ -528,12 +528,18 @@ test('catalog covers every workspace agent exactly once with real profile and co
 });
 
 test('every profile has exactly its authorized tools; new capabilities require an explicit test change', () => {
-    const shared = ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume'];
+    const shared = [
+        'context-mode/ctx_batch',
+        'context-mode/ctx_search',
+        'context-mode/ctx_resume',
+        'workflow-contract/read_workflow_context',
+    ];
     const expected: Record<string, string[]> = {
         'agent-root': [
             'read_file',
             'run_subagent',
             'workflow-contract/check_workflow',
+            'workflow-contract/prepare_workflow',
             'workflow-contract/record_workflow',
             'workflow-contract/resume_workflow',
         ],
@@ -578,7 +584,15 @@ test('every profile has exactly its authorized tools; new capabilities require a
     };
     assert.deepEqual(Object.keys(catalog.agents).sort(), Object.keys(expected).sort());
     for (const [id, entry] of Object.entries(catalog.agents)) {
-        assert.deepEqual([...readProfile(entry.profile).tools].sort(), [...expected[id]!, ...shared].sort(), id);
+        assert.deepEqual(
+            [...readProfile(entry.profile).tools].sort(),
+            [
+                ...expected[id]!,
+                ...shared,
+                ...(id === 'agent-root' ? [] : ['workflow-contract/submit_workflow_result']),
+            ].sort(),
+            id,
+        );
     }
     assert.deepEqual(
         Object.keys(catalog.agents).filter((id) => catalog.agents[id]?.role === 'orchestrator'),

@@ -2,7 +2,7 @@
 name: notebooklm-consultant
 description: Especialista exclusivamente consultivo; submete a pergunta consolidada pelo prompt-engineer, aguarda a resposta do NotebookLM por terminal e devolve à raiz de origem o relatório Markdown integral por referência e o recibo compacto.
 model: "Claude Haiku 5.5"
-tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'run_in_terminal', 'context-mode/ctx_execute', 'read_file']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'run_in_terminal', 'context-mode/ctx_execute', 'workflow-contract/read_workflow_context', 'workflow-contract/submit_workflow_result', 'read_file']
 ---
 
 # Perfil operacional — notebooklm-consultant
@@ -32,6 +32,8 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 ## Pre-fetch
 
+- `docs/workflow-lifecycle.md` — PFduravel ao receber context_ref, antes de ler o contexto e registrar o resultado.
+
 ### Essencial
 - `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
 - `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
@@ -48,6 +50,8 @@ Especialista consultivo de submissão única ao NotebookLM, espera/recuperação
 
 ## Contrato de entrada
 
+Se receber context_ref, carregue PFduravel e obtenha o handoff completo por read_workflow_context antes de operar. Use somente a tentativa e os inputs vinculados; o contrato de domínio abaixo permanece aplicável.
+
 Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com prepared_ref (request_id, sha256, source_receipt_id) publicado pelo prompt-engineer no payload. A identidade --root-agent deriva exclusivamente de handoff.from (agent-root), nunca do workspace. A referência identifica o recibo e os metadados exatos; não exija question inline. Ausência, divergência ou referência de outra etapa bloqueiam antes do terminal.
 
 ## Protocolo operacional
@@ -62,7 +66,7 @@ Handoff completo id/from/to/task/payload em CONSULT ou RECOVER_CONSULTATION com 
 
 ## Contrato de saída
 
-Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+No fluxo durável, salve o receipt com submit_workflow_result e devolva result_ref e resumo conforme PFduravel. No legado, devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
 result com review do helper quando houver resposta, conforme response-contract.md e extensão LT, com status OK/PARCIAL/BLOQUEADO/PENDENTE, transport_status, request_id real, modo, escopo, achados, evidências e lacunas. Preserve output_requirements/diagrama e a validação determinística observada conforme contrato, sem inventar elos nem confiança percentual.
 

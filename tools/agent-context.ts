@@ -41,6 +41,17 @@ const sources: Record<string, Record<string, Readers>> = {
     '.github/skills/context-mode-usage/SKILL.md': {
         '': everyone('PFinicio'),
     },
+    'docs/workflow-lifecycle.md': {
+        '': everyone('PFduravel'),
+        'Identidade e limites': everyone('PFduravel'),
+        'Execução pela raiz': { [root]: 'PFduravel' },
+        'Contexto e retorno do especialista': Object.fromEntries(
+            agents.filter((agent) => agent !== root).map((agent) => [agent, 'PFduravel']),
+        ),
+        'Retomada e reconciliação': { [root]: 'PFduravel' },
+        'Vínculo nos helpers de consulta': { [prompt]: 'PFduravel', [consultant]: 'PFduravel' },
+        'Ativação e compatibilidade': {},
+    },
     '.github/skills/agent-orchestration/references/handoff.md': {
         '': everyone('PFcomum'),
         'Entrada e retorno': everyone('PFcomum'),

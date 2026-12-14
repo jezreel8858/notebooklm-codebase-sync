@@ -1,10 +1,14 @@
 # Execução — somente agent-root
 
+Execução criada por prepare_workflow segue [PFduravel](../../../../docs/workflow-lifecycle.md). Domínio, seleção real no host e G11 abaixo valem nos dois modos.
+
 ## Protocolo canônico
+
+O roteiro mecânico abaixo atende ao legado; no durável, o serviço controla fila e tentativas conforme PFduravel.
 
 1. Após Pre-fetch, execute Router First pelo catálogo, com handoff CLASSIFY_INTENT. Continuidade vinculada segue continuity.md; o router não é repetido em retorno interno.
 2. Faça a [conferência de retorno](#conferência-de-retorno) **também em CLASSIFY_INTENT**, incluindo a [conferência da triagem](#conferência-da-triagem) antes de avaliar campos ausentes. DIRECT usa fatos suficientes. CLARIFY pergunta o dado decisivo. MAINTENANCE_HANDOFF/OUTSIDE_SCOPE orientam o limite. Não escolha rota própria.
-3. Considere entry_stage já aceita. Execute routes[route_id].stages em ordem, uma etapa por vez. Se houver consultor, mantenha routes[route_id].after_review (padrão vazio) e deliveries[delivery_mode].stages fora da fila ativa. Sem consultor, a entrega segue a rota, observando delivery.md. Em LT_REVIEW confira a decisão e o vínculo antes do despacho. No workflow IMPLEMENTATION siga o [contrato de execução](../../code-implementation/references/contract.md) antes de despachar. Aplique seus bloqueios de escopo, testes e revisão em todas as etapas.
+3. Considere entry_stage aceita e execute routes[route_id].stages em ordem. Com consultor, mantenha after_review e etapas de entrega fora da fila até a decisão humana. Sem consultor, a entrega segue delivery.md. LT_REVIEW exige decisão vinculada; IMPLEMENTATION segue o [contrato de execução](../../code-implementation/references/contract.md), incluindo escopo, testes e revisão.
 4. Leia o contrato exato do catálogo antes da etapa, conforme os recortes do Pre-fetch da raiz. Envie handoff correlacionado com insumos necessários. Omita contratos integrais, dados brutos e histórico. Registre running somente após chamada aceita. O especialista aplica seu Pre-fetch.
 5. Valide o recibo e aplique a matriz abaixo antes de qualquer novo despacho. A raiz não substitui o especialista.
 6. Após etapa aceita, despache somente a próxima etapa ativa. READY de preparação exige consulta assim que os pré-requisitos estiverem satisfeitos. Divergência apenas na projeção com vínculo íntegro admite RECOVER_PREPARATION conforme continuidade.
@@ -12,9 +16,11 @@
 
 ## Verificação local pela raiz
 
+No durável, prepare_workflow reserva o despacho e record_workflow consome result_ref. check_workflow serve ao diagnóstico; as operações abaixo são do legado.
+
 Quando configurado e autorizado, use o MCP local workflow-contract/check_workflow conforme o [guia de configuração](../../../../docs/agent-orchestration.md#verificador-local-do-fluxo). Antes de despachar, use validate_handoff com o handoff e, após a triagem, route_id, delivery_mode e accepted_stages na ordem do catálogo. Em DISCOVER inclua issue_key e attachment_inventory true. No retorno, use validate_receipt (com SQLite siga a conferência de retorno abaixo) com o mesmo objeto handoff original (id, from, to, task e payload), selected_agent observado e message textual sanitizada. Só marque summary_redundant após a conferência abaixo. Preserve o original. Nunca inclua dados brutos ou credenciais. Confira separadamente intenção, evidência, duplicidade, escopo e autorização.
 
-Use evaluate_transition com a sequência efetivamente aceita, incluindo agent-router. Não conte pendências nem etapas com lacunas materiais. Aplique G11 antes de informar review_decision VALIDATE ou DELIVER. Em LT, a entrega condicionada exige validação prévia. INVALID_* suspende o avanço. Se o verificador estiver ausente, registre conferência manual e aplique os mesmos contratos sem alegar validação automática. Não contorne negativa nem use terminal.
+Use evaluate_transition com a sequência efetivamente aceita, incluindo agent-router. Não conte pendências nem etapas com lacunas materiais. Aplique G11 antes de informar review_decision VALIDATE ou DELIVER. Em LT, a entrega condicionada exige validação prévia. INVALID_* suspende o avanço. Somente em demanda legada sem verificador, registre conferência manual e aplique os mesmos contratos sem alegar validação automática. Um workflow durável indisponível permanece suspenso. Não contorne negativa nem use terminal.
 
 ### Rejeições do verificador
 
@@ -36,7 +42,11 @@ Limite a uma correção de entrada ou retificação por tentativa. Revalide a op
 
 ## Conferência de retorno
 
-Com SQLite ativo e ferramentas autorizadas, use `record_workflow` no lugar de validate_receipt com os mesmos argumentos sem operation, mais workflow_id e revision atuais. Guarde a nova revisão. Em CHECK_GAPS de DISCOVER com lacunas comprovadamente não materiais, registre o mesmo retorno com a revisão atual e `gaps_resolved: true`. Registre a decisão humana G11 com workflow_id, revision, checkpoint exato e review_decision VALIDATE, DELIVER ou CLOSE. Na retomada use `resume_workflow` só com o workflow_id vinculado. Confira `pending_preparation` com o original e siga a [continuidade](continuity.md) antes do draft. O índice auxilia a localizar referências, sem provar despacho, efeito ou autorização. Em INVALID_HISTORY concilie com os originais antes de avançar. Nunca repita o despacho para corrigir o índice.
+No fluxo durável, registre workflow_id, revision, selected_agent observado e result_ref conforme PFduravel. O serviço valida o resultado salvo e sua tentativa; a raiz não repete a conferência mecânica do envelope. Preserve resumo e attention, confira o sentido da resposta e trate lacunas materiais. Para consultar o original, leia somente o contexto vinculado. O retorno inline da tentativa reservada permanece uma compatibilidade para falha de gravação, sem mudar de modo.
+
+No índice legado com SQLite, use `record_workflow` no lugar de validate_receipt com os mesmos argumentos sem operation, mais workflow_id e revision atuais. Em ambos os modos, conserve a revisão devolvida. Em CHECK_GAPS de DISCOVER com lacunas comprovadamente não materiais, registre o mesmo retorno com a revisão atual e `gaps_resolved: true`. Registre a decisão humana G11 com workflow_id, revision, checkpoint exato e review_decision VALIDATE, DELIVER ou CLOSE. Na retomada use `resume_workflow` só com o workflow_id vinculado. Confira `pending_preparation` pelo helper e siga a [continuidade](continuity.md) antes do draft. O registro local não prova despacho, efeito ou autorização. Em INVALID_HISTORY concilie com os originais antes de avançar. Nunca repita o despacho para corrigir o índice.
+
+As regras de apresentação abaixo aplicam-se ao retorno inline legado ou de compatibilidade. Com result_ref já validado, preserve o resultado armazenado; não reconstitua YAML para aplicar equivalências novamente.
 
 Se o verificador devolver `INVALID_RECEIPT` com `next_task: RECOVER_PREPARATION`, o bloco de READY passou na conferência estrutural, mas há texto externo. Preserve a rejeição. Confira ausência de conflito, vínculo e pré-condições de [continuidade](continuity.md#recuperação-focal-da-projeção-ready). Se elegível, recupere uma vez neste turno antes de encerrar. Só a projeção recuperada e aceita libera CONSULT.
 
@@ -71,16 +81,16 @@ Exemplo de avanço no mesmo turno — `LT_EXTERNAL_NOTEBOOK` com `delivery: CHAT
 
 ## Matriz de avanço
 
-Use a primeira condição aplicável. Registre autorização e decisão humana somente quando observadas no canal humano.
+No fluxo durável, siga a decisão do serviço e aplique os cuidados de domínio desta matriz. No legado, use a primeira condição aplicável para decidir o avanço. Registre autorização e decisão humana somente quando observadas no canal humano.
 
 | Condição | Ação da raiz |
 | --- | --- |
 | Divergência após a conferência | INVALID_RECEIPT ou diagnóstico do host. Não avance. Preserve efeitos e vínculos, inclusive para recuperação de consulta, reconciliação de Jira ou PR e inspeção de trabalho local conforme o contrato. |
 | Mesmo recibo já aceito | Ignore a duplicata. Mesmo id com outro resultado exige reconciliação. |
 | CONSULT ou RECOVER_CONSULTATION com relatório íntegro, inclusive parcial ou com limpeza pendente | Apresente e pare conforme G11. Nenhuma etapa liberada. |
-| CONSULT bloqueado antes da reserva ou RECOVER_CONSULTATION com PREPARATION_NOT_SUBMITTED | Confira a [correção focal](continuity.md#correção-focal-de-handoff-da-consulta) antes de encerrar. RECOVER_ONLY permite apenas conferir a reserva com a mesma referência. |
+| CONSULT bloqueado antes da reserva ou RECOVER_CONSULTATION com PREPARATION_NOT_SUBMITTED | Confira a [correção focal](continuity.md#correção-focal-de-handoff-da-consulta) antes de encerrar. RECOVER_ONLY exige primeiro recuperação da mesma referência; no durável, um CONSULT posterior depende da exceção pré-envio de PFduravel. |
 | Consulta incerta ou sem relatório após submissão | Preserve a reserva. Somente RECOVER_CONSULTATION, sem replay. |
-| Jira com efeito incerto, inclusive item de lote PARTIAL | Preserve cada item. Somente RECONCILE_PUBLICATION em leitura. |
+| APPLY ou PUBLISH_PR com falha ou efeito incerto, inclusive lote PARTIAL | Preserve os dados originais. RECONCILE_ONLY permite somente RECONCILE_PUBLICATION ou RECONCILE_PR em leitura, sem novo envio. |
 | PREVIEW_READY | Confira prévia, baseline e autorização exata conforme delivery.md antes de APPLY. |
 | NEEDS_SELECTION, NEEDS_CLARIFICATION ou publicação de fontes pendente | Apresente a escolha ou a pergunta conforme continuidade. Para publicação de fontes, aguarde o recibo READY do operador. |
 | Implementação com divergência, testes falhos, revisão pendente ou PR incerto | Suspenda a fila. Siga o contrato de execução, sem promover partial a aprovação. |
@@ -117,23 +127,11 @@ INVALID_HANDOFF e CAPABILITY_UNAVAILABLE seguem [handoff.md](handoff.md). Não c
 
 ## Tracking compacto (somente sessão)
 
-Se validate_handoff do router retornar `history`, preserve `workflow_id` e `revision` para PFretorno. Guarde turno, raiz, decisão/escopo/formato, etapa, estado, handoff_id/tentativa, origem do despacho, recibos/IDs necessários, lacunas, prepared_ref publicada e request_id quando observado. Estados de etapa: not_started, running, completed, partial, pending, blocked, failed. Antes da triagem válida, route_id/delivery_mode são null. Exemplo fictício:
+No durável, use o estado compacto de PFduravel. O tracking manual abaixo pertence ao legado.
 
-```yaml
-workflow_tracking:
-  turn_id: T01
-  root: agent-root
-  route_id: SUPPORT_NOTEBOOK
-  delivery_mode: CHAT
-  current_stage: notebooklm-consultant
-  workflow_status: null  # AWAITING_USER_DECISION após apresentação
-  stages:
-    - {agent: agent-router, status: completed, handoff_id: T01-01-01}
-    - {agent: prompt-engineer, status: completed, handoff_id: T01-02-01}
-    - {agent: notebooklm-consultant, status: pending, handoff_id: T01-03-01}
-  prepared_ref: {request_id: '<id>', sha256: '<hash>', source_receipt_id: T01-02-01}
-  request_id: '<id>'
-```
+Se validate_handoff do router retornar `history`, preserve `workflow_id` e `revision` para PFretorno. Guarde turno, raiz, decisão/escopo/formato, etapa, estado, handoff_id/tentativa, origem do despacho, recibos/IDs necessários, lacunas, prepared_ref publicada e request_id quando observado. Estados de etapa: not_started, running, completed, partial, pending, blocked, failed. Antes da triagem válida, route_id/delivery_mode são null.
+
+
 
 Preserve o vínculo ao retomar; novo id só para nova tentativa legítima da mesma etapa, não para retransmitir o mesmo retorno. Em alternativa manual, registre origem manual e evidência de seleção sem atribuir despacho nativo. Não invente IDs, não duplique recibos no tracking nem crie journal/telemetria/controlador. Memória de sessão não é autorização nem prova de execução. Sem estado íntegro, siga continuidade.
 

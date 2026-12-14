@@ -545,14 +545,14 @@ run-pipeline.bat --no-pause
 
 ### Estado incremental e histórico em SQLite
 
-O [armazenamento local em SQLite](docs/workflow-storage.md) é opcional por diretório. Ele grava cada tarefa separadamente, preserva as reservas de consulta e permite ao `agent-root` recuperar o andamento por identificador. O modo por arquivos continua ativo até a migração. Com os processos parados e uma cópia de segurança, execute na raiz do checkout atualizado
+O [armazenamento local em SQLite](docs/workflow-storage.md) é opcional por diretório. Ele preserva as reservas de consulta e sustenta o [ciclo durável de agentes](docs/workflow-lifecycle.md): a demanda e a tentativa são salvas antes do despacho, especialistas usam contexto e resultados por referência, e o serviço valida a próxima etapa. A raiz recupera o andamento pelo workflow_id, com revisão, resumo e pendências. O modo legado por arquivos continua ativo até a migração; uma execução já durável não muda de modo após falha. Com os processos parados e uma cópia de segurança, execute na raiz do checkout atualizado
 
 ```sh
 node tools/workflow-storage.ts migrate
 node tools/workflow-storage.ts status
 ```
 
-Reinicie o servidor `workflow-contract` para habilitar o histórico. O guia cobre bases externas, backup, métricas e limpeza. Os arquivos de entrada, anexos e relatórios continuam necessários.
+Reinicie o servidor `workflow-contract` após a migração e habilite as ferramentas indicadas por perfil. A migração também atualiza o schema 1 para 2 com backup. Os guias cobrem retomada, vínculo dos helpers, bases externas, métricas e limpeza. Os arquivos de entrada, anexos e relatórios continuam necessários; G11 preserva a apresentação integral ao desenvolvedor.
 
 ### Fontes publicadas
 

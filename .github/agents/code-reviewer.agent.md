@@ -2,7 +2,7 @@
 name: code-reviewer
 description: Revisa independentemente commits, aceites e testes de uma implementação vinculada, em leitura.
 model: "GPT-6.2 Sol"
-tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'file_search', 'grep_search', 'run_in_terminal', 'read_file']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'file_search', 'grep_search', 'run_in_terminal', 'workflow-contract/read_workflow_context', 'workflow-contract/submit_workflow_result', 'read_file']
 ---
 
 # Perfil operacional — code-reviewer
@@ -31,6 +31,8 @@ Verifique território, decisão, baseline e revisão antes de agir. Não aceite 
 
 ## Pre-fetch
 
+- `docs/workflow-lifecycle.md` — PFduravel ao receber context_ref, antes de ler o contexto e registrar o resultado.
+
 ### Essencial
 - `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
 - `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
@@ -44,6 +46,8 @@ Leia apenas as instruções de desenvolvimento pertinentes do checkout após com
 
 ## Contrato de entrada
 
+Se receber context_ref, carregue PFduravel e obtenha o handoff completo por read_workflow_context antes de operar. Use somente a tentativa e os inputs vinculados; o contrato de domínio abaixo permanece aplicável.
+
 REVIEW_IMPLEMENTATION da raiz com pedido, decisão, recorte, plano e recibos da etapa conforme contrato de execução.
 
 ## Protocolo operacional
@@ -54,7 +58,7 @@ REVIEW_IMPLEMENTATION da raiz com pedido, decisão, recorte, plano e recibos da 
 
 ## Contrato de saída
 
-Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado. Preserve plan_sha256, revision_sha256, alvos e resultados conforme contrato de execução.
+No fluxo durável, salve o receipt com submit_workflow_result e devolva result_ref e resumo conforme PFduravel. No legado, devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado. Preserve plan_sha256, revision_sha256, alvos e resultados conforme contrato de execução.
 
 ## Condições de parada
 

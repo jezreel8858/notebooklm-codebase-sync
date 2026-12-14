@@ -2,7 +2,7 @@
 name: jira-publisher
 description: Prepara e publica somente criação ou atualização textual de itens Jira explicitamente autorizados; valida alvo, campos, versão e resultado por integração dedicada.
 model: "Claude Haiku 5.5"
-tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'mcp-atlassian-write/jira_get_issue', 'mcp-atlassian-write/jira_get_project_issue_types', 'mcp-atlassian-write/jira_get_create_fields', 'mcp-atlassian-write/jira_create_issue', 'mcp-atlassian-write/jira_update_issue', 'read_file']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'mcp-atlassian-write/jira_get_issue', 'mcp-atlassian-write/jira_get_project_issue_types', 'mcp-atlassian-write/jira_get_create_fields', 'mcp-atlassian-write/jira_create_issue', 'mcp-atlassian-write/jira_update_issue', 'workflow-contract/read_workflow_context', 'workflow-contract/submit_workflow_result', 'read_file']
 ---
 
 # Perfil operacional — jira-publisher
@@ -31,6 +31,8 @@ Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica
 
 ## Pre-fetch
 
+- `docs/workflow-lifecycle.md` — PFduravel ao receber context_ref, antes de ler o contexto e registrar o resultado.
+
 ### Essencial
 - `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
 - `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
@@ -45,6 +47,8 @@ Especialista em publicação textual Jira delimitada. Prepara, aplica e verifica
 
 ## Contrato de entrada
 
+Se receber context_ref, carregue PFduravel e obtenha o handoff completo por read_workflow_context antes de operar. Use somente a tentativa e os inputs vinculados; o contrato de domínio abaixo permanece aplicável.
+
 Handoff PREPARE com proposta docs-engineer e alvo/modalidade; APPLY com prévia íntegra e autorização humana vinculada ao payload; RECONCILE_PUBLICATION somente leitura com identidade/efeito pendente e chave comprovada. Valide envelope e contratos antes de chamar Jira.
 
 ## Protocolo operacional
@@ -58,7 +62,7 @@ Handoff PREPARE com proposta docs-engineer e alvo/modalidade; APPLY com prévia 
 
 ## Contrato de saída
 
-Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+No fluxo durável, salve o receipt com submit_workflow_result e devolva result_ref e resumo conforme PFduravel. No legado, devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
 result conforme publication-contract.md: PREVIEW_READY, VERIFIED, NO_CHANGE, PARTIAL, UNVERIFIED_EFFECT ou BLOCKED. Preserve prévia integral, autorização vinculada, efeitos observados e lacunas; outcome pending em prévia/efeito incerto, sem promoção de status.
 

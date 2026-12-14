@@ -2,7 +2,7 @@
 name: agent-router
 description: Triagem consultiva exclusivamente pelo pedido e contexto mínimo; seleciona uma rota do catálogo e devolve a decisão à raiz. Não pesquisa nem despacha especialistas.
 model: "Claude Haiku 5.5"
-tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'read_file']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'workflow-contract/read_workflow_context', 'workflow-contract/submit_workflow_result', 'read_file']
 ---
 
 # Perfil operacional — agent-router
@@ -31,6 +31,8 @@ Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a 
 
 ## Pre-fetch
 
+- `docs/workflow-lifecycle.md` — PFduravel ao receber context_ref, antes de ler o contexto e registrar o resultado.
+
 ### Essencial
 - `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
 - `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
@@ -40,6 +42,8 @@ Triagem obrigatória de intenção e modalidade; retorna à raiz, que executa a 
 - `.github/skills/agent-orchestration/references/routing.md` — PFtriagem para precedência, modalidade de entrega e conferência da saída.
 
 ## Contrato de entrada
+
+Se receber context_ref, carregue PFduravel e obtenha o handoff completo por read_workflow_context antes de operar. Use somente a tentativa e os inputs vinculados; o contrato de domínio abaixo permanece aplicável.
 
 CLASSIFY_INTENT conforme núcleo e handoff: pedido sanitizado, objetivo/formato, escopo, fatos e restrições. Pistas não são identidade de projeto.
 
@@ -52,7 +56,7 @@ CLASSIFY_INTENT conforme núcleo e handoff: pedido sanitizado, objetivo/formato,
 
 ## Contrato de saída
 
-Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+No fluxo durável, salve o receipt com submit_workflow_result e devolva result_ref e resumo conforme PFduravel. No legado, devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
 Em READY, use os nomes exatos de `receipt.result` conferidos ao final de [routing.md](../skills/agent-orchestration/references/routing.md#conferência-de-saída). O roteiro de execução pertence à raiz.
 

@@ -7,35 +7,13 @@ import { digestPattern, validHandoff, validSourceGroups } from './agent-communic
 import { isPreparedId } from './consultation-paths.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
 
-// This index is a projection of verified exchanges. Only the consultation journal can establish submission.
-export const historySchema = `
-CREATE TABLE investigations (
-    id TEXT PRIMARY KEY, route_id TEXT NOT NULL, delivery_mode TEXT NOT NULL,
-    revision INTEGER NOT NULL, status TEXT NOT NULL, updated_at INTEGER NOT NULL
-) STRICT;
-CREATE INDEX investigations_pending ON investigations (status, updated_at);
-CREATE TABLE agent_receipts (
-    workflow_id TEXT NOT NULL REFERENCES investigations(id), handoff_id TEXT NOT NULL,
-    revision INTEGER NOT NULL, agent TEXT NOT NULL, task TEXT NOT NULL, decision TEXT NOT NULL,
-    handoff_sha256 TEXT NOT NULL, receipt_sha256 TEXT NOT NULL,
-    prepared_ref TEXT, checkpoint TEXT, created_at INTEGER NOT NULL, pending_preparation TEXT,
-    PRIMARY KEY (workflow_id, handoff_id), UNIQUE (workflow_id, revision)
-) STRICT;
-CREATE TABLE workflow_steps (
-    workflow_id TEXT NOT NULL, position INTEGER NOT NULL, handoff_id TEXT NOT NULL,
-    PRIMARY KEY (workflow_id, position),
-    FOREIGN KEY (workflow_id, handoff_id) REFERENCES agent_receipts(workflow_id, handoff_id)
-) STRICT;
-CREATE TABLE user_decisions (
-    workflow_id TEXT NOT NULL REFERENCES investigations(id), revision INTEGER NOT NULL,
-    checkpoint TEXT NOT NULL, decision TEXT NOT NULL CHECK(decision IN ('VALIDATE', 'DELIVER', 'CLOSE')),
-    created_at INTEGER NOT NULL, PRIMARY KEY (workflow_id, revision)
-) STRICT;`;
+// Legacy exchanges remain an index. Durable attempts use the same accepted history.
+export { historySchema } from './workflow-schema.ts';
 
 const uuid = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/;
 const identifier = { type: 'string', pattern: uuid.source };
 const decisions = ['VALIDATE', 'DELIVER', 'CLOSE'];
-const recording = {
+export const recording = {
     workflow_id: identifier,
     revision: { type: 'integer', minimum: 0 },
     handoff: { type: 'object' },
@@ -45,6 +23,7 @@ const recording = {
     gaps_resolved: { type: 'boolean' },
     review_decision: { type: 'string', enum: decisions },
     checkpoint: { type: 'string' },
+    result_ref: { type: 'object' },
 };
 
 export const historyTools = [
@@ -73,8 +52,8 @@ export const historyTools = [
     },
 ];
 
-type Fields = Record<string, unknown>;
-type Check = (input: Fields, onChecked?: (receipt: Fields) => void) => { decision: string; route?: unknown };
+export type Fields = Record<string, unknown>;
+export type Check = (input: Fields, onChecked?: (receipt: Fields) => void) => { decision: string; route?: unknown };
 function ensure(condition: unknown, message = 'HISTORY_CONFLICT'): asserts condition {
     if (!condition) throw new HistoryError(message);
 }
@@ -112,7 +91,7 @@ function pendingPreparation(result: Fields) {
     });
 }
 
-function snapshot(db: DatabaseSync, id: string) {
+export function snapshot(db: DatabaseSync, id: string) {
     const flow = db.prepare('SELECT route_id, delivery_mode, revision, status FROM investigations WHERE id=?').get(id);
     if (!flow) return;
     const stages = db
@@ -162,12 +141,12 @@ function snapshot(db: DatabaseSync, id: string) {
 }
 
 type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
-function context(state: Snapshot) {
+export function context(state: Snapshot) {
     const { route_id, delivery_mode, accepted_stages, review_decision } = state;
     return { route_id, delivery_mode, accepted_stages, ...(review_decision && { review_decision }) };
 }
 
-function progress(db: DatabaseSync, id: string, revision: number, check: Check, waiting?: string) {
+export function progress(db: DatabaseSync, id: string, revision: number, check: Check, waiting?: string) {
     const state = snapshot(db, id)!;
     const status = waiting ?? check({ operation: 'evaluate_transition', ...context(state) }).decision;
     ensure(!status.startsWith('INVALID_'));
@@ -180,7 +159,7 @@ function progress(db: DatabaseSync, id: string, revision: number, check: Check, 
     return { ...state, revision, status };
 }
 
-function review(db: DatabaseSync, id: string, input: Fields, current: Snapshot | undefined, check: Check) {
+export function review(db: DatabaseSync, id: string, input: Fields, current: Snapshot | undefined, check: Check) {
     const { revision, checkpoint, review_decision: choice } = input;
     ensure(
         Object.keys(input).length === 4 &&
@@ -212,7 +191,7 @@ function review(db: DatabaseSync, id: string, input: Fields, current: Snapshot |
     return progress(db, id, Number(revision) + 1, check, choice === 'CLOSE' ? 'END' : undefined);
 }
 
-function storeReceipt(
+export function storeReceipt(
     db: DatabaseSync,
     id: string,
     input: Fields,
@@ -224,7 +203,7 @@ function storeReceipt(
     ensure(validHandoff(h) && typeof h.task === 'string');
     const { decision, route } = checked;
     ensure(gaps === undefined || (typeof gaps === 'boolean' && decision === 'CHECK_GAPS' && h.task === 'DISCOVER'));
-    const current = snapshot(db, id);
+    let current = snapshot(db, id);
     const handoffHash = digest(h),
         receiptHash = digest(message);
     const prior = db
@@ -254,18 +233,30 @@ function storeReceipt(
         return current;
     }
     ensure((current?.revision ?? 0) === revision, 'HISTORY_REVISION');
-    if (!current) {
+    if (
+        current &&
+        !current.route_id &&
+        h.to === 'agent-router' &&
+        !current.accepted_stages.length &&
+        decision === 'COMPLETE'
+    ) {
         ensure(isRecord(route) && typeof route.route_id === 'string' && typeof route.delivery_mode === 'string');
-        db.prepare('INSERT INTO investigations VALUES (?,?,?,0,?,?)').run(
-            id,
+        db.prepare('UPDATE investigations SET route_id=?,delivery_mode=? WHERE id=?').run(
             route.route_id,
             route.delivery_mode,
-            'agent-router',
-            Date.now(),
+            id,
         );
+        current = snapshot(db, id)!;
+    }
+    if (!current) {
+        ensure(isRecord(route) && typeof route.route_id === 'string' && typeof route.delivery_mode === 'string');
+        db.prepare(
+            'INSERT INTO investigations (id,route_id,delivery_mode,revision,status,updated_at) VALUES (?,?,?,0,?,?)',
+        ).run(id, route.route_id, route.delivery_mode, 'agent-router', Date.now());
     } else {
         ensure(current.status !== 'END' && current.status !== 'AWAITING_USER_DECISION');
-        if (current.status === 'RECOVER_ONLY') ensure(h.task === 'RECOVER_CONSULTATION');
+        if (current.status === 'RECOVER_ONLY')
+            ensure(h.task === 'RECOVER_CONSULTATION' || h.task === 'RECOVER_PREPARATION');
         if (current.status === 'RECONCILE_ONLY')
             ensure(h.task === 'RECONCILE_PR' || h.task === 'RECONCILE_PUBLICATION');
         if (h.to === 'notebooklm-consultant')
@@ -316,6 +307,7 @@ export function historyAction(root: string, name: string, input: Fields, check: 
             resume
                 ? Object.keys(input).length === 1
                 : name === 'record_workflow' &&
+                      !('result_ref' in input) &&
                       Number.isSafeInteger(revision) &&
                       Number(revision) >= 0 &&
                       Object.keys(input).every((k) => Object.hasOwn(recording, k)),

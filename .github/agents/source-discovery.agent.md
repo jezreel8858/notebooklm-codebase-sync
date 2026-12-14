@@ -2,7 +2,7 @@
 name: source-discovery
 description: Especialista em descoberta focal de fontes externas autorizadas; coleta, correlaciona e normaliza requisitos e evidências, devolvendo recibo compacto ao agent-root.
 model: "Claude Haiku 5.5"
-tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search', 'mcp-atlassian/jira_search_fields', 'mcp-atlassian/jira_get_issue_images', 'mcp-atlassian/jira_download_attachments', 'read_file']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'mcp-atlassian/jira_get_issue', 'mcp-atlassian/jira_search', 'mcp-atlassian/jira_search_fields', 'mcp-atlassian/jira_get_issue_images', 'mcp-atlassian/jira_download_attachments', 'workflow-contract/read_workflow_context', 'workflow-contract/submit_workflow_result', 'read_file']
 ---
 
 # Perfil operacional — source-discovery
@@ -31,6 +31,8 @@ Especialista em coleta focal e normalização de evidências/requisitos externos
 
 ## Pre-fetch
 
+- `docs/workflow-lifecycle.md` — PFduravel ao receber context_ref, antes de ler o contexto e registrar o resultado.
+
 ### Essencial
 - `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
 - `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
@@ -48,6 +50,8 @@ Especialista em coleta focal e normalização de evidências/requisitos externos
 
 ## Contrato de entrada
 
+Se receber context_ref, carregue PFduravel e obtenha o handoff completo por read_workflow_context antes de operar. Use somente a tentativa e os inputs vinculados; o contrato de domínio abaixo permanece aplicável.
+
 Handoff DISCOVER da raiz, com workflow SUPPORT ou TECHNICAL_LEAD, objetivo, fontes e recorte autorizados, fatos e restrições. Valide envelope e contrato de descoberta antes de chamar MCP. Não repita coleta suficiente.
 
 ## Protocolo operacional
@@ -61,7 +65,7 @@ Handoff DISCOVER da raiz, com workflow SUPPORT ou TECHNICAL_LEAD, objetivo, font
 
 ## Contrato de saída
 
-Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+No fluxo durável, salve o receipt com submit_workflow_result e devolva result_ref e resumo conforme PFduravel. No legado, devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
 Antes de emitir, confira [tipos de achado e anexos](../skills/source-discovery/references/receipt.md#conferência-de-achados-e-anexos). Valide cada `kind`, a origem de cada `attachment_ref` e as contagens. Nenhum download isolado comprova leitura visual.
 

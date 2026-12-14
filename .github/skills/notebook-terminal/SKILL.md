@@ -7,6 +7,8 @@ description: "Use no notebooklm-consultant para submissão única ou recuperaç�
 
 Use o helper na raiz deste repositório. Ele inicia um worker local que usa Chrome com Playwright para uma única submissão. O helper fixa fresh na consulta preparada e verifica conversa vazia antes de enviar. A preferência continue vale apenas para o operador em consulta manual. O processo controla a espera e o prazo.
 
+Com context_ref, siga [PFduravel](../../../docs/workflow-lifecycle.md): obtenha o handoff reservado e acrescente os IDs de workflow e tentativa aos comandos preparados. As instruções abaixo para devolver o bloco YAML descrevem o legado. No modo durável, salve o objeto receipt integral validado por submit_workflow_result e devolva result_ref, preservando review e relatório. Isso não autoriza executar novamente a consulta.
+
 ## Relatório operacional obrigatório
 
 Em ambas as operações, `--report` exige `--receipt-only`. O helper produz, para cada resposta, um único Markdown local em `.pipeline-runtime/consultations/reports/<request_id>.md`, inclusive em recuperação e PARCIAL. Somente o helper pode materializar esse relatório. Não escreva ou edite o arquivo pelo agente. O comando de recuperação lê a reserva e o resultado sem alterá-los e pode criar ou conferir o relatório.
@@ -36,7 +38,7 @@ Em ambos os comandos, `--receipt-yaml` recebe o id do handoff **atual**. Em BLOQ
 
 ### Nova tentativa autorizada em CONSULT
 
-Exceção de retomada em CONSULT com payload.retry_not_sent true após reconciliação pela raiz. Acrescente `--retry-not-sent` imediatamente antes de `--receipt-only --report`. A opção exige falha pré-envio elegível registrada, mesma referência e destino. Não a use por iniciativa própria, para RECOVER_CONSULTATION ou para substituir uma reserva incerta. Em PENDENTE preserve o diagnóstico disponível e aguarde a recuperação.
+Exceção de retomada em CONSULT com payload.retry_not_sent true após reconciliação pela raiz. Acrescente `--retry-not-sent` imediatamente antes de `--receipt-only --report`. A opção exige falha pré-envio elegível registrada, mesma referência e destino. No modo durável, o helper também exige correspondência com a flag do handoff reservado. Não a adicione nem retire para contornar rejeição, não a use para RECOVER_CONSULTATION nem para substituir uma reserva incerta. Em PENDENTE preserve o diagnóstico disponível e aguarde a recuperação.
 
 ### Conferência do resultado
 

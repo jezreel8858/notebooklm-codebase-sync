@@ -4,6 +4,8 @@ No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references
 
 Este contrato vincula prompt-engineer à raiz e ao notebooklm-consultant. Aplica-se à seleção de contexto, a toda nova consulta NotebookLM e à recuperação focal da projeção READY. Não é autorização de acesso, investigação ou escrita.
 
+Com context_ref, siga [PFduravel](../../../../docs/workflow-lifecycle.md): leia o handoff reservado e acrescente os IDs de workflow e tentativa a prepare e inspect-prepared. As instruções de repassar o YAML pronto abaixo descrevem o legado. No modo durável, salve o objeto receipt integral validado por submit_workflow_result e devolva result_ref, sem repetir a preparação nem alterar a referência publicada.
+
 ## Entrada da raiz
 
 - route_id, workflow, objetivo, modo de entrega e escopo autorizado (projetos, notebook explícito ou seleção pendente, ambiente/revisão quando informados); pedido original sanitizado com nomes/condições decisivos e output_requirements do recibo de rota (formato, tipo de diagrama e cobertura).

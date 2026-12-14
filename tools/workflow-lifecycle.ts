@@ -1,0 +1,854 @@
+import { createHash, randomUUID } from 'node:crypto';
+import type { DatabaseSync } from 'node:sqlite';
+import { stringify } from 'yaml';
+import { isDeepStrictEqual } from 'node:util';
+import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
+import { isRecord } from '../src/shared/validation.ts';
+import { tasks, validHandoff, receiptIdPattern, digestPattern } from './agent-communication.ts';
+import { workflow, routingView } from './workflow-rules.ts';
+import { workflowContractHash, WorkflowContractChanged } from './workflow-contract-version.ts';
+import { context, historyAction, review, snapshot, storeReceipt, type Check, type Fields } from './workflow-history.ts';
+import { parseJournalResult, retryable } from './consultation-journal.ts';
+import { CONSULTATION_MAX_RESULT_BYTES } from './consultation-output.ts';
+
+const uuid = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/;
+const limit = 128 * 1024;
+const identifier = { type: 'string', pattern: uuid.source };
+const handoffId = { type: 'string', pattern: receiptIdPattern.source };
+const refProperties = { workflow_id: identifier, handoff_id: handoffId };
+const active = "status IN ('RESERVED','RESULT_READY','UNCERTAIN')";
+
+function schema(required: string[], properties: Fields) {
+    return { type: 'object', required, additionalProperties: false, properties };
+}
+
+export const lifecycleTools = [
+    {
+        name: 'prepare_workflow',
+        description:
+            'Inicia e reserva antes de delegar; next usa a sequência persistida. Replay nunca concede novo despacho. Reconcile conserva efeitos incertos.',
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
+        inputSchema: schema(['operation'], {
+            operation: { type: 'string', enum: ['start', 'next', 'reconcile'] },
+            start_key: identifier,
+            ...refProperties,
+            revision: { type: 'integer', minimum: 0 },
+            payload: {
+                type: 'object',
+                description: 'Pedido/insumos sanitizados. Não inclua histórico, segredos ou anexos brutos.',
+            },
+            task: { type: 'string' },
+            input_refs: { type: 'array', maxItems: 8, items: handoffId },
+            resolution: { type: 'string', maxLength: 1600 },
+            disposition: { type: 'string', enum: ['unknown', 'not_run'] },
+            evidence: { type: 'string', maxLength: 1600 },
+        }),
+    },
+    {
+        name: 'read_workflow_context',
+        description:
+            'Lê somente o pacote da tentativa identificada. agent é correlação, não autenticação do host. Esta leitura nunca autoriza despacho.',
+        annotations: { readOnlyHint: true, openWorldHint: false },
+        inputSchema: schema(['workflow_id', 'handoff_id', 'agent'], {
+            ...refProperties,
+            agent: { type: 'string', enum: ['agent-root', ...Object.keys(tasks)] },
+        }),
+    },
+    {
+        name: 'submit_workflow_result',
+        description:
+            'Valida e conserva o receipt sanitizado da tentativa. Devolve result_ref compacto; somente a raiz conclui a etapa com record_workflow.',
+        annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+        inputSchema: schema(['workflow_id', 'handoff_id', 'receipt'], {
+            ...refProperties,
+            receipt: { type: 'object' },
+            summary: { type: 'string', maxLength: 1600 },
+        }),
+    },
+];
+
+class LifecycleError extends Error {}
+function ensure(value: unknown, code: string): asserts value {
+    if (!value) throw new LifecycleError(code);
+}
+function keys(input: Fields, allowed: string[]) {
+    ensure(
+        Object.keys(input).every((key) => allowed.includes(key)),
+        'WORKFLOW_INPUT',
+    );
+}
+function text(value: unknown): value is string {
+    return typeof value === 'string' && value.trim().length > 0 && value.length <= 1600;
+}
+function revision(value: unknown): asserts value is number {
+    ensure(Number.isSafeInteger(value) && Number(value) >= 0, 'WORKFLOW_REVISION');
+}
+function id(value: unknown): asserts value is string {
+    ensure(typeof value === 'string' && uuid.test(value), 'WORKFLOW_ID');
+}
+function canonical(value: unknown): string {
+    const normalized = JSON.stringify(value, (_, item: unknown) =>
+        isRecord(item)
+            ? Object.fromEntries(
+                  Object.keys(item)
+                      .sort()
+                      .map((key) => [key, item[key]]),
+              )
+            : item,
+    );
+    ensure(typeof normalized === 'string' && Buffer.byteLength(normalized) <= limit, 'WORKFLOW_CONTEXT_LIMIT');
+    return normalized;
+}
+function hash(value: unknown) {
+    return createHash('sha256').update(canonical(value)).digest('hex');
+}
+function object(value: unknown): Fields {
+    ensure(typeof value === 'string' && Buffer.byteLength(value) <= limit, 'WORKFLOW_CONTEXT_INVALID');
+    const result: unknown = JSON.parse(value);
+    ensure(isRecord(result), 'WORKFLOW_CONTEXT_INVALID');
+    return result;
+}
+function run(db: DatabaseSync, workflowId: string) {
+    const row = db.prepare('SELECT contract_sha256,intake,start_key FROM investigations WHERE id=?').get(workflowId);
+    ensure(row && typeof row.contract_sha256 === 'string', 'WORKFLOW_NOT_DURABLE');
+    return row;
+}
+function sameContract(db: DatabaseSync, workflowId: string) {
+    ensure(run(db, workflowId).contract_sha256 === workflowContractHash(), 'WORKFLOW_CONTRACT_CHANGED');
+}
+function attempt(db: DatabaseSync, workflowId: string, handoff: unknown) {
+    ensure(typeof handoff === 'string' && receiptIdPattern.test(handoff), 'WORKFLOW_ATTEMPT');
+    const row = db
+        .prepare('SELECT * FROM workflow_attempts WHERE workflow_id=? AND handoff_id=?')
+        .get(workflowId, handoff);
+    ensure(row, 'WORKFLOW_ATTEMPT');
+    const envelope = object(row.handoff);
+    ensure(
+        validHandoff(envelope) &&
+            envelope.id === handoff &&
+            envelope.to === row.agent &&
+            envelope.task === row.task &&
+            hash(envelope) === row.handoff_sha256,
+        'WORKFLOW_CONTEXT_INVALID',
+    );
+    if (row.receipt !== null) ensure(hash(object(row.receipt)) === row.receipt_sha256, 'WORKFLOW_RESULT_INVALID');
+    return { row, handoff: envelope };
+}
+function reference(workflowId: string, row: Fields) {
+    return row.receipt_sha256
+        ? { workflow_id: workflowId, handoff_id: row.handoff_id, sha256: row.receipt_sha256 }
+        : undefined;
+}
+function attention(receipt: Fields) {
+    const result = isRecord(receipt.result) ? receipt.result : {};
+    return Object.fromEntries(
+        ['question', 'missing', 'clarification', 'review', 'status', 'readiness']
+            .filter((key) => result[key] !== undefined)
+            .map((key) => [key, result[key]]),
+    );
+}
+function compact(db: DatabaseSync, workflowId: string) {
+    const state = snapshot(db, workflowId);
+    ensure(state, 'WORKFLOW_NOT_FOUND');
+    const { accepted_stages: stages, ...rest } = state;
+    const pending = db
+        .prepare(
+            'SELECT handoff_id,agent,task,status,revision,receipt_sha256,summary FROM workflow_attempts WHERE workflow_id=? AND ' +
+                active,
+        )
+        .get(workflowId);
+    const latest = db
+        .prepare(
+            'SELECT handoff_id,agent,task,status,receipt_sha256,receipt,summary FROM workflow_attempts WHERE workflow_id=? AND receipt IS NOT NULL ORDER BY created_at DESC,rowid DESC LIMIT 1',
+        )
+        .get(workflowId);
+    const last = pending?.receipt_sha256 ? pending : latest;
+    return {
+        ...rest,
+        route_id: state.route_id || null,
+        delivery_mode: state.delivery_mode || null,
+        completed_stages: stages.length,
+        contract_sha256: run(db, workflowId).contract_sha256,
+        ...(pending && { pending_attempt: pending }),
+        ...(last && { result_ref: reference(workflowId, last), summary: last.summary }),
+        ...(latest?.receipt && { attention: attention(object(latest.receipt)) }),
+    };
+}
+function currentRevision(db: DatabaseSync, workflowId: string, expected: unknown) {
+    revision(expected);
+    const state = snapshot(db, workflowId);
+    ensure(state && state.revision === expected, 'WORKFLOW_REVISION');
+    return state;
+}
+function ready(db: DatabaseSync, workflowId: string, row: Fields) {
+    return {
+        decision: 'PREPARED',
+        history: compact(db, workflowId),
+        can_dispatch: true,
+        dispatch: {
+            agent: row.agent,
+            task: row.task,
+            context_ref: { workflow_id: workflowId, handoff_id: row.handoff_id, agent: row.agent },
+        },
+    };
+}
+function inputs(db: DatabaseSync, workflowId: string, ids: unknown) {
+    ensure(Array.isArray(ids) && ids.length <= 8 && new Set(ids).size === ids.length, 'WORKFLOW_INPUT_REFS');
+    return ids.map((item) => {
+        const { row } = attempt(db, workflowId, item);
+        ensure(
+            row.status === 'COMPLETED' &&
+                row.receipt &&
+                db
+                    .prepare('SELECT 1 FROM agent_receipts WHERE workflow_id=? AND handoff_id=?')
+                    .get(workflowId, String(item)),
+            'WORKFLOW_INPUT_REFS',
+        );
+        return { handoff_id: item, receipt: object(row.receipt) };
+    });
+}
+function reserve(
+    db: DatabaseSync,
+    workflowId: string,
+    agent: string,
+    task: string,
+    payload: Fields,
+    inputRefs: string[],
+    check: Check,
+) {
+    const state = snapshot(db, workflowId)!;
+    ensure(
+        !db.prepare('SELECT 1 FROM workflow_attempts WHERE workflow_id=? AND ' + active).get(workflowId),
+        'WORKFLOW_ATTEMPT_ACTIVE',
+    );
+    const count = Number(db.prepare('SELECT count(*) n FROM workflow_attempts WHERE workflow_id=?').get(workflowId)?.n);
+    const handoff_id = `T1-${state.accepted_stages.length + 1}-${count + 1}`;
+    const handoff = { id: handoff_id, from: 'agent-root', to: agent, task, payload };
+    ensure(validHandoff(handoff), 'WORKFLOW_HANDOFF');
+    ensure(
+        check({ operation: 'validate_handoff', handoff, ...context(state) }).decision === 'HANDOFF',
+        'WORKFLOW_HANDOFF',
+    );
+    // Bound the complete recoverable packet before publishing a reservation.
+    canonical({ intake: object(run(db, workflowId).intake), handoff, inputs: inputs(db, workflowId, inputRefs) });
+    const next = Number(state.revision) + 1;
+    const now = Date.now();
+    db.prepare(
+        `INSERT INTO workflow_attempts
+        (workflow_id,handoff_id,revision,agent,task,handoff,handoff_sha256,inputs,status,created_at,updated_at)
+        VALUES(?,?,?,?,?,?,?,?,'RESERVED',?,?)`,
+    ).run(
+        workflowId,
+        handoff_id,
+        next,
+        agent,
+        task,
+        canonical(handoff),
+        hash(handoff),
+        JSON.stringify(inputRefs),
+        now,
+        now,
+    );
+    db.prepare('UPDATE investigations SET revision=?,updated_at=? WHERE id=? AND revision=?').run(
+        next,
+        now,
+        workflowId,
+        state.revision!,
+    );
+    return ready(db, workflowId, { handoff_id, agent, task });
+}
+function start(db: DatabaseSync, args: Fields, check: Check) {
+    keys(args, ['operation', 'start_key', 'payload']);
+    id(args.start_key);
+    ensure(
+        isRecord(args.payload) && typeof args.payload.request === 'string' && args.payload.request.trim(),
+        'WORKFLOW_INTAKE',
+    );
+    const intake = canonical(args.payload);
+    const previous = db.prepare('SELECT id,intake FROM investigations WHERE start_key=?').get(args.start_key);
+    if (previous) {
+        ensure(previous.intake === intake, 'WORKFLOW_START_CONFLICT');
+        return { decision: 'REPLAYED', history: compact(db, String(previous.id)), can_dispatch: false, replayed: true };
+    }
+    const workflowId = randomUUID();
+    db.prepare(
+        `INSERT INTO investigations(id,route_id,delivery_mode,revision,status,updated_at,contract_sha256,start_key,intake)
+        VALUES(?,'','',0,'agent-router',?,?,?,?)`,
+    ).run(workflowId, Date.now(), workflowContractHash(), args.start_key, intake);
+    return reserve(db, workflowId, 'agent-router', 'CLASSIFY_INTENT', args.payload, [], check);
+}
+function defaultTask(agent: string, state: NonNullable<ReturnType<typeof snapshot>>) {
+    if (agent === 'prompt-engineer')
+        return state.route_id === 'NOTEBOOK_CATALOG'
+            ? 'SELECT_CONTEXT'
+            : state.status === 'RECOVER_ONLY'
+              ? 'RECOVER_PREPARATION'
+              : 'REFINE_PROMPT';
+    if (agent === 'notebooklm-consultant') return state.status === 'RECOVER_ONLY' ? 'RECOVER_CONSULTATION' : 'CONSULT';
+    if (agent === 'jira-publisher')
+        return state.status === 'RECONCILE_ONLY'
+            ? 'RECONCILE_PUBLICATION'
+            : state.status === 'WAIT_FOR_AUTHORIZATION'
+              ? 'APPLY'
+              : 'PREPARE';
+    if (agent === 'code-implementer')
+        return state.status === 'RECONCILE_ONLY'
+            ? 'RECONCILE_PR'
+            : state.route_id === 'PULL_REQUEST'
+              ? 'PUBLISH_PR'
+              : state.route_id === 'IMPLEMENTATION_FIX'
+                ? 'FIX_IMPLEMENTATION'
+                : 'IMPLEMENT';
+    return tasks[agent as keyof typeof tasks]?.[0];
+}
+function routeResult(db: DatabaseSync, workflowId: string) {
+    const row = db
+        .prepare(
+            `SELECT a.receipt,a.handoff FROM workflow_attempts a
+        JOIN workflow_steps s USING(workflow_id,handoff_id)
+        WHERE a.workflow_id=? AND s.position=0 AND a.agent='agent-router'`,
+        )
+        .get(workflowId);
+    if (!row?.receipt) return {};
+    const result = object(row.receipt).result;
+    const handoff = object(row.handoff);
+    if (!isRecord(result) || !isRecord(handoff.payload)) return {};
+    const projected = routingView(handoff.payload, result, 'agent-router');
+    return typeof projected === 'string' ? {} : projected;
+}
+
+/** Reopening CONSULT requires the accepted recovery and the journal in this same transaction. */
+function confirmConsultationResume(db: DatabaseSync, state: NonNullable<ReturnType<typeof snapshot>>, retry: boolean) {
+    ensure(
+        state.last?.agent === 'notebooklm-consultant' && state.last.task === 'RECOVER_CONSULTATION',
+        'WORKFLOW_RECOVERY_REQUIRED',
+    );
+    ensure(isRecord(state.prepared_ref), 'WORKFLOW_PREPARATION_REQUIRED');
+    const ref = state.prepared_ref;
+    const { row, handoff } = attempt(db, state.workflow_id, state.last.handoff_id);
+    ensure(
+        row.status === 'COMPLETED' && row.receipt && isDeepStrictEqual(handoff.payload.prepared_ref, ref),
+        'WORKFLOW_RECOVERY_REQUIRED',
+    );
+    const receipt = object(row.receipt);
+    const result = receipt.result;
+    ensure(
+        isRecord(result) &&
+            result.status === 'BLOQUEADO' &&
+            result.request_id === ref.request_id &&
+            result.sha256 === ref.sha256 &&
+            result.source_receipt_id === ref.source_receipt_id,
+        'WORKFLOW_RECOVERY_REQUIRED',
+    );
+    const journal = db
+        .prepare('SELECT retry,marker,status,result FROM consultations WHERE request_id=?')
+        .all(String(ref.request_id));
+    if (!journal.length) {
+        ensure(
+            !retry &&
+                result.code === 'PREPARATION_NOT_SUBMITTED' &&
+                isRecord(receipt.diagnostic) &&
+                typeof receipt.diagnostic.observed === 'string' &&
+                receipt.diagnostic.observed.startsWith('phase=journal submission=not_sent\n'),
+            'WORKFLOW_RECOVERY_REQUIRED',
+        );
+        return;
+    }
+    const original = journal[0];
+    ensure(
+        retry &&
+            journal.length === 1 &&
+            original?.retry === 0 &&
+            original.marker === `RESERVED\n${String(ref.sha256)}\n` &&
+            original.status === 'BLOQUEADO' &&
+            typeof original.result === 'string' &&
+            Buffer.byteLength(original.result) <= CONSULTATION_MAX_RESULT_BYTES,
+        'WORKFLOW_RETRY_UNAVAILABLE',
+    );
+    const observed = parseJournalResult(JSON.parse(original.result));
+    ensure(retryable(observed) && 'code' in observed && result.code === observed.code, 'WORKFLOW_RETRY_UNAVAILABLE');
+}
+
+function next(db: DatabaseSync, workflowId: string, args: Fields, check: Check) {
+    keys(args, ['operation', 'workflow_id', 'revision', 'payload', 'task', 'input_refs', 'resolution']);
+    sameContract(db, workflowId);
+    const state = currentRevision(db, workflowId, args.revision);
+    ensure(!['END', 'AWAITING_USER_DECISION'].includes(String(state.status)), 'WORKFLOW_WAITING');
+    const agent = state.route_id
+        ? check({ operation: 'evaluate_transition', ...context(state) }).decision
+        : 'agent-router';
+    ensure(Object.hasOwn(tasks, agent), 'WORKFLOW_WAITING');
+    const expected = defaultTask(agent, state);
+    const task = args.task ?? expected;
+    const resumedConsultation =
+        agent === 'notebooklm-consultant' && state.status === 'RECOVER_ONLY' && task === 'CONSULT';
+    ensure(
+        typeof task === 'string' &&
+            (task === expected ||
+                resumedConsultation ||
+                (agent === 'prompt-engineer' &&
+                    task === 'RECOVER_PREPARATION' &&
+                    state.last?.agent === agent &&
+                    ['STOP', 'RECOVER_ONLY'].includes(String(state.status)))),
+        'WORKFLOW_TASK',
+    );
+    if (
+        resumedConsultation ||
+        ['STOP', 'CHECK_GAPS', 'WAIT_FOR_AUTHORIZATION', 'WAIT_FOR_ANSWER'].includes(String(state.status))
+    )
+        ensure(text(args.resolution), 'WORKFLOW_RESOLUTION_REQUIRED');
+    else if (args.resolution !== undefined) ensure(text(args.resolution), 'WORKFLOW_RESOLUTION_REQUIRED');
+    ensure(args.payload === undefined || isRecord(args.payload), 'WORKFLOW_PAYLOAD');
+    const supplied = (args.payload ?? {}) as Fields;
+    if (state.status === 'WAIT_FOR_ANSWER') ensure(Object.keys(supplied).length > 0, 'WORKFLOW_ANSWER_REQUIRED');
+    const routed = routeResult(db, workflowId);
+    const base: Fields =
+        agent === 'agent-router'
+            ? object(run(db, workflowId).intake)
+            : {
+                  route_id: state.route_id,
+                  delivery_mode: state.delivery_mode,
+                  workflow: workflow(state.route_id, state.delivery_mode)?.workflow,
+                  ...(typeof routed.objective === 'string' && { objective: routed.objective }),
+                  ...(isRecord(routed.scope) && { scope: routed.scope }),
+                  ...(isRecord(routed.output_requirements) && { output_requirements: routed.output_requirements }),
+              };
+    for (const field of ['route_id', 'delivery_mode', 'workflow'])
+        ensure(!(field in supplied) || supplied[field] === base[field], 'WORKFLOW_SCOPE');
+    for (const field of ['objective', 'output_requirements'])
+        ensure(
+            !(field in supplied) || base[field] === undefined || isDeepStrictEqual(supplied[field], base[field]),
+            'WORKFLOW_SCOPE',
+        );
+    ensure(!('scope' in supplied) || isRecord(supplied.scope), 'WORKFLOW_SCOPE');
+    if (isRecord(routed.scope) && isRecord(supplied.scope)) {
+        for (const [key, value] of Object.entries(routed.scope))
+            ensure(
+                value == null || !(key in supplied.scope) || isDeepStrictEqual(value, supplied.scope[key]),
+                'WORKFLOW_SCOPE',
+            );
+        base.scope = { ...routed.scope, ...supplied.scope };
+    }
+    let payload: Fields = { ...base, ...supplied };
+    if (isRecord(base.scope)) payload.scope = base.scope;
+    if (agent === 'source-discovery') {
+        const scope = isRecord(routed.scope) ? routed.scope : {};
+        ensure(
+            !('issue_key' in supplied) || scope.issue_key == null || supplied.issue_key === scope.issue_key,
+            'WORKFLOW_SCOPE',
+        );
+        const authorized =
+            Array.isArray(scope.sources) && scope.sources.length
+                ? scope.sources
+                : typeof scope.issue_key === 'string'
+                  ? [{ type: 'JIRA', reference: scope.issue_key }]
+                  : undefined;
+        ensure(
+            !('sources' in supplied) || (authorized && isDeepStrictEqual(supplied.sources, authorized)),
+            'WORKFLOW_SCOPE',
+        );
+        payload = {
+            ...payload,
+            issue_key: scope.issue_key ?? supplied.issue_key,
+            sources: supplied.sources ?? scope.sources,
+            attachment_inventory: true,
+        };
+        if (authorized) payload.sources = authorized;
+    }
+    if (agent === 'jira-publisher') {
+        const prior = db
+            .prepare(
+                `SELECT a.receipt FROM workflow_attempts a JOIN agent_receipts r USING(workflow_id,handoff_id)
+            WHERE a.workflow_id=? AND a.agent='jira-publisher' AND a.task='PREPARE' AND r.decision='WAIT_FOR_AUTHORIZATION'
+            ORDER BY r.revision DESC LIMIT 1`,
+            )
+            .get(workflowId);
+        if (task === 'APPLY' || task === 'RECONCILE_PUBLICATION') {
+            ensure(prior?.receipt, 'WORKFLOW_PREVIEW_REQUIRED');
+            const receipt = object(prior.receipt);
+            ensure(isRecord(receipt.result), 'WORKFLOW_PREVIEW_REQUIRED');
+            const result = receipt.result;
+            const preview = Object.fromEntries(
+                ['operation', 'target', 'fields', 'baseline'].map((key) => [key, result[key]]),
+            );
+            for (const field of Object.keys(preview))
+                ensure(
+                    !(field in supplied) || isDeepStrictEqual(supplied[field], preview[field]),
+                    'WORKFLOW_PREVIEW_CHANGED',
+                );
+            ensure(!supplied.preview || isDeepStrictEqual(supplied.preview, preview), 'WORKFLOW_PREVIEW_CHANGED');
+            payload = { ...payload, ...preview, preview };
+        } else {
+            const authored = db
+                .prepare(
+                    `SELECT a.receipt FROM workflow_attempts a JOIN workflow_steps s USING(workflow_id,handoff_id)
+                WHERE a.workflow_id=? AND a.agent='docs-engineer' ORDER BY s.position DESC LIMIT 1`,
+                )
+                .get(workflowId);
+            if (authored?.receipt) {
+                const receipt = object(authored.receipt);
+                if (isRecord(receipt.result)) {
+                    const result = receipt.result;
+                    const fields = state.delivery_mode === 'JIRA_CREATE' ? result.items : result.fields;
+                    if (fields !== undefined) {
+                        ensure(
+                            !('fields' in supplied) || isDeepStrictEqual(supplied.fields, fields),
+                            'WORKFLOW_PREVIEW_CHANGED',
+                        );
+                        payload.fields = fields;
+                    }
+                    if (typeof result.target === 'string') {
+                        ensure(
+                            !('target' in supplied) || supplied.target === result.target,
+                            'WORKFLOW_PREVIEW_CHANGED',
+                        );
+                        payload.target = result.target;
+                    }
+                }
+            }
+        }
+    }
+    if (task === 'RECONCILE_PR') {
+        const original = db
+            .prepare(
+                `SELECT handoff FROM workflow_attempts WHERE workflow_id=? AND agent='code-implementer'
+            AND task='PUBLISH_PR' AND status='COMPLETED' ORDER BY rowid DESC LIMIT 1`,
+            )
+            .get(workflowId);
+        ensure(original, 'WORKFLOW_RECONCILE');
+        const originalPayload = object(original.handoff).payload;
+        ensure(isRecord(originalPayload), 'WORKFLOW_RECONCILE');
+        for (const field of Object.keys(supplied))
+            ensure(isDeepStrictEqual(supplied[field], originalPayload[field]), 'WORKFLOW_SCOPE');
+        payload = originalPayload;
+    }
+    if (agent === 'notebooklm-consultant') {
+        ensure(state.prepared_ref, 'WORKFLOW_PREPARATION_REQUIRED');
+        ensure(
+            Object.keys(supplied).every((key) => ['prepared_ref', 'retry_not_sent'].includes(key)),
+            'WORKFLOW_PAYLOAD',
+        );
+        ensure(
+            !supplied.prepared_ref || isDeepStrictEqual(supplied.prepared_ref, state.prepared_ref),
+            'WORKFLOW_SCOPE',
+        );
+        payload = {
+            prepared_ref: state.prepared_ref,
+            ...(supplied.retry_not_sent === true && { retry_not_sent: true }),
+        };
+        if (supplied.retry_not_sent !== undefined) ensure(supplied.retry_not_sent === true, 'WORKFLOW_PAYLOAD');
+        if (resumedConsultation) confirmConsultationResume(db, state, supplied.retry_not_sent === true);
+        else ensure(supplied.retry_not_sent === undefined, 'WORKFLOW_RETRY_UNAVAILABLE');
+    }
+    const required = db
+        .prepare(
+            `SELECT r.handoff_id FROM agent_receipts r WHERE workflow_id=? AND
+        (agent='agent-router' OR revision=(SELECT max(revision) FROM agent_receipts WHERE workflow_id=?)) ORDER BY revision`,
+        )
+        .all(workflowId, workflowId)
+        .map((row) => String(row.handoff_id));
+    ensure(args.input_refs === undefined || Array.isArray(args.input_refs), 'WORKFLOW_INPUT_REFS');
+    const refs = [...new Set([...required, ...((args.input_refs ?? []) as string[])])];
+    // The new reservation records a proven continuation; the original recovery stays immutable.
+    if (resumedConsultation) db.prepare('UPDATE investigations SET status=? WHERE id=?').run(agent, workflowId);
+    const result = reserve(db, workflowId, agent, task, payload, refs, check);
+    if (args.resolution)
+        db.prepare('UPDATE workflow_attempts SET resolution=? WHERE workflow_id=? AND handoff_id=?').run(
+            String(args.resolution),
+            workflowId,
+            String(result.dispatch.context_ref.handoff_id),
+        );
+    return result;
+}
+function reconcile(db: DatabaseSync, workflowId: string, args: Fields) {
+    keys(args, ['operation', 'workflow_id', 'revision', 'handoff_id', 'disposition', 'evidence']);
+    sameContract(db, workflowId);
+    const state = currentRevision(db, workflowId, args.revision);
+    const { row, handoff } = attempt(db, workflowId, args.handoff_id);
+    ensure(row.status === 'RESERVED' || row.status === 'UNCERTAIN', 'WORKFLOW_RECONCILE');
+    ensure(row.revision === args.revision, 'WORKFLOW_REVISION');
+    ensure(args.disposition === 'unknown' || args.disposition === 'not_run', 'WORKFLOW_RECONCILE');
+    if (args.disposition === 'not_run') {
+        ensure(row.status === 'UNCERTAIN' && text(args.evidence), 'WORKFLOW_EVIDENCE_REQUIRED');
+        const ref = handoff.payload.prepared_ref;
+        const reserved =
+            isRecord(ref) &&
+            typeof ref.request_id === 'string' &&
+            db.prepare('SELECT 1 FROM consultations WHERE request_id=? LIMIT 1').get(ref.request_id);
+        ensure(
+            !reserved || !['CONSULT', 'RECOVER_CONSULTATION'].includes(String(row.task)),
+            'WORKFLOW_EFFECT_UNCERTAIN',
+        );
+    }
+    if (args.disposition === 'unknown' && row.status === 'UNCERTAIN')
+        return { decision: 'RECONCILE_REQUIRED', history: compact(db, workflowId), can_dispatch: false };
+    const updated = Number(state.revision) + 1;
+    db.prepare(
+        'UPDATE workflow_attempts SET status=?,revision=?,resolution=?,updated_at=? WHERE workflow_id=? AND handoff_id=?',
+    ).run(
+        args.disposition === 'not_run' ? 'NOT_RUN' : 'UNCERTAIN',
+        updated,
+        args.evidence ? String(args.evidence) : null,
+        Date.now(),
+        workflowId,
+        String(args.handoff_id),
+    );
+    db.prepare('UPDATE investigations SET revision=?,updated_at=? WHERE id=?').run(updated, Date.now(), workflowId);
+    return {
+        decision: args.disposition === 'not_run' ? 'RECONCILED' : 'RECONCILE_REQUIRED',
+        history: compact(db, workflowId),
+        can_dispatch: false,
+    };
+}
+function readContext(db: DatabaseSync, workflowId: string, args: Fields) {
+    keys(args, ['workflow_id', 'handoff_id', 'agent']);
+    const flow = run(db, workflowId);
+    const { row, handoff } = attempt(db, workflowId, args.handoff_id);
+    ensure(args.agent === row.agent || args.agent === 'agent-root', 'WORKFLOW_AGENT');
+    const packet = {
+        handoff,
+        intake: object(flow.intake),
+        inputs: inputs(db, workflowId, JSON.parse(String(row.inputs))),
+        ...(row.receipt && { result: object(row.receipt) }),
+    };
+    canonical(packet);
+    return { decision: 'CONTEXT', context: packet, attempt_status: row.status, can_dispatch: false };
+}
+function receiptMessage(receipt: Fields) {
+    return stringify({ receipt: JSON.parse(canonical(receipt)) as unknown }, { lineWidth: 0 });
+}
+function submit(db: DatabaseSync, workflowId: string, args: Fields, check: Check) {
+    keys(args, ['workflow_id', 'handoff_id', 'receipt', 'summary']);
+    ensure(isRecord(args.receipt), 'WORKFLOW_RECEIPT');
+    ensure(
+        args.summary === undefined || (typeof args.summary === 'string' && args.summary.length <= 1600),
+        'WORKFLOW_SUMMARY',
+    );
+    const { row, handoff } = attempt(db, workflowId, args.handoff_id);
+    const receiptHash = hash(args.receipt);
+    if (row.receipt_sha256) {
+        ensure(row.receipt_sha256 === receiptHash, 'WORKFLOW_RESULT_CONFLICT');
+        return {
+            decision: 'RESULT_STORED',
+            result_ref: reference(workflowId, row),
+            summary: row.summary,
+            can_dispatch: false,
+            replayed: true,
+        };
+    }
+    sameContract(db, workflowId);
+    const state = snapshot(db, workflowId)!;
+    ensure(
+        ['RESERVED', 'UNCERTAIN'].includes(String(row.status)) && row.revision === state.revision,
+        'WORKFLOW_ATTEMPT_INACTIVE',
+    );
+    const checked = check({
+        operation: 'validate_receipt',
+        handoff,
+        selected_agent: row.agent,
+        message: receiptMessage(args.receipt),
+    });
+    if (checked.decision.startsWith('INVALID_')) return checked;
+    canonical({
+        handoff,
+        intake: object(run(db, workflowId).intake),
+        inputs: inputs(db, workflowId, JSON.parse(String(row.inputs))),
+        result: args.receipt,
+    });
+    db.prepare(
+        "UPDATE workflow_attempts SET receipt=?,receipt_sha256=?,summary=?,status='RESULT_READY',updated_at=? WHERE workflow_id=? AND handoff_id=?",
+    ).run(
+        canonical(args.receipt),
+        receiptHash,
+        String(args.summary ?? ''),
+        Date.now(),
+        workflowId,
+        String(args.handoff_id),
+    );
+    return {
+        decision: 'RESULT_STORED',
+        result_ref: { workflow_id: workflowId, handoff_id: args.handoff_id, sha256: receiptHash },
+        summary: args.summary ?? '',
+        can_dispatch: false,
+    };
+}
+function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check) {
+    keys(args, [
+        'workflow_id',
+        'revision',
+        'selected_agent',
+        'result_ref',
+        'gaps_resolved',
+        'handoff',
+        'message',
+        'summary_redundant',
+        'review_decision',
+        'checkpoint',
+    ]);
+    revision(args.revision);
+    if ('review_decision' in args) {
+        sameContract(db, workflowId);
+        ensure(
+            !db.prepare('SELECT 1 FROM workflow_attempts WHERE workflow_id=? AND ' + active).get(workflowId),
+            'WORKFLOW_ATTEMPT_ACTIVE',
+        );
+        review(db, workflowId, args, snapshot(db, workflowId), check);
+        return { decision: 'RECORDED', history: compact(db, workflowId), can_dispatch: false };
+    }
+    let ref = args.result_ref;
+    if (ref === undefined) {
+        ensure(validHandoff(args.handoff) && typeof args.message === 'string', 'WORKFLOW_RESULT_REF');
+        const existing = attempt(db, workflowId, args.handoff.id);
+        ensure(isDeepStrictEqual(existing.handoff, args.handoff), 'WORKFLOW_HANDOFF');
+        let receipt: Fields | undefined;
+        const verified = check(
+            {
+                operation: 'validate_receipt',
+                handoff: args.handoff,
+                selected_agent: args.selected_agent,
+                message: args.message,
+                ...(args.summary_redundant !== undefined && { summary_redundant: args.summary_redundant }),
+            },
+            (item) => {
+                receipt = item;
+            },
+        );
+        if (verified.decision.startsWith('INVALID_')) return verified;
+        ensure(receipt, 'WORKFLOW_RECEIPT');
+        const saved = submit(db, workflowId, { workflow_id: workflowId, handoff_id: args.handoff.id, receipt }, check);
+        ensure('result_ref' in saved, 'WORKFLOW_RECEIPT');
+        ref = saved.result_ref;
+    } else ensure(!('handoff' in args || 'message' in args || 'summary_redundant' in args), 'WORKFLOW_INPUT');
+    ensure(
+        isRecord(ref) &&
+            Object.keys(ref).length === 3 &&
+            ref.workflow_id === workflowId &&
+            typeof ref.sha256 === 'string' &&
+            digestPattern.test(ref.sha256),
+        'WORKFLOW_RESULT_REF',
+    );
+    const { row, handoff } = attempt(db, workflowId, ref.handoff_id);
+    ensure(
+        row.receipt_sha256 === ref.sha256 && args.selected_agent === row.agent && row.receipt,
+        'WORKFLOW_RESULT_REF',
+    );
+    const receipt = object(row.receipt);
+    const message = receiptMessage(receipt);
+    let checked = check({ operation: 'validate_receipt', handoff, selected_agent: args.selected_agent, message });
+    if (checked.decision.startsWith('INVALID_')) return checked;
+    // A failed publisher response cannot establish that no external effect occurred.
+    // Consume the observed return, but permit only a correlated read-back attempt.
+    if (
+        ['APPLY', 'PUBLISH_PR', 'RECONCILE_PR', 'RECONCILE_PUBLICATION'].includes(String(handoff.task)) &&
+        ['STOP', 'CHECK_GAPS'].includes(checked.decision)
+    )
+        checked = { ...checked, decision: 'RECONCILE_ONLY' };
+    if (handoff.to === 'notebooklm-consultant' && checked.decision === 'STOP')
+        checked = { ...checked, decision: 'RECOVER_ONLY' };
+    const state = snapshot(db, workflowId)!;
+    if (
+        row.status === 'COMPLETED' &&
+        !(args.gaps_resolved === true && state.status === 'CHECK_GAPS' && state.last?.handoff_id === row.handoff_id)
+    ) {
+        ensure(args.gaps_resolved === undefined || args.gaps_resolved === true, 'WORKFLOW_INPUT');
+        return { decision: 'REPLAYED', history: compact(db, workflowId), can_dispatch: false, replayed: true };
+    }
+    sameContract(db, workflowId);
+    currentRevision(db, workflowId, args.revision);
+    ensure(
+        row.status === 'RESULT_READY' || (row.status === 'COMPLETED' && args.gaps_resolved === true),
+        'WORKFLOW_ATTEMPT_INACTIVE',
+    );
+    if (row.status === 'RESULT_READY') ensure(row.revision === args.revision, 'WORKFLOW_REVISION');
+    const result = isRecord(receipt.result) ? receipt.result : {};
+    if (handoff.to === 'prompt-engineer' && handoff.task !== 'SELECT_CONTEXT' && checked.decision === 'COMPLETE') {
+        ensure(isRecord(result.prepared_ref), 'WORKFLOW_PREPARATION_REQUIRED');
+        const bound = db
+            .prepare('SELECT * FROM workflow_preparations WHERE workflow_id=? AND request_id=?')
+            .get(workflowId, String(result.prepared_ref.request_id));
+        ensure(
+            bound &&
+                bound.preparation_sha256 === result.prepared_ref.sha256 &&
+                bound.source_receipt_id === result.prepared_ref.source_receipt_id,
+            'WORKFLOW_PREPARATION_REQUIRED',
+        );
+    }
+    storeReceipt(
+        db,
+        workflowId,
+        {
+            workflow_id: workflowId,
+            revision: args.revision,
+            handoff,
+            message,
+            ...(args.gaps_resolved !== undefined && { gaps_resolved: args.gaps_resolved }),
+        },
+        result,
+        checked,
+        check,
+    );
+    db.prepare("UPDATE workflow_attempts SET status='COMPLETED',updated_at=? WHERE workflow_id=? AND handoff_id=?").run(
+        Date.now(),
+        workflowId,
+        String(ref.handoff_id),
+    );
+    return { ...checked, history: compact(db, workflowId), can_dispatch: false };
+}
+
+/** All mutations use one short transaction; no tool, provider or asynchronous work runs under its lock. */
+export function lifecycleAction(root: string, name: string, args: Fields, check: Check): Fields {
+    try {
+        const legacy = name === 'record_workflow' || name === 'resume_workflow';
+        if (legacy) {
+            if (typeof args.workflow_id !== 'string' || !uuid.test(args.workflow_id))
+                return historyAction(root, name, args, check);
+            const durable = withWorkflowDb(
+                root,
+                (db) =>
+                    db.prepare('SELECT contract_sha256 FROM investigations WHERE id=?').get(String(args.workflow_id))
+                        ?.contract_sha256,
+            );
+            if (!durable) return historyAction(root, name, args, check);
+        }
+        const value = withWorkflowDb(root, (db) =>
+            transaction(
+                db,
+                () => {
+                    if (name === 'prepare_workflow' && args.operation === 'start') return start(db, args, check);
+                    id(args.workflow_id);
+                    const workflowId = args.workflow_id;
+                    run(db, workflowId);
+                    switch (name) {
+                        case 'prepare_workflow':
+                            if (args.operation === 'next') return next(db, workflowId, args, check);
+                            if (args.operation === 'reconcile') return reconcile(db, workflowId, args);
+                            throw new LifecycleError('WORKFLOW_OPERATION');
+                        case 'read_workflow_context':
+                            return readContext(db, workflowId, args);
+                        case 'submit_workflow_result':
+                            return submit(db, workflowId, args, check);
+                        case 'record_workflow':
+                            return finish(db, workflowId, args, check);
+                        case 'resume_workflow':
+                            keys(args, ['workflow_id']);
+                            return { decision: 'RESUMED', history: compact(db, workflowId), can_dispatch: false };
+                        default:
+                            throw new LifecycleError('WORKFLOW_OPERATION');
+                    }
+                },
+                name === 'resume_workflow' || name === 'read_workflow_context' ? 'DEFERRED' : 'IMMEDIATE',
+            ),
+        );
+        ensure(value, 'WORKFLOW_STORAGE_REQUIRED');
+        return value;
+    } catch (error) {
+        return {
+            decision: 'INVALID_WORKFLOW',
+            workflow_error:
+                error instanceof LifecycleError || error instanceof WorkflowContractChanged
+                    ? error.message
+                    : 'WORKFLOW_UNAVAILABLE',
+            can_dispatch: false,
+        };
+    }
+}

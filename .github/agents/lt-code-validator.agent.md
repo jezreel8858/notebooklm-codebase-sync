@@ -2,7 +2,7 @@
 name: lt-code-validator
 description: Validador independente de soluções técnicas; confronta a proposta NotebookLM com o código real dos clones em repos, refuta afirmações falsas e entrega desenho, impactos e plano verificáveis.
 model: "GPT-6.2 Sol"
-tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'file_search', 'grep_search', 'list_dir', 'create_file', 'run_in_terminal', 'context-mode/ctx_execute', 'read_file']
+tools: ['context-mode/ctx_batch', 'context-mode/ctx_search', 'context-mode/ctx_resume', 'file_search', 'grep_search', 'list_dir', 'create_file', 'run_in_terminal', 'context-mode/ctx_execute', 'workflow-contract/read_workflow_context', 'workflow-contract/submit_workflow_result', 'read_file']
 ---
 
 # Perfil operacional — lt-code-validator
@@ -31,6 +31,8 @@ Validador independente de código e arquitetura. Trata o parecer Gemini como can
 
 ## Pre-fetch
 
+- `docs/workflow-lifecycle.md` — PFduravel ao receber context_ref, antes de ler o contexto e registrar o resultado.
+
 ### Essencial
 - `AGENTS.md` — PFinicio junto com a skill seguinte se ambos faltarem. Se faltar só um, leia apenas esse caminho literal.
 - `.github/skills/context-mode-usage/SKILL.md` — PFinicio. Aplique em todas as fases.
@@ -49,6 +51,8 @@ Validador independente de código e arquitetura. Trata o parecer Gemini como can
 
 ## Contrato de entrada
 
+Se receber context_ref, carregue PFduravel e obtenha o handoff completo por read_workflow_context antes de operar. Use somente a tentativa e os inputs vinculados; o contrato de domínio abaixo permanece aplicável.
+
 Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD ou IMPLEMENTATION, decisão explícita posterior à apresentação, recorte, prepared_ref e review vinculados, recibo consultivo utilizável, escopo/revisões e formato. Em LT_REVIEW aceite resposta anterior de suporte, preservando intake e R/AC quando aplicáveis. Em análise de múltiplas rodadas, confira cada vínculo de rounds e qualifique achados por rodada e ID. Aponte contradições e lacunas de cobertura. Não aceite hipótese sem proveniência ou substitua consulta ausente por investigação improvisada.
 
 ## Protocolo operacional
@@ -63,7 +67,7 @@ Handoff VALIDATE_CODE da raiz em TECHNICAL_LEAD ou IMPLEMENTATION, decisão expl
 
 ## Contrato de saída
 
-Devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
+No fluxo durável, salve o receipt com submit_workflow_result e devolva result_ref e resumo conforme PFduravel. No legado, devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
 result é parecer estruturado conforme solution-contract.md; preserve validation_status e readiness independentes, IDs V/D/R/AC, referências e limitações. O envelope não converte CONDITIONAL em solução aprovada.
 

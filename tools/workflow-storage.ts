@@ -1,16 +1,19 @@
-import fs from 'node:fs';
 import path from 'node:path';
-import { randomUUID } from 'node:crypto';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
 import { projectRoot } from '../src/shared/project-root.ts';
-import { createWorkflowDb, transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
+import {
+    createWorkflowDb,
+    snapshotWorkflowDb,
+    transaction,
+    upgradeWorkflowDb,
+    withWorkflowDb,
+} from '../src/infrastructure/persistence/workflow-db.ts';
 import { stateSchema, importPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
-import { historySchema } from './workflow-history.ts';
+import { historyMigration, historySchema } from './workflow-schema.ts';
 import { evidenceSchema, importEvidence } from './evidence-storage.ts';
 import { consultationSchema } from './consultation-storage.ts';
 import { importConsultations } from './consultation-import.ts';
-import { runtimeDirectory } from './consultation-paths.ts';
 
 function overview(db: DatabaseSync) {
     return db
@@ -29,7 +32,9 @@ function overview(db: DatabaseSync) {
         (SELECT count(*) FROM investigations) AS investigations,
         (SELECT count(*) FROM investigations WHERE status <> 'END') AS open_investigations,
         (SELECT count(*) FROM agent_receipts) AS receipts,
-        (SELECT count(*) FROM user_decisions) AS decisions`,
+        (SELECT count(*) FROM user_decisions) AS decisions,
+        (SELECT count(*) FROM workflow_attempts) AS workflow_attempts,
+        (SELECT count(*) FROM workflow_attempts WHERE status IN ('RESERVED','RESULT_READY','UNCERTAIN')) AS pending_workflow_attempts`,
         )
         .get();
 }
@@ -56,8 +61,23 @@ export function initializeWorkflowDb(root: string) {
                 );
             }
         }
-        return { storage: 'sqlite', imported: overview(db) };
+        return {
+            storage: 'sqlite',
+            schema: db.prepare('PRAGMA user_version').get()?.user_version,
+            imported: overview(db),
+        };
     });
+}
+
+export function migrateWorkflowDb(root: string) {
+    const upgraded = upgradeWorkflowDb(root, (db) => {
+        db.exec(historyMigration);
+        return overview(db);
+    });
+    if (!upgraded) return initializeWorkflowDb(root);
+    if (!upgraded.upgraded) return { storage: 'sqlite', ...upgraded };
+    const { result, ...details } = upgraded;
+    return { storage: 'sqlite', ...details, counts: result };
 }
 
 export function storageStatus(root: string) {
@@ -84,26 +104,7 @@ function active<T>(root: string, action: (db: DatabaseSync) => T) {
 }
 
 export function backupWorkflowDb(root: string) {
-    return active(root, (db) => {
-        const folder = runtimeDirectory(root, ['.pipeline-runtime', 'backups'], true);
-        const name = 'workflow-' + randomUUID() + '.db';
-        const dest = path.join(folder, name);
-        // VACUUM INTO includes committed WAL pages and leaves the live journal alone.
-        db.prepare('VACUUM INTO ?').run(dest);
-        fs.chmodSync(dest, 0o600);
-        const sqlite = process.getBuiltinModule('node:sqlite') as { DatabaseSync: typeof DatabaseSync };
-        const snapshot = new sqlite.DatabaseSync(dest, { readOnly: true });
-        try {
-            if (
-                snapshot.prepare('PRAGMA integrity_check').get()?.integrity_check !== 'ok' ||
-                snapshot.prepare('PRAGMA foreign_key_check').get()
-            )
-                throw new Error('Falha ao verificar cópia local.');
-        } finally {
-            snapshot.close();
-        }
-        return { backup: '.pipeline-runtime/backups/' + name, verified: true };
-    });
+    return active(root, (db) => snapshotWorkflowDb(root, db));
 }
 
 /** Only disposable, reproducible data is eligible. No cascade to a journal, catalog, or decision. */
@@ -132,7 +133,7 @@ function run(args: string[]) {
     const root = args[0] === '--root' && args[1] ? path.resolve(args.splice(0, 2)[1]!) : projectRoot;
     const [command, days, flag] = args;
     if (args.length === 1) {
-        if (command === 'migrate') return initializeWorkflowDb(root);
+        if (command === 'migrate') return migrateWorkflowDb(root);
         if (command === 'status') return storageStatus(root);
         if (command === 'backup') return backupWorkflowDb(root);
     }
