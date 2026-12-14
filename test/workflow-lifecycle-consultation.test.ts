@@ -11,6 +11,7 @@ import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { workflowServer } from '../tools/workflow-mcp.ts';
+import { buildPack, evidenceInbox } from '../tools/evidence-pack.ts';
 import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
 import { blockedConsultationReceipt, preparationReceipt } from '../tools/preparation-receipt.ts';
 import {
@@ -203,8 +204,16 @@ function beforePreparation(t: TestContext, pinned: Fields = scope, draft: Fields
 
 function throughPreparation(t: TestContext) {
     const context = beforePreparation(t, scope, scope, true);
-    const { prompt, promptBinding, rpc, accept, publish } = context;
-    const ready = publish();
+    return { ...context, ...reserveConsultation(context, context.prompt, context.publish()) };
+}
+
+function reserveConsultation(
+    context: ReturnType<typeof harness>,
+    prompt: Fields,
+    ready: ReturnType<typeof prepareConsultation>,
+) {
+    const { rpc, accept } = context;
+    const promptBinding = binding(prompt);
     const yaml = preparationReceipt(ready, promptBinding.handoff_id, 'REFINE_PROMPT');
     const prepared = accept(prompt, receiptFromYaml(yaml), 'COMPLETE');
     assert.deepEqual(object(prepared.history).prepared_ref, ready.prepared_ref);
@@ -225,8 +234,227 @@ function throughPreparation(t: TestContext) {
         delete: async () => assert.fail('unexpected source deletion'),
         get: async () => assert.fail('unexpected source download'),
     };
-    return { ...context, consultation, consultant, ref: ready.prepared_ref, remote };
+    return { consultation, consultant, ref: ready.prepared_ref, remote };
 }
+
+test('abbreviated Jira triage and optional truncated image reach a bound LT consultation and stop at G11', async (t) => {
+    const context = harness(t);
+    const { rpc, directory, accept } = context;
+    const key = 'DEMO-125';
+    const original = 'Identifique o problema no Jira DEMO-125 e proponha uma solução técnica.';
+    const start_key = randomUUID();
+    const bad = rpc('prepare_workflow', {
+        operation: 'start',
+        start_key,
+        payload: { objective: original, sources: ['Jira: ' + key], delivery_mode: 'CHAT' },
+    });
+    assert.equal(bad.workflow_error, 'WORKFLOW_INTAKE');
+    assert.equal(bad.field, 'payload.request');
+    assert.equal(bad.can_dispatch, false);
+    const router = rpc('prepare_workflow', { operation: 'start', start_key, payload: { request: original } });
+    const { workflow_id } = binding(router);
+    const next = (stage: Fields) =>
+        rpc('prepare_workflow', { operation: 'next', workflow_id, revision: revision(stage) });
+    const routed = accept(
+        router,
+        envelope(binding(router), 'agent-router', 'CLASSIFY_INTENT', {
+            router: 'agent-router',
+            status: 'READY',
+            route_id: 'LT_EXTERNAL_NOTEBOOK',
+            delivery_mode: 'CHAT',
+            objective: 'Propor solução técnica para o bug.',
+            output_requirements: { requirements: ['Identificar o problema', 'Propor solução técnica'] },
+            scope: { sources: ['Jira: ' + key], repositories: [], target_hints: [], discover_integrations: false },
+        }),
+        'COMPLETE',
+    );
+    const discovery = next(routed);
+    const workflow = 'TECHNICAL_LEAD';
+    const work_item = { key, type: 'BUG', title: 'Teste sintético', source: 'JIRA' };
+    const origin_ref = key + ':description';
+    const summary = 'Etapa de teste registrada.';
+    const partial = envelope(
+        binding(discovery),
+        'source-discovery',
+        'DISCOVER',
+        {
+            workflow,
+            status: 'PARTIAL',
+            objective: original,
+            sources: [{ type: 'JIRA', reference: key }],
+            findings: [{ id: 'F01', kind: 'REPORTED', statement: 'Sintoma descrito no texto.', origin_ref }],
+            attachments: {
+                discovered: 1,
+                analyzed: 0,
+                omitted: 1,
+                items: [
+                    {
+                        id: 'ATT01',
+                        issue: key,
+                        attachment_id: '77',
+                        materiality: 'OPTIONAL',
+                        status: 'OMITTED',
+                        image: { download: 'DOWNLOADED', visual: 'TRUNCATED' },
+                        reason: 'Ilustração não verificada.',
+                    },
+                ],
+            },
+            intake: {
+                workflow,
+                work_item,
+                objective: original,
+                jira_retrieval: { status: 'PARTIAL', calls: 2, items_read: [key], missing_or_omitted: ['ATT01'] },
+                requirements: [{ id: 'R01', description: 'Regra relatada.', origin: 'JIRA', origin_ref }],
+                acceptance: [],
+            },
+            limitations: ['Imagem não verificada.'],
+        },
+        'partial',
+    );
+    const waiting = accept(discovery, { ...partial, summary }, 'CHECK_GAPS');
+    assert.equal(revision(waiting), 4);
+    const assessment = { workflow_id, revision: 4, gaps_resolved: true };
+    assert.equal(rpc('record_workflow', { ...assessment, revision: 3 }).workflow_error, 'WORKFLOW_RESULT_REF');
+    const assessed = rpc('record_workflow', assessment);
+    assert.equal(assessed.decision, 'COMPLETE');
+    assert.equal(assessed.can_dispatch, false);
+    assert.equal(rpc('record_workflow', assessment).decision, 'REPLAYED');
+    const first = next(assessed);
+    const readPrompt = (stage: Fields) =>
+        object(rpc('read_workflow_context', { ...binding(stage), agent: 'prompt-engineer' }).context);
+    const packet = readPrompt(first);
+    const payload = object(object(packet.handoff).payload);
+    assert.equal(payload.request, original);
+    assert.equal(payload.refinement_round, 1);
+    assert.deepEqual(payload.clarification_history, []);
+    assert.equal(object(payload.scope).issue_key, key);
+    assert.equal(object(payload.scope).discover_integrations, false);
+    assert.equal(object(payload.scope).revision, null);
+    assert.equal(object(payload.scope).environment, null);
+    assert.equal(object(payload.output_requirements).format, null);
+    assert.deepEqual(object(payload.output_requirements).requirements, [
+        'Identificar o problema',
+        'Propor solução técnica',
+    ]);
+    assert(Array.isArray(packet.inputs));
+    assert.deepEqual(object(packet.inputs[1]).receipt, partial);
+    // Assessing textual sufficiency does not answer the developer's omission question.
+    const pending = accept(
+        first,
+        envelope(
+            binding(first),
+            'prompt-engineer',
+            'REFINE_PROMPT',
+            {
+                status: 'NEEDS_CLARIFICATION',
+                question: null,
+                refinement_round: 1,
+                clarification: {
+                    question: 'Prosseguir sem a imagem?',
+                    reason: 'Imagem truncada.',
+                    missing: 'Aceite da limitação.',
+                },
+            },
+            'pending',
+        ),
+        'WAIT_FOR_ANSWER',
+    );
+    assert.equal(next(pending).can_dispatch, false);
+    const user_answer = 'Sim, prossiga com o relato textual sem a imagem.';
+    const prompt = rpc('prepare_workflow', {
+        operation: 'next',
+        workflow_id,
+        revision: revision(pending),
+        resolution: 'Omissão opcional aceita no chat.',
+        payload: { user_answer },
+    });
+    const promptBinding = binding(prompt);
+    const resumed = readPrompt(prompt);
+    assert(Array.isArray(resumed.inputs));
+    assert.deepEqual(object(resumed.inputs[1]).receipt, partial);
+    const continued = object(object(resumed.handoff).payload);
+    assert.equal(continued.refinement_round, 2);
+    assert(Array.isArray(continued.clarification_history));
+    assert.equal(object(continued.clarification_history[0]).answer, user_answer);
+    const id = allocatePreparation(directory).request_id;
+    const inbox = evidenceInbox(directory, id, true);
+    fs.writeFileSync(
+        path.join(path.dirname(inbox), 'inventory.json'),
+        JSON.stringify({
+            issue: key,
+            request: original,
+            context: 'Sintoma descrito no texto.',
+            items: [
+                { id: 'ATT01', origin: 'jira', attachment: '77', required: false, omit: 'Ilustração não verificada.' },
+            ],
+        }),
+    );
+    const evidence = buildPack(directory, id, 'agent-root', (s) => s);
+    assert.equal(evidence.text_only, true);
+    const catalog_sha256 = saveCatalog(
+        directory,
+        sourceCatalog(notebookId, 'Teste', sources, {}, (s) => s),
+    );
+    const draft = envelope(promptBinding, 'prompt-engineer', 'REFINE_PROMPT', {
+        status: 'READY',
+        mode: 'SOLUTION_ADVISORY',
+        notebook_id: notebookId,
+        route_id: continued.route_id,
+        workflow: continued.workflow,
+        objective: continued.objective,
+        refinement_round: continued.refinement_round,
+        clarification_history: continued.clarification_history,
+        scope: continued.scope,
+        output_requirements: continued.output_requirements,
+        evidence_sha256: evidence.sha256,
+        normalization: { work_item, requirement_ids: ['R01'], acceptance_ids: [] },
+        refinements: [],
+        assumptions: [],
+        limitations: partial.result.limitations,
+        clarification: null,
+        question,
+        source_selection: { catalog_sha256, method: 'ask_questions', groups: [1] },
+    });
+    fs.writeFileSync(
+        path.join(directory, id + '.draft.json'),
+        JSON.stringify({
+            schemaVersion: 1,
+            requestId: id,
+            timeoutSeconds: 30,
+            receipt: draft,
+        }),
+    );
+    const ready = prepareConsultation(
+        directory,
+        id,
+        'agent-root',
+        promptBinding.handoff_id,
+        policy,
+        (s) => s,
+        promptBinding,
+    );
+    assert.equal(ready.output_requirements.format, 'texto');
+    assert.equal(ready.evidence_mode, 'inline');
+    const { consultation, consultant, ref, remote } = reserveConsultation(context, prompt, ready);
+    const response = await runPreparedConsultation(directory, ref, 'agent-root', async () => answer, {
+        targetPolicy: () => policy,
+        workflow: consultant,
+        evidenceRemote: remote,
+        sanitizeReportQuestion: (s) => s,
+    });
+    assert(response.review);
+    const review = accept(
+        consultation,
+        envelope(consultant, 'notebooklm-consultant', 'CONSULT', {
+            status: response.result.status,
+            transport_status: response.result.status,
+            request_id: id,
+            review: response.review,
+        }),
+        'AWAITING_USER_DECISION',
+    );
+    assert.equal(next(review).workflow_error, 'WORKFLOW_WAITING');
+});
 
 test('a permitted notebook and a valid draft still have to match the reserved scope before publication', (t) => {
     for (const pin of [

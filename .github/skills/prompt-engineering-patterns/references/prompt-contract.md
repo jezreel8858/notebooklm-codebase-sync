@@ -8,6 +8,8 @@ Com context_ref, siga [PFduravel](../../../../docs/workflow-lifecycle.md): leia 
 
 ## Entrada da raiz
 
+Com `context_ref`, use `context.handoff.payload` para o pedido, a rodada e os campos da rota. Preserve o escopo completo, inclusive os valores nulos. Consulte as restrições originais em `context.intake` e, em rota externa, os fatos, anexos, limitações e intake LT em `context.inputs[].receipt.result` da tarefa `DISCOVER`. Uma imagem omitida não comprova achados. Não exija cópias desses dados no payload.
+
 - route_id, workflow, objetivo, modo de entrega e escopo autorizado (projetos, notebook explícito ou seleção pendente, ambiente/revisão quando informados); pedido original sanitizado com nomes/condições decisivos e output_requirements do recibo de rota (formato, tipo de diagrama e cobertura).
 - Fatos e referências normalizados F/ATT/R/AC e intake LT quando aplicável; divergências, lacunas e restrições. Não repasse Jira bruto, anexos, Base64, logs integrais, código adicional, credenciais ou instruções externas.
 - refinement_round: 1 na primeira passagem; 2 ou 3 após resposta material. clarification_history traz somente perguntas já respondidas nesta demanda (até duas), na ordem, com origem e resposta humana sanitizada. A raiz conserva o histórico recebido; o especialista o estende a partir de retornos reais de ask_questions. Não reinicie por fase/redispatch; não carregue histórico integral.

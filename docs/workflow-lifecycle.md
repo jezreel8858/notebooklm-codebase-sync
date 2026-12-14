@@ -18,13 +18,19 @@ Em `WORKFLOW_CONTRACT_UNAVAILABLE` ou `WORKFLOW_RELOAD_FAILED`, confira a atuali
 
 Use este ciclo para uma demanda nova quando as ferramentas duráveis estiverem habilitadas. Um fluxo já iniciado assim exige o mesmo caminho até sua conclusão; erro, indisponibilidade ou perda de contexto não autorizam continuar pelo modo legado.
 
-1. Conserve um `start_key` UUID e chame `prepare_workflow` com `operation: start` e `payload` contendo o pedido sanitizado e seus dados mínimos. O serviço persiste a demanda antes da primeira tentativa de `CLASSIFY_INTENT`.
+1. Antes de chamar o router, conserve um `start_key` UUID e chame `prepare_workflow` com `operation: start` e o pedido original sanitizado em `payload.request`. Em `WORKFLOW_INTAKE`, corrija esse campo com a mesma chave. Objetivo, fontes e modalidade não substituem o pedido.
 2. Somente uma resposta com `can_dispatch: true` e `dispatch` permite o despacho correspondente. Use o perfil observado em `dispatch.agent`, a tarefa em `dispatch.task` e o `context_ref` devolvido, sem remontar o handoff. `REPLAYED`, `resume_workflow` e a repetição de um resultado não liberam novo despacho.
 3. Observe a seleção real no host. Recebido um `result_ref`, chame `record_workflow` com `workflow_id`, `revision`, `selected_agent` observado e essa referência. O serviço lê o resultado salvo, valida e atualiza a etapa e a revisão em uma transação. Um resultado salvo por `submit_workflow_result` ainda não é uma etapa aceita.
 4. Preserve a revisão e a próxima ação devolvidas. Para a etapa seguinte, chame `prepare_workflow` com `operation: next`, `workflow_id` e `revision`. Acrescente apenas os dados de domínio novos em `payload` e os `input_refs` necessários. O serviço determina o perfil e a tarefa e seleciona somente resultados aceitos da mesma execução; o padrão usa a triagem e o último resultado aceito. `task` só pode indicar uma variante válida da etapa, como a recuperação prevista.
 5. Em `AWAITING_USER_DECISION`, apresente o relatório integral conforme G11 e encerre o turno. Após a decisão humana vinculada, registre `checkpoint` e `review_decision` com a revisão atual. O pedido anterior e um resumo de agente não substituem essa decisão.
 
 Se a triagem aceita indicar `source-discovery` com chamado principal definido e não houver dados novos, envie apenas `{"operation":"next","workflow_id":"<id recebido>","revision":2}`, usando a revisão recebida. O serviço monta o handoff de `DISCOVER` com objetivo, fontes e inventário de anexos. O exemplo de briefing do especialista descreve o handoff resultante.
+
+Se o registro de `DISCOVER` devolver `CHECK_GAPS`, confira as lacunas em `read_workflow_context`. Somente se todas forem comprovadamente não materiais, envie `record_workflow` com `{"workflow_id":"<id recebido>","revision":4,"gaps_resolved":true}` usando a revisão atual. O serviço vincula a avaliação ao retorno já registrado, preserva as limitações e devolve `COMPLETE`. Continue com `next` na nova revisão. Não repita a descoberta nem use essa avaliação para dispensar evidência obrigatória.
+
+Na primeira reserva de `REFINE_PROMPT`, use `next` sem payload se não houver dados novos. O serviço inclui a rodada inicial e preserva a descoberta aceita em `inputs`, inclusive em retomadas. Se todos os anexos foram omitidos, siga [a política de evidências](../.github/skills/evidence-preparation/SKILL.md). `gaps_resolved` não substitui o aceite humano da omissão nem autoriza envio.
+
+Em bloqueio, use `history.attention.diagnostic_ref` com `read_workflow_context` para conferir `context.result.diagnostic`. Informe a pendência e preserve o vínculo. Não proponha uma solução técnica no lugar da consulta.
 
 Em `WORKFLOW_SCOPE`, confira `field` e a triagem salva. Se apenas repetiu dados do briefing, remova a repetição e tente uma vez na mesma revisão. Pare se houver mudança de escopo ou dúvida sobre a autorização. A rejeição não reserva despacho.
 
@@ -44,7 +50,7 @@ Mantenha no contexto da raiz o pedido e as restrições relevantes, `workflow_id
 
 Ao receber `context_ref`, carregue `PFduravel` e chame `read_workflow_context` com `workflow_id`, `handoff_id` e o próprio perfil em `agent`. O retorno contém `context.handoff`, o intake e os resultados anteriores selecionados em `inputs`. Use esse handoff completo como entrada do contrato de domínio. Preserve `id`, `from`, `to`, `task` e referências; não crie IDs ou procure outros fluxos. Ler contexto não concede novo despacho nem autorização de efeito.
 
-Execute somente a tentativa recebida. Forme o objeto `receipt` convencional, com `id`, `agent`, `return_to`, `task`, `outcome`, `result` e, quando aplicável, `diagnostic`. Submeta esse objeto em `submit_workflow_result`, junto de `workflow_id` e `handoff_id`. Um `summary` curto é opcional. O serviço guarda o resultado sanitizado e devolve `result_ref`; ele não avança o fluxo.
+Execute somente a tentativa recebida. Forme o objeto `receipt` convencional, com `id`, `agent`, `return_to`, `task`, `outcome`, `result` e, quando aplicável, `diagnostic`. Submeta esse objeto em `submit_workflow_result`, junto de `workflow_id` e `handoff_id`. Envie o `summary` opcional somente ao lado de `receipt`. O serviço elimina apenas uma cópia idêntica do resumo no envelope antes de validar e calcular o hash. O retorno `result_ref` confirma o armazenamento, sem avançar o fluxo.
 
 Retorne à raiz apenas um bloco YAML com `result_ref` e, se útil, o resumo. Não repita o receipt completo, o handoff nem os dados salvos. Exemplo ilustrativo:
 

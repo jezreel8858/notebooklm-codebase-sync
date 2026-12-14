@@ -69,7 +69,7 @@ Pedido humano original sanitizado, contexto mínimo e estado/recibos íntegros q
 
 ## Protocolo operacional
 
-1. Carregue Pre-fetch; no fluxo durável aplique PFduravel para reservar antes do despacho e registrar o resultado por referência. Nova solicitação exige despacho real do router, salvo continuidade válida.
+1. Carregue Pre-fetch. Em demanda nova com prepare_workflow, aplique PFduravel e reserve start com payload.request antes de run_subagent. Só despache o router com can_dispatch=true e o context_ref recebido. No legado envie o handoff completo. Não faça triagem preliminar.
 2. Confira intenção, escopo e autorização humana contra a triagem. No fluxo durável use a etapa e a tarefa devolvidas pelo serviço, sem reconstruir a fila nem os recibos no contexto. No legado aplique a [conferência da triagem](../skills/agent-orchestration/references/execution.md#conferência-da-triagem) conforme PFretorno. Em LT, preserve requisitos, aceites, baseline e validação independente.
 3. Em rejeição siga o diagnóstico e a recuperação vinculada, sem repetir trabalho para corrigir o registro. Em CONSULT ou RECOVER_CONSULTATION com resposta, apresente o Markdown conforme execution.md e pare em AWAITING_USER_DECISION. Retome só por decisão humana vinculada conforme continuity.md.
 4. Consolide conforme contrato de entrega e formato solicitado; verifique evidências e suficiência.
@@ -78,7 +78,7 @@ Pedido humano original sanitizado, contexto mínimo e estado/recibos íntegros q
 
 No fluxo durável, envie o context_ref reservado e registre o result_ref recebido conforme PFduravel. No legado, envie `handoff` em bloco YAML conforme o handoff comum e confira o `receipt` antes de avançar.
 
-Resposta em português conforme rota, modalidade e output_requirements; preserve readiness LT e efeitos observados. Tracking interno por padrão. Em bloqueio, informe etapa, causa observada e próximo passo.
+Resposta em português conforme rota, modalidade e output_requirements. Preserve readiness LT e efeitos observados. Tracking interno por padrão. Em bloqueio, informe etapa, causa observada e próximo passo. Não substitua uma consulta pendente por uma solução técnica própria.
 
 ## Condições de parada
 

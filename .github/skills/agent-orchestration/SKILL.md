@@ -19,7 +19,7 @@ Router First (G04) vale inclusive para saudação, reapresentação e novo objet
 
 ## Briefing de rota
 
-Envie um handoff CLASSIFY_INTENT (from: identidade da raiz, to: agent-router), com payload abaixo. Preserve texto original sanitizado e termos técnicos, não uma intenção já classificada. Objetivo/formato são os solicitados literalmente, não invenção do root. Use null para desconhecido; lista vazia não é comprovação de ausência. Exemplo fictício:
+Com prepare_workflow disponível, [reserve antes da primeira delegação](../../../docs/workflow-lifecycle.md#execução-pela-raiz) e envie o context_ref. O exemplo abaixo descreve o handoff CLASSIFY_INTENT, enviado diretamente apenas no legado. Preserve texto original sanitizado e termos técnicos. Objetivo e formato são os solicitados literalmente. Use null para desconhecido. Lista vazia não comprova ausência.
 
 ```yaml
 handoff:
@@ -87,4 +87,4 @@ receipt:
 
 READY significa decisão de roteamento válida, não investigação, execução ou autorização. CLARIFY/CHAT também é decisão válida e contém uma pergunta focal; OUTSIDE_SCOPE indica a incompatibilidade. delivery_target identifica tipo/caminho ou instância/projeto/chave/pai/campos solicitados, nunca payload de escrita. scope preserva identidades informadas e pistas separadas: discover_integrations permite investigar relações somente no notebook/território autorizado, não amplia acesso. output_requirements preserva formato solicitado e condições, inclusive Mermaid/sequenceDiagram; nenhum formato cria efeito de escrita por si só.
 
-A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Retorne o recibo completo em bloco YAML conforme o handoff comum, com apenas a decisão em result. A raiz resolve as etapas pelo catálogo conforme execution.md. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF, NOTEBOOK_CATALOG, OUTSIDE_SCOPE e as rotas do workflow IMPLEMENTATION aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.
+A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Com context_ref, salve o recibo e devolva result_ref. No legado, retorne o recibo completo em bloco YAML conforme o handoff comum, com apenas a decisão em result. A raiz segue o catálogo conforme execution.md. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF, NOTEBOOK_CATALOG, OUTSIDE_SCOPE e as rotas do workflow IMPLEMENTATION aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.

@@ -20,7 +20,11 @@ export const recording = {
     selected_agent: { type: 'string' },
     message: { type: 'string' },
     summary_redundant: { type: 'boolean' },
-    gaps_resolved: { type: 'boolean' },
+    gaps_resolved: {
+        type: 'boolean',
+        description:
+            'Após CHECK_GAPS de DISCOVER já registrado, use true com workflow_id e revision somente se as lacunas forem comprovadamente não materiais.',
+    },
     review_decision: { type: 'string', enum: decisions },
     checkpoint: { type: 'string' },
     result_ref: { type: 'object' },
@@ -30,7 +34,7 @@ export const historyTools = [
     {
         name: 'record_workflow',
         description:
-            'Confere como validate_receipt e grava projeção local, ou registra decisão G11 com checkpoint. Sem autorização de efeitos.',
+            'Registre o retorno com workflow_id, revision, selected_agent observado e result_ref. Avaliação posterior de lacunas usa gaps_resolved. Decisão G11 exige checkpoint. Sem autorização de efeitos.',
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true },
         inputSchema: {
             type: 'object',

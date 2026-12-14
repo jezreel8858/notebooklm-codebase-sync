@@ -188,7 +188,11 @@ test('resume selects the latest receipt by revision even if the clock moves back
     for (const state of [history(recorded), history(f.resume(prepared))]) {
         assert.deepEqual(state.result_ref, saved.result_ref);
         assert.equal(state.summary, saved.summary);
-        assert.deepEqual(state.attention, {});
+        const diagnostic_ref = { ...ref(prepared), agent: 'agent-root' };
+        assert.deepEqual(state.attention, { diagnostic_ref });
+        assert(!JSON.stringify(state).includes('MISSING_INPUT'));
+        const context = fields(f.call('read_workflow_context', diagnostic_ref).context);
+        assert.equal(fields(fields(context.result).diagnostic).code, 'MISSING_INPUT');
     }
 });
 
@@ -362,7 +366,7 @@ test('a blocked initial router can retry and the accepted routing result supplie
     assert.equal(prepared.decision, 'PREPARED', JSON.stringify(prepared));
     const packet = f.call('read_workflow_context', ref(prepared));
     const payload = fields(fields(fields(packet.context).handoff).payload);
-    assert.deepEqual(payload.scope, scope);
+    assert.deepEqual(payload.scope, { ...scope, environment: null });
     assert.equal(payload.objective, 'Objetivo aceito.');
 });
 
@@ -791,6 +795,24 @@ test('inline recording uses the reserved context and supports replay after losin
     );
 });
 
+test('only the identical tool summary can be removed before envelope validation, hashing and replay', (t) => {
+    const f = fixture(t);
+    const started = f.start();
+    const canonical = receipt(started);
+    const summary = 'Triagem pronta.';
+    const { workflow_id, handoff_id } = ref(started);
+    const save = (value: Fields) =>
+        f.call('submit_workflow_result', { workflow_id, handoff_id, receipt: value, summary });
+    assert.equal(save({ ...canonical, summary: 'Diferente.' }).workflow_error, 'WORKFLOW_SUMMARY');
+    assert.equal(f.submit(started, { ...canonical, summary }).workflow_error, 'WORKFLOW_SUMMARY');
+    assert.equal(save({ ...canonical, summary, extra: true }).code, 'RECEIPT_SHAPE');
+    const stored = save({ ...canonical, summary });
+    const replay = save(canonical);
+    assert.equal(replay.replayed, true);
+    assert.deepEqual(replay.result_ref, stored.result_ref);
+    assert.equal(save({ ...canonical, summary, outcome: 'partial' }).workflow_error, 'WORKFLOW_RESULT_CONFLICT');
+});
+
 test('a second gap assessment accepts the recorded discovery without a new dispatch', (t) => {
     const f = fixture(t);
     const contract = fs.readFileSync(
@@ -804,7 +826,8 @@ test('a second gap assessment accepts the recorded discovery without a new dispa
     const input = fields(fields(fields(parse(sent[1])).handoff).payload);
     const output = fields(fields(parse(returned[1])).receipt);
     const scope = { issue_key: input.issue_key, sources: input.sources };
-    const discovery = f.next(f.complete(f.start(), ready({ route_id: 'LT_EXTERNAL_NOTEBOOK', scope })));
+    const route = () => f.next(f.complete(f.start(), ready({ route_id: 'LT_EXTERNAL_NOTEBOOK', scope })));
+    const discovery = route();
     const saved = f.submit(discovery, { ...output, id: ref(discovery).handoff_id });
     assert.equal(saved.decision, 'RESULT_STORED', JSON.stringify(saved));
     const args = f.finishArgs(discovery, saved);
@@ -812,9 +835,62 @@ test('a second gap assessment accepts the recorded discovery without a new dispa
     assert.equal(history(waiting).status, 'CHECK_GAPS');
     const resolved = { ...args, revision: history(waiting).revision, gaps_resolved: true };
     const accepted = f.call('record_workflow', resolved);
+    assert.equal(accepted.decision, 'COMPLETE');
     assert.equal(history(accepted).status, 'prompt-engineer');
     assert.equal(f.call('record_workflow', resolved).decision, 'REPLAYED');
     assert.equal(history(f.resume(discovery)).completed_stages, 2);
+    const first = f.next(accepted);
+    const stopped = f.complete(first, null, 'blocked');
+    const retried = f.next(stopped, {}, 'Corrigido antes de publicar.');
+    const packet = fields(f.call('read_workflow_context', ref(retried)).context);
+    assert(Array.isArray(packet.inputs));
+    assert.deepEqual(
+        packet.inputs.map((item: unknown) => fields(item).handoff_id),
+        ['T1-1-1', 'T1-2-2', 'T1-3-3'],
+    );
+    assert.equal(f.payload(retried).refinement_round, 1);
+
+    const required = route();
+    const material = fields(output.result);
+    const items = fields(material.attachments).items;
+    assert(Array.isArray(items));
+    fields(items[0]).materiality = 'REQUIRED';
+    const blocked = f.complete(required, material, 'partial');
+    assert.equal(blocked.code, 'REQUIRED_ATTACHMENT');
+    const { workflow_id, revision } = history(blocked);
+    assert.equal(
+        f.call('record_workflow', { workflow_id, revision, gaps_resolved: true }).workflow_error,
+        'WORKFLOW_RESULT_REF',
+    );
+    assert.equal(history(f.resume(required)).status, 'STOP');
+});
+
+test('a pre-publication retry preserves the original request and prior answers without granting extra rounds', (t) => {
+    const f = fixture(t);
+    const scope = { repositories: ['original'], revision: 'main', environment: 'test' };
+    const routed = f.complete(f.start(), ready({ scope }));
+    assert.equal(f.next(routed, { request: 'Outro objetivo.' }).workflow_error, 'WORKFLOW_SCOPE');
+    assert.equal(f.next(routed, { refinement_round: 2 }).workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    assert.equal(f.next(routed, { clarification_history: [{}] }).workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    const first = f.next(routed, { request, refinement_round: 1, clarification_history: [] });
+    assert.deepEqual(f.payload(first).scope, scope);
+    const answer = {
+        handoff_id: ref(first).handoff_id,
+        channel: 'ask_questions',
+        question: 'Qual fluxo?',
+        answer: 'Login',
+    };
+    const stopped = f.complete(
+        first,
+        { status: 'BLOCKED', refinement_round: 2, clarification_history: [answer] },
+        'blocked',
+    );
+    assert.equal(f.next(stopped, { clarification_history: [] }, 'Retomar').workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    const second = f.next(stopped, {}, 'Acesso restabelecido.');
+    assert.deepEqual(f.payload(second).clarification_history, [answer]);
+    assert.equal(f.payload(second).refinement_round, 2);
+    const invalid = f.complete(second, { status: 'BLOCKED', clarification_history: [] }, 'blocked');
+    assert.equal(f.next(invalid, {}, 'Retomar').workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
 });
 
 test('implementation is pinned to the plan accepted from code validation', (t) => {
