@@ -147,18 +147,21 @@ async function main(): Promise<void> {
         if (args.length || !process.stdin.isTTY || !process.stdout.isTTY)
             throw new PreparationError('OPERATOR_ONLY', 'Use somente no terminal interativo privado, sem argumentos.');
         const env = loadEnvFile(path.join(projectRoot, '.env'));
-        return suggestNotebookPolicy(consultationNlm(), createDiagnosticSanitizer(env.secrets));
+        const sanitize = createDiagnosticSanitizer(env.secrets);
+        return suggestNotebookPolicy(consultationNlm(sanitize), sanitize);
     }
     if (name && (name === 'prepare-context' || catalogCommands.includes(name))) {
         const env = loadEnvFile(path.join(projectRoot, '.env'));
+        // Keep masked stderr for internal failure classification. Only the category reaches the catalog message.
+        const sanitize = createDiagnosticSanitizer(env.secrets);
         const options = {
             directory: consultationsDirectory(
                 projectRoot,
                 name !== 'catalog-page' && (name !== 'prepare-context' || !args.length),
             ),
             policy: consultationTargetPolicy(process.env),
-            run: consultationNlm(),
-            sanitize: createDiagnosticSanitizer(env.secrets),
+            run: consultationNlm(sanitize),
+            sanitize,
             stateFile: path.resolve(projectRoot, process.env.CONSULT_STATE_FILE || '.pipeline-state.json'),
             descriptions: process.env.CONSULT_NOTEBOOK_DESCRIPTIONS,
             preflight: preflightBrowser,

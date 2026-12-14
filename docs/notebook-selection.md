@@ -29,7 +29,9 @@ Não publique configurações, títulos reais, catálogos ou respostas em issues
 
 Login e catálogo usam o mesmo resolvedor de executável do projeto e o mesmo armazenamento da CLI. Mantenha a configuração local confiável. Quando existe `pipeline.config.ts`, o helper carrega `runtime.binaries.nlm` relativo ao `baseDir` como no login. Sem esse arquivo, usa `NLM_BIN` ou `nlm`. Um caminho personalizado inválido interrompe a operação. O login pode validar a conta mesmo quando uma chamada posterior falha ou a política local permite menos notebooks.
 
-As listagens admitem uma segunda tentativa apenas para falha transitória reconhecida, dentro dos mesmos 30 segundos no total. O helper não repete a geração de resumos. Preserve o código e a fase, sem compartilhar saída bruta, títulos ou dados da conta.
+Cada listagem de notebooks ou fontes, inclusive em `prepare-context`, admite até 60 segundos por processo e 120 segundos no total, incluindo a espera entre tentativas. O helper só inicia uma segunda tentativa após o encerramento da primeira, se a falha for transitória e ainda houver tempo. O encerramento do processo pode acrescentar tempo. A geração de resumos continua com uma única tentativa de até 30 segundos.
+
+Em `CATALOG_TIMEOUT`, `origem=processo` indica que o helper atingiu o prazo do último processo. `origem=cli` indica que a própria CLI informou um timeout. `origem=total` indica que o orçamento da listagem se esgotou ou não comportava a espera para tentar de novo. `decorrido_ms` mede a operação até o erro e `limite_ms` é o prazo dado ao último processo. Preserve código, etapa, origem, tentativas e tempos sem compartilhar saída bruta, títulos ou dados da conta.
 
 Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` compara os IDs dessa mesma listagem com os do perfil do Chrome antes de apresentar as opções. Se faltarem linhas, o diagnóstico expande temporariamente grupos de fontes reconhecidos e depois restaura a visualização. Fecha o navegador sem alterar fontes, conversa ou rascunhos. A listagem simples e a paginação local dispensam o navegador. O helper de consulta reconfere o inventário e exige conversa vazia antes do envio.
 
@@ -38,7 +40,8 @@ Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` com
 | `CATALOG_AUTH` ou `CATALOG_PROFILE` | Confira perfil e diretório de dados. Para falha de autenticação, use `npm run nlm:login` no terminal do projeto. |
 | `CATALOG_FORBIDDEN` | Confira o acesso da conta ao serviço. |
 | `CATALOG_STARTUP`, `CATALOG_LOCAL`, `CATALOG_CLI` ou `CATALOG_FORMAT` | Confira configuração, permissões e `npm run --silent nlm -- notebook list --help`. |
-| `CATALOG_NETWORK`, `CATALOG_TLS` ou `CATALOG_TIMEOUT` | Confira rede, proxy, certificado e disponibilidade. |
+| `CATALOG_NETWORK` ou `CATALOG_TLS` | Confira rede, proxy e certificado. |
+| `CATALOG_TIMEOUT` | Confira a origem e os tempos acima. Verifique conectividade e disponibilidade antes de retomar. O timeout por si só não comprova sessão expirada. |
 | `CATALOG_RATE_LIMIT` ou `CATALOG_SERVICE` | Aguarde a normalização do serviço. |
 | `CATALOG_UNAVAILABLE` | Confira os metadados e as permissões dos arquivos do catálogo. |
 | `CATALOG_CANCELLED` | Retome somente a pedido do desenvolvedor. |

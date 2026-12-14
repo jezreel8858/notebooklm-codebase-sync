@@ -19,7 +19,7 @@ import type { PreparedReference } from './consultation-preparation.ts';
 import type { EvidencePack } from './evidence-pack.ts';
 import { saveOnce } from './evidence-jira.ts';
 
-async function projectRunner() {
+async function projectRunner(sanitizeLog: (text: string) => string) {
     const nlm = await resolveProjectNlmExecutable();
     return createCommandRunner({
         baseDir: projectRoot,
@@ -27,16 +27,16 @@ async function projectRunner() {
         signal: new AbortController().signal,
         isInterrupted: () => false,
         logRaw: () => {},
-        sanitizeLog: () => '',
+        sanitizeLog,
         verbose: false,
     });
 }
 
-export function consultationNlm(): NlmCommandRunner {
+export function consultationNlm(sanitizeLog: (text: string) => string = () => ''): NlmCommandRunner {
     // Offline pages, empty policies and journal recovery must not load the pipeline configuration.
     let runner: Promise<ProcessRunner | undefined> | undefined;
     return async (args, budget = 120000) => {
-        runner ??= projectRunner().catch(() => undefined);
+        runner ??= projectRunner(sanitizeLog).catch(() => undefined);
         const run = await runner;
         if (!run) return { code: 1, stdout: '', notStarted: true };
         return run('nlm', args, { quiet: true, timeout: budget });

@@ -419,7 +419,52 @@ test('catalog identifies the failed boundary without leaking the CLI or inferrin
     }
 });
 
-test('only catalog lists recover from transient failures once within the original budget', async (t) => {
+test('a 47.716s notebook list finishes without restarting the evidence build or the list', async (t) => {
+    const { directory, options, calls } = setup(t);
+    let elapsed = 0;
+    t.mock.method(performance, 'now', () => elapsed);
+    const result = await prepareContext(contextInventory(directory), {
+        ...options,
+        run: async (args, budget) => {
+            if (args[0] === 'notebook') {
+                elapsed += Math.min(47_716, budget!);
+                if (budget! <= 47_716) return { code: 1, stdout: '', timedOut: true };
+            }
+            return options.run(args);
+        },
+        preflight: async () => ({ query_submitted: false }),
+    });
+    assert(result.evidence?.text_only && result.notebooks && result.sources);
+    assert.equal(elapsed, 47_716);
+    assert.deepEqual(calls, [
+        ['notebook', 'list', '--json'],
+        ['source', 'list', id, '--json'],
+    ]);
+    loadPack(directory, result.evidence.request_id, 'agent-root', result.evidence.sha256);
+});
+
+test('a full process timeout leaves room for one read within the listing deadline', async (t) => {
+    const { options } = setup(t);
+    const budgets: number[] = [];
+    let elapsed = 0;
+    t.mock.method(performance, 'now', () => elapsed);
+    const list = await catalogCommand('list-notebooks', [], {
+        ...options,
+        run: async (args, budget) => {
+            budgets.push(budget!);
+            if (budgets.length === 1) {
+                elapsed += budget! + 1500; // Includes process teardown and backoff.
+                return { code: 1, stdout: '', timedOut: true };
+            }
+            elapsed += 2000;
+            return options.run(args);
+        },
+    });
+    assert('catalog_sha256' in list);
+    assert.deepEqual(budgets, [60_000, 58_500]);
+});
+
+test('only catalog lists recover from transient failures once within the listing budget', async (t) => {
     const { options } = setup(t);
     const attempts: number[] = [];
     const list = await catalogCommand('list-notebooks', [], {
@@ -432,7 +477,7 @@ test('only catalog lists recover from transient failures once within the origina
     });
     assert('catalog_sha256' in list);
     assert.equal(attempts.length, 2);
-    assert(attempts[0]! <= 30000 && attempts[1]! < attempts[0]!);
+    assert.deepEqual(attempts, [60_000, 60_000]);
     let calls = 0;
     const run = async () => {
         calls++;
@@ -440,10 +485,42 @@ test('only catalog lists recover from transient failures once within the origina
     };
     await assert.rejects(catalogCommand('list-sources', [list.catalog_sha256, id], { ...options, run }), {
         code: 'CATALOG_TIMEOUT',
+        message: /origem=processo.*tentativas=2.*limite_ms=60000/,
     });
     assert.equal(calls, 2);
-    await assert.rejects(catalogCommand('describe-notebook', [id], { ...options, run }), { code: 'CATALOG_TIMEOUT' });
+    await assert.rejects(catalogCommand('describe-notebook', [id], { ...options, run }), {
+        code: 'CATALOG_TIMEOUT',
+        message: /origem=processo.*tentativas=1.*limite_ms=30000/,
+    });
     assert.equal(calls, 3);
+});
+
+test('prepare-context keeps the evidence receipt and distinguishes CLI and total timeouts without leaking output', async (t) => {
+    let elapsed = 0;
+    t.mock.method(performance, 'now', () => elapsed);
+    for (const cli of [true, false]) {
+        const { directory, options } = setup(t);
+        let attempts = 0;
+        const result = await prepareContext(contextInventory(directory), {
+            ...options,
+            run: async () => {
+                attempts++;
+                elapsed += cli ? 31_000 : 120_000;
+                return { code: 1, stdout: 'private', stderr: cli ? 'httpx.ReadTimeout private' : 'private' };
+            },
+        });
+        assert(result.evidence && !result.notebooks && !result.sources);
+        assert.equal(result.code, 'CATALOG_TIMEOUT');
+        assert.equal(result.stage, 'list-notebooks');
+        assert.deepEqual(result.diagnostic, { phase: 'preparation', submission: 'not_sent' });
+        assert.equal(attempts, cli ? 2 : 1);
+        assert.match(
+            result.message,
+            cli ? /origem=cli.*tentativas=2.*decorrido_ms=62000/ : /origem=total.*tentativas=1.*decorrido_ms=120000/,
+        );
+        assert.doesNotMatch(JSON.stringify(result), /private/);
+        loadPack(directory, result.evidence.request_id, 'agent-root', result.evidence.sha256);
+    }
 });
 
 test('no eligible notebooks avoids the provider and a failed source list never echoes remote diagnostics', async (t) => {

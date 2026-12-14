@@ -329,6 +329,16 @@ else if (cmd === 'source list ${id} --json')
     const remote = catalog('list-sources', page.catalog_sha256, id);
     assert.equal(remote.status, 0, remote.stdout);
     const hash = JSON.parse(remote.stdout).catalog_sha256;
+    fs.writeFileSync(
+        path.join(path.dirname(configured), 'capture.cjs'),
+        "console.error('httpx.ReadTimeout: private-value'); process.exitCode = 1;",
+    );
+    const timeout = catalog('list-notebooks');
+    assert.equal(timeout.status, 1);
+    const error = JSON.parse(timeout.stdout);
+    assert.equal(error.code, 'CATALOG_TIMEOUT');
+    assert.match(error.message, /origem=cli.*tentativas=2/);
+    assert.doesNotMatch(timeout.stdout + timeout.stderr, /private-value|ReadTimeout/);
     fs.writeFileSync(path.join(app.root, 'pipeline.config.ts'), "throw new Error('private-value');");
     const cached = catalog('catalog-page', page.catalog_sha256, '0');
     assert.equal(cached.status, 0, cached.stdout + cached.stderr);

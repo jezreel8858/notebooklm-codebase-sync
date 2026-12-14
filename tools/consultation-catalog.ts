@@ -28,21 +28,47 @@ const failures = {
     NETWORK: 'Falha de conexão. Confira a rede e o proxy.',
     RATE_LIMIT: 'Limite de requisições atingido. Aguarde a liberação do serviço.',
     SERVICE: 'O serviço está indisponível. Retome quando ele se restabelecer.',
-    TIMEOUT: 'O tempo de leitura se esgotou. Confira a conexão e a disponibilidade do serviço.',
+    TIMEOUT: 'O tempo de leitura se esgotou.',
     CANCELLED: 'Leitura cancelada.',
     UNKNOWN: 'A CLI falhou sem indicar uma causa reconhecida. Confira a instalação com npm run doctor.',
 };
 
+// Allow CLI startup and a slow HTTP read without spending the entire listing budget on the first process.
+const catalogReadPolicy = {
+    ...DEFAULT_NLM_READ_POLICY,
+    readMaxAttempts: 2,
+    readTimeoutMs: 60_000,
+    readTotalTimeoutMs: 120_000,
+};
+
 async function readCatalog<T>(run: NlmCommandRunner, args: string[], parse: (stdout: string) => T): Promise<T> {
+    const start = performance.now();
+    let attempts = 0;
+    let lastLimit = 0;
+    let processTimeout = false;
     const read = createNlmCommandRunner({
-        run,
-        policy: { ...DEFAULT_NLM_READ_POLICY, readMaxAttempts: 2, readTotalTimeoutMs: 30_000 },
+        policy: catalogReadPolicy,
+        run: async (command, timeout) => {
+            attempts++;
+            lastLimit = timeout;
+            const result = await run(command, timeout);
+            // The runner also marks an exhausted overall budget as timedOut.
+            processTimeout = result.timedOut === true;
+            return result;
+        },
     });
     const result = await read(args);
     const reason = classifyNlmFailure(result);
     if (reason) {
-        const exit = Number.isSafeInteger(result.code) && !result.notStarted ? ` (exit ${result.code})` : '';
-        throw new PreparationError('CATALOG_' + reason, `Catálogo nlm${exit}. ${failures[reason]}`);
+        const exit =
+            Number.isSafeInteger(result.code) && !result.notStarted && !result.timedOut ? ` (exit ${result.code})` : '';
+        let message = `Catálogo nlm${exit}. ${failures[reason]}`;
+        if (reason === 'TIMEOUT') {
+            const origin = processTimeout ? 'processo' : result.timedOut ? 'total' : 'cli';
+            const elapsed = Math.round(performance.now() - start);
+            message += ` origem=${origin}, tentativas=${attempts}, decorrido_ms=${elapsed}, limite_ms=${lastLimit}.`;
+        }
+        throw new PreparationError('CATALOG_' + reason, message);
     }
     try {
         return parse(result.stdout);
