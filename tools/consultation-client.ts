@@ -156,7 +156,10 @@ export const browserErrors: Readonly<Record<string, readonly [string, string]>> 
         'BROWSER_TURN_CORRELATION',
         'Após tentativa de envio, o novo par de mensagens não pôde ser correlacionado.',
     ],
-    browser_turn_question: ['BROWSER_TURN_QUESTION', 'Pergunta exibida não corresponde à preparação após envio web.'],
+    browser_turn_question: [
+        'BROWSER_TURN_QUESTION',
+        'O adaptador não conseguiu vincular a pergunta exibida à preparação após o clique. Preserve a reserva e use inspect-turn com o ID da preparação, sem reenviar.',
+    ],
     browser_turn_order: ['BROWSER_TURN_ORDER', 'Não foi identificado um único par ordenado de pergunta e resposta.'],
     browser_turn_newness: [
         'BROWSER_TURN_NEWNESS',

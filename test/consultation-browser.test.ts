@@ -437,6 +437,7 @@ test('browser history diagnostics distinguish pre-click rejection from post-clic
         ['browser_history_changed', 'BROWSER_HISTORY_CHANGED'],
         ['browser_prompt_changed', 'BROWSER_PROMPT_CHANGED'],
         ['browser_turn_correlation', 'BROWSER_TURN_CORRELATION'],
+        ['browser_turn_question', 'BROWSER_TURN_QUESTION'],
     ]) {
         const result = normalizeReply(
             { status: 'error', category },
@@ -446,6 +447,7 @@ test('browser history diagnostics distinguish pre-click rejection from post-clic
         assert.equal(result.status, 'BLOQUEADO');
         if (result.status !== 'BLOQUEADO') assert.fail('expected blocked');
         assert.equal(result.code, code);
+        if (code === 'BROWSER_TURN_QUESTION') assert.match(result.message, /inspect-turn.*sem reenviar/);
         assert.equal(result.diagnostic?.submission, 'reply_received');
     }
 });

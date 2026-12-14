@@ -9,7 +9,8 @@ import {
     inspectBrowserTranscript,
     inspectChatLayout,
 } from './consultation-browser-dom.ts';
-import { matchesBrowserInput } from './consultation-browser-core.ts';
+import { compareBrowserQuestion, matchesBrowserInput, queryBrowserChat } from './consultation-browser-core.ts';
+import { literal } from './evidence-content.ts';
 import { sourceControls, sourceIdentityCheck } from './consultation-browser-sources.ts';
 import { browserChat, checkBrowserNotebook } from './consultation-browser-ui.ts';
 import { browserReadiness } from './consultation-browser-preflight.ts';
@@ -135,10 +136,60 @@ test('Chromium DOM smoke: exact source selection and submit guard, cards, unique
     }
 });
 
+// The user card contains Markdown rendered by the site, including the three
+// fenced literals emitted for a text-only investigation with an omitted item.
+const inlineQuestion = [
+    '## Tarefa\nInvestigue.',
+    '# Investigação TEST-123',
+    '## Solicitação',
+    literal('Verifique TEST-123.'),
+    '## Contexto',
+    literal('A ~~~ B\n    C < D'),
+    '## Lacunas',
+    literal('ATT01 omitido.'),
+]
+    .join('\n\n')
+    .replaceAll('\n', '\r\n');
+const inlineCard = user.replace(
+    '<h2>Tarefa</h2><p>Mapeie o fluxo.</p>',
+    '<div class="md3-body-text" role="heading" aria-level="3"><h2>Tarefa</h2><p>Investigue.</p>' +
+        '<h1>Investigação TEST-123</h1><h2>Solicitação</h2><pre><code>Verifique TEST-123.\n</code></pre>' +
+        '<h2>Contexto</h2><pre><code>A ~~~ B\n    C &lt; D\n</code></pre>' +
+        '<h2>Lacunas</h2><pre><code>ATT01 omitido.</code></pre></div>',
+);
+
+async function verifyInlineQuestion(page: SmokePage) {
+    const selectors = browserChatDom;
+    const inspect = (question: string) =>
+        page.locator(selectors.turns).evaluateAll(inspectBrowserTranscript, { selectors, question, diagnostics: true });
+    const observed = await inspect(inlineQuestion);
+    assert.equal(observed.latestQuestionStructure?.code_blocks, 3);
+    const comparison = compareBrowserQuestion(inlineQuestion, observed.latestCandidates);
+    assert(comparison.matching_variants.includes('body_fenced_markdown'));
+    assert(!JSON.stringify(comparison).includes('TEST-123'));
+    for (const different of [
+        inlineQuestion.replace('ATT01', 'ATT02'),
+        inlineQuestion.replace('    C', ' C'),
+        inlineQuestion.replace(/Verifique TEST-123\.|ATT01 omitido\./g, (s) =>
+            s.startsWith('ATT') ? 'Verifique TEST-123.' : 'ATT01 omitido.',
+        ),
+        inlineQuestion.replace('## Contexto', '## Outro'),
+        inlineQuestion.slice(0, -8),
+        inlineQuestion + '\nExtra',
+    ])
+        assert.equal((await inspect(different)).turns[0]?.matchesQuestion, false);
+    await page.setContent(inlineCard.replace('<pre><code>ATT01 omitido.</code></pre>', '<p>ATT01 omitido.</p>'));
+    assert.equal((await inspect(inlineQuestion)).turns[0]?.matchesQuestion, false);
+    await page.setContent(inlineCard.replace('<code>ATT01', '<code class="language-ts">ATT01'));
+    const mixed = inlineQuestion.replace(/~~~\r\nATT01 omitido\.\r\n~~~$/, '```ts\nATT01 omitido.\n```');
+    assert.equal((await inspect(mixed)).turns[0]?.matchesQuestion, true);
+    assert.equal((await inspect(inlineQuestion)).turns[0]?.matchesQuestion, false);
+}
+
 async function verifySubmitSelection(page: SmokePage) {
     const request = {
         notebookId: '11111111-2222-3333-4444-555555555555',
-        question: 'Pergunta de teste',
+        question: inlineQuestion,
         timeoutSeconds: 30,
         sourcePlan: { available: ['one', 'two'], selected: ['one'], temporary: [] },
     };
@@ -179,10 +230,36 @@ async function verifySubmitSelection(page: SmokePage) {
     assert.equal(await page.locator('.from-user-message-card-content').count(), 1);
     assert.equal(await submitted(), 0);
     const chat = browserChat(local, request, 'fresh');
-    assert.equal(await chat.prepare(), 1);
-    await chat.submit();
+    const result = await queryBrowserChat(
+        {
+            ...chat,
+            async submit() {
+                await chat.submit();
+                await page.locator('textarea').fill('');
+                const reply = answer.replace(
+                    'Resposta fundamentada',
+                    'TEST-123<button class="citation-marker"><span aria-label="2: Fonte">2</span></button>' +
+                        '<button class="citation-marker"><mat-icon aria-hidden="true">more_horiz</mat-icon></button> verificado.',
+                );
+                await page
+                    .locator('body')
+                    .evaluate((body, pair) => body.insertAdjacentHTML('afterbegin', pair), inlineCard + reply);
+            },
+        },
+        60_000,
+    );
     assert.equal(await submitted(), 1);
+    assert.equal(result.browser_capture.selected_source_count, 1);
+    assert.equal(result.partial, false);
+    assert(result.answer.includes('TEST-123 [2] verificado.'));
+    assert(!result.answer.includes('more_horiz'));
+    assert(result.answer.includes(diagram));
+    assert.deepEqual(result.references, [
+        { text: '2', label: '2: Fonte' },
+        { text: '1', label: 'Fonte 1' },
+    ]);
     assert.equal(await chat.restoreSources?.(), 'RESTORED');
+    await verifyInlineQuestion(page);
     const changed = browserChat(local, request, 'fresh');
     await changed.prepare();
     await page.locator('input').evaluateAll((elements) => elements.forEach((item) => item.click()), null);

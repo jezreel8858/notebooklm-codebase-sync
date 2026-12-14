@@ -26,6 +26,7 @@ import {
     prepareConsultation as publishPreparation,
     PreparationError,
     readPreparedResult,
+    resolveTurnReference,
     runPreparedConsultation as executePreparation,
 } from '../tools/consultation-preparation.ts';
 import type { ConsultationTargetPolicy, PreparedReference } from '../tools/consultation-preparation.ts';
@@ -150,6 +151,7 @@ test('SQLite imports exact prepared bytes, selections, a sealed answer and the o
     };
     const before = write(id);
     const child = before.prepared_ref;
+    assert.deepEqual(resolveTurnReference(dir, id), { rootAgent: root, ref: child });
     fs.mkdirSync(path.join(dir, 'rounds'), { recursive: true });
     fs.writeFileSync(path.join(dir, 'rounds', ref.request_id + '.next'), child.request_id + ':' + child.sha256);
     const imported = initializeWorkflowDb(base).imported;
@@ -160,12 +162,17 @@ test('SQLite imports exact prepared bytes, selections, a sealed answer and the o
     fs.renameSync(dir, dir + '-old');
     consultationsDirectory(base);
     assert.deepEqual(inspectPreparedConsultation(dir, child, root), before);
+    assert.deepEqual(resolveTurnReference(dir, id), { rootAgent: root, ref: child });
     assert.deepEqual(await executePreparation(dir, ref, root, async () => assert.fail('replay'), linkedOptions), first);
     assert.equal(saveCatalog(dir, catalog), hash);
     const fresh = write(allocatePreparation(dir).request_id);
     assert.equal(fresh.source_selection?.selected, 2);
     assert.deepEqual(prepareConsultation(dir, fresh.prepared_ref.request_id, root, receiptId), fresh);
     assert.ok(!fs.existsSync(path.join(dir, fresh.prepared_ref.request_id + '.prepared.json')));
+    assert.deepEqual(resolveTurnReference(dir, fresh.prepared_ref.request_id), {
+        rootAgent: root,
+        ref: fresh.prepared_ref,
+    });
     assert.ok(!fs.existsSync(path.join(dir, 'catalogs')));
     withWorkflowDb(base, (db) => {
         assert.equal(db.prepare('SELECT COUNT(*) n FROM catalogs').get()?.n, 1);
@@ -177,6 +184,31 @@ test('SQLite imports exact prepared bytes, selections, a sealed answer and the o
         db.prepare('UPDATE catalogs SET payload=? WHERE sha256=?').run(Buffer.from('{}'), hash);
     });
     assert.throws(() => inspectPreparedConsultation(dir, child, root), /alterado/);
+    assert.throws(() => resolveTurnReference(dir, id), /alterado/);
+});
+
+test('inspect-turn resolves a blocked query from SQLite without replaying the provider or changing its result', async (t) => {
+    const dir = workspace(t);
+    const base = path.resolve(dir, '../..');
+    initializeWorkflowDb(base);
+    const ref = prepare(dir);
+    assert.throws(() => resolveTurnReference(dir, '../' + ref.request_id), errorCode('INVALID_REQUEST_ID'));
+    assert.throws(
+        () => resolveTurnReference(dir, allocatePreparation(dir).request_id),
+        errorCode('PREPARATION_NOT_FOUND'),
+    );
+    const result = await runPreparedConsultation(dir, ref, root, async () => ({
+        status: 'BLOQUEADO',
+        provider: 'browser',
+        code: 'BROWSER_TURN_QUESTION',
+        message: 'correlação',
+        diagnostic: { phase: 'query', submission: 'reply_received' },
+    }));
+    const resolved = resolveTurnReference(dir, ref.request_id);
+    assert.deepEqual(resolved, { rootAgent: root, ref });
+    assert.equal(result.status, 'BLOQUEADO');
+    assert.deepEqual(readPreparedResult(base, resolved.ref, resolved.rootAgent).result, result);
+    assert.deepEqual(await runPreparedConsultation(dir, ref, root, async () => assert.fail('replay')), result);
 });
 
 test('SQLite allows one retry only after a bound pre-send failure and preserves the original recovery', async (t) => {

@@ -115,6 +115,11 @@ function resolveTarget(requested: string | null, policy: ConsultationTargetPolic
     return id;
 }
 
+function validatePreparationId(id: string) {
+    if (!isPreparedId(id))
+        throw new PreparationError('INVALID_REQUEST_ID', 'request_id deve ser um prep-UUID v4 válido.');
+}
+
 /** The orchestrator ID is never a filesystem path. Check before reading any preparation or policy. */
 export function validatePreparationIdentity(
     id: string,
@@ -122,9 +127,7 @@ export function validatePreparationIdentity(
     sourceReceiptId: string,
     source: 'active' | 'stored' = 'active',
 ): void {
-    if (!isPreparedId(id)) {
-        throw new PreparationError('INVALID_REQUEST_ID', 'request_id deve ser um prep-UUID v4 válido.');
-    }
+    validatePreparationId(id);
     if (rootAgent !== activeRoot && !(source === 'stored' && rootAgent === historicalRoot)) {
         throw new PreparationError(
             'INVALID_ROOT_AGENT',
@@ -467,7 +470,7 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     return { artifact: value, receipt, result, request, summary, clarificationHistory, selection };
 }
 
-export function validateLegacyPreparation(bytes: Buffer, id: string) {
+function storedIdentity(bytes: Buffer, id: string) {
     const parsed: unknown = JSON.parse(bytes.toString());
     if (
         !isRecord(parsed) ||
@@ -475,9 +478,14 @@ export function validateLegacyPreparation(bytes: Buffer, id: string) {
         !nonempty(parsed.receipt.return_to) ||
         !nonempty(parsed.receipt.id)
     )
-        return invalid('Identidade legada inválida.');
+        return invalid('Identidade da preparação inválida.');
     validatePreparationIdentity(id, parsed.receipt.return_to, parsed.receipt.id, 'stored');
-    return parseArtifact(bytes, id, parsed.receipt.return_to, parsed.receipt.id).selection;
+    return { rootAgent: parsed.receipt.return_to, receiptId: parsed.receipt.id };
+}
+
+export function validateLegacyPreparation(bytes: Buffer, id: string) {
+    const { rootAgent, receiptId } = storedIdentity(bytes, id);
+    return parseArtifact(bytes, id, rootAgent, receiptId).selection;
 }
 
 function publishedBytes(directory: string, id: string) {
@@ -485,6 +493,20 @@ function publishedBytes(directory: string, id: string) {
     if (bytes !== undefined) return bytes;
     const file = path.join(directory, id + '.prepared.json');
     return fs.existsSync(file) ? readArtifact(file) : null;
+}
+
+function requirePublishedBytes(directory: string, id: string) {
+    const bytes = publishedBytes(directory, id);
+    if (!bytes) throw new PreparationError('PREPARATION_NOT_FOUND', 'Artefato da preparação não encontrado.');
+    return bytes;
+}
+
+/** Operator shorthand only. The caller must still verify the reservation with readPreparedResult. */
+export function resolveTurnReference(directory: string, id: string) {
+    validatePreparationId(id);
+    const bytes = requirePublishedBytes(directory, id);
+    const { rootAgent, receiptId } = storedIdentity(bytes, id);
+    return { rootAgent, ref: { request_id: id, sha256: digest(bytes), source_receipt_id: receiptId } };
 }
 
 /** Seal the task, selected follow-up context and any explicitly bound evidence, in this order. */
@@ -647,8 +669,7 @@ export function workflowPreparationProjection(db: DatabaseSync, ref: PreparedRef
 /** Validate the original artifact by reference; no prompt or target supplied by the consumer can replace it. */
 export function loadPreparedConsultation(directory: string, ref: PreparedReference, rootAgent: string) {
     validatePreparedReference(ref, rootAgent, 'stored');
-    const bytes = publishedBytes(directory, ref.request_id);
-    if (!bytes) throw new PreparationError('PREPARATION_NOT_FOUND', 'Artefato da preparação não encontrado.');
+    const bytes = requirePublishedBytes(directory, ref.request_id);
     if (digest(bytes) !== ref.sha256) {
         throw new PreparationError('PREPARATION_INTEGRITY', 'SHA-256 não confere com a preparação original.');
     }
