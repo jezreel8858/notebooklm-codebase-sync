@@ -1,3 +1,5 @@
+import { composition } from './workflow-composition.ts';
+import { contractForTask, taskContracts } from './task-contracts.ts';
 import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
@@ -96,15 +98,18 @@ function pendingPreparation(result: Fields) {
 }
 
 export function snapshot(db: DatabaseSync, id: string) {
-    const flow = db.prepare('SELECT route_id, delivery_mode, revision, status FROM investigations WHERE id=?').get(id);
+    const flow = db
+        .prepare(
+            'SELECT route_id, delivery_mode, revision, status, composition IS NOT NULL AS pinned FROM investigations WHERE id=?',
+        )
+        .get(id);
     if (!flow) return;
     const stages = db
         .prepare(
-            `SELECT r.agent FROM workflow_steps s JOIN agent_receipts r USING (workflow_id, handoff_id)
+            `SELECT r.agent,a.stage_id FROM workflow_steps s JOIN agent_receipts r USING (workflow_id, handoff_id) LEFT JOIN workflow_attempts a USING(workflow_id,handoff_id)
         WHERE s.workflow_id=? ORDER BY s.position`,
         )
-        .all(id)
-        .map((row) => row.agent);
+        .all(id);
     const last = db
         .prepare(
             `SELECT handoff_id, agent, task, decision, pending_preparation FROM agent_receipts
@@ -134,7 +139,8 @@ export function snapshot(db: DatabaseSync, id: string) {
         revision: flow.revision,
         route_id: flow.route_id,
         delivery_mode: flow.delivery_mode,
-        accepted_stages: stages,
+        accepted_stages: stages.map((row) => row.agent),
+        ...(flow.pinned && { accepted_stage_ids: stages.map((row) => row.stage_id) }),
         status: flow.status,
         last,
         ...(pending && { pending_preparation: pending }),
@@ -147,7 +153,12 @@ export function snapshot(db: DatabaseSync, id: string) {
 type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
 export function context(state: Snapshot) {
     const { route_id, delivery_mode, accepted_stages, review_decision } = state;
-    return { route_id, delivery_mode, accepted_stages, ...(review_decision && { review_decision }) };
+    return {
+        route_id,
+        delivery_mode,
+        ...(state.accepted_stage_ids ? { accepted_stage_ids: state.accepted_stage_ids } : { accepted_stages }),
+        ...(review_decision && { review_decision }),
+    };
 }
 
 export function progress(db: DatabaseSync, id: string, revision: number, check: Check, waiting?: string) {
@@ -182,7 +193,7 @@ export function review(db: DatabaseSync, id: string, input: Fields, current: Sna
             (current.status === 'AWAITING_USER_DECISION' ||
                 (current.review_decision === 'VALIDATE' &&
                     current.status === 'END' &&
-                    current.last?.agent === 'lt-code-validator' &&
+                    current.last?.task === 'VALIDATE_CODE' &&
                     choice === 'DELIVER')),
     );
     db.prepare('INSERT INTO user_decisions VALUES (?,?,?,?,?)').run(
@@ -240,14 +251,15 @@ export function storeReceipt(
     if (
         current &&
         !current.route_id &&
-        h.to === 'agent-router' &&
+        h.task === 'CLASSIFY_INTENT' &&
         !current.accepted_stages.length &&
         decision === 'COMPLETE'
     ) {
         ensure(isRecord(route) && typeof route.route_id === 'string' && typeof route.delivery_mode === 'string');
-        db.prepare('UPDATE investigations SET route_id=?,delivery_mode=? WHERE id=?').run(
+        db.prepare('UPDATE investigations SET route_id=?,delivery_mode=?,composition=? WHERE id=?').run(
             route.route_id,
             route.delivery_mode,
+            JSON.stringify(composition(route.route_id, route.delivery_mode)),
             id,
         );
         current = snapshot(db, id)!;
@@ -256,24 +268,28 @@ export function storeReceipt(
         ensure(isRecord(route) && typeof route.route_id === 'string' && typeof route.delivery_mode === 'string');
         db.prepare(
             'INSERT INTO investigations (id,route_id,delivery_mode,revision,status,updated_at) VALUES (?,?,?,0,?,?)',
-        ).run(id, route.route_id, route.delivery_mode, 'agent-router', Date.now());
+        ).run(id, route.route_id, route.delivery_mode, h.to, Date.now());
     } else {
         ensure(current.status !== 'END' && current.status !== 'AWAITING_USER_DECISION');
-        if (current.status === 'RECOVER_ONLY')
-            ensure(h.task === 'RECOVER_CONSULTATION' || h.task === 'RECOVER_PREPARATION');
-        if (current.status === 'RECONCILE_ONLY')
-            ensure(h.task === 'RECONCILE_PR' || h.task === 'RECONCILE_PUBLICATION');
-        if (h.to === 'notebooklm-consultant')
+        const contract = taskContracts[contractForTask(h.task)!]!;
+        if (current.status === 'RECOVER_ONLY') ensure(h.task === contract.recover);
+        if (current.status === 'RECONCILE_ONLY') ensure(h.task === contract.reconcile);
+        if (contractForTask(h.task) === 'CONSULT')
             ensure(current.prepared_ref && isDeepStrictEqual(current.prepared_ref, h.payload.prepared_ref));
-        if (h.to === 'prompt-engineer' && h.task !== 'SELECT_CONTEXT' && decision === 'COMPLETE')
+        if (contractForTask(h.task) === 'REFINE_PROMPT' && decision === 'COMPLETE')
             ensure(result.route_id === current.route_id);
     }
     ensure(
-        check({ operation: 'validate_handoff', handoff: h, ...(current && context(current)) }).decision === 'HANDOFF',
+        check({
+            operation: 'validate_handoff',
+            handoff: h,
+            ...(current && context(current)),
+            ...(typeof input.stage_id === 'string' && { stage_id: input.stage_id }),
+        }).decision === 'HANDOFF',
         'HISTORY_ORDER',
     );
     const prepared =
-        h.to === 'prompt-engineer' && h.task !== 'SELECT_CONTEXT' && decision === 'COMPLETE'
+        contractForTask(h.task) === 'REFINE_PROMPT' && decision === 'COMPLETE'
             ? JSON.stringify(result.prepared_ref)
             : null;
     const checkpoint =

@@ -6,9 +6,18 @@ import { projectRoot } from '../src/shared/project-root.ts';
 // A resumed execution must use the same mechanical rules. Instructions and unrelated
 // project files do not invalidate it. All modules that decide transitions or bound
 // effects participate, so updating a guard cannot silently reinterpret a live run.
-const version = 'workflow-lifecycle-2';
+const version = 'workflow-lifecycle-3';
 const files = [
     '.github/agents/catalog.yaml',
+    '.github/agents/prefetch.yaml',
+    'tools/agent-registry.ts',
+    'tools/agent-context.ts',
+    'tools/task-contracts.ts',
+    'tools/workflow-composition.ts',
+    'tools/workflow-check.ts',
+    'tools/workflow-packet.ts',
+    'tools/workflow-domain.ts',
+    'tools/consultation-discovery.ts',
     'src/shared/project-root.ts',
     'src/shared/validation.ts',
     'src/domain/publication.ts',

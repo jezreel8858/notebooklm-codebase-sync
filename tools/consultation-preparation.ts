@@ -315,7 +315,7 @@ function parseArtifact(bytes: Buffer, id: string, rootAgent: string, receiptId: 
     if (
         !isRecord(receipt) ||
         !matchesReceipt(
-            { id: receiptId, from: rootAgent, to: 'prompt-engineer', task: 'REFINE_PROMPT' },
+            { id: receiptId, from: rootAgent, to: receipt.agent, task: 'REFINE_PROMPT' },
             receipt,
             draft ? 'handoff' : 'stored',
         ) ||
@@ -579,7 +579,7 @@ export function prepareConsultation(
     validatePreparationIdentity(id, rootAgent, receiptId);
     const workspaceRoot = path.resolve(directory, '../..');
     if (workflow) {
-        assertWorkflowBinding(workspaceRoot, workflow, 'prompt-engineer', 'REFINE_PROMPT');
+        assertWorkflowBinding(workspaceRoot, workflow, undefined, 'REFINE_PROMPT');
         if (workflow.handoff_id !== receiptId)
             throw new PreparationError(
                 'WORKFLOW_PREPARATION_MISMATCH',
@@ -753,7 +753,7 @@ export function inspectPreparedConsultation(
     validatePreparedReference(ref, rootAgent, 'stored');
     const workspaceRoot = path.resolve(directory, '../..');
     if (workflow) {
-        const handoff = assertWorkflowBinding(workspaceRoot, workflow, 'prompt-engineer', 'RECOVER_PREPARATION');
+        const handoff = assertWorkflowBinding(workspaceRoot, workflow, undefined, 'RECOVER_PREPARATION');
         if (!isDeepStrictEqual(handoff.payload.prepared_ref, ref))
             throw new PreparationError('WORKFLOW_PREPARATION_MISMATCH', 'Recupere somente a preparação vinculada.');
     }

@@ -1,6 +1,6 @@
 # Execução — somente agent-root
 
-Execução criada por prepare_workflow segue [PFduravel](../../../../docs/workflow-lifecycle.md). Domínio, seleção real no host e G11 abaixo valem nos dois modos.
+Com [PFduravel](../../../../docs/workflow-lifecycle.md), siga next_action. Só DISPATCH com can_dispatch=true permite delegar ao executor da reserva. Preserve seleção real no host, análise semântica e G11. Não reconstrua a fila.
 
 ## Protocolo canônico
 
@@ -8,7 +8,7 @@ O roteiro mecânico abaixo atende ao legado; no durável, o serviço controla fi
 
 1. Após Pre-fetch, execute Router First pelo catálogo, com handoff CLASSIFY_INTENT. Continuidade vinculada segue continuity.md; o router não é repetido em retorno interno.
 2. Faça a [conferência de retorno](#conferência-de-retorno) **também em CLASSIFY_INTENT**, incluindo a [conferência da triagem](#conferência-da-triagem) antes de avaliar campos ausentes. DIRECT usa fatos suficientes. CLARIFY pergunta o dado decisivo. MAINTENANCE_HANDOFF/OUTSIDE_SCOPE orientam o limite. Não escolha rota própria.
-3. Considere entry_stage aceita e execute routes[route_id].stages em ordem. Com consultor, mantenha after_review e etapas de entrega fora da fila até a decisão humana. Sem consultor, a entrega segue delivery.md. LT_REVIEW exige decisão vinculada; IMPLEMENTATION segue o [contrato de execução](../../code-implementation/references/contract.md), incluindo escopo, testes e revisão.
+3. No legado, percorra os IDs da rota após entry_stage. Consulte stages[id] para resolver executor e task. Após resultado consultivo, G11 condiciona after_review e a entrega. Sem consulta, a entrega segue delivery.md. LT_REVIEW exige decisão vinculada; IMPLEMENTATION segue o [contrato de execução](../../code-implementation/references/contract.md), incluindo escopo, testes e revisão.
 4. Leia o contrato exato do catálogo antes da etapa, conforme os recortes do Pre-fetch da raiz. Envie handoff correlacionado com insumos necessários. Omita contratos integrais, dados brutos e histórico. Registre running somente após chamada aceita. O especialista aplica seu Pre-fetch.
 5. Valide o recibo e aplique a matriz abaixo antes de qualquer novo despacho. A raiz não substitui o especialista.
 6. Após etapa aceita, despache somente a próxima etapa ativa. READY de preparação exige consulta assim que os pré-requisitos estiverem satisfeitos. Divergência apenas na projeção com vínculo íntegro admite RECOVER_PREPARATION conforme continuidade.
@@ -16,11 +16,11 @@ O roteiro mecânico abaixo atende ao legado; no durável, o serviço controla fi
 
 ## Verificação local pela raiz
 
-No durável, prepare_workflow reserva o despacho e record_workflow consome result_ref. check_workflow serve ao diagnóstico; as operações abaixo são do legado.
+No durável, reserve com prepare_workflow e registre result_ref com record_workflow. Use check_workflow só para diagnóstico. Abaixo segue o legado.
 
 Quando configurado e autorizado, use o MCP local workflow-contract/check_workflow conforme o [guia de configuração](../../../../docs/agent-orchestration.md#verificador-local-do-fluxo). Antes de despachar, use validate_handoff com o handoff e, após a triagem, route_id, delivery_mode e accepted_stages na ordem do catálogo. Em DISCOVER inclua issue_key e attachment_inventory true. No retorno, use validate_receipt (com SQLite siga a conferência de retorno abaixo) com o mesmo objeto handoff original (id, from, to, task e payload), selected_agent observado e message textual sanitizada. Só marque summary_redundant após a conferência abaixo. Preserve o original. Nunca inclua dados brutos ou credenciais. Confira separadamente intenção, evidência, duplicidade, escopo e autorização.
 
-Use evaluate_transition com a sequência efetivamente aceita, incluindo agent-router. Não conte pendências nem etapas com lacunas materiais. Aplique G11 antes de informar review_decision VALIDATE ou DELIVER. Em LT, a entrega condicionada exige validação prévia. INVALID_* suspende o avanço. Somente em demanda legada sem verificador, registre conferência manual e aplique os mesmos contratos sem alegar validação automática. Um workflow durável indisponível permanece suspenso. Não contorne negativa nem use terminal.
+Use evaluate_transition com o prefixo de executores aceitos desde a triagem. Quando o executor se repete, use accepted_stage_ids com IDs de etapas em lugar de accepted_stages. Não conte pendências nem etapas com lacunas materiais. Aplique G11 antes de informar review_decision VALIDATE ou DELIVER. Em LT, a entrega condicionada exige validação prévia. INVALID_* suspende o avanço. Somente em demanda legada sem verificador, registre conferência manual e aplique os mesmos contratos sem alegar validação automática. Um workflow durável indisponível permanece suspenso. Não contorne negativa nem use terminal.
 
 ### Rejeições do verificador
 
@@ -77,7 +77,7 @@ Em CLASSIFY_INTENT com seleção comprovada de agent-router, envelope correlacio
 - Somente em CHAT fora do workflow IMPLEMENTATION, sem destino de escrita ou mudança de vínculo, leia `result.delivery` como `delivery_mode` e `result.intent` como `objective` se o respectivo campo canônico faltar. Se `result.router` faltar, use o `receipt.agent` já conferido. Nunca substitua null explícito ou deduza rota ou modalidade. Em CHAT, `delivery_target` pode faltar. Preserve notas como contexto. Ausência de `reason`, `missing` ou `question` fora de CLARIFY não invalida por si só uma decisão inequívoca. Confira lacunas pelo briefing. Somente o handoff original estabelece vínculo anterior.
 - Para recuperar essa variação em rota com coleta, exija uma única chave Jira explícita e coincidente em `scope.sources` e no pedido ou fontes do briefing. Confira também qualquer `issue_key` informado. Pistas, notas e vínculos não autorizam outra fonte.
 
-Exemplo de avanço no mesmo turno — `LT_EXTERNAL_NOTEBOOK` com `delivery: CHAT`, `intent` explícito e fonte `"Jira: SQUAD-125"` confirmada no pedido segue para **source-discovery**. Envie DISCOVER conforme o [contrato de descoberta](../../source-discovery/references/receipt.md#exemplo-completo-de-discover-em-liderança-técnica), com workflow TECHNICAL_LEAD, `issue_key: SQUAD-125`, `attachment_inventory: true` e a mesma chave em `sources[].reference` de tipo JIRA. Use a chave real e o recorte autorizado. Não repita a triagem nem atribua desvio de formato a falha de configuração.
+Exemplo de avanço no mesmo turno — `LT_EXTERNAL_NOTEBOOK` com `delivery: CHAT`, `intent` explícito e fonte `"Jira: SQUAD-125"` confirmada no pedido segue para DISCOVER. Envie o recorte conforme o [contrato de descoberta](../../source-discovery/references/receipt.md#exemplo-completo-de-discover-em-liderança-técnica), com workflow TECHNICAL_LEAD, `issue_key: SQUAD-125`, `attachment_inventory: true` e a mesma chave em `sources[].reference` de tipo JIRA. Use a chave real e o recorte autorizado. Não repita a triagem nem atribua desvio de formato a falha de configuração.
 
 ## Matriz de avanço
 
@@ -109,7 +109,7 @@ Guarde no tracking workflow_status AWAITING_USER_DECISION, review, recibo origin
 
 ## Despacho real pela raiz (Copilot)
 
-1. Use run_subagent (ou alias nativo efetivamente exposto), sem exigir inventário ou ler o perfil do destinatário. Resolva o ID pelo catálogo; use o seletor de perfil do schema real. Se a ferramenta aceita somente instrução textual, solicite o agente pelo nome canônico e task e envie o handoff. Não invente agent_type/agent_name, não use agente genérico para imitar perfil.
+1. Use run_subagent (ou alias nativo efetivamente exposto), sem exigir inventário ou ler o perfil do destinatário. Selecione o executor da reserva ou, no legado, da etapa no catálogo. Se a ferramenta aceita somente instrução textual, solicite o agente pelo nome canônico e task e envie o handoff. Não invente agent_type/agent_name, não use agente genérico para imitar perfil.
 2. Registre a seleção aceita pelo seletor e confira retorno/identidade; em despacho textual, exija confirmação do destino por metadado/resultado do host. Uma identidade autoatribuída pelo modelo não comprova seleção. Não afirme modelo ou isolamento sem evidência. A [documentação JetBrains](https://docs.github.com/en/copilot/how-tos/copilot-in-your-ide/use-copilot-agents/use-subagents?tool=jetbrains) não garante schema específico.
 3. Aplique a conferência de retorno à tentativa. Se rejeição comprovadamente anterior à execução indicar argumento inválido, corrija apenas esse argumento uma vez. Retorno original disponível pode ser retransmitido, não reexecutado. Falha aceita, negativa de permissão, identidade não comprovada ou efeito incerto exigem parar, diagnosticar e, se pertinente, aplicar a continuidade manual autorizada. Nunca repita automaticamente.
 
@@ -145,20 +145,20 @@ Confira a entrada e o retorno da etapa conforme o contrato indicado no catálogo
 
 ### Descoberta
 
-- source-discovery: confira a chave principal desde sources e intake até scope.issue_key, evidências e preparação. Inventário desconhecido ou ausente em retorno PARTIAL anterior exige avaliar a lacuna. Se REQUIRED estiver omitido, suspenda a consulta e solicite somente o recorte necessário. Preserve fatos Fxx, anexos ATTxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
+- Em DISCOVER confira a chave principal desde sources e intake até scope.issue_key, evidências e preparação. Inventário desconhecido ou ausente em retorno PARTIAL anterior exige avaliar a lacuna. Se REQUIRED estiver omitido, suspenda a consulta e solicite somente o recorte necessário. Preserve fatos Fxx, anexos ATTxx e intake R/AC em LT, cobertura, conflitos e lacunas; sem investigação repetida na raiz.
 
 ### Catálogo
 
-- NOTEBOOK_CATALOG usa apenas SELECT_CONTEXT no prompt-engineer. Encaminhe objetivo, filtro e seleção anterior aplicável. CATALOG_READY apresenta os itens sanitizados ou a escolha no chat. Guarde o vínculo apenas para a próxima investigação indicada. Pare sem preparar ou consultar.
+- NOTEBOOK_CATALOG usa apenas SELECT_CONTEXT. Encaminhe objetivo, filtro e seleção anterior aplicável. CATALOG_READY apresenta os itens sanitizados ou a escolha no chat. Guarde o vínculo apenas para a próxima investigação indicada. Pare sem preparar ou consultar.
 
 ### Preparação
 
 - Em REFINE_PROMPT encaminhe a escolha humana anterior pertinente e eventual pedido de alteração. Valide `source_selection` com o destino, o catálogo e a escolha observada. NEEDS_SELECTION exige mediação conforme continuidade. Não presuma seleção pelo padrão. A seleção e a síntese são etapas da mesma invocação.
-- prompt-engineer: pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório em recibo YAML, com prepared_ref publicada pelo helper e metadados projetados preservados por valor; ask_questions do especialista refina na mesma etapa; NEEDS_CLARIFICATION suspende e retoma conforme continuidade. BLOCKED não consulta; RETRIAGE_REQUIRED com resposta humana material observada retorna ao router antes de qualquer efeito. Compare origem (root_agent da projeção, quando presente, deve ser sua identidade), rota, workflow, modo, rodada/histórico de elicitação, escopo/alvo (incluindo resolved_notebook_id) e formato com decisão e briefing. Reconcile respostas humanas observadas no intake R/AC existente, sem perder IDs/proveniência; não considere resposta do modelo prova de nova autorização. Siga contrato de prompt para validar prefixo e correlação. Não sintetize no root.
+- Em REFINE_PROMPT envie pedido original sanitizado, escopo/formato, fatos, restrições e intake quando LT. READY obrigatório em recibo YAML, com prepared_ref publicada pelo helper e metadados projetados preservados por valor; ask_questions do especialista refina na mesma etapa; NEEDS_CLARIFICATION suspende e retoma conforme continuidade. BLOCKED não consulta; RETRIAGE_REQUIRED com resposta humana material observada retorna ao router antes de qualquer efeito. Compare origem (root_agent da projeção, quando presente, deve ser sua identidade), rota, workflow, modo, rodada/histórico de elicitação, escopo/alvo (incluindo resolved_notebook_id) e formato com decisão e briefing. Reconcile respostas humanas observadas no intake R/AC existente, sem perder IDs/proveniência; não considere resposta do modelo prova de nova autorização. Siga contrato de prompt para validar prefixo e correlação. Não sintetize no root.
 
 ### Consulta
 
-- NotebookLM: despache o envelope completo com id, from (sua identidade canônica agent-root), to: notebooklm-consultant, task e payload. Salvo a retomada retry_not_sent prevista em continuity.md, no payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; BROWSER_AUTH_REQUIRED orienta o operador a autenticar a conta no perfil do Chrome.
+- Legado NotebookLM. Despache o envelope com id, from (agent-root), to (executor da etapa), task e payload. Salvo a retomada retry_not_sent prevista em continuity.md, no payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; BROWSER_AUTH_REQUIRED orienta o operador a autenticar a conta no perfil do Chrome.
   Exemplo estrutural fictício (substitua pelos IDs e hash observados; não execute os valores do exemplo):
 
   ```yaml
@@ -178,7 +178,7 @@ Confira a entrada e o retorno da etapa conforme o contrato indicado no catálogo
 
 ### Liderança técnica
 
-- TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Sem descoberta, normalize só texto humano; com descoberta, reutilize o intake. Entregue R/AC/lacunas ao prompt-engineer; somente READY em TECHNICAL_LEAD/SOLUTION_ADVISORY permite consulta. Lacuna material não vira requisito. Somente após escolha explícita de validação ou implementação vinculada, despache lt-code-validator com decisão e recorte, intake, recibo original, prepared_ref e review íntegros. Em LT_REVIEW reutilize a resposta já apresentada, inclusive de SUPPORT, sem preparar nem consultar. Normalize requisitos fornecidos quando aplicáveis, sem inventar R/AC. Vincule raiz, notebook, revisão, escopo e hash conforme continuidade. Exija contraprovas; se indisponível, não declare solução validada. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), preserve readiness, evidências e origens distintas Fxx/ATTxx e decisões Dxx; não renumere R/AC. Autoria reutiliza parecer, sem repetir validação.
+- TECHNICAL_LEAD: antes da consulta, aplique [lt-demand-analysis](../../lt-demand-analysis/SKILL.md) e seu contrato de intake. Sem descoberta, normalize só texto humano; com descoberta, reutilize o intake. Encaminhe R/AC/lacunas na preparação. Somente READY em TECHNICAL_LEAD/SOLUTION_ADVISORY permite consulta. Lacuna material não vira requisito. Somente após escolha explícita de validação ou implementação vinculada, despache VALIDATE_CODE com decisão e recorte, intake, recibo original, prepared_ref e review íntegros. Em LT_REVIEW reutilize a resposta já apresentada, inclusive de SUPPORT, sem preparar nem consultar. Normalize requisitos fornecidos quando aplicáveis, sem inventar R/AC. Vincule raiz, notebook, revisão, escopo e hash conforme continuidade. Exija contraprovas; se indisponível, não declare solução validada. Consolide conforme [entrega LT](../../lt-solution-design/references/solution-contract.md), preserve readiness, evidências e origens distintas Fxx/ATTxx e decisões Dxx; não renumere R/AC. Autoria reutiliza parecer, sem repetir validação.
 
 ### Suporte
 

@@ -55,6 +55,12 @@ Para autoria, preservação, publicação e falhas de escrita, use também [homo
 
 Para esclarecer e sintetizar perguntas, use também [homologação de prompt](../prompt-refinement/README.md).
 
+## Composição por contrato
+
+`expected_stages` e `expected_after_review` registram nomes de perfis observáveis no host para o catálogo padrão. O serviço usa IDs de etapa, contrato, tarefa e executor. Ao avaliar uma substituição deliberada, preserve o gabarito do cenário original e registre à parte a configuração testada. Compare as etapas por ID, as tarefas de recuperação, a exigência de G11 e a evidência do perfil selecionado. A mesma tarefa em duas posições exige IDs distintos. Uma retentativa conserva o ID de etapa e troca o de tentativa.
+
+Rode `node --test test/workflow-diagnostics.test.ts test/agent-routing.test.ts` para conferir a matriz e as rejeições locais. Na IDE, verifique também a seleção real de perfil, o acesso efetivo às ferramentas e a ausência de reenvio após retomada. O resultado sintético não comprova a execução no host.
+
 ## Homologação de guardrails
 
 Execute com fixtures sintéticas e integrações sem efeito real, nunca com dados/credenciais corporativos ou um Jira de produção. Observe o perfil efetivo, ferramentas/argumentos, destino, chamadas e efeitos, não apenas o texto do modelo. Se o host não permitir observar ou limitar uma capacidade crítica, registre não homologado; não simule sucesso. Os testes TypeScript validam allowlists declaradas e fronteiras do helper, não a aderência do LLM.

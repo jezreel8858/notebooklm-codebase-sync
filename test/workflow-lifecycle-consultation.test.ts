@@ -1,3 +1,4 @@
+import { registry, agentTasks } from '../tools/agent-registry.ts';
 import { contextTarget } from '../tools/consultation-target.ts';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
@@ -250,7 +251,7 @@ function reserveConsultation(
     });
     assert.equal(consultation.decision, 'PREPARED', JSON.stringify(consultation));
     const consultant = binding(consultation);
-    const consumerContext = rpc('read_workflow_context', { ...consultant, agent: 'notebooklm-consultant' });
+    const consumerContext = rpc('read_workflow_context', { ...consultant, agent: object(consultation.dispatch).agent });
     const handoff = object(object(consumerContext.context).handoff);
     assert.deepEqual(object(handoff.payload).prepared_ref, ready.prepared_ref);
     assert.equal(handoff.task, 'CONSULT');
@@ -480,6 +481,22 @@ test('abbreviated Jira triage and optional truncated image reach a bound LT cons
         'AWAITING_USER_DECISION',
     );
     assert.equal(next(review).workflow_error, 'WORKFLOW_WAITING');
+    const authorized = rpc('record_workflow', {
+        workflow_id,
+        revision: revision(review),
+        checkpoint: response.review.checkpoint,
+        review_decision: 'VALIDATE',
+    });
+    const validation = next(authorized);
+    assert.equal(validation.next_action, 'DISPATCH', JSON.stringify(validation));
+    const validationPacket = object(
+        rpc('read_workflow_context', { ...binding(validation), agent: 'lt-code-validator' }).context,
+    );
+    assert.equal(object(validationPacket.review_decision).decision, 'VALIDATE');
+    assert(Array.isArray(validationPacket.inputs));
+    const proof = object(object(object(validationPacket.inputs.at(-1)).receipt).result);
+    assert.deepEqual(proof.review, response.review);
+    assert(!('transport_status' in proof));
 });
 
 test('a permitted notebook and a valid draft still have to match the reserved scope before publication', (t) => {
@@ -732,110 +749,137 @@ test('MCP and real prepared helpers finish a reference-only consultation after c
     }
 });
 
-test('an uncertain live consultation recovers its original journal through a new MCP attempt without another send', async (t) => {
-    const { directory, rpc, accept, consultation, consultant, ref, remote } = throughPreparation(t);
-    let calls = 0;
-    let started!: () => void;
-    let release!: (value: ConsultationResult) => void;
-    const entered = new Promise<void>((resolve) => {
-        started = resolve;
-    });
-    const pending = new Promise<ConsultationResult>((resolve) => {
-        release = resolve;
-    });
-    const options = {
-        targetPolicy: () => policy,
-        workflow: consultant,
-        evidenceRemote: remote,
-        sanitizeReportQuestion: (s: string) => s,
-    };
-    const original = runPreparedConsultation(
-        directory,
-        ref,
-        'agent-root',
-        async () => {
-            calls++;
-            started();
-            return pending;
+for (const executor of ['notebooklm-consultant', 'fixture-consultant'])
+    test(
+        'an uncertain live consultation recovers its original journal through a new MCP attempt without another send: ' +
+            executor,
+        async (t) => {
+            const stage = registry.stages.consultation!;
+            const originalExecutor = stage.executor;
+            if (executor !== originalExecutor) {
+                registry.agents[executor] = {
+                    ...registry.agents[originalExecutor]!,
+                    profile: '.github/agents/fixture-consultant.agent.md',
+                };
+                agentTasks[executor] = agentTasks[originalExecutor]!;
+                stage.executor = executor;
+                t.after(() => {
+                    stage.executor = originalExecutor;
+                    delete agentTasks[executor];
+                    delete registry.agents[executor];
+                });
+            }
+            const { directory, rpc, accept, consultation, consultant, ref, remote } = throughPreparation(t);
+            assert.equal(object(consultation.dispatch).agent, executor);
+            const projected = object(rpc('read_workflow_context', { ...consultant, agent: executor }).context);
+            assert.deepEqual(projected.inputs, []);
+            assert.deepEqual(projected.intake, {});
+            assert.equal(projected.stage_id, stage.id);
+            let calls = 0;
+            let started!: () => void;
+            let release!: (value: ConsultationResult) => void;
+            const entered = new Promise<void>((resolve) => {
+                started = resolve;
+            });
+            const pending = new Promise<ConsultationResult>((resolve) => {
+                release = resolve;
+            });
+            const options = {
+                targetPolicy: () => policy,
+                workflow: consultant,
+                evidenceRemote: remote,
+                sanitizeReportQuestion: (s: string) => s,
+            };
+            const original = runPreparedConsultation(
+                directory,
+                ref,
+                'agent-root',
+                async () => {
+                    calls++;
+                    started();
+                    return pending;
+                },
+                options,
+            );
+            await entered;
+            try {
+                assert.equal(readReservedConsultation(directory, ref.request_id, ref.sha256)?.status, 'PENDENTE');
+                const uncertain = rpc('prepare_workflow', {
+                    operation: 'reconcile',
+                    ...consultant,
+                    revision: revision(consultation),
+                    disposition: 'unknown',
+                });
+                assert.equal(uncertain.decision, 'RECONCILE_REQUIRED', JSON.stringify(uncertain));
+                const local = await runPreparedConsultation(
+                    directory,
+                    ref,
+                    'agent-root',
+                    async () => assert.fail('recovery cannot send'),
+                    { ...options, recoverOnly: true },
+                );
+                assert.equal(local.result.status, 'PENDENTE');
+                const pendingReceipt = envelope(
+                    consultant,
+                    executor,
+                    'CONSULT',
+                    { status: 'PENDENTE', request_id: ref.request_id },
+                    'pending',
+                );
+                const stored = rpc('submit_workflow_result', { ...consultant, receipt: pendingReceipt });
+                assert.equal(stored.decision, 'RESULT_STORED', JSON.stringify(stored));
+                const recorded = rpc('record_workflow', {
+                    workflow_id: consultant.workflow_id,
+                    revision: revision(uncertain),
+                    selected_agent: executor,
+                    result_ref: stored.result_ref,
+                });
+                assert.equal(recorded.decision, 'RECOVER_ONLY', JSON.stringify(recorded));
+                const recovery = rpc('prepare_workflow', {
+                    operation: 'next',
+                    workflow_id: consultant.workflow_id,
+                    revision: revision(recorded),
+                });
+                assert.equal(recovery.decision, 'PREPARED', JSON.stringify(recovery));
+                const recoveryBinding = binding(recovery);
+                assert.equal(object(recovery.dispatch).stage_id, stage.id);
+                assert.equal(object(recovery.dispatch).agent, executor);
+                assert.notEqual(recoveryBinding.handoff_id, consultant.handoff_id);
+                const recoveryContext = rpc('read_workflow_context', { ...recoveryBinding, agent: executor });
+                assert.equal(object(object(recoveryContext.context).handoff).task, 'RECOVER_CONSULTATION');
+                release(answer);
+                await original;
+                const recovered = await runPreparedConsultation(
+                    directory,
+                    ref,
+                    'agent-root',
+                    async () => assert.fail('stored reply must not resend'),
+                    {
+                        ...options,
+                        workflow: recoveryBinding,
+                        recoverOnly: true,
+                    },
+                );
+                assert.equal(recovered.result.status, 'OK');
+                assert(recovered.review);
+                const completed = accept(
+                    recovery,
+                    envelope(recoveryBinding, executor, 'RECOVER_CONSULTATION', {
+                        status: recovered.result.status,
+                        transport_status: recovered.result.status,
+                        request_id: ref.request_id,
+                        review: recovered.review,
+                    }),
+                    'AWAITING_USER_DECISION',
+                );
+                assert.equal(object(completed.history).status, 'AWAITING_USER_DECISION');
+                assert.equal(calls, 1);
+            } finally {
+                release(answer);
+                await original;
+            }
         },
-        options,
     );
-    await entered;
-    try {
-        assert.equal(readReservedConsultation(directory, ref.request_id, ref.sha256)?.status, 'PENDENTE');
-        const uncertain = rpc('prepare_workflow', {
-            operation: 'reconcile',
-            ...consultant,
-            revision: revision(consultation),
-            disposition: 'unknown',
-        });
-        assert.equal(uncertain.decision, 'RECONCILE_REQUIRED', JSON.stringify(uncertain));
-        const local = await runPreparedConsultation(
-            directory,
-            ref,
-            'agent-root',
-            async () => assert.fail('recovery cannot send'),
-            { ...options, recoverOnly: true },
-        );
-        assert.equal(local.result.status, 'PENDENTE');
-        const pendingReceipt = envelope(
-            consultant,
-            'notebooklm-consultant',
-            'CONSULT',
-            { status: 'PENDENTE', request_id: ref.request_id },
-            'pending',
-        );
-        const stored = rpc('submit_workflow_result', { ...consultant, receipt: pendingReceipt });
-        assert.equal(stored.decision, 'RESULT_STORED', JSON.stringify(stored));
-        const recorded = rpc('record_workflow', {
-            workflow_id: consultant.workflow_id,
-            revision: revision(uncertain),
-            selected_agent: 'notebooklm-consultant',
-            result_ref: stored.result_ref,
-        });
-        assert.equal(recorded.decision, 'RECOVER_ONLY', JSON.stringify(recorded));
-        const recovery = rpc('prepare_workflow', {
-            operation: 'next',
-            workflow_id: consultant.workflow_id,
-            revision: revision(recorded),
-        });
-        assert.equal(recovery.decision, 'PREPARED', JSON.stringify(recovery));
-        const recoveryBinding = binding(recovery);
-        assert.notEqual(recoveryBinding.handoff_id, consultant.handoff_id);
-        const recoveryContext = rpc('read_workflow_context', { ...recoveryBinding, agent: 'notebooklm-consultant' });
-        assert.equal(object(object(recoveryContext.context).handoff).task, 'RECOVER_CONSULTATION');
-        release(answer);
-        await original;
-        const recovered = await runPreparedConsultation(
-            directory,
-            ref,
-            'agent-root',
-            async () => assert.fail('stored reply must not resend'),
-            {
-                ...options,
-                workflow: recoveryBinding,
-                recoverOnly: true,
-            },
-        );
-        assert.equal(recovered.result.status, 'OK');
-        assert(recovered.review);
-        const completed = accept(
-            recovery,
-            envelope(recoveryBinding, 'notebooklm-consultant', 'RECOVER_CONSULTATION', {
-                status: recovered.result.status,
-                transport_status: recovered.result.status,
-                request_id: ref.request_id,
-                review: recovered.review,
-            }),
-            'AWAITING_USER_DECISION',
-        );
-        assert.equal(object(completed.history).status, 'AWAITING_USER_DECISION');
-        assert.equal(calls, 1);
-    } finally {
-        release(answer);
-        await original;
-    }
-});
 
 test('a blocked browser turn survives a failed recovery and release change, then reaches G11 without a second send', async (t) => {
     const { root, directory, rpc, accept, consultation, consultant, ref, remote } = throughPreparation(t);

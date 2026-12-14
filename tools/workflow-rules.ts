@@ -1,37 +1,43 @@
 import type { Problem } from './workflow-diagnostics.ts';
-import fs from 'node:fs';
-import path from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { parse } from 'yaml';
-import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { jiraKey } from './evidence-jira.ts';
+import { registry } from './agent-registry.ts';
+import { taskContracts } from './task-contracts.ts';
 import { isPreparedId } from './consultation-paths.ts';
 
 type Fields = Record<string, unknown>;
-type Catalog = {
-    entry_stage: string;
-    routes: Record<string, { workflow: string; stages: string[]; after_review?: string[] }>;
-    deliveries: Record<string, { allowed_routes: string[]; stages: string[] }>;
-};
-let catalog: Catalog | undefined;
 export function routeProblem(route: unknown, delivery: unknown) {
-    catalog ??= parse(fs.readFileSync(path.join(projectRoot, '.github/agents/catalog.yaml'), 'utf8')) as Catalog;
-    if (!text(route) || !Object.hasOwn(catalog.routes, route)) return 'ROUTE_UNKNOWN';
-    if (!text(delivery) || !Object.hasOwn(catalog.deliveries, delivery)) return 'DELIVERY_UNKNOWN';
-    if (!catalog.deliveries[delivery]!.allowed_routes.includes(route)) return 'DELIVERY_INCOMPATIBLE';
+    if (!text(route) || !Object.hasOwn(registry.routes, route)) return 'ROUTE_UNKNOWN';
+    if (!text(delivery) || !Object.hasOwn(registry.deliveries, delivery)) return 'DELIVERY_UNKNOWN';
+    const choice = registry.routes[route]!,
+        mode = registry.deliveries[delivery]!;
+    if (!mode.allowed_routes.includes(route)) return 'DELIVERY_INCOMPATIBLE';
+    const ids = [registry.entry_stage, ...choice.stages, ...(choice.after_review ?? []), ...mode.stages];
+    if (ids.some((id) => !registry.agents[registry.stages[id]!.executor]!.enabled)) return 'ROUTE_UNAVAILABLE';
     return undefined;
 }
 
+export function includesContract(ids: readonly string[], contract: string) {
+    return ids.some((id) => registry.stages[id]!.contract === contract);
+}
+
+/** Resolve the declarative route once. Legacy callers see executors, durable callers use IDs. */
 export function workflow(route: unknown, delivery: unknown) {
-    if (routeProblem(route, delivery) || !catalog || !text(route) || !text(delivery)) return undefined;
-    const choice = catalog.routes[route]!,
-        mode = catalog.deliveries[delivery]!;
-    const consult = choice.stages.includes('notebooklm-consultant');
+    if (routeProblem(route, delivery) || !text(route) || !text(delivery)) return undefined;
+    const choice = registry.routes[route]!,
+        mode = registry.deliveries[delivery]!;
+    const requires_review = choice.stages.some((id) => taskContracts[registry.stages[id]!.contract]!.review);
+    const stage_ids = [registry.entry_stage, ...choice.stages, ...(requires_review ? [] : mode.stages)];
+    const after_review_ids = requires_review ? [...(choice.after_review ?? []), ...mode.stages] : [];
+    const executor = (id: string) => registry.stages[id]!.executor;
     return {
         workflow: choice.workflow,
-        stages: [catalog.entry_stage, ...choice.stages, ...(consult ? [] : mode.stages)],
-        after_review: consult ? [...(choice.after_review ?? []), ...mode.stages] : [],
+        stage_ids,
+        after_review_ids,
+        requires_review,
+        stages: stage_ids.map(executor),
+        after_review: after_review_ids.map(executor),
     };
 }
 function text(v: unknown): v is string {
@@ -209,7 +215,7 @@ export function routingView(payload: Fields, result: Fields, agent: unknown): Fi
     if ('notes' in result && (!Array.isArray(result.notes) || !result.notes.every(text))) return 'ROUTER_NOTES';
     if ('missing' in result && !Array.isArray(result.missing)) return 'ROUTER_MISSING';
     if (result.route_id !== 'CLARIFY' && result.question != null) return 'RESULT_QUESTION';
-    if (choice.stages.includes('source-discovery') && !sameDiscoveryIssue(payload, result.scope, objective))
+    if (includesContract(choice.stage_ids, 'DISCOVER') && !sameDiscoveryIssue(payload, result.scope, objective))
         return 'RESULT_SCOPE';
     return { ...rest, router: agent, delivery_mode, objective };
 }

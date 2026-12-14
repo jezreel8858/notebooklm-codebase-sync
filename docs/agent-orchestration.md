@@ -33,25 +33,32 @@ A escolha inicial de Haiku para triagem é proporcional ao trabalho de classific
 Usuário → agent-root
          ├→ agent-router: intenção + escopo mínimo
          │← route_id + delivery_mode + output_requirements + motivo/lacunas
-         ├→ etapas do catálogo, em ordem:
-         │    source-discovery (quando previsto)
-         │    prompt-engineer (antes de toda nova consulta)
-         │    notebooklm-consultant (prepared_ref READY; uma submissão)
+         ├→ etapas de uma rota consultiva com entrega opcional
+         │    DISCOVER (quando previsto)
+         │    REFINE_PROMPT → CONSULT (prepared_ref READY, uma submissão)
          │    → raiz de origem apresenta Markdown → aguarda decisão humana
-         │    lt-code-validator (quando escolhido em LT ou LT_REVIEW)
-         │    docs-engineer (se entrega documental/Jira)
-         │    jira-publisher (se publicação; prévia/autorizar/aplicar)
+         │    VALIDATE_CODE (quando autorizado em LT)
+         │    AUTHOR_DELIVERABLE (se entrega documental ou Jira)
+         │    PREPARE → autorização → APPLY (se publicação)
          │← recibo de cada etapa, antes de avançar
          └→ conclusão
 ```
 
-O [catálogo](../.github/agents/catalog.yaml) é a referência canônica de slugs, papéis, caminhos, contratos e sequências. O [protocolo de orquestração](../.github/skills/agent-orchestration/SKILL.md) define briefing, precedência de seleção, recibo de rota, avanço, continuidade e falhas. No catálogo v2, a raiz mantém after_review e a modalidade de entrega fora da sequência inicial quando há consulta. Consulte [entregáveis técnicos](technical-deliverables.md) para os contratos de escrita. Nem root nem router precisam varrer diretórios, ler todos os perfis ou buscar dados do domínio para descobrir o agente adequado. O entry_stage obrigatório é agent-router, inclusive para DIRECT e rotas terminais. Use a ferramenta nativa e o ID canônico; não exija um inventário prévio de agentes para tentar a chamada. A seleção efetiva e o retorno devem ser conferidos conforme o [handoff comum](../.github/skills/agent-orchestration/references/handoff.md). Um slug registrado não é autorização de acesso.
+O [catálogo](../.github/agents/catalog.yaml) é a referência canônica de slugs, papéis, caminhos, contratos e sequências. O [protocolo de orquestração](../.github/skills/agent-orchestration/SKILL.md) define briefing, precedência de seleção, recibo de rota, avanço, continuidade e falhas. No catálogo v3, `stages` contém os vínculos das etapas. A rota e a modalidade referenciam seus IDs. Se o contrato exige avaliação humana, o serviço retém `after_review` e a entrega até G11. Consulte [entregáveis técnicos](technical-deliverables.md) para os contratos de escrita. Nem root nem router precisam varrer diretórios, ler todos os perfis ou buscar dados do domínio para descobrir o agente adequado. Toda demanda nova começa na etapa `routing`, vinculada a agent-router, inclusive em DIRECT e rotas terminais. Use a ferramenta nativa e o ID canônico; não exija um inventário prévio de agentes para tentar a chamada. A seleção efetiva e o retorno devem ser conferidos conforme o [handoff comum](../.github/skills/agent-orchestration/references/handoff.md). Um slug registrado não é autorização de acesso.
 
 Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já delimitado → SUPPORT_NOTEBOOK; investigação técnica com evidências de chamado → SUPPORT_EXTERNAL_NOTEBOOK; solução técnica com ou sem coleta externa → LT_EXTERNAL_NOTEBOOK ou LT_NOTEBOOK. DIRECT não exige investigação e pode despachar entrega; lacuna, manutenção e fonte não suportada são terminais, somente CHAT. As sequências e os gatilhos normativos estão no catálogo e na skill, não neste resumo.
 
 Router First vale para toda nova solicitação, inclusive saudações, reapresentação e novos efeitos; DIRECT/CHAT resolve pedidos sem investigação. Só resposta/retomada comprovadamente vinculada à mesma etapa pendente dispensa nova triagem, conforme continuidade, sem repetir efeitos. Novo artefato ou efeito exige nova seleção, ainda que DIRECT reutilize evidências. Não há retorno obrigatório ao router depois de cada especialista. Em falha, a raiz preserva estado, informa lacuna e não assume o papel. O custo extra de uma triagem é compensado quando evita coleta, reenvio ou validação indevidos; medir, não prometer economia.
 
 Use agent-root na mesma conversa para investigar e pedir uma solução. O router considera o objetivo atual. “Apenas leia o chamado” permanece em suporte mesmo após uma proposta técnica. “Elabore uma solução técnica” seleciona liderança técnica. Se a entrega estiver indefinida e mudar as etapas, a raiz apresenta a pergunta focal do router.
+
+### Contratos e etapas
+
+O [registro](../tools/agent-registry.ts) valida perfis, referências, vínculos e composição. Uma etapa como `consultation` identifica uma posição na rota. A tarefa `CONSULT` descreve o pedido ao executor. O [contrato](../tools/task-contracts.ts) define as tarefas admissíveis, incluindo `RECOVER_CONSULTATION`, os insumos permitidos e a exigência de avaliação humana. Cada tentativa recebe um `handoff_id` próprio. Uma recuperação conserva a etapa e o executor anteriores.
+
+Para trocar um executor, registre o perfil com o contrato e o workflow compatíveis, confira ferramentas, território e autorização, e altere `stages.<id>.executor`. Mantenha a independência de implementação e revisão. Uma rota nova declara `workflow` e `stages`, além de `after_review` quando aplicável. Inclua-a em `allowed_routes` de CHAT e de cada modalidade compatível. Atualize a precedência semântica em [routing.md](../.github/skills/agent-orchestration/references/routing.md) e os [casos de avaliação](../eval/agent-routing/cases.yaml). Uma capacidade inédita exige um contrato TypeScript registrado e testes de entrada, resultado, projeção e efeitos. YAML não carrega módulos.
+
+`enabled: false` torna indisponível cada combinação de rota e modalidade que exige aquele executor, inclusive em etapa condicionada. `ROUTE_UNAVAILABLE` suspende a operação até restaurar o vínculo. Uma configuração malformada rejeita a carga. Não escolha substituto pela descrição do modelo. Para execuções em andamento, confira a [compatibilidade da revisão persistida](workflow-lifecycle.md) antes de qualquer retomada.
 
 ## Avaliação da resposta pelo desenvolvedor
 
@@ -128,6 +135,8 @@ Configure o servidor stdio no host com Node compatível com o projeto e dependê
 ```
 
 Confira a exposição de `workflow-contract/check_workflow` somente à raiz. A operação validate_route recebe route_id e delivery_mode. Para validate_handoff, validate_receipt e evaluate_transition siga o [protocolo](../.github/skills/agent-orchestration/references/execution.md#verificação-local-pela-raiz). Use apenas conteúdo sanitizado, até 256 KiB por requisição. O verificador lê o catálogo local e devolve um código ou o próximo perfil. As ferramentas de workflow mantêm contexto sanitizado no SQLite, sem armazenar a conversa integral, executar comandos ou consultar integrações. Em CLASSIFY_INTENT aceito, validate_receipt acrescenta um segundo item com `route_id`, `delivery_mode`, `workflow` e `next_stage` do catálogo. Em DISCOVER, `projection` identifica a [equivalência verificada](../.github/skills/agent-orchestration/references/execution.md#cobertura-de-discover). O primeiro texto mantém a decisão original. A raiz preserva o vínculo e aplica a [recuperação da projeção](../.github/skills/agent-orchestration/references/continuity.md#recuperação-focal-da-projeção-ready) somente antes de CONSULT. END indica fila vazia. A autenticação do perfil, a conferência do escopo e as decisões humanas continuam sob responsabilidade do host. Uma demanda nova sem armazenamento durável pode seguir a mesma [conferência da triagem](../.github/skills/agent-orchestration/references/execution.md#conferência-da-triagem) no modo legado explícito. Um workflow já durável permanece suspenso se seu serviço ou estado estiver indisponível.
+
+O [verificador](../tools/workflow-check.ts) aceita `accepted_stage_ids` na ordem da rota e `stage_id` para conferir o próximo handoff. Por exemplo, após `["routing", "preparation", "consultation"]` em SUPPORT_NOTEBOOK/CHAT, `evaluate_transition` indica `AWAITING_USER_DECISION`. A lista legada `accepted_stages` conserva nomes de executor e só é inequívoca quando cada executor ocupa uma única etapa. Não misture os dois formatos. O verificador não reserva despachos. No ciclo durável, siga `next_action` e despache somente com uma nova reserva que contenha `can_dispatch=true`.
 
 O [catálogo de diagnósticos](../tools/workflow-diagnostics.ts) define os códigos estáveis, caminhos de campo, regras e ações das quatro operações. Para cada rejeição, o servidor retorna a primeira falha em `structuredContent` e repete o detalhe no segundo texto JSON. `INVALID_*` mantém `isError: true`. `STOP` é uma decisão de bloqueio válida. Erros de protocolo mantêm o código JSON-RPC e incluem o detalhe em `error.data`. O diagnóstico contém apenas metadados fixos, sem dados da solicitação. O [protocolo da raiz](../.github/skills/agent-orchestration/references/execution.md#rejeições-do-verificador) define quem pode corrigir, quando solicitar retificação e quando suspender. Reinicie o servidor stdio após atualizar o checkout configurado.
 

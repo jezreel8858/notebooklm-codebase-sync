@@ -34,3 +34,7 @@ A área `.pipeline-runtime/implementations/` guarda a reserva privada, vinculada
 O [implementador](../.github/skills/code-implementation/SKILL.md) executa a correção e os testes do projeto. O [revisor](../.github/skills/code-review/SKILL.md) confronta os commits com o parecer e os aceites. Uma correção reinicia os testes e a revisão da nova versão. A publicação requer autorização e uma revisão específica, com PR por repositório e conferência remota. Uma resposta incerta exige consulta em leitura antes de nova ação.
 
 Para homologar no host, use projetos descartáveis com nomes iguais, um snapshot local e uma publicação Git. Teste a aprovação focal, uma mudança de geração, um arquivo fora de escopo, falha de teste, pedido de correção e revisão repetida. Em um provedor de teste autorizado, confira também PR já existente, divergência da base e perda da resposta de criação. Compare a sequência observada aos [casos de avaliação](../eval/agent-routing/cases.yaml). Os testes locais não certificam o despacho do host ou os efeitos remotos.
+
+## Seleção do executor e revisão
+
+Use os [bindings da etapa](agent-architecture.md) para trocar um executor de validação, implementação ou revisão. Preserve o plano autorizado, alvos, revisão, evidências de testes e a independência do revisor. A autorização de implementação não concede publicação de PR. O [revisor independente exportado](agent-export.md) pode examinar evidências fornecidas e devolver parecer no chat. Esse parecer não avança um workflow governado.

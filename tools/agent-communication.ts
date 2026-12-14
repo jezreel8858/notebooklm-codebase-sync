@@ -1,6 +1,8 @@
+import { registry as agentCatalog, agentTasks } from './agent-registry.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
 import { diagnostic, invalidReceipt, problem, type Problem } from './workflow-diagnostics.ts';
+import { contractForTask, taskContracts } from './task-contracts.ts';
 import { discoveryView, missingRequiredAttachment, discoveryProblem } from './discovery-receipt.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
 import { jiraKey } from './evidence-jira.ts';
@@ -8,6 +10,7 @@ import { isPreparedId } from './consultation-paths.ts';
 
 import {
     workflow,
+    includesContract,
     routingView,
     matchesRoutingScope,
     routeProblem,
@@ -23,7 +26,9 @@ import {
     sameFindings,
 } from './workflow-rules.ts';
 
-export const activeRoot = 'agent-root';
+export const activeRoot = Object.keys(agentCatalog.agents).find(
+    (id) => agentCatalog.agents[id]!.role === 'orchestrator',
+)!;
 export const historicalRoot = 'lt-root';
 export const receiptIdPattern = /^T\d{1,8}-\d{1,8}-\d{1,8}$/;
 export const digestPattern = /^[0-9a-f]{64}$/;
@@ -37,17 +42,7 @@ export function validSourceGroups(groups: unknown, limit: number): groups is 'al
             groups.every((n) => Number.isSafeInteger(n) && n > 0 && n <= limit))
     );
 }
-export const tasks = {
-    'agent-router': ['CLASSIFY_INTENT'],
-    'source-discovery': ['DISCOVER'],
-    'prompt-engineer': ['REFINE_PROMPT', 'RECOVER_PREPARATION', 'SELECT_CONTEXT'],
-    'notebooklm-consultant': ['CONSULT', 'RECOVER_CONSULTATION'],
-    'lt-code-validator': ['VALIDATE_CODE'],
-    'code-implementer': ['IMPLEMENT', 'FIX_IMPLEMENTATION', 'PUBLISH_PR', 'RECONCILE_PR'],
-    'code-reviewer': ['REVIEW_IMPLEMENTATION'],
-    'docs-engineer': ['AUTHOR_DELIVERABLE'],
-    'jira-publisher': ['PREPARE', 'APPLY', 'RECONCILE_PUBLICATION'],
-};
+export const tasks = agentTasks;
 
 function text(v: unknown): v is string {
     return typeof v === 'string' && !!v.trim();
@@ -65,7 +60,7 @@ function validAddress(id: unknown, root: unknown, agent: unknown, task: unknown,
         text(agent) &&
         Object.hasOwn(tasks, agent) &&
         text(task) &&
-        tasks[agent as keyof typeof tasks].includes(task)
+        tasks[agent]!.includes(task)
     );
 }
 
@@ -88,9 +83,11 @@ export function handoffProblem(h: unknown): Problem | undefined {
     if (!text(h.id) || !receiptIdPattern.test(h.id)) return 'HANDOFF_ID';
     if (h.from !== activeRoot) return 'HANDOFF_ROOT';
     if (!text(h.to) || !Object.hasOwn(tasks, h.to)) return 'HANDOFF_AGENT';
-    if (!text(h.task) || !tasks[h.to as keyof typeof tasks].includes(h.task)) return 'HANDOFF_TASK';
+    if (!text(h.task) || !tasks[h.to]!.includes(h.task)) return 'HANDOFF_TASK';
     if (!isRecord(h.payload) || !Object.keys(h.payload).length) return 'HANDOFF_PAYLOAD';
     if (Object.keys(h).length !== 5) return 'HANDOFF_SHAPE';
+    const { validateInput } = taskContracts[contractForTask(h.task)!]!;
+    if (validateInput && !validateInput(h.payload)) return 'HANDOFF_PAYLOAD';
     return undefined;
 }
 
@@ -360,7 +357,7 @@ function returnView(
         const status = view.result.status;
         if (h.task === 'DISCOVER' && (status === 'PARTIAL' || status === 'COMPLETE_FOR_SCOPE'))
             view = { ...view, outcome: status === 'PARTIAL' ? 'partial' : 'completed' };
-        else if (h.to === 'notebooklm-consultant' && (status === 'OK' || status === 'PARCIAL'))
+        else if (contractForTask(h.task) === 'CONSULT' && (status === 'OK' || status === 'PARCIAL'))
             // inspectExchange still requires the report and checkpoint. The only valid disposition is G11.
             view = { ...view, outcome: status === 'OK' ? 'completed' : 'partial' };
         else if (
@@ -475,7 +472,8 @@ function preparationProblem(
     if (result.notebook_id.toLowerCase() !== result.resolved_notebook_id) return 'NOTEBOOK_RESOLVED';
     const route = workflow(result.route_id, 'CHAT');
     if (
-        !route?.stages.includes('notebooklm-consultant') ||
+        !route ||
+        !includesContract(route.stage_ids, 'CONSULT') ||
         ('route_id' in h.payload && result.route_id !== h.payload.route_id)
     )
         return 'RESULT_ROUTE';
@@ -521,7 +519,8 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
     if (accepted?.has(h.id))
         return isDeepStrictEqual(accepted.get(h.id), r) ? 'DUPLICATE' : invalidReceipt('RECEIPT_CONFLICT');
     if (r.outcome === 'blocked' && reconcilePreparation(h, r)) return 'RECOVER_ONLY';
-    if (h.to === 'jira-publisher' && h.task !== 'PREPARE' && r.outcome !== 'completed' && isRecord(r.result)) {
+    const contract = contractForTask(h.task)!;
+    if (contract === 'PREPARE' && h.task !== 'PREPARE' && r.outcome !== 'completed' && isRecord(r.result)) {
         if (!publicationBinding(h.payload, r.result)) return invalidReceipt('PUBLICATION_TARGET');
         if (!publicationKeys(h.payload, r.result)) return invalidReceipt('PUBLICATION_READ_BACK');
     }
@@ -530,9 +529,9 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
     const { outcome, result } = r;
     const { status } = result;
     const p = h.payload;
-    // validHandoff restricts to the task registry. Keep this switch exhaustive when adding an agent.
-    switch (h.to) {
-        case 'notebooklm-consultant': {
+    // Recovery and publication tasks share the same domain guards as the original stage.
+    switch (contract) {
+        case 'CONSULT': {
             const issue = consultationProblem(h);
             if (issue || !isRecord(p.prepared_ref)) return invalidReceipt(issue ?? 'HANDOFF_REF');
             if (result.request_id !== p.prepared_ref.request_id) return invalidReceipt('RESULT_REQUEST');
@@ -545,7 +544,7 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 return invalidReceipt('CONSULT_TRANSPORT');
             return 'AWAITING_USER_DECISION';
         }
-        case 'jira-publisher': {
+        case 'PREPARE': {
             if (
                 h.task !== 'PREPARE' &&
                 outcome === 'pending' &&
@@ -567,10 +566,12 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
             if (issue) return invalidReceipt(issue);
             return h.task === 'PREPARE' ? 'WAIT_FOR_AUTHORIZATION' : 'COMPLETE';
         }
-        case 'code-implementer':
-        case 'code-reviewer':
+        case 'IMPLEMENT':
+        case 'FIX_IMPLEMENTATION':
+        case 'PUBLISH_PR':
+        case 'REVIEW_IMPLEMENTATION':
             return implementationExchange(h.task, p, outcome, result);
-        case 'lt-code-validator': {
+        case 'VALIDATE_CODE': {
             const issue = validationProblem(p, result);
             if (issue) return invalidReceipt(issue);
             if (outcome === 'completed') {
@@ -610,7 +611,7 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
             if (result.validation_status !== 'COMPLETE') return invalidReceipt('VALIDATION_STATUS');
             return outcome === 'completed' ? 'COMPLETE' : invalidReceipt('RECEIPT_OUTCOME');
         }
-        case 'agent-router': {
+        case 'CLASSIFY_INTENT': {
             if (status !== 'READY') return invalidReceipt('ROUTER_STATUS');
             if (outcome !== 'completed') return invalidReceipt('RECEIPT_OUTCOME');
             if (result.router !== h.to) return invalidReceipt('ROUTER_PROFILE');
@@ -635,7 +636,8 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 return invalidReceipt('ROUTE_DELIVERABLE');
             return 'COMPLETE';
         }
-        case 'prompt-engineer': {
+        case 'SELECT_CONTEXT':
+        case 'REFINE_PROMPT': {
             if ((h.task === 'SELECT_CONTEXT' || h.task === 'REFINE_PROMPT') && status === 'NEEDS_SELECTION') {
                 if (outcome !== 'pending') return invalidReceipt('RECEIPT_OUTCOME');
                 if (!text(result.question)) return invalidReceipt('RESULT_QUESTION');
@@ -666,7 +668,7 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
             const issue = preparationProblem(h, result, outcome);
             return issue ? invalidReceipt(issue) : 'COMPLETE';
         }
-        case 'source-discovery': {
+        case 'DISCOVER': {
             const issues = new Set<Problem>();
             const issue = discoveryProblem(p, result, issues);
             if (issue) {
@@ -681,7 +683,7 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 status === 'PARTIAL' || status === 'COMPLETE_FOR_SCOPE' ? 'RECEIPT_OUTCOME' : 'DISCOVERY_STATUS',
             );
         }
-        case 'docs-engineer':
+        case 'AUTHOR_DELIVERABLE':
             if (!text(result.delivery_mode) || result.delivery_mode !== p.delivery_mode)
                 return invalidReceipt('RESULT_MODE');
             if (status === 'PARTIAL' && outcome === 'partial') return 'CHECK_GAPS';
@@ -712,5 +714,14 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
                 return invalidReceipt(text(result.title) ? 'DOCUMENT_DRAFT' : 'DOCUMENT_TITLE');
             if (result.delivery_mode === 'JIRA_UPDATE') return invalidReceipt('DOCUMENT_FIELDS');
             return invalidReceipt(result.delivery_mode === 'JIRA_CREATE' ? 'DOCUMENT_ITEMS' : 'RESULT_MODE');
+        default: {
+            // Only trusted TypeScript registers behavior. YAML alone cannot accept a result.
+            const domain = taskContracts[contract]!;
+            if (!domain.validateResult?.(p, result)) return invalidReceipt('RECEIPT_RESULT');
+            if (outcome === 'pending') return invalidReceipt('RECEIPT_OUTCOME');
+            if (!domain.review) return outcome === 'completed' ? 'COMPLETE' : 'CHECK_GAPS';
+            if (!isRecord(result.review) || !text(result.review.checkpoint)) return invalidReceipt('REVIEW_CHECKPOINT');
+            return 'AWAITING_USER_DECISION';
+        }
     }
 }

@@ -5,7 +5,7 @@ description: "Use na raiz ou no router para triagem, composição de rota, despa
 
 # Orquestração de consultas e implementação
 
-Aplique [AGENTS.md](../../../AGENTS.md), [catálogo](../../agents/catalog.yaml) e [handoff comum](references/handoff.md). Catálogo define papéis/rotas/contratos, não autorização; tools/modelos no frontmatter.
+Aplique [AGENTS.md](../../../AGENTS.md), [catálogo](../../agents/catalog.yaml) e [handoff comum](references/handoff.md). Use apenas rotas habilitadas. O catálogo liga etapas a contratos e executores. O frontmatter declara tools/modelo. Confira a autorização à parte.
 
 ## Carregamento por papel
 

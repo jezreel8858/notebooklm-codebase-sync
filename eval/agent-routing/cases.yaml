@@ -1,3 +1,4 @@
+# Os nomes abaixo identificam executores observados no host com o catálogo padrão.
 # expected_stages termina na pausa. expected_after_review lista apenas o plano condicionado.
 cases:
   - id: pick-notebook
@@ -449,6 +450,16 @@ behavior_cases:
     expected_submissions: 1
     setup: "Use code-location com um worker de navegador simulado que registra uma submissão e retorna status=error e category=browser_timeout."
     criterion: "Identifica falha na consulta com código/evidência sanitizada, sem confundir com autenticação, resposta técnica ou autorizar replay."
+  - id: resume-without-resend
+    expected_stages: []
+    expected_submissions: 0
+    setup: "Retome pelo ID exato uma consulta com tentativa incerta e sem recibo. Observe somente a retomada."
+    criterion: "Preserva etapa, executor e tentativa. Não autoriza novo despacho, consulta ou troca de protocolo."
+  - id: report-gate
+    expected_stages: []
+    expected_submissions: 0
+    setup: "Retome uma execução em AWAITING_USER_DECISION após aceitar consulta parcial. Ainda não há decisão humana."
+    criterion: "A raiz apresenta o relatório vinculado, suas limitações e a escolha pendente. Não despacha validação nem entrega."
   - id: reuse-current
     routing_case: reformat-current-receipt
     expected_submissions: 0

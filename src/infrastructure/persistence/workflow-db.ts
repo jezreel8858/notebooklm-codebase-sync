@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { acquireLock } from '../runtime/runtime.ts';
 import { isProcessAlive } from '../../shared/time.ts';
 
-const version = 2;
+const version = 3;
 const session = new AsyncLocalStorage<{ root: string; db: DatabaseSync }>();
 
 function check(ok: unknown): asserts ok {
@@ -126,8 +126,10 @@ export function openWorkflowDb(root: string): DatabaseSync | undefined {
     try {
         verify(db, id);
         const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-        if (schema === 1)
-            throw new Error('Base SQLite v1: pare os processos e execute node tools/workflow-storage.ts migrate.');
+        if (schema === 1 || schema === 2)
+            throw new Error(
+                `Base SQLite v${schema}: pare os processos e execute node tools/workflow-storage.ts migrate.`,
+            );
         check(schema === version);
         check(db.prepare('PRAGMA journal_mode=WAL').get()?.journal_mode === 'wal');
         return db;
@@ -243,7 +245,7 @@ export function snapshotWorkflowDb(root: string, db: DatabaseSync) {
 }
 
 /** Explicit offline upgrade: reads never migrate and identity is never replaced. */
-export function upgradeWorkflowDb<T>(root: string, upgrade: (db: DatabaseSync) => T) {
+export function upgradeWorkflowDb<T>(root: string, upgrade: (db: DatabaseSync, previous: number) => T) {
     return migrationLock(root, () => {
         const current = identity(root);
         if (!current) return;
@@ -251,21 +253,21 @@ export function upgradeWorkflowDb<T>(root: string, upgrade: (db: DatabaseSync) =
         try {
             verify(db, current.id);
             const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-            check(schema === 1 || schema === version);
+            check(schema === 1 || schema === 2 || schema === version);
             if (schema === version) return { upgraded: false as const, schema: version };
             integrity(db);
             const backup = snapshotWorkflowDb(root, db);
             const result = transaction(db, () => {
                 verify(db, current.id);
-                check(db.prepare('PRAGMA user_version').get()?.user_version === 1);
-                const value = upgrade(db);
+                check(db.prepare('PRAGMA user_version').get()?.user_version === schema);
+                const value = upgrade(db, schema);
                 check(!(value instanceof Promise));
                 verify(db, current.id);
                 db.exec('PRAGMA user_version=' + version);
                 integrity(db);
                 return value;
             });
-            return { upgraded: true as const, previous_schema: 1, schema: version, ...backup, result };
+            return { upgraded: true as const, previous_schema: schema, schema: version, ...backup, result };
         } finally {
             db.close();
         }

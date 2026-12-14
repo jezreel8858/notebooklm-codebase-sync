@@ -45,4 +45,11 @@ CREATE TABLE workflow_preparations (
     PRIMARY KEY (workflow_id, request_id)
 ) STRICT;`;
 
-export const historySchema = historyV1 + historyMigration;
+// Null is an explicit legacy boundary. A schema upgrade is not a contract upgrade.
+export const compositionMigration = `
+ALTER TABLE investigations ADD COLUMN composition TEXT;
+ALTER TABLE workflow_attempts ADD COLUMN stage_id TEXT;
+ALTER TABLE workflow_attempts ADD COLUMN projection_sha256 TEXT;
+ALTER TABLE workflow_attempts ADD COLUMN reserved_revision INTEGER;`;
+
+export const historySchema = historyV1 + historyMigration + compositionMigration;

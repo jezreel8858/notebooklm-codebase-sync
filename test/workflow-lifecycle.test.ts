@@ -1,3 +1,6 @@
+import { projectReceipt } from '../tools/workflow-packet.ts';
+import { registry, agentTasks } from '../tools/agent-registry.ts';
+import { taskContracts } from '../tools/task-contracts.ts';
 import { consultationTargetPolicy, consultationsDirectory } from '../tools/consultation-preparation.ts';
 import { prepareContext } from '../tools/consultation-catalog.ts';
 import { pinnedTarget } from '../tools/consultation-target.ts';
@@ -1098,4 +1101,197 @@ test('intelligent context stays pinned across active attempt resume and still ch
     });
     assert.equal(revoked.status, 'BLOQUEADO');
     assert.deepEqual(history(f.resume(next)), history(next));
+});
+
+test('distinct stage identities, same executor and task, domain preparation and mandatory human review', (t) => {
+    const f = fixture(t);
+    const route = registry.routes.SUPPORT_NOTEBOOK!;
+    const previous = route.stages;
+    const executor = 'fixture-advisor';
+    const tasks = ['SAMPLE_PREPARE', 'SAMPLE_CONSULT'];
+    registry.agents[executor] = {
+        ...registry.agents['notebooklm-consultant']!,
+        contracts: tasks,
+        prefetch: 'delegated',
+    };
+    agentTasks[executor] = tasks;
+    const bindings = ['sample-first', 'sample-second', 'sample-consultation'];
+    t.after(() => {
+        route.stages = previous;
+        delete registry.agents[executor];
+        delete agentTasks[executor];
+        for (const key of tasks) delete taskContracts[key];
+        for (const key of bindings) delete registry.stages[key];
+    });
+    taskContracts.SAMPLE_PREPARE = {
+        tasks: ['SAMPLE_PREPARE'],
+        validateResult: (_payload, result) => result.status === 'READY' && result.manifest === 'synthetic',
+    };
+    taskContracts.SAMPLE_CONSULT = {
+        tasks: ['SAMPLE_CONSULT'],
+        review: true,
+        inputs: ['SAMPLE_PREPARE'],
+        validateInput: (p) => p.manifest === 'synthetic',
+        validateResult: (p, r) =>
+            p.manifest === r.manifest &&
+            r.status === 'OK' &&
+            r.report === '# Resultado sintético' &&
+            isRecord(r.review) &&
+            r.review.markdown === r.report &&
+            r.review.checkpoint === 'sample-1',
+    };
+    for (const [i, id] of bindings.entries()) {
+        const task = tasks[Number(i === 2)]!;
+        registry.stages[id] = { executor, id, task, contract: task };
+    }
+    route.stages = bindings;
+    const router = f.start({ request, private_jira: 'irrelevant-data' });
+    const accepted = f.complete(router, ready());
+    const first = f.next(accepted);
+    assert.equal(fields(first.dispatch).stage_id, 'sample-first');
+    const prep = { status: 'READY', manifest: 'synthetic' };
+    const second = f.next(f.complete(first, prep));
+    assert.equal(fields(second.dispatch).stage_id, 'sample-second');
+    assert.equal(fields(second.dispatch).agent, executor);
+    assert.equal(fields(second.dispatch).task, fields(first.dispatch).task);
+    const prepared = f.complete(second, prep);
+    assert.equal(f.next(prepared).workflow_error, 'WORKFLOW_HANDOFF');
+    const payload = { manifest: 'synthetic' };
+    assert.equal(
+        f.call('prepare_workflow', { ...f.nextArgs(prepared), payload, input_refs: [ref(router).handoff_id] })
+            .workflow_error,
+        'WORKFLOW_INPUT_REFS',
+    );
+    const consult = f.next(prepared, payload);
+    assert.equal(consult.next_action, 'DISPATCH');
+    const projected = () => fields(f.call('read_workflow_context', ref(consult)).context);
+    const context = projected();
+    assert.equal(context.contract, 'SAMPLE_CONSULT');
+    assert(!/irrelevant-data|notebook_id|prepared_ref/.test(JSON.stringify(context)));
+    assert(Array.isArray(context.inputs));
+    assert.deepEqual(
+        context.inputs.map((i) => fields(i).handoff_id),
+        [ref(first).handoff_id, ref(second).handoff_id],
+    );
+    assert.equal(f.resume(consult).next_action, 'RECOVER');
+    assert.deepEqual(projected(), context);
+    assert.equal(
+        f.submit(
+            consult,
+            receipt(consult, {
+                ...payload,
+                status: 'OK',
+                report: '# Resultado sintético',
+                review: { checkpoint: 'sample-1', markdown: 'changed' },
+            }),
+        ).decision,
+        'INVALID_RECEIPT',
+    );
+    const reported = f.complete(consult, {
+        ...payload,
+        status: 'OK',
+        report: '# Resultado sintético',
+        review: { checkpoint: 'sample-1', markdown: '# Resultado sintético' },
+    });
+    assert.equal(reported.next_action, 'PRESENT_REPORT');
+    assert.equal(history(reported).status, 'AWAITING_USER_DECISION');
+    assert.equal(f.next(reported).workflow_error, 'WORKFLOW_WAITING');
+    const { workflow_id, revision } = history(reported);
+    const close = f.call('record_workflow', {
+        workflow_id,
+        revision,
+        review_decision: 'CLOSE',
+        checkpoint: 'sample-1',
+    });
+    assert.equal(close.next_action, 'COMPLETE');
+});
+
+test('stored stage, composition and original version constrain resumption and recording', (t) => {
+    const f = fixture(t);
+    const start = f.start();
+    const id = String(history(start).workflow_id);
+    const update = (sql: string) => withWorkflowDb(f.root, (db) => db.prepare(sql).run(id));
+    update("UPDATE workflow_attempts SET stage_id='other' WHERE workflow_id=?");
+    assert.equal(f.submit(start).workflow_error, 'WORKFLOW_HANDOFF');
+    assert.equal(f.call('read_workflow_context', ref(start)).workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+    update("UPDATE investigations SET composition='[]' WHERE id=?");
+    assert.equal(f.submit(start).decision, 'INVALID_WORKFLOW');
+    assert.equal(f.resume(start).can_dispatch, false);
+});
+
+test('only unambiguous old reservations can be rebound, with transactional rollback on conflict', (t) => {
+    for (const mode of ['normal', 'corrupt', 'incomplete', 'invalid-route', 'out-of-order']) {
+        const f = fixture(t);
+        const first = f.start();
+        const initial = f.complete(first, ready());
+        const next = f.next(initial);
+        const id = String(history(next).workflow_id);
+        withWorkflowDb(f.root, (db) => {
+            db.exec(
+                "UPDATE investigations SET composition=NULL, contract_sha256='256280dee475c363c145fcdf8e19d278246165af6b100d72f615a8b5492e2599';UPDATE workflow_attempts SET stage_id=NULL",
+            );
+            if (mode === 'corrupt') db.exec("UPDATE workflow_attempts SET agent='unknown' WHERE status='RESERVED'");
+            if (mode === 'incomplete') db.exec('DELETE FROM workflow_attempts');
+            if (mode === 'invalid-route') db.exec("UPDATE investigations SET route_id='UNKNOWN'");
+            if (mode === 'out-of-order') db.exec('UPDATE workflow_steps SET position=4');
+        });
+        const view = f.resume(next);
+        assert.equal(view.can_dispatch, false);
+        const result = f.call('prepare_workflow', fields(view.contract_upgrade));
+        if (mode !== 'normal') {
+            assert.equal(result.decision, 'INVALID_WORKFLOW');
+            assert.equal(
+                withWorkflowDb(
+                    f.root,
+                    (db) => db.prepare('SELECT count(*) n FROM workflow_attempts WHERE stage_id IS NOT NULL').get()?.n,
+                ),
+                0,
+            );
+        } else {
+            assert.equal(result.decision, 'UPGRADED', JSON.stringify(result));
+            assert.equal(fields(history(result).pending_attempt).status, 'UNCERTAIN');
+            assert.equal(fields(history(result).pending_attempt).stage_id, 'preparation');
+            assert.equal(history(result).workflow_id, id);
+        }
+    }
+});
+
+test('reconciling a reservation never changes the original context, even at a new revision', (t) => {
+    const f = fixture(t);
+    const start = f.start();
+    const { workflow_id, revision } = history(start);
+    const original = f.call('read_workflow_context', ref(start));
+    const later = f.call('prepare_workflow', {
+        operation: 'reconcile',
+        workflow_id,
+        revision,
+        handoff_id: ref(start).handoff_id,
+        disposition: 'unknown',
+    });
+    assert.notEqual(history(later).revision, revision);
+    assert.deepEqual(f.call('read_workflow_context', ref(start)).context, original.context);
+    withWorkflowDb(f.root, (db) =>
+        db.exec('UPDATE workflow_attempts SET reserved_revision=NULL,projection_sha256=NULL,stage_id=NULL'),
+    );
+    assert.equal(fields(f.call('read_workflow_context', ref(start)).context).legacy, true);
+});
+
+test('document authors get validated findings and limits without the implementation diff or transport state', () => {
+    const facts = {
+        local_evidence: ['src/file.ts:2'],
+        readiness: 'READY_FOR_LT_REVIEW',
+        limitations: ['synthetic'],
+        baseline: 'main',
+    };
+    const receipt = {
+        task: 'VALIDATE_CODE',
+        result: { ...facts, implementation_diff: 'unrelated', browser: 'unrelated' },
+    };
+    assert.deepEqual(projectReceipt('AUTHOR_DELIVERABLE', receipt), { task: 'VALIDATE_CODE', result: facts });
+});
+
+test('unrelated catalog material cannot reenter a documentation handoff through explicit payload', (t) => {
+    const f = fixture(t);
+    const routed = f.complete(f.start(), ready({ route_id: 'DIRECT', delivery_mode: 'MARKDOWN_FILE' }));
+    assert.equal(f.next(routed, { notebook_candidates: ['private'] }).workflow_error, 'WORKFLOW_SCOPE');
 });

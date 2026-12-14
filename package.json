@@ -12,6 +12,7 @@
         "doctor": "node setup.ts doctor",
         "nlm": "node nlm.ts",
         "consult": "node tools/consult-notebook.ts",
+        "agent:export": "node tools/export-agent.ts",
         "lt:evidence": "node tools/lt-evidence.ts",
         "nlm:login": "node nlm.ts login",
         "start": "node pipeline.ts",

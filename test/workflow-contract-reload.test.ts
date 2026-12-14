@@ -25,7 +25,16 @@ type Reply = {
 
 function liveServer(t: TestContext) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow live-'));
-    for (const file of ['package.json', 'tools', 'src', 'node_modules/yaml', '.github/agents/catalog.yaml']) {
+    for (const file of [
+        'package.json',
+        'tools',
+        'src',
+        'node_modules/yaml',
+        '.github/agents',
+        '.github/skills',
+        'docs',
+        'AGENTS.md',
+    ]) {
         fs.cpSync(path.join(projectRoot, file), path.join(root, file), {
             recursive: true,
             filter: (name) => file !== 'tools' || name === path.join(projectRoot, file) || name.endsWith('.ts'),

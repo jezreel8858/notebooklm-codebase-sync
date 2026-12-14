@@ -1,3 +1,5 @@
+import { composition } from '../tools/workflow-composition.ts';
+import { contractForTask } from '../tools/task-contracts.ts';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -59,20 +61,30 @@ function reserve(
     task: string,
     payload: Record<string, unknown> = { route_id: 'SUPPORT_NOTEBOOK' },
 ) {
+    const stages = composition('SUPPORT_NOTEBOOK', 'CHAT');
     const handoff = { id: handoffId, from: rootAgent, to: agent, task, payload };
     const body = JSON.stringify(handoff);
     withWorkflowDb(root, (db) => {
         db.prepare(
-            `INSERT INTO investigations(id,route_id,delivery_mode,revision,status,updated_at,contract_sha256)
-             VALUES(?,'SUPPORT_NOTEBOOK','CHAT',0,?,0,?) ON CONFLICT(id) DO NOTHING`,
-        ).run(workflowId, agent, workflowContractHash());
+            `INSERT INTO investigations(id,route_id,delivery_mode,revision,status,updated_at,contract_sha256,composition)
+             VALUES(?,'SUPPORT_NOTEBOOK','CHAT',0,?,0,?,?) ON CONFLICT(id) DO NOTHING`,
+        ).run(workflowId, agent, workflowContractHash(), JSON.stringify(stages));
         db.prepare("UPDATE workflow_attempts SET status='COMPLETED' WHERE workflow_id=?").run(workflowId);
         db.prepare('UPDATE investigations SET revision=revision+1,status=? WHERE id=?').run(agent, workflowId);
         const revision = Number(db.prepare('SELECT revision FROM investigations WHERE id=?').get(workflowId)?.revision);
         db.prepare(
-            `INSERT INTO workflow_attempts(workflow_id,handoff_id,revision,agent,task,handoff,handoff_sha256,status,created_at,updated_at)
-             VALUES(?,?,?,?,?,?,?,'RESERVED',0,0)`,
-        ).run(workflowId, handoffId, revision, agent, task, body, createHash('sha256').update(body).digest('hex'));
+            `INSERT INTO workflow_attempts(workflow_id,handoff_id,revision,stage_id,agent,task,handoff,handoff_sha256,status,created_at,updated_at)
+             VALUES(?,?,?,?,?,?,?,?,'RESERVED',0,0)`,
+        ).run(
+            workflowId,
+            handoffId,
+            revision,
+            stages.find((s) => s.contract === contractForTask(task))!.id,
+            agent,
+            task,
+            body,
+            createHash('sha256').update(body).digest('hex'),
+        );
     });
     return { workflow_id: workflowId, handoff_id: handoffId };
 }
@@ -165,6 +177,14 @@ test('binding identifiers are checked before resolving a workflow or artifact', 
 test('a preparation and its workflow ownership are published atomically', (t) => {
     const { root, directory } = workspace(t);
     const binding = reserve(root, randomUUID(), 'T01-02-01', 'prompt-engineer', 'REFINE_PROMPT');
+    assert.throws(
+        () => assertWorkflowBinding(root, binding, 'agent-router', 'REFINE_PROMPT'),
+        errorCode('WORKFLOW_ATTEMPT_MISMATCH'),
+    );
+    assert.throws(
+        () => assertWorkflowBinding(root, binding, 'prompt-engineer', 'CONSULT'),
+        errorCode('WORKFLOW_ATTEMPT_MISMATCH'),
+    );
     const id = draft(directory, binding.handoff_id);
     withWorkflowDb(root, (db) =>
         db.exec(

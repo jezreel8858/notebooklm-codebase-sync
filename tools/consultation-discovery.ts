@@ -18,7 +18,7 @@ export function recommendSources(
     workflow?: WorkflowBinding,
 ) {
     const root = path.resolve(directory, '../..');
-    if (workflow) assertWorkflowBinding(root, workflow, 'prompt-engineer', 'REFINE_PROMPT');
+    if (workflow) assertWorkflowBinding(root, workflow, undefined, 'REFINE_PROMPT');
     const raw = loadCatalog(directory, hash);
     if (
         !isRecord(raw) ||

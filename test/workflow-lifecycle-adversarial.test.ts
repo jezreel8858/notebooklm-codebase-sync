@@ -314,7 +314,7 @@ test('changing an authorization guard invalidates the live contract and changes 
     const url = pathToFileURL(path.join(isolated, moduleFile)).href;
     const verifier = (await import(url)) as { workflowContractHash(): string };
     const original = verifier.workflowContractHash();
-    const policy = path.join(isolated, 'tools/workflow-mcp.ts');
+    const policy = path.join(isolated, 'tools/workflow-check.ts');
     const previous = fs.readFileSync(policy, 'utf8');
     assert.ok(previous.includes('p.pr_authorized !== true'));
     fs.writeFileSync(policy, previous.replace('p.pr_authorized !== true', 'false'));

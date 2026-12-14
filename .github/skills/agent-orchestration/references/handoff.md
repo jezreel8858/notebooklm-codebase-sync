@@ -46,17 +46,7 @@ receipt:
 
 Para executar, exija os insumos do domínio. id = turno/etapa/tentativa, emitido pelo serviço no fluxo durável; from = identidade canônica da raiz real (`agent-root`), nunca caminho do workspace; to = perfil canônico. Valide destinatário, task, insumos e autorização (G06); preserve correlação. Payload: apenas campos de domínio, objetivo, escopo, decisão/formato e insumos necessários. CONSULT/RECOVER_CONSULTATION: envelope completo id/from/to/task/payload, lido pelo context_ref no modo durável, com prepared_ref original em payload, sem question ou reconstrução. Apenas para a retomada pré-envio vinculada de CONSULT, acrescente retry_not_sent true conforme continuity.md. Não envie só o payload. A identidade CLI --root-agent vem exclusivamente de handoff.from; se ausente ou inválida, INVALID_HANDOFF antes de executar terminal. Preserve payload aprovado, referências e IDs exatos.
 
-| Destinatário | task |
-| --- | --- |
-| agent-router | CLASSIFY_INTENT |
-| source-discovery | DISCOVER |
-| prompt-engineer | REFINE_PROMPT, RECOVER_PREPARATION, SELECT_CONTEXT |
-| notebooklm-consultant | CONSULT, RECOVER_CONSULTATION |
-| lt-code-validator | VALIDATE_CODE |
-| code-implementer | IMPLEMENT, FIX_IMPLEMENTATION, PUBLISH_PR, RECONCILE_PR |
-| code-reviewer | REVIEW_IMPLEMENTATION |
-| docs-engineer | AUTHOR_DELIVERABLE |
-| jira-publisher | PREPARE, APPLY, RECONCILE_PUBLICATION |
+Use o executor e a tarefa da reserva. O registro canônico associa os perfis aos contratos estáticos que definem as tarefas permitidas, inclusive de recuperação.
 
 Valide o handoff antes de operar. Confira as seis chaves de `receipt`: copie `id` e `task`, `agent` = `handoff.to` e `return_to` = `handoff.from`. `from`, `to` e `payload` pertencem ao envio. Defina `outcome` pela tabela mesmo com `result.status`; acrescente `diagnostic` em blocked/failed ou PENDENTE diagnosticado. Corrija o envelope sem repetir trabalho. No retorno inline, termine na cerca de fechamento, sem resumo externo.
 
