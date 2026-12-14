@@ -121,5 +121,8 @@ Recalculamos os digests diretamente dos arquivos versionados. Para cada origem, 
 | `ea65e30` | `e4496607ab` | Composição legada |
 | `95c31ec` | `256280dee4` | Composição legada |
 | `ae0dfc0` | `c430b48793` | Composição fixada e projeção de autoria anterior |
+| `b632685` | `3bbad617c6` | Parecer LT ampliado e projeção consultiva anterior |
 
-A [lista de upgrades](../tools/workflow-upgrades.json) exige hashes integrais. O destino é `3bbad617c611ac46723bdfb3976373834175d474309385b69fce359316117169`. Os cinco primeiros vínculos continuam condicionados à reconstrução inequívoca das etapas no upgrade. Para `ae0dfc0`, a projeção anterior de autoria continua restrita à versão e à revisão da reserva, com verificação do digest original. Não houve migração da base do operador. Estes testes não homologam o host corporativo, não exercitam serviços externos e não medem tokens ou créditos.
+A [lista de upgrades](../tools/workflow-upgrades.json) exige hashes integrais. O destino é `e91daa2648e55d9653b89731a10d34210a47dbf223d9200cb5d9dfd03efa5f5a`. Os cinco primeiros vínculos continuam condicionados à reconstrução inequívoca das etapas no upgrade.
+
+Na correção P1-02B, reservas novas de autoria e validação recebem os campos analíticos disponíveis de `CONSULT` e `RECOVER_CONSULTATION`, incluindo o fluxo, o diagrama e as referências. A resposta bruta fica fora dessa projeção. Para `ae0dfc0` e `b632685`, a leitura reproduz a seleção de campos da reserva e confere o digest original, inclusive após upgrades consecutivos. Em bases sintéticas das duas versões, a reserva de autoria Markdown passou a `UNCERTAIN` e o rascunho Jira salvo pôde ser registrado com o mesmo `result_ref`. Não houve migração da base do operador. Estes testes não homologam o host corporativo, não exercitam serviços externos e não medem tokens ou créditos.

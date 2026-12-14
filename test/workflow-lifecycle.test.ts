@@ -1490,18 +1490,45 @@ test('authorship receives the technical opinion while old reservations retain th
         db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run(priorHash, workflowId),
     );
     assert.deepEqual(read().context, reduced);
-    withWorkflowDb(f.root, (db) =>
-        applyUpgrade(db, {
-            operation: 'upgrade',
-            workflow_id: workflowId,
-            revision: Number(history(docs).revision),
-            from_sha256: priorHash,
-            to_sha256: String(history(docs).contract_sha256),
-        }),
-    );
-    assert.deepEqual(read().context, reduced);
+    // Both upgrades can occur at the same business revision. Only the first
+    // contract sealed the reduced LT view, even though both reduced CONSULT.
+    const intermediate = '3bbad617c611ac46723bdfb3976373834175d474309385b69fce359316117169';
+    for (const [from_sha256, to_sha256] of [
+        [priorHash, intermediate],
+        [intermediate, String(history(docs).contract_sha256)],
+    ] as const) {
+        withWorkflowDb(f.root, (db) =>
+            applyUpgrade(db, {
+                operation: 'upgrade',
+                workflow_id: workflowId,
+                revision: Number(history(docs).revision),
+                from_sha256,
+                to_sha256,
+            }),
+        );
+        assert.deepEqual(read().context, reduced);
+    }
     setDigest(hash({ ...reduced, revision: 0 }));
     assert.equal(read().workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+});
+
+test('a recovered consultation gives both consumers the same evidence without provider content', () => {
+    const facts = {
+        request_id: 'prep-' + randomUUID(),
+        conclusion: { summary: 'Recuperado.' },
+        limitations: ['Parcial.'],
+    };
+    const task = 'RECOVER_CONSULTATION';
+    for (const consumer of ['AUTHOR_DELIVERABLE', 'VALIDATE_CODE']) {
+        const result = {
+            ...facts,
+            answer: 'raw',
+            answer_markdown: 'raw',
+            transport_status: 'OK',
+            provider: 'excluded',
+        };
+        assert.deepEqual(projectReceipt(consumer, { task, result }), { task, result: facts });
+    }
 });
 
 test('document authors get validated findings and limits without the implementation diff or transport state', () => {

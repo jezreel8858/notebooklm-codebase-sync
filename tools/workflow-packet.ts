@@ -130,9 +130,34 @@ function pick(source: Fields, fields: string[]) {
         fields.filter((field) => Object.hasOwn(source, field)).map((field) => [field, source[field]]),
     );
 }
-// ae0dfc0 sealed the smaller view. Only attempts reserved on that release
-// can still use it, including after an explicit contract upgrade.
-const earlierContract = 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852';
+// ae0dfc0 and b632685 sealed the same consultation view. Only ae0dfc0
+// also used the smaller technical opinion.
+const firstContract = 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852';
+const previousContract = '3bbad617c611ac46723bdfb3976373834175d474309385b69fce359316117169';
+const earlierConsultation = ['status', 'review', 'limitations', 'evidence', 'answer', 'report_ref', 'prepared_ref'];
+const consultation = [
+    'status',
+    'review',
+    'report_ref',
+    'prepared_ref',
+    'mode',
+    'request_id',
+    'scope',
+    'conclusion',
+    'findings',
+    'evidence',
+    'limitations',
+    'relationships',
+    'flow',
+    'diagram',
+    'hypotheses',
+    'impacts',
+    'business_rules',
+    'data_lineage',
+    'alternatives',
+    'validation',
+    'recommended_actions',
+];
 const earlierOpinion = [
     'status',
     'validation_status',
@@ -180,15 +205,21 @@ const technicalOpinion = [
     'references',
 ];
 
-function earlierReservation(db: DatabaseSync, workflowId: string, revision: number) {
-    if (run(db, workflowId).contract_sha256 === earlierContract) return true;
-    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_upgrades'").get()) return false;
-    return db
-        .prepare('SELECT 1 FROM workflow_upgrades WHERE workflow_id=? AND from_sha256=? AND revision>=?')
-        .get(workflowId, earlierContract, revision);
+// Upgrades preserve the business revision. The first upgrade at or after
+// reservation identifies the original contract, even across consecutive upgrades.
+function reservationContract(db: DatabaseSync, workflowId: string, revision: number, current: string) {
+    if (!db.prepare("SELECT 1 FROM sqlite_schema WHERE type='table' AND name='workflow_upgrades'").get())
+        return current;
+    return String(
+        db
+            .prepare(
+                'SELECT from_sha256 FROM workflow_upgrades WHERE workflow_id=? AND revision>=? ORDER BY revision, rowid LIMIT 1',
+            )
+            .get(workflowId, revision)?.from_sha256 ?? current,
+    );
 }
 
-export function projectReceipt(contract: string, receipt: Fields): Fields {
+export function projectReceipt(contract: string, receipt: Fields, origin?: string): Fields {
     if (!isRecord(receipt.result)) return receipt;
     const source = contractForTask(receipt.task);
     if (source === 'CLASSIFY_INTENT' && contract !== 'REFINE_PROMPT')
@@ -207,20 +238,15 @@ export function projectReceipt(contract: string, receipt: Fields): Fields {
     if (source === 'CONSULT' && contract !== 'CONSULT')
         return {
             ...receipt,
-            result: pick(receipt.result, [
-                'status',
-                'review',
-                'limitations',
-                'evidence',
-                'answer',
-                'report_ref',
-                'prepared_ref',
-            ]),
+            result: pick(
+                receipt.result,
+                origin === firstContract || origin === previousContract ? earlierConsultation : consultation,
+            ),
         };
     if (contract === 'AUTHOR_DELIVERABLE' && source === 'VALIDATE_CODE')
         return {
             ...receipt,
-            result: pick(receipt.result, technicalOpinion),
+            result: pick(receipt.result, origin === firstContract ? earlierOpinion : technicalOpinion),
         };
     return receipt;
 }
@@ -234,7 +260,15 @@ export function packet(
     inspect = false,
 ) {
     const contract = contractForTask(row.task)!;
-    const intake = object(run(db, workflowId).intake);
+    const workflow = run(db, workflowId);
+    const intake = object(workflow.intake);
+    const selected = inputs(db, workflowId, ids, inspect);
+    const origin =
+        row.reserved_revision !== undefined &&
+        (contract === 'AUTHOR_DELIVERABLE' || contract === 'VALIDATE_CODE') &&
+        selected.some(({ receipt }) => receipt.task === 'VALIDATE_CODE' || contractForTask(receipt.task) === 'CONSULT')
+            ? reservationContract(db, workflowId, Number(row.reserved_revision), workflow.contract_sha256)
+            : undefined;
     const decision = db
         .prepare(
             'SELECT decision,checkpoint FROM user_decisions WHERE workflow_id=? AND revision<? ORDER BY revision DESC LIMIT 1',
@@ -271,9 +305,9 @@ export function packet(
                                 'evidence_refs',
                             ],
                   ),
-        inputs: inputs(db, workflowId, ids, inspect).map((input) => ({
+        inputs: selected.map((input) => ({
             ...input,
-            receipt: projectReceipt(contract, input.receipt),
+            receipt: projectReceipt(contract, input.receipt, origin),
         })),
     };
 }
@@ -288,15 +322,6 @@ export function storedPacket(db: DatabaseSync, workflowId: string, row: Fields, 
         return { workflow_id: workflowId, handoff, legacy: true };
     }
     const projected = packet(db, workflowId, { ...row, revision: row.reserved_revision }, handoff, ids, inspect);
-    if (
-        projected.contract === 'AUTHOR_DELIVERABLE' &&
-        projected.inputs.some(({ receipt }) => receipt.task === 'VALIDATE_CODE') &&
-        earlierReservation(db, workflowId, Number(row.reserved_revision))
-    ) {
-        for (const { receipt } of projected.inputs)
-            if (receipt.task === 'VALIDATE_CODE' && isRecord(receipt.result))
-                receipt.result = pick(receipt.result, earlierOpinion);
-    }
     ensure(hash(projected) === row.projection_sha256, 'WORKFLOW_CONTEXT_INVALID');
     return projected;
 }

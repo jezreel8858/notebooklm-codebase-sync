@@ -12,6 +12,7 @@ import { parse } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
+import { hash } from '../tools/workflow-packet.ts';
 import { workflowServer } from '../tools/workflow-mcp.ts';
 import { buildPack, evidenceInbox } from '../tools/evidence-pack.ts';
 import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
@@ -137,9 +138,19 @@ function beforePreparation(
     t: TestContext,
     pinned: Fields = scope,
     draft: Fields = scope,
-    freshProcess = false,
-    intelligent = false,
+    options: {
+        freshProcess?: boolean;
+        intelligent?: boolean;
+        delivery_mode?: string;
+        output_requirements?: Fields;
+    } = {},
 ) {
+    const {
+        freshProcess,
+        intelligent,
+        delivery_mode = 'CHAT',
+        output_requirements = { format: 'markdown', requirements: ['Descrever o fluxo.'] },
+    } = options;
     const context = harness(t);
     const { directory, rpc, accept } = context;
     const started = rpc('prepare_workflow', {
@@ -160,10 +171,10 @@ function beforePreparation(
             router: 'agent-router',
             status: 'READY',
             route_id: 'SUPPORT_NOTEBOOK',
-            delivery_mode: 'CHAT',
+            delivery_mode,
             objective: 'Analisar o fluxo de autenticação.',
             scope: pinned,
-            output_requirements: { format: 'markdown', requirements: ['Descrever o fluxo.'] },
+            output_requirements,
         }),
         'COMPLETE',
     );
@@ -214,7 +225,7 @@ function beforePreparation(
                 notebook_id: notebookId,
                 objective: 'Analisar o fluxo de autenticação.',
                 scope: draft,
-                output_requirements: { format: 'markdown', requirements: ['Descrever o fluxo.'] },
+                output_requirements,
                 refinements: [],
                 assumptions: [],
                 limitations: [],
@@ -230,7 +241,7 @@ function beforePreparation(
 }
 
 function throughPreparation(t: TestContext) {
-    const context = beforePreparation(t, scope, scope, true);
+    const context = beforePreparation(t, scope, scope, { freshProcess: true });
     return { ...context, ...reserveConsultation(context, context.prompt, context.publish()) };
 }
 
@@ -262,6 +273,158 @@ function reserveConsultation(
         get: async () => assert.fail('unexpected source download'),
     };
     return { consultation, consultant, ref: ready.prepared_ref, remote };
+}
+
+const previousContract = '3bbad617c611ac46723bdfb3976373834175d474309385b69fce359316117169';
+const requestedDiagram = { format: 'mermaid', diagram_type: 'sequenceDiagram', requirements: ['Descrever o fluxo.'] };
+
+for (const delivery_mode of ['MARKDOWN_FILE', 'JIRA_DRAFT']) {
+    test(`G11 DELIVER preserves the analytical consultation for ${delivery_mode} authorship`, async (t) => {
+        const f = beforePreparation(t, scope, scope, { delivery_mode, output_requirements: requestedDiagram });
+        const { rpc, accept, root, directory } = f;
+        const { consultation, consultant, ref, remote } = reserveConsultation(f, f.prompt, f.publish());
+        const { workflow_id } = consultant;
+        const next = (state: Fields) =>
+            rpc('prepare_workflow', { operation: 'next', workflow_id, revision: revision(state) });
+        const code = 'sequenceDiagram\nEntrada->>Auth: validar sessão';
+        const raw = answer.answer + '\n\n```mermaid\n' + code + '\n```';
+        let calls = 0;
+        const response = await runPreparedConsultation(
+            directory,
+            ref,
+            'agent-root',
+            async () => {
+                calls++;
+                return { ...answer, answer: raw };
+            },
+            {
+                targetPolicy: () => policy,
+                workflow: consultant,
+                evidenceRemote: remote,
+                sanitizeReportQuestion: (s) => s,
+            },
+        );
+        const { review } = response;
+        assert(review);
+        const evidence = [
+            { id: 'E01', repository: 'demo', path: 'flow.md', lines: '1-3', citation_mapping: 'NOT_CHECKED' },
+        ];
+        const limitations = ['Execução não observada.'];
+        const trace = { grounding: 'INFERRED', evidence_refs: ['E01'] };
+        const edge = { origin: 'Entrada', destination: 'Auth', ...trace };
+        const facts = {
+            status: 'PARCIAL',
+            review,
+            report_ref: review.report,
+            prepared_ref: ref,
+            mode: 'FLOW_TRACING',
+            request_id: ref.request_id,
+            scope: { environment: null, revisions: ['demo@abc123'] },
+            conclusion: { summary: 'A entrada delega a validação.', ...trace },
+            findings: [{ id: 'A01', description: 'Auth valida a sessão.', ...trace }],
+            relationships: [{ ...edge, execution: 'not_demonstrated' }],
+            flow: [{ step: 1, action: 'validar sessão', ...edge }],
+            diagram: { format: 'mermaid', diagram_type: 'sequenceDiagram', code, evidence_refs: ['E01'], limitations },
+            hypotheses: [{ description: 'Sessão vencida', confirmation: 'Verificar validade.' }],
+            impacts: [{ target: 'Auth', effect: 'Sessão recusada', ...trace }],
+            business_rules: [{ condition: 'expirada', result: 'recusar', ...trace }],
+            data_lineage: [{ field: 'sessão', ...edge }],
+            alternatives: ['Renovar a sessão.'],
+            validation: { mode_validation: { status: 'NOT_CHECKED', reason: 'Sem registros V1.' } },
+            recommended_actions: ['Conferir a expiração.'],
+            evidence,
+            limitations,
+        };
+        const result = {
+            ...facts,
+            transport_status: response.result.status,
+            answer: raw,
+            answer_markdown: raw,
+            provider: 'irrelevant-provider',
+            conversation_id: 'irrelevant-conversation',
+            journal: 'irrelevant-journal',
+        };
+        const waiting = accept(
+            consultation,
+            envelope(consultant, 'notebooklm-consultant', 'CONSULT', result, 'partial'),
+            'AWAITING_USER_DECISION',
+        );
+        assert.equal(next(waiting).workflow_error, 'WORKFLOW_WAITING');
+        const authorized = rpc('record_workflow', {
+            workflow_id,
+            revision: revision(waiting),
+            checkpoint: review.checkpoint,
+            review_decision: 'DELIVER',
+        });
+        assert.equal(authorized.decision, 'RECORDED');
+        const docs = next(authorized);
+        assert.equal(docs.next_action, 'DISPATCH');
+        const author = { ...binding(docs), agent: 'docs-engineer' };
+        const read = (restart = false) => structuredClone(rpc('read_workflow_context', author, restart));
+        const context = object(read(true).context);
+        assert.equal(context.contract, 'AUTHOR_DELIVERABLE');
+        assert.equal(object(context.review_decision).decision, 'DELIVER');
+        assert.equal(object(context.review_decision).checkpoint, review.checkpoint);
+        const payload = object(object(context.handoff).payload);
+        assert.equal(payload.delivery_mode, delivery_mode);
+        assert.deepEqual(payload.output_requirements, requestedDiagram);
+        function consultInput(packet: Fields) {
+            assert(Array.isArray(packet.inputs));
+            return object(
+                object(packet.inputs.find((input) => object(input).handoff_id === consultant.handoff_id)).receipt,
+            );
+        }
+        assert.deepEqual(consultInput(context).result, facts);
+        assert.deepEqual(read().context, context);
+        assert.equal(next(docs).workflow_error, 'WORKFLOW_ATTEMPT_ACTIVE');
+
+        // The old seven-field view included the raw answer. Only its original reservation may use that digest.
+        const legacy = structuredClone(context);
+        consultInput(legacy).result = {
+            status: facts.status,
+            review,
+            evidence,
+            limitations,
+            answer: raw,
+            report_ref: review.report,
+            prepared_ref: ref,
+        };
+        const previous =
+            delivery_mode === 'MARKDOWN_FILE'
+                ? previousContract
+                : 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852';
+        withWorkflowDb(root, (db) =>
+            db
+                .prepare('UPDATE workflow_attempts SET projection_sha256=? WHERE workflow_id=? AND handoff_id=?')
+                .run(hash(legacy), workflow_id, author.handoff_id),
+        );
+        assert.equal(read().workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+        withWorkflowDb(root, (db) =>
+            db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run(previous, workflow_id),
+        );
+        assert.deepEqual(read().context, legacy);
+        const resumed = rpc('resume_workflow', { workflow_id });
+        assert.equal(resumed.can_dispatch, false);
+        const upgraded = rpc('prepare_workflow', object(resumed.contract_upgrade));
+        assert.equal(upgraded.decision, 'UPGRADED');
+        assert.equal(upgraded.can_dispatch, false);
+        assert.equal(revision(upgraded), revision(docs));
+        assert.deepEqual(object(upgraded.history).prepared_ref, ref);
+        const inspected = read();
+        assert.equal(inspected.attempt_status, 'UNCERTAIN');
+        assert.deepEqual(inspected.context, legacy);
+        assert.equal(next(upgraded).workflow_error, 'WORKFLOW_ATTEMPT_ACTIVE');
+        assert.equal(calls, 1);
+        withWorkflowDb(root, (db) =>
+            assert.deepEqual(
+                db
+                    .prepare('SELECT task FROM workflow_attempts WHERE workflow_id=? ORDER BY reserved_revision')
+                    .all(workflow_id)
+                    .map((row) => row.task),
+                ['CLASSIFY_INTENT', 'REFINE_PROMPT', 'CONSULT', 'AUTHOR_DELIVERABLE'],
+            ),
+        );
+    });
 }
 
 test('abbreviated Jira triage and optional truncated image reach a bound LT consultation and stop at G11', async (t) => {
@@ -470,9 +633,12 @@ test('abbreviated Jira triage and optional truncated image reach a bound LT cons
         sanitizeReportQuestion: (s) => s,
     });
     assert(response.review);
+    const conclusion = { summary: 'A entrada chama o serviço de autenticação.', grounding: 'INFERRED' };
     const review = accept(
         consultation,
         envelope(consultant, 'notebooklm-consultant', 'CONSULT', {
+            conclusion,
+            answer: answer.answer,
             status: response.result.status,
             transport_status: response.result.status,
             request_id: id,
@@ -481,9 +647,18 @@ test('abbreviated Jira triage and optional truncated image reach a bound LT cons
         'AWAITING_USER_DECISION',
     );
     assert.equal(next(review).workflow_error, 'WORKFLOW_WAITING');
+    // A consultation accepted before the upgrade must still inform a new reservation after it.
+    withWorkflowDb(context.root, (db) =>
+        db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run(previousContract, workflow_id),
+    );
+    const offer = rpc('resume_workflow', { workflow_id }).contract_upgrade;
+    const upgraded = rpc('prepare_workflow', object(offer));
+    assert.equal(upgraded.decision, 'UPGRADED');
+    assert.equal(upgraded.can_dispatch, false);
+    assert.equal(next(upgraded).workflow_error, 'WORKFLOW_WAITING');
     const authorized = rpc('record_workflow', {
         workflow_id,
-        revision: revision(review),
+        revision: revision(upgraded),
         checkpoint: response.review.checkpoint,
         review_decision: 'VALIDATE',
     });
@@ -496,7 +671,9 @@ test('abbreviated Jira triage and optional truncated image reach a bound LT cons
     assert(Array.isArray(validationPacket.inputs));
     const proof = object(object(object(validationPacket.inputs.at(-1)).receipt).result);
     assert.deepEqual(proof.review, response.review);
-    assert(!('transport_status' in proof));
+    assert.deepEqual(proof.conclusion, conclusion);
+    assert.equal(proof.request_id, id);
+    assert(!('transport_status' in proof || 'answer' in proof));
 });
 
 test('a permitted notebook and a valid draft still have to match the reserved scope before publication', (t) => {
@@ -1277,7 +1454,7 @@ test('an eligible journal failure permits one explicitly resolved retry after re
 });
 
 test('intelligent context preserves authorized selection, recovery by reference and G11 across a mode change', async (t) => {
-    const f = beforePreparation(t, scope, scope, false, true);
+    const f = beforePreparation(t, scope, scope, { intelligent: true });
     const ready = f.publish();
     const { ref, consultant, remote, consultation } = reserveConsultation(f, f.prompt, ready);
     const options = {
