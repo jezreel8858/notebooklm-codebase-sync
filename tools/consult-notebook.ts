@@ -124,6 +124,7 @@ async function main(): Promise<void> {
         console.log(
             [
                 'Contexto comum sem destino indicado: prepare-context [--build <id> agent-root] inclui preflight se houver um único notebook.',
+                'Antes do draft: prepare-context --resume <id> agent-root <sha256-do-build> valida a alocação local. Acrescente --list-notebooks apenas para retomar a listagem comum pendente.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
                 'Manual: npm run --silent consult -- <pedido> [--receipt-only]',

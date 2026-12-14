@@ -262,6 +262,82 @@ test('prepare-context never lists after a failed build or discards a receipt on 
     assert.doesNotMatch(JSON.stringify(result), /not-json-secret/);
 });
 
+test('resume restores the original draft after a timeout, then skips all reads for a completed selection', async (t) => {
+    const { options, directory, calls } = setup(t);
+    const args = contextInventory(directory);
+    const failed = await prepareContext(args, {
+        ...options,
+        run: async () => ({ code: 1, stdout: '', stderr: 'httpx.ReadTimeout' }),
+    });
+    assert.equal(failed.code, 'CATALOG_TIMEOUT');
+    assert(failed.evidence);
+    const { request_id, draft_path, sha256 } = failed.evidence;
+    assert.equal(draft_path, '.pipeline-runtime/consultations/' + request_id + '.draft.json');
+    // Simulate a legacy handoff with only the ID and digest. No inventory or new build needed.
+    fs.writeFileSync(path.join(directory, 'evidence', request_id, 'inventory.json'), 'unreadable');
+    const resume = ['--resume', request_id, 'agent-root', sha256];
+    const resumed = await prepareContext([...resume, '--list-notebooks'], {
+        ...options,
+        preflight: async () => ({ query_submitted: false }),
+    });
+    assert.deepEqual(resumed.evidence, failed.evidence);
+    assert(resumed.sources && 'preflight' in resumed.sources);
+    assert.deepEqual(calls, [
+        ['notebook', 'list', '--json'],
+        ['source', 'list', id, '--json'],
+    ]);
+    const local = await prepareContext(resume, options);
+    assert.deepEqual(local, { evidence: failed.evidence });
+    assert.equal(calls.length, 2);
+    assert.doesNotMatch(JSON.stringify(local), /Analisar falha|Ao salvar|Sem imagem/);
+    assert(!fs.existsSync(path.join(directory, request_id + '.draft.json')));
+});
+
+test('resume rejects mismatches, damaged evidence and prior state before catalog or browser access', async (t) => {
+    const { options, directory, calls } = setup(t);
+    const { evidence } = await prepareContext(contextInventory(directory, { description: 'Dado privado' }), options);
+    assert(evidence);
+    const { request_id, sha256 } = evidence;
+    const resume = ['--resume', request_id, 'agent-root', sha256, '--list-notebooks'];
+    for (const invalid of [
+        resume.slice(0, 3),
+        resume.with(1, '../invalid'),
+        resume.with(2, 'lt-root'),
+        resume.with(3, 'invalid'),
+        resume.with(4, '--other'),
+        [...resume, 'extra'],
+    ])
+        await assert.rejects(prepareContext(invalid, options), { code: 'INVALID_PREPARATION' });
+    assert.deepEqual(await prepareContext(resume, options), { evidence });
+    const mismatch = await prepareContext(resume.with(3, '0'.repeat(64)), options);
+    assert.equal(mismatch.code, 'EVIDENCE_RESUME');
+    assert.equal(mismatch.stage, 'resume');
+    assert.equal(mismatch.evidence, undefined);
+    fs.writeFileSync(path.join(directory, 'evidence', request_id, request_id + '-part-1.md'), 'Dado privado');
+    const corrupt = await prepareContext(resume, options);
+    assert.equal(corrupt.code, 'EVIDENCE_RESUME');
+    assert.doesNotMatch(JSON.stringify(corrupt), /Dado privado|draft_path/);
+    for (const suffix of [
+        '.draft.json',
+        '.prepared.json',
+        '.started',
+        '.result.json',
+        '.retry.started',
+        '.retry.result.json',
+        '.json',
+    ]) {
+        const file = path.join(directory, request_id + suffix);
+        fs.writeFileSync(file, 'preservar');
+        const conflict = await prepareContext(resume, options);
+        assert.equal(conflict.code, 'PREPARATION_CONFLICT');
+        assert.equal(conflict.diagnostic?.submission, 'unknown');
+        assert.equal(conflict.evidence, undefined);
+        assert.equal(fs.readFileSync(file, 'utf8'), 'preservar');
+        fs.unlinkSync(file);
+    }
+    assert.equal(calls.length, 0);
+});
+
 test('groups require the same current notebook, confirmed IDs and titles, with individual fallback', async (t) => {
     const { cmd, calls } = setup(t);
     const list = await cmd('list-notebooks');

@@ -27,6 +27,25 @@ export function isPreparedId(id: string): boolean {
     return preparedIdPattern.test(id);
 }
 
+export function draftAllocation(id: string) {
+    if (!isPreparedId(id)) return invalid('Identificador de preparação inválido.');
+    return { request_id: id, draft_path: '.pipeline-runtime/consultations/' + id + '.draft.json' };
+}
+
+export function hasPreparationState(directory: string, id: string) {
+    if (!isPreparedId(id)) return invalid('Identificador de preparação inválido.');
+    const suffixes = [
+        '.draft.json',
+        '.prepared.json',
+        '.started',
+        '.result.json',
+        '.retry.started',
+        '.retry.result.json',
+        '.json',
+    ];
+    return suffixes.some((suffix) => fs.lstatSync(path.join(directory, id + suffix), { throwIfNoEntry: false }));
+}
+
 export function runtimeDirectory(workspaceRoot: string, components: string[], create: boolean): string {
     let current = fs.realpathSync(workspaceRoot);
     for (const component of components) {

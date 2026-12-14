@@ -162,9 +162,16 @@ test('selection, recovery and reconciliation exclude fresh submissions and mutat
     assert.match(select, /NEEDS_SELECTION/);
     for (const role of ['agent-root', 'prompt-engineer']) {
         const selection = agentContext(role, 'PFselecao');
+        assert.match(
+            selection,
+            /prepare-context --resume <request_id> agent-root <evidence_sha256>.*evidence\.draft_path/,
+        );
+        assert.match(selection, /--list-notebooks.*list-sources.*pule listagens, páginas e perguntas/);
+        assert.match(selection, /NEEDS_SELECTION.*request_id, draft_path.*evidence_sha256/);
         assert.match(selection, /Escolha única.*picker\.mode\.question.*picker\.mode\.options/);
         assert.match(selection, /Multisseleção.*picker\.question.*somente `items\[\]\.label`/);
     }
+    assert.match(rootContext('PFretomar'), /MISSING_INPUT.*draft_path.*source_selection.*sem repetir o catálogo/);
     assert.match(agentContext('prompt-engineer', 'PFprojecao'), /JSON\.stringify\(\{[^}]*picker, items/);
     assert.doesNotMatch(select, /Publicação determinística|## Elicitação e continuidade/);
     assert.match(recovered, /inspect-prepared/);

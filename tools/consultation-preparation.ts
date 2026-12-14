@@ -10,7 +10,14 @@ import {
 import { jiraKey } from './evidence-jira.ts';
 import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
 import type { NotebookClient } from '../src/domain/ports.ts';
-import { runtimeDirectory, PreparationError, invalid, isPreparedId } from './consultation-paths.ts';
+import {
+    runtimeDirectory,
+    PreparationError,
+    invalid,
+    isPreparedId,
+    draftAllocation,
+    hasPreparationState,
+} from './consultation-paths.ts';
 export { PreparationError, isPreparedId };
 import fs from 'node:fs';
 import path from 'node:path';
@@ -147,10 +154,7 @@ export function consultationsDirectory(workspaceRoot: string, create = true): st
 export function allocatePreparation(directory: string): { request_id: string; draft_path: string } {
     for (let attempt = 0; attempt < 3; attempt++) {
         const id = 'prep-' + randomUUID();
-        const suffixes = ['.draft.json', '.prepared.json', '.started', '.result.json', '.json'];
-        if (suffixes.every((suffix) => !fs.existsSync(path.join(directory, id + suffix)))) {
-            return { request_id: id, draft_path: '.pipeline-runtime/consultations/' + id + '.draft.json' };
-        }
+        if (!hasPreparationState(directory, id)) return draftAllocation(id);
     }
     return invalid('Não foi possível alocar um identificador novo.');
 }

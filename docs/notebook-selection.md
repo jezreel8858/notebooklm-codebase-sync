@@ -52,7 +52,13 @@ Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` com
 | Demais `BROWSER_*` | Confira o [diagnóstico do navegador](notebooklm-web-parity.md#diagnóstico-e-limites) no perfil dedicado. |
 | `CATALOG_UNKNOWN` | Preserve o código de saída. Confira a instalação com `npm run doctor`. A causa continua indeterminada. |
 
-Se a falha ocorreu em `list-notebooks` ou `list-sources` antes do draft, com `submission: not_sent`, peça a retomada da seleção na mesma conversa após a correção. Preserve a escolha sobre os anexos e, se já houver pacote, seu identificador e hash. A preparação confere os arquivos originais antes da consulta.
+Após falha antes do draft com `submission: not_sent`, retome na mesma conversa a partir da primeira etapa pendente. Preserve a decisão sobre os anexos e o recibo do build. O campo `evidence.draft_path` acompanha o pacote mesmo quando a listagem falha.
+
+Com pacote pronto, `prepare-context --resume <id> agent-root <sha256-do-build>` confere localmente o manifesto e os arquivos e devolve o caminho mesmo para recibos antigos com `MISSING_INPUT`. Não recria o pacote nem grava o draft. Uma preparação ou reserva já existente exige reconciliação.
+
+- Se faltou listar notebooks em lote somente textual sem alvo escolhido, acrescente `--list-notebooks` à retomada. Com destino único, o lote também retorna as fontes após o preflight.
+- Se falhou apenas `list-sources`, preserve o notebook e o hash da listagem e retome essa operação com `--preflight`.
+- Com seleção e preflight válidos, siga ao draft com o UUID, hash do catálogo, método e grupos já escolhidos. Se precisar reconferir o preflight, preserve a escolha quando o hash e o destino coincidirem. Nunca reutilize índices de outro catálogo.
 
 ## Inspeção do catálogo
 
@@ -61,6 +67,7 @@ Na raiz do workspace, o prompt-engineer usa `node tools/consult-notebook.ts` seg
 | Comando | Retorno |
 |---|---|
 | `prepare-context [--build <id> agent-root]` | Lote para nova consulta comum sem alvo indicado. Inclui o catálogo de fontes com preflight se houver um único destino elegível. |
+| `prepare-context --resume <id> agent-root <sha256-do-build> [--list-notebooks]` | Recupera a alocação pré-draft localmente. A opção de listagem retoma o lote somente textual. |
 | `list-notebooks` | Primeira página de destinos comuns com hash |
 | `list-notebooks --isolated` | Destinos dedicados |
 | `list-sources <hash-dos-notebooks> <uuid> [--preflight]` | Novo hash, total de fontes e grupos numerados. A opção verifica o navegador para a consulta preparada. |

@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { isRecord } from '../src/shared/validation.ts';
 import { readLocalBytes, readLocalJson } from './consultation-journal.ts';
-import { isPreparedId, runtimeDirectory } from './consultation-paths.ts';
+import { draftAllocation, isPreparedId, runtimeDirectory } from './consultation-paths.ts';
 import {
     check,
     fields,
@@ -340,11 +340,20 @@ export function buildPack(
     const bytes = Buffer.from(JSON.stringify(manifest, null, 2));
     check(bytes.length <= 512 * 1024);
     saveOnce(path.join(directory, 'manifest.json'), bytes);
+    return evidenceReceipt({ directory, manifest, digest: sha(bytes), markdown }, ocrFailures);
+}
+
+export function evidenceReceipt(pack: EvidencePack, ocrFailures = new Map<string, string>()) {
+    const {
+        manifest: { request, root, items, assets },
+        digest,
+        markdown,
+    } = pack;
     return {
-        request_id: id,
+        ...draftAllocation(request),
         root_agent: root,
-        sha256: sha(bytes),
-        ...(textOnly ? { text_only: true } : {}),
+        sha256: digest,
+        ...(items.every((item) => item.coverage === 'OMITIDO') ? { text_only: true } : {}),
         items: items.map(({ id, coverage }) => ({
             id,
             coverage,

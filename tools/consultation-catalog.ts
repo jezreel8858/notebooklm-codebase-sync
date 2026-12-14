@@ -9,9 +9,15 @@ import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import type { ConsultationTargetPolicy } from './consultation-preparation.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
-import { invalid, isPreparedId, PreparationError, runtimeDirectory } from './consultation-paths.ts';
-import { activeRoot } from './agent-communication.ts';
-import { buildPack } from './evidence-pack.ts';
+import {
+    hasPreparationState,
+    invalid,
+    isPreparedId,
+    PreparationError,
+    runtimeDirectory,
+} from './consultation-paths.ts';
+import { activeRoot, digestPattern } from './agent-communication.ts';
+import { buildPack, evidenceReceipt, loadPack } from './evidence-pack.ts';
 import { readLocalJson } from './consultation-journal.ts';
 import { loadCatalog, readSourceCatalog, saveCatalog, sourceCatalog } from './consultation-selection.ts';
 import { projectOptions, sourceLabel, sourcePicker } from './consultation-source-picker.ts';
@@ -232,20 +238,56 @@ function page(
     };
 }
 
+function contextRequest(args: string[]) {
+    if (!args.length) return;
+    const [flag, id, root, digest, next] = args;
+    if (id && isPreparedId(id) && root === activeRoot) {
+        if (flag === '--build' && args.length === 3) return { id, list: true };
+        if (flag === '--resume' && digest && digestPattern.test(digest)) {
+            if (args.length === 4) return { id, digest, list: false };
+            if (args.length === 5 && next === '--list-notebooks') return { id, digest, list: true };
+        }
+    }
+    return invalid(
+        'Use prepare-context [--build <id> agent-root | --resume <id> agent-root <sha256> [--list-notebooks]].',
+    );
+}
+
+function contextFailure(stage: string, error: unknown) {
+    if (error instanceof PreparationError) return error;
+    if (stage === 'resume')
+        return new PreparationError(
+            'EVIDENCE_RESUME',
+            'Não foi possível validar o pacote original. Confira o identificador e o hash do build.',
+        );
+    return new PreparationError(
+        'EVIDENCE_BUILD',
+        error instanceof Error && error.name === 'EvidenceError'
+            ? error.message
+            : 'Falha ao montar as evidências. Confira os arquivos locais.',
+    );
+}
+
 /** Stop at the first human decision. Keep completed receipts if a later read fails. */
 export async function prepareContext(args: string[], options: Options) {
-    const [flag, id, root] = args;
-    if (args.length && (args.length !== 3 || flag !== '--build' || !id || !isPreparedId(id) || root !== activeRoot))
-        return invalid('Use prepare-context [--build <id> agent-root].');
-
-    let stage = 'build';
+    const request = contextRequest(args);
+    let stage = request?.digest ? 'resume' : 'build';
     let evidence: ReturnType<typeof buildPack> | undefined;
     let notebooks: ReturnType<typeof page> | undefined;
     try {
-        if (id) {
-            evidence = buildPack(options.directory, id, activeRoot, options.sanitize);
+        if (request) {
+            const { id, digest } = request;
+            if (hasPreparationState(options.directory, id))
+                throw new PreparationError(
+                    'PREPARATION_CONFLICT',
+                    'Há registro de preparação ou consulta. Reconcilie a tentativa antes de prosseguir.',
+                    { phase: 'journal', submission: 'unknown' },
+                );
+            evidence = digest
+                ? evidenceReceipt(loadPack(options.directory, id, activeRoot, digest))
+                : buildPack(options.directory, id, activeRoot, options.sanitize);
             // Only a report with all attachments omitted is guaranteed to stay inline.
-            if (!evidence.text_only) return { evidence };
+            if (!request.list || !evidence.text_only) return { evidence };
         }
         stage = 'list-notebooks';
         const list = await catalogCommand(stage, [], options);
@@ -261,15 +303,7 @@ export async function prepareContext(args: string[], options: Options) {
         });
         return { evidence, notebooks, sources };
     } catch (error) {
-        const failure =
-            error instanceof PreparationError
-                ? error
-                : new PreparationError(
-                      'EVIDENCE_BUILD',
-                      error instanceof Error && error.name === 'EvidenceError'
-                          ? error.message
-                          : 'Falha ao montar as evidências. Confira os arquivos locais.',
-                  );
+        const failure = contextFailure(stage, error);
         return {
             status: 'BLOQUEADO',
             stage,
