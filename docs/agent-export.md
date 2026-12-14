@@ -1,6 +1,6 @@
 # Exportação de agentes Copilot
 
-O comando prepara um pacote local para revisão e instalação manual. Use uma cópia confiável do projeto com Git, Node na versão de `package.json` e dependências instaladas. Escolha um diretório novo, em pai local existente, autorizado e exclusivo, fora do repositório de origem. Exemplos em PowerShell, com destinos ainda inexistentes.
+O comando prepara um pacote local para revisão e instalação manual. Use uma cópia confiável do projeto com Git, Node na versão de `package.json` e dependências instaladas. Escolha um diretório novo, em pai local existente, autorizado e exclusivo, fora do repositório de origem. Use a grafia canônica do diretório pai. No Windows, um caminho abreviado como `RUNNER~1` pode resultar em `EXPORT_REDIRECT`. Confira a pasta autorizada e use seu nome completo. Exemplos em PowerShell, com destinos ainda inexistentes.
 
 ```powershell
 npm run agent:export -- code-reviewer --mode standalone --out "$env:TEMP/revisao"

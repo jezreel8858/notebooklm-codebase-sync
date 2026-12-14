@@ -15,7 +15,9 @@ const writer = 'docs-engineer';
 const digest = (text: string) => createHash('sha256').update(text).digest('hex');
 
 function temporary(t: TestContext) {
-    const root = fs.mkdtempSync(path.join(fs.realpathSync(os.tmpdir()), 'copilot-portability-'));
+    // The Windows runner can expose TEMP under a short 8.3 alias. Match the
+    // native path used by the exporter's strict redirection guard.
+    const root = fs.mkdtempSync(path.join(fs.realpathSync.native(os.tmpdir()), 'copilot-portability-'));
     assert(!path.resolve(root).startsWith(projectRoot + path.sep));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
     return root;
