@@ -8,6 +8,7 @@ import { catalogCommand, prepareContext } from '../tools/consultation-catalog.ts
 import { evidenceInbox, loadPack } from '../tools/evidence-pack.ts';
 import {
     bindChoice,
+    fingerprint,
     saveCatalog,
     sourceCatalog,
     resolveChoice,
@@ -715,4 +716,66 @@ test('no eligible notebooks avoids the provider and a failed source list never e
     const result = normalizeReply({ status: 'error', category: 'browser_sources', check_sources: true }, id, identity);
     assert('code' in result && result.code === 'BROWSER_SOURCES');
     assert.match(result.message, /manualmente/);
+});
+
+test('intelligent context never falls back to a visible baseline when experimental notebook is unavailable', async (t) => {
+    const { options, calls } = setup(t);
+    const env = {
+        NOTEBOOK_ID: id,
+        NOTEBOOK_QUERY_MODE: 'intelligent',
+        NOTEBOOK_INTELLIGENT_ID: outsider,
+        CONSULT_ALLOWED_NOTEBOOK_IDS: outsider,
+    };
+    const result = await prepareContext([], {
+        ...options,
+        env,
+        policy: consultationTargetPolicy(env),
+        run: async (args) => {
+            calls.push(args);
+            return { code: 0, stdout: JSON.stringify([{ id, title: 'Base' }]) };
+        },
+    });
+    assert.equal(result.code, 'NOTEBOOK_TARGET_UNAVAILABLE');
+    assert.deepEqual(calls, [['notebook', 'list', '--json']]);
+});
+
+test('hybrid categories use confirmed keys only and the project picker retains every part', async (t) => {
+    const { directory, cmd } = setup(t);
+    const generationId = 'a'.repeat(64),
+        snapshotId = 'b'.repeat(64);
+    const parts = ['code', 'code', 'context'].map((category, i) => ({
+        artifactKey: fingerprint([category, i === 1 ? 1 : 0]),
+        phase: 'confirmed',
+        generationId,
+        snapshotId,
+        digest: 'c'.repeat(64),
+        sourceId: 'source' + i,
+        displayTitle: 'unrelated' + i + '.md',
+    }));
+    const remote = parts.map((p) => ({ id: p.sourceId, title: p.displayTitle, status: 2 }));
+    const catalog = () =>
+        sourceCatalog(
+            id,
+            'fixture',
+            remote,
+            {
+                project: {
+                    ...record,
+                    generationId,
+                    snapshotId,
+                    active: Object.fromEntries(parts.map((p) => [p.artifactKey, p])),
+                },
+            },
+            identity,
+        );
+    const confirmed = catalog();
+    assert.deepEqual(
+        confirmed.groups.map((g) => g.category),
+        ['code', 'context'],
+    );
+    const page = await cmd('catalog-page', saveCatalog(directory, confirmed), '0', '--projects');
+    assert('items' in page && page.items.length === 1 && 'groups' in page.items[0]!);
+    assert.deepEqual(page.items[0].groups, [1, 2]);
+    parts[0]!.phase = 'uploaded';
+    assert(catalog().groups.every((g) => !g.category));
 });

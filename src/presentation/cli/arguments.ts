@@ -104,6 +104,13 @@ export function parseCliArgs(argv: string[]): CliOptions {
             case '--skip-repomix':
                 opts.skipRepomix = true;
                 break;
+            case '--publication-target': {
+                const target = next();
+                if (opts.publicationTarget || (target !== 'baseline' && target !== 'intelligent'))
+                    throw new Error('Use --publication-target baseline ou intelligent uma única vez.');
+                opts.publicationTarget = target;
+                break;
+            }
             case '--skip-upload':
                 opts.skipUpload = true;
                 break;
@@ -146,6 +153,7 @@ Opcoes:
       --skip-git                Pula clone/fetch/reset (usa o diretorio local como esta)
       --skip-codegraph          Pula build e dump do Codegraph
       --skip-repomix            Pula geracao e split do Repomix
+      --publication-target modo Publica os projetos de NOTEBOOK_ID em baseline ou intelligent
       --skip-upload             Gera apenas os arquivos locais sem enviar ao NotebookLM
       --verbose                 Exibe saida completa dos comandos externos no console
   -h, --help                    Exibe esta ajuda

@@ -1,8 +1,11 @@
+import { pinnedTarget } from './consultation-target.ts';
 import { activeRoot, historicalRoot, digestPattern, receiptIdPattern, matchesReceipt } from './agent-communication.ts';
 import { composeEvidence, loadPack, reportEvidence } from './evidence-pack.ts';
 import {
     bindChoice,
     checkInventory,
+    checkPublicationPins,
+    publicationState,
     readSourceCatalog,
     resolveChoice,
     type SourceSelection,
@@ -12,6 +15,7 @@ import { evidenceClient, isolated, sourceSession } from './evidence-sources.ts';
 import { hasSourceOwner } from './evidence-storage.ts';
 import {
     claimRound,
+    recordDuration,
     consultationDb,
     readPreparation,
     readRound,
@@ -571,6 +575,7 @@ export function prepareConsultation(
     sanitize?: (text: string) => string,
     workflow?: WorkflowBinding,
 ) {
+    const started = performance.now();
     validatePreparationIdentity(id, rootAgent, receiptId);
     const workspaceRoot = path.resolve(directory, '../..');
     if (workflow) {
@@ -633,6 +638,15 @@ export function prepareConsultation(
             ? undefined
             : bindChoice(directory, resolvedNotebookId, result.source_selection, previousSelection);
     if (selection) {
+        const pinned = pinnedTarget(directory, workflow);
+        if (
+            pinned &&
+            (pinned.notebook_id !== resolvedNotebookId ||
+                pinned.query_mode !== (selection.catalog.query_mode ?? 'baseline'))
+        )
+            return invalid('Modo ou notebook divergente do contexto reservado.');
+        if (workflow && !pinned && selection.catalog.query_mode === 'intelligent')
+            return invalid('Vincule o catálogo inteligente à investigação antes da seleção.');
         if (!request.notebookId) return invalid('Seleção exige notebook explícito.');
         result.source_selection = selection.receipt;
     }
@@ -700,6 +714,7 @@ export function prepareConsultation(
         const saved = savePreparation(directory, id, bytes, selection) ?? publishLocalExclusive(target, bytes);
         verifySaved(saved, () => publishedBytes(directory, id));
     }
+    if (!existing && selection?.summary.changes?.added) recordDuration(directory, 'context_expansion', true, started);
     return ready;
 }
 
@@ -1029,7 +1044,13 @@ export async function runPreparedConsultation(
             'Preparação legada sem destino fixado; somente recuperação permitida.',
         );
     }
-    const target = resolveTarget(request.notebookId, options.targetPolicy());
+    const currentPolicy = options.targetPolicy();
+    const target = resolveTarget(request.notebookId, currentPolicy);
+    if (
+        state.selection?.catalog.query_mode === 'intelligent' &&
+        (currentPolicy.defaultNotebookId === target || currentPolicy.isolatedNotebookIds?.includes(target))
+    )
+        return invalid('Destino experimental conflita com a política atual.');
     if (target !== preparation.resolved_notebook_id) {
         throw new PreparationError(
             'NOTEBOOK_TARGET_CHANGED',
@@ -1076,7 +1097,22 @@ export async function runPreparedConsultation(
             ref.request_id,
             () => {
                 checkWorkflow();
-                return run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }, settings);
+                const start = performance.now();
+                return run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }, settings).then(
+                    (result) => {
+                        recordDuration(
+                            directory,
+                            'query',
+                            result.status === 'OK' || result.status === 'PARCIAL',
+                            start,
+                        );
+                        return result;
+                    },
+                    (error) => {
+                        recordDuration(directory, 'query', false, start);
+                        throw error;
+                    },
+                );
             },
             ref.sha256,
             options.retryNotSent,
@@ -1144,6 +1180,15 @@ export async function runPreparedConsultation(
     }
     if (selection) {
         try {
+            if (selection.catalog.query_mode === 'intelligent') {
+                checkPublicationPins(
+                    selection.catalog,
+                    publicationState(
+                        path.resolve(workspaceRoot, env.CONSULT_STATE_FILE || '.pipeline-state.json'),
+                        target,
+                    ),
+                );
+            }
             checkInventory(selection.catalog, await (options.evidenceRemote ?? evidenceClient()).list(target, 30000));
         } catch (error) {
             if (error instanceof PreparationError) throw error;

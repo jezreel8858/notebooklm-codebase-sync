@@ -1,3 +1,4 @@
+import { recommendSources } from './consultation-discovery.ts';
 import path from 'node:path';
 import { workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
 import { hasSourceOwner } from './evidence-storage.ts';
@@ -33,7 +34,8 @@ import { preflightBrowser } from './consultation-browser-preflight.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
 import { blockedConsultationReceipt, preparationReceipt } from './preparation-receipt.ts';
-import { assertWorkflowRead } from './workflow-binding.ts';
+import { recordDuration } from './consultation-storage.ts';
+import { assertWorkflowRead, validateWorkflowBinding, type WorkflowBinding } from './workflow-binding.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -119,6 +121,7 @@ async function main(): Promise<void> {
             [
                 'Contexto comum sem destino indicado: prepare-context [--build <id> agent-root] inclui preflight se houver um único notebook.',
                 'Antes do draft: prepare-context --resume <id> agent-root <sha256-do-build> valida a alocação local. Acrescente --list-notebooks apenas para retomar a listagem comum pendente.',
+                'Descoberta local: resolve-context <hash-fontes> com sinais JSON via stdin. Em REFINE_PROMPT durável acrescente --workflow-id <uuid> --handoff-id <id> ao lote, list-sources e descoberta.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
                 'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
@@ -146,11 +149,20 @@ async function main(): Promise<void> {
         const sanitize = createDiagnosticSanitizer(env.secrets);
         return suggestNotebookPolicy(consultationNlm(sanitize), sanitize);
     }
-    if (name && (name === 'prepare-context' || catalogCommands.includes(name))) {
+    if (name && (name === 'prepare-context' || name === 'resolve-context' || catalogCommands.includes(name))) {
         const env = loadEnvFile(path.join(projectRoot, '.env'));
         // Keep masked stderr for internal failure classification. Only the category reaches the catalog message.
         const sanitize = createDiagnosticSanitizer(env.secrets);
+        let workflow: WorkflowBinding | undefined;
+        if (args.at(-4) === '--workflow-id' && args.at(-2) === '--handoff-id') {
+            const candidate = { workflow_id: args.at(-3), handoff_id: args.at(-1) };
+            validateWorkflowBinding(candidate);
+            workflow = candidate;
+            args.splice(-4);
+        }
         const options = {
+            env: process.env,
+            ...(workflow && { workflow }),
             directory: consultationsDirectory(
                 projectRoot,
                 name !== 'catalog-page' && (name !== 'prepare-context' || !args.length),
@@ -162,6 +174,29 @@ async function main(): Promise<void> {
             descriptions: process.env.CONSULT_NOTEBOOK_DESCRIPTIONS,
             preflight: preflightBrowser,
         };
+        if (name === 'resolve-context') {
+            if (args.length !== 1)
+                throw new PreparationError(
+                    'INVALID_PREPARATION',
+                    'Informe somente o hash do catálogo e sinais JSON via stdin.',
+                );
+            let text = '';
+            for await (const chunk of process.stdin.setEncoding('utf8')) {
+                text += chunk;
+                if (text.length > 8192) throw new PreparationError('INVALID_PREPARATION', 'Sinais acima do limite.');
+            }
+            emit(
+                recommendSources(
+                    options.directory,
+                    options.stateFile,
+                    options.policy,
+                    args[0]!,
+                    JSON.parse(text),
+                    workflow,
+                ),
+            );
+            return;
+        }
         const result =
             name === 'prepare-context'
                 ? await prepareContext(args, options)
@@ -198,17 +233,24 @@ async function main(): Promise<void> {
         }
         const directory = consultationsDirectory(projectRoot, false);
         if (parsed.command === 'prepare') {
-            const ready = prepareConsultation(
-                directory,
-                parsed.requestId,
-                parsed.rootAgent,
-                parsed.sourceReceiptId,
-                targetPolicy(),
-                sanitizeReportQuestion,
-                parsed.workflow,
-            );
-            if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'REFINE_PROMPT'));
-            else emit(ready);
+            const start = performance.now();
+            try {
+                const ready = prepareConsultation(
+                    directory,
+                    parsed.requestId,
+                    parsed.rootAgent,
+                    parsed.sourceReceiptId,
+                    targetPolicy(),
+                    sanitizeReportQuestion,
+                    parsed.workflow,
+                );
+                if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'REFINE_PROMPT'));
+                else emit(ready);
+                recordDuration(directory, 'preparation', true, start);
+            } catch (error) {
+                recordDuration(directory, 'preparation', false, start);
+                throw error;
+            }
             return;
         }
         const { ref, rootAgent } = parsed;

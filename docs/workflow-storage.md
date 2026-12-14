@@ -34,6 +34,10 @@ As transações terminam antes do despacho ou acesso à rede. Em WAL há um escr
 
 ## Acompanhamento e manutenção
 
+O schema v2 conserva a referência imutável do destino em `consultation_rounds` com chave `context:<workflow_id>`, distinta dos pais `prep-*`. O valor aponta para um registro de `catalogs` com workflow, modo e notebook. O catálogo de fontes incorpora o modo efetivo, os grupos e as referências de publicação. Catálogos anteriores continuam legíveis. O estado de novas publicações inclui o hash do manifesto validado.
+
+Use `node tools/workflow-storage.ts status`. As amostras de `discovery`, `dependencies`, `preparation`, `preflight` e `query` separam as durações. `context_expansion` conta preparações novas que acrescentam fontes à seleção anterior. As durações se sobrepõem às das operações externas. Cada amostra de query mede uma execução do adaptador, que pode falhar antes do envio. Confira os recibos para contar perguntas efetivamente enviadas. As contagens de fontes ficam no resumo da seleção e em `source_selections`.
+
 `status` mostra contagens e, por operação e resultado, amostras, média e máximo de duração em milissegundos. A medição do catálogo inclui a leitura e eventual preflight. A de `consult` começa depois da reserva. São medições locais de execução, sem tokens, perguntas ou títulos. Confira sessões abertas, reservas e pendências pelos respectivos helpers antes de qualquer ação de recuperação.
 
 ```sh

@@ -1,3 +1,4 @@
+import { publicationTarget } from '../../domain/notebook.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -307,6 +308,7 @@ export async function loadPipelineConfig(
     }
     const cfg = decodeConfig(interpolateDeep(rawConfig, process.env));
 
+    const target = cli.publicationTarget && publicationTarget(cli.publicationTarget, process.env);
     const configDir = path.dirname(resolvedConfigPath);
     const baseDir = path.resolve(configDir, cfg.baseDir || '.');
     const safeDefaults = getSafeLimits();
@@ -368,6 +370,8 @@ export async function loadPipelineConfig(
         warnings.push('targetSourceWords é legado e foi ignorado. Os campos limits controlam a divisão das fontes.');
     }
     const expanded: ResolvedTask[] = [];
+    // Preserve disambiguated source and clone names even when the other branch belongs to another notebook.
+    const slugCount = new Map<string, number>();
 
     for (let gIdx = 0; gIdx < groups.length; gIdx++) {
         const group = groups[gIdx];
@@ -407,7 +411,11 @@ export async function loadPipelineConfig(
             const repoSlug = sanitizeSegment(entry.name || extractRepoSlug(url));
             const branch = (cli.branchOverride || entry.branch || groupBranch).trim();
             const profile = (entry.profile || groupProfile).trim();
-            const notebookId = (entry.notebookId || groupNotebookId).trim();
+            const slug = repoSlug.toLowerCase();
+            slugCount.set(slug, (slugCount.get(slug) ?? 0) + 1);
+            const configured = (entry.notebookId || groupNotebookId).trim();
+            if (target && configured.toLowerCase() !== target.baseline) continue;
+            const notebookId = target && cli.publicationTarget === 'intelligent' ? target.notebookId : configured;
             const enableCodegraph = cli.skipCodegraph ? false : parseBool(entry.enableCodegraph, groupEnableCg);
             const enableRepomix = cli.skipRepomix ? false : parseBool(entry.enableRepomix, groupEnableRm);
             const enableUpload = cli.skipUpload ? false : parseBool(entry.enableUpload, groupEnableUp);
@@ -422,6 +430,7 @@ export async function loadPipelineConfig(
                 branch,
                 profile,
                 notebookId,
+                ...(target && { packaging: target.packaging }),
                 enableCodegraph,
                 enableRepomix,
                 enableUpload,
@@ -460,12 +469,7 @@ export async function loadPipelineConfig(
         }
     }
 
-    // Detecta repositorios que aparecem multiplas vezes (ex: mesmo repo em branches diferentes)
-    const slugCount = new Map<string, number>();
-    for (const task of expanded) {
-        slugCount.set(task.repoSlug.toLowerCase(), (slugCount.get(task.repoSlug.toLowerCase()) || 0) + 1);
-    }
-
+    if (target && !expanded.length) throw new Error('Nenhum projeto associado a NOTEBOOK_ID.');
     // Mantém a pasta estável, independentemente de quais outras tarefas estejam habilitadas.
     const notebookSourceCollision = new Map<string, string>();
     const notebookLimits = new Map<string, number>();

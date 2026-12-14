@@ -4,7 +4,8 @@ import path from 'node:path';
 import type { NlmCommandRunner } from '../src/domain/ports.ts';
 import { DEFAULT_NLM_READ_POLICY } from '../src/domain/nlm.ts';
 import { parseSourcesJson } from '../src/infrastructure/notebooklm/client.ts';
-import { readPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
+import { contextTarget } from './consultation-target.ts';
+import { assertWorkflowBinding, type WorkflowBinding } from './workflow-binding.ts';
 import { classifyNlmFailure, createNlmCommandRunner } from '../src/infrastructure/notebooklm/resilient-runner.ts';
 import { writeJsonAtomic } from '../src/infrastructure/runtime/runtime.ts';
 import { isRecord } from '../src/shared/validation.ts';
@@ -21,7 +22,13 @@ import { activeRoot, digestPattern } from './agent-communication.ts';
 import { buildPack, evidenceReceipt, loadPack } from './evidence-pack.ts';
 import { readLocalJson } from './consultation-journal.ts';
 import { consultationDb, recordDuration } from './consultation-storage.ts';
-import { loadCatalog, readSourceCatalog, saveCatalog, sourceCatalog } from './consultation-selection.ts';
+import {
+    publicationState,
+    loadCatalog,
+    readSourceCatalog,
+    saveCatalog,
+    sourceCatalog,
+} from './consultation-selection.ts';
 import { projectOptions, sourceLabel, sourcePicker } from './consultation-source-picker.ts';
 
 export const catalogCommands = ['list-notebooks', 'list-sources', 'catalog-page', 'describe-notebook'];
@@ -130,6 +137,9 @@ export async function suggestNotebookPolicy(run: NlmCommandRunner, sanitize: (s:
 }
 
 interface Options {
+    workflow?: WorkflowBinding;
+    env?: NodeJS.ProcessEnv;
+    onlyNotebook?: string;
     directory: string;
     policy: ConsultationTargetPolicy;
     run: NlmCommandRunner;
@@ -162,10 +172,17 @@ function notebookRows(value: unknown, policy: ConsultationTargetPolicy) {
 }
 
 // Display shortcuts only. Never change group numbers, ownership, publication pins or the catalog hash.
-function projectRows(groups: { group: number; title: string; count: number }[]) {
+function projectRows(groups: { group: number; title: string; count: number; project?: string | undefined }[]) {
+    const partitions = new Map<string, typeof groups>();
+    for (const row of groups)
+        if (row.project) {
+            if (!partitions.has(row.project)) partitions.set(row.project, []);
+            partitions.get(row.project)!.push(row);
+        }
     const sets = new Map<string, Map<string, number>>();
     const ambiguous = new Set(groups.map((g) => g.title.toLowerCase()));
-    for (const { title, count, group } of groups) {
+    for (const { title, count, group, project } of groups) {
+        if (project) continue;
         const parts = /^(.+?)(?:-| +)parte(?:-| +)([a-z]{1,3})(?:\.md)?$/i.exec(title);
         if (!parts || count !== 1) continue;
         const name = parts[1]!,
@@ -184,8 +201,16 @@ function projectRows(groups: { group: number; title: string; count: number }[]) 
         for (const n of numbers.slice(1)) hidden.add(n);
     }
     return groups
-        .filter((g) => !hidden.has(g.group))
+        .filter((g) => !hidden.has(g.group) && (!g.project || partitions.get(g.project)?.[0] === g))
         .map((g) => {
+            if (g.project) {
+                const rows = partitions.get(g.project)!;
+                return {
+                    title: g.title.replace(/-(code|context)(?:\.md)?$/i, ''),
+                    groups: rows.map((r) => r.group),
+                    count: rows.reduce((n, r) => n + r.count, 0),
+                };
+            }
             const set = shortcuts.get(g.group);
             return set
                 ? { ...set, count: set.groups.length, by_title: true }
@@ -209,7 +234,12 @@ function page(
             ? readSourceCatalog(value, allow(value.notebook_id, policy))
             : undefined;
     if (projects && !sources) return invalid('Projetos exigem o catálogo de fontes.');
-    const rows = sources?.groups.map((g, i) => ({ group: i + 1, title: g.title, count: g.ids.length }));
+    const rows = sources?.groups.map((g, i) => ({
+        group: i + 1,
+        title: g.title,
+        count: g.ids.length,
+        ...(g.category && { category: g.category, project: g.project }),
+    }));
     const count = rows?.reduce((sum, row) => sum + row.count, 0) ?? 0;
     const items = rows
         ? projects
@@ -233,11 +263,28 @@ function page(
         catalog_sha256: hash,
         total: items.length,
         matching: matching.length,
-        ...(sources ? { notebook_id: sources.notebook_id, source_count: count } : {}),
+        ...(sources
+            ? {
+                  notebook_id: sources.notebook_id,
+                  source_count: count,
+                  ...(sources.query_mode && { query_mode: sources.query_mode }),
+              }
+            : {}),
         ...(count > 1 && { picker: sourcePicker(count, projects, !start && !search) }),
         items: matching.slice(start, next),
         next_offset: next < matching.length ? next : null,
     };
+}
+
+function resolveContextTarget(options: Options, id?: string) {
+    if (options.workflow)
+        assertWorkflowBinding(
+            path.resolve(options.directory, '../..'),
+            options.workflow,
+            'prompt-engineer',
+            'REFINE_PROMPT',
+        );
+    return contextTarget(options.directory, options.policy, options.env ?? {}, options.workflow, id);
 }
 
 function contextRequest(args: string[]) {
@@ -292,7 +339,17 @@ export async function prepareContext(args: string[], options: Options) {
             if (!request.list || !evidence.text_only) return { evidence };
         }
         stage = 'list-notebooks';
-        const list = await catalogCommand(stage, [], options);
+        const target = resolveContextTarget(options);
+        const list = await catalogCommand(
+            stage,
+            [],
+            target ? { ...options, onlyNotebook: target.notebook_id } : options,
+        );
+        if (target && 'total' in list && !list.total)
+            throw new PreparationError(
+                'NOTEBOOK_TARGET_UNAVAILABLE',
+                'Destino vinculado indisponível. Confira a conta e a permissão.',
+            );
         if (!('catalog_sha256' in list)) return invalid('Lista de notebooks inválida.');
         notebooks = list;
         if (list.total !== 1) return { evidence, notebooks };
@@ -353,7 +410,9 @@ async function runCatalogCommand(name: string, args: string[], options: Options 
         if (name === 'list-notebooks' && (args.length === 0 || (args.length === 1 && args[0] === '--isolated'))) {
             const isolated = args.length === 1;
             const eligible = policy.allowedNotebookIds.filter(
-                (id) => (policy.isolatedNotebookIds?.includes(id) ?? false) === isolated,
+                (id) =>
+                    (!options.onlyNotebook || id === options.onlyNotebook) &&
+                    (policy.isolatedNotebookIds?.includes(id) ?? false) === isolated,
             );
             const descriptions: unknown = JSON.parse(options.descriptions?.trim() || '{}');
             if (!isRecord(descriptions)) return invalid('Descrições locais inválidas.');
@@ -397,18 +456,28 @@ async function runCatalogCommand(name: string, args: string[], options: Options 
             const id = allow(args[1], policy);
             const notebook = notebookRows(loadCatalog(directory, args[0]), policy).find((n) => n.id === id);
             if (!notebook) return invalid('Notebook ausente da lista apresentada.');
+            const target = resolveContextTarget(options, id);
             const sources = await readCatalog(run, ['source', 'list', id, '--json'], parseSourcesJson);
             if (sources.some((s) => /^prep-[a-f0-9-]+-(?:part-|(?:ATT|D)\d+)/i.test(s.title)))
                 return invalid('Há fontes de investigação no destino. Confira a limpeza antes de escolher.');
-            const state = readPipelineState(stateFile, 16 * 1024 * 1024, id) ?? optionalFile(stateFile);
+            const state = publicationState(stateFile, id);
             const catalog = sourceCatalog(id, notebook.title, sources, state, label);
+            if (target && (options.workflow || target.query_mode === 'intelligent' || options.env?.NOTEBOOK_QUERY_MODE))
+                catalog.query_mode = target.query_mode;
             if (args.length === 2) return publish(catalog);
             if (!options.preflight) return invalid('Verificação do navegador indisponível.');
-            const preflight = await options.preflight(
-                id,
-                sources.map((source) => source.id),
-            );
-            return { ...publish(catalog, options.projectSources && sources.length > 1), preflight };
+            const start = performance.now();
+            let ok = false;
+            try {
+                const preflight = await options.preflight(
+                    id,
+                    sources.map((source) => source.id),
+                );
+                ok = true;
+                return { ...publish(catalog, options.projectSources && sources.length > 1), preflight };
+            } finally {
+                recordDuration(directory, 'preflight', ok, start);
+            }
         }
         // Operator only. Never issue one AI summary request per notebook during discovery.
         if (name === 'describe-notebook' && args.length === 1) {

@@ -328,6 +328,7 @@ export function createProjectProcessor(
                     summary.files = manifest.artifacts.length;
                     if (isInterrupted()) return finish('PARCIAL');
                     const record = {
+                        manifestSha256: hashIdentity(manifest),
                         generationId: meta.generation_id,
                         snapshotId: meta.snapshot_id,
                         commit: meta.commit,

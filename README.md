@@ -445,6 +445,8 @@ A política de leitura pertence à pipeline. O comando manual `npm run nlm -- ..
 
 ## Uso e Opções de Linha de Comando (CLI)
 
+O [guia de contexto inteligente](docs/intelligent-context.md) explica como preparar um segundo notebook, publicar os mesmos projetos e comparar a seleção manual e a descoberta local. `NOTEBOOK_QUERY_MODE=baseline` mantém o fluxo habitual. A publicação experimental depende de uma opção explícita.
+
 ### Atalhos via `npm`
 
 ```bash
@@ -474,6 +476,7 @@ Os comandos antigos `node pipeline.js`, `node setup.js` e `node tools/score-note
 | `-b, --branch <branch>` | Sobrescreve temporariamente a branch de todos os repositórios filtrados. |
 | `--concurrency <n>` | Define quantos repositórios serão processados em paralelo. |
 | `--upload-concurrency <n>` | Define o limite máximo global de uploads simultâneos no NotebookLM. |
+| `--publication-target baseline` ou `--publication-target intelligent` | Restringe o plano aos projetos de NOTEBOOK_ID e escolhe o destino. Sem a opção, valem todos os destinos configurados. |
 | `--force` | Força o rebuild mesmo sem novos commits. Documentos remotos comprovadamente idênticos são reutilizados. |
 | `--recover-missing <ids>` | Autoriza a substituição dos IDs pendentes especificamente indicados, separados por vírgula, após conferência remota. Exige filtro `--repo` ou `--group` e publicação real. |
 | `--dry-run` | Gera e valida os arquivos localmente e descreve a publicação, sem acessar o NotebookLM nem gravar o estado incremental. |

@@ -259,3 +259,52 @@ test('notebook configuration interpolates the default and preserves group and re
     );
     await assert.rejects(loadPipelineConfig(invalid), /notebookId.*válido/);
 });
+
+test('publication target scopes allTasks before identity, keeping filters independent from query mode', async (t) => {
+    const baseline = '11111111-2222-4333-8444-555555555555',
+        experimental = '22222222-2222-4333-8444-555555555555';
+    const previous = process.env;
+    process.env = {
+        ...previous,
+        NOTEBOOK_ID: baseline,
+        NOTEBOOK_INTELLIGENT_ID: experimental,
+        CONSULT_ALLOWED_NOTEBOOK_IDS: experimental,
+        NOTEBOOK_QUERY_MODE: 'intelligent',
+    };
+    t.after(() => {
+        process.env = previous;
+    });
+    const cfg = config();
+    const file = writeSource(
+        configurationDirectory(t),
+        'config.json',
+        JSON.stringify({
+            ...cfg,
+            defaults: { ...cfg.defaults, notebookId: baseline },
+            groups: [
+                ...cfg.groups,
+                { id: 'extra', repos: [{ name: 'other', url: 'https://example.invalid/other.git' }] },
+                {
+                    id: 'legacy',
+                    notebookId: 'legacy',
+                    repos: [{ name: 'third', url: 'https://example.invalid/third.git' }],
+                },
+            ],
+        }),
+    );
+    const ordinary = await loadPipelineConfig(file);
+    assert.equal(ordinary.allTasks.length, 3);
+    const base = await loadPipelineConfig(file, { publicationTarget: 'baseline' });
+    const experiment = await loadPipelineConfig(file, {
+        publicationTarget: 'intelligent',
+        onlyGroups: ['fixture'],
+        onlyRepos: ['sample'],
+        skipUpload: true,
+    });
+    assert.equal(experiment.tasks.length, 1);
+    assert.equal(experiment.allTasks.length, 2);
+    assert(experiment.allTasks.every((x) => x.notebookId === experimental && !x.enableUpload));
+    assert.equal(base.allTasks[0]?.stateKey, ordinary.allTasks[0]?.stateKey);
+    assert.notEqual(base.allTasks[0]?.stateKey, experiment.tasks[0]?.stateKey);
+    assert.equal(base.allTasks[0]?.localDirName, experiment.tasks[0]?.localDirName);
+});

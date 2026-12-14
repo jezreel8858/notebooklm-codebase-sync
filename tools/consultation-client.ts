@@ -1,3 +1,4 @@
+import { isConsultationNotebookId } from '../src/domain/notebook.ts';
 import { validId } from '../src/domain/publication.ts';
 import { spawn } from 'node:child_process';
 import { watchNlmCancellation } from '../src/infrastructure/runtime/nlm-process-cancellation.ts';
@@ -95,13 +96,7 @@ export function blocked(code: string, message: string, diagnostic?: Consultation
     return { status: 'BLOQUEADO', code, message, ...(diagnostic ? { diagnostic } : {}) };
 }
 
-export function isConsultationNotebookId(value: unknown): value is string {
-    return (
-        typeof value === 'string' &&
-        /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(value) &&
-        !/^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(value)
-    );
-}
+export { isConsultationNotebookId } from '../src/domain/notebook.ts';
 
 export function parseRequest(value: unknown, defaultNotebookId?: string): ConsultationRequest {
     const input = record(value);

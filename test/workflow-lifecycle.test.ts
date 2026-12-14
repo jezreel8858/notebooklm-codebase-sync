@@ -1,3 +1,6 @@
+import { consultationTargetPolicy, consultationsDirectory } from '../tools/consultation-preparation.ts';
+import { prepareContext } from '../tools/consultation-catalog.ts';
+import { pinnedTarget } from '../tools/consultation-target.ts';
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
@@ -1045,4 +1048,54 @@ test('oversized recoverable context is rejected atomically and compact responses
     assert.equal(oversizedResult.workflow_error, 'WORKFLOW_CONTEXT_LIMIT', JSON.stringify(oversizedResult));
     assert.deepEqual(history(f.resume(started)), history(before));
     assert.equal(f.submit(started).decision, 'RESULT_STORED');
+});
+
+test('intelligent context stays pinned across active attempt resume and still checks current authorization', async (t) => {
+    const f = fixture(t);
+    const next = f.next(f.complete(f.start(), ready()));
+    const workflow = { workflow_id: String(history(next).workflow_id), handoff_id: String(ref(next).handoff_id) };
+    const directory = consultationsDirectory(f.root);
+    const baseline = '11111111-2222-4333-8444-555555555555',
+        id = '22222222-2222-4333-8444-555555555555';
+    const env = {
+        NOTEBOOK_ID: baseline,
+        NOTEBOOK_INTELLIGENT_ID: id,
+        CONSULT_ALLOWED_NOTEBOOK_IDS: id,
+        NOTEBOOK_QUERY_MODE: 'intelligent',
+    };
+    const options = {
+        env,
+        policy: consultationTargetPolicy(env),
+        workflow,
+        directory,
+        stateFile: path.join(f.root, '.pipeline-state.json'),
+        sanitize: (s: string) => s,
+        preflight: async () => ({ ok: true }),
+        run: async (args: string[]) => {
+            assert.equal(args[1], 'list');
+            assert.equal(pinnedTarget(directory, workflow)?.notebook_id, id);
+            return {
+                code: 0,
+                stdout: JSON.stringify(
+                    args[0] === 'notebook'
+                        ? [
+                              { id, title: 'Exp' },
+                              { id: baseline, title: 'Base' },
+                          ]
+                        : [{ id: 's', title: 'Fixture', status: 2 }],
+                ),
+            };
+        },
+    };
+    const first = await prepareContext([], options);
+    assert.equal(fields(first.sources).notebook_id, id, JSON.stringify(first));
+    env.NOTEBOOK_QUERY_MODE = 'baseline';
+    const resumed = await prepareContext([], options);
+    assert.deepEqual(resumed.sources, first.sources);
+    const revoked = await prepareContext([], {
+        ...options,
+        policy: consultationTargetPolicy({ NOTEBOOK_ID: baseline }),
+    });
+    assert.equal(revoked.status, 'BLOQUEADO');
+    assert.deepEqual(history(f.resume(next)), history(next));
 });
