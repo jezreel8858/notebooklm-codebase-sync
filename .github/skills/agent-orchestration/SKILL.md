@@ -5,12 +5,12 @@ description: "Use na raiz ou no router para triagem, composição de rota, despa
 
 # Orquestração de consultas e implementação
 
-Aplique [AGENTS.md](../../../AGENTS.md), [catálogo](../../agents/catalog.yaml) e [handoff comum](references/handoff.md). Use apenas rotas habilitadas. O catálogo liga etapas a contratos e executores. O frontmatter declara tools/modelo. Confira a autorização à parte.
+Aplique [AGENTS.md](../../../AGENTS.md) e o [handoff comum](references/handoff.md). Considere apenas rotas habilitadas no [catálogo](../../agents/catalog.yaml). Confira a autorização à parte.
 
 ## Carregamento por papel
 
 - Router: [routing.md](references/routing.md), somente triagem.
-- Raiz: aplique os recortes do seu Pre-fetch para [execution.md](references/execution.md) antes de cada despacho ou avanço e [continuity.md](references/continuity.md) somente em continuidade, mudança material ou lacuna de estado. Leia [delivery.md](references/delivery.md) antes da entrega não CHAT.
+- Raiz no ciclo durável segue PFduravel. Só no legado permitido resolva a sequência pelo catálogo. Aplique [execution.md](references/execution.md), [continuity.md](references/continuity.md) e [delivery.md](references/delivery.md) por recorte conforme o gatilho do perfil.
 - Especialistas: handoff comum, Pre-fetch e contrato de domínio; sem catálogo/triagem/execução da raiz.
 
 ## Router First — obrigatório
@@ -52,7 +52,7 @@ Para uma nova intenção sobre uma resposta apresentada, inclua em previous_rout
 
 ## Recibo de rota
 
-Para READY, preencha todas as chaves do modelo abaixo, inclusive as nulas e listas vazias aplicáveis. O router confere a [saída](references/routing.md#conferência-de-saída). A raiz aplica a [conferência da triagem](references/execution.md#conferência-da-triagem) ao retorno observado antes de decidir se há bloqueio. Alvo de 2 KiB, preservando condições materiais.
+Para READY, preencha todas as chaves do modelo abaixo, inclusive as nulas e listas vazias aplicáveis. O router confere a [saída](references/routing.md#conferência-de-saída). A raiz aplica a [conferência da triagem](references/execution.md#conferência-da-triagem) ao retorno inline. Alvo de 2 KiB, preservando condições materiais.
 
 ```yaml
 receipt:
@@ -87,4 +87,4 @@ receipt:
 
 READY significa decisão de roteamento válida, não investigação, execução ou autorização. CLARIFY/CHAT também é decisão válida e contém uma pergunta focal; OUTSIDE_SCOPE indica a incompatibilidade. delivery_target identifica tipo/caminho ou instância/projeto/chave/pai/campos solicitados, nunca payload de escrita. scope preserva identidades informadas e pistas separadas: discover_integrations permite investigar relações somente no notebook/território autorizado, não amplia acesso. output_requirements preserva formato solicitado e condições, inclusive Mermaid/sequenceDiagram; nenhum formato cria efeito de escrita por si só.
 
-A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Com context_ref, salve o recibo e devolva result_ref. No legado, retorne o recibo completo em bloco YAML conforme o handoff comum, com apenas a decisão em result. A raiz segue o catálogo conforme execution.md. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF, NOTEBOOK_CATALOG, OUTSIDE_SCOPE e as rotas do workflow IMPLEMENTATION aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.
+A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Com context_ref, salve o recibo e devolva result_ref. No legado, retorne o recibo completo em bloco YAML conforme o handoff comum, com apenas a decisão em result. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF, NOTEBOOK_CATALOG, OUTSIDE_SCOPE e as rotas do workflow IMPLEMENTATION aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.

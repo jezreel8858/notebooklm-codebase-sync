@@ -12,6 +12,8 @@
         "doctor": "node setup.ts doctor",
         "nlm": "node nlm.ts",
         "consult": "node tools/consult-notebook.ts",
+        "agent:prefetch:generate": "node tools/agent-prefetch.ts generate",
+        "agent:prefetch:check": "node tools/agent-prefetch.ts check",
         "agent:export": "node tools/export-agent.ts",
         "lt:evidence": "node tools/lt-evidence.ts",
         "nlm:login": "node nlm.ts login",

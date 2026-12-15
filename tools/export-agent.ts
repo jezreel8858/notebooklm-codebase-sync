@@ -7,7 +7,7 @@ import { parse, stringify } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { hasErrorCode, isRecord } from '../src/shared/validation.ts';
 import { prefetchFile, prefetchFiles, readInstruction, registry } from './agent-registry.ts';
-import { agentContext } from './agent-context.ts';
+import { verifiedPrefetchMap } from './agent-prefetch.ts';
 
 type Files = Map<string, string>;
 const sha = (content: string) => createHash('sha256').update(content).digest('hex');
@@ -93,7 +93,7 @@ function revision() {
 function installation(name: string, standalone: boolean) {
     const binding = standalone
         ? 'A seleção pelo desenvolvedor deve ser explícita para uma tarefa independente. Exija política local e acesso efetivamente restrito a leitura. Entregue no chat. Bloqueie vínculo governado, inclusive após falha do MCP.'
-        : 'Exija runtime instalado com fingerprint e dependências do manifesto, Node compatível, catálogo com o mesmo binding, Pre-fetch e MCP workflow-contract. Só opere com reserva, context_ref e registro durável. Não substitua a governança existente.';
+        : 'Exija runtime instalado com fingerprint e dependências do manifesto, inclusive o mapa de leitura alternativa do perfil, Node compatível, catálogo com o mesmo binding, Pre-fetch e MCP workflow-contract. Só opere com reserva, context_ref e registro durável. Não substitua a governança existente.';
     return [
         '# Instalação de ' + name,
         '',
@@ -163,7 +163,18 @@ async function bundle(id: string, mode: string) {
                 governed.tools.includes('workflow-contract/submit_workflow_result'),
             'MCP',
         );
-        for (const phase of new Set(governed.body.match(/\bPF[a-z]+\b/g))) agentContext(id, phase);
+        const map = verifiedPrefetchMap(id);
+        const triggers = new Set(governed.body.match(/\bPF[a-z][a-z0-9]*\b/g));
+        requireValid(
+            map.phases.size === triggers.size && [...map.phases].every((phase) => triggers.has(phase)),
+            'PREFETCH',
+        );
+        const references = new Set(governed.body.match(/docs\/agent-prefetch\/[^\s`]+/g));
+        requireValid(
+            map.file === 'docs/agent-prefetch/' + id + '.md' && references.size === 1 && references.has(map.file),
+            'PREFETCH_MAP',
+        );
+        prerequisites.set(map.file, map.content);
         files.set(output, original);
         for (const file of new Set([
             ...prefetch,

@@ -43,7 +43,10 @@ for (const id of [reviewer, writer]) {
             );
             assert.equal(digest(read(file)), hash);
             assert(!read(file).includes(projectRoot));
-            assert.doesNotMatch(read(file), /notebooklm|jira|\.pipeline-runtime|workflow-contract\/|node_modules/i);
+            assert.doesNotMatch(
+                read(file),
+                /notebooklm|jira|\.pipeline-runtime|workflow-contract\/|node_modules|agent-prefetch|sqlite|catalog\.yaml/i,
+            );
         }
 
         // Synthetic consumer. Only the selected package and explicitly supplied
@@ -125,6 +128,16 @@ for (const id of [reviewer, writer]) {
         assert(runtime.requires_lf_sha256['AGENTS.md']);
         assert(runtime.requires_lf_sha256['.github/agents/catalog.yaml']);
         assert(runtime.requires_lf_sha256['.github/agents/prefetch.yaml']);
+        const map = 'docs/agent-prefetch/' + id + '.md';
+        const source = (file: string) => fs.readFileSync(path.join(projectRoot, file), 'utf8').replaceAll('\r\n', '\n');
+        assert.deepEqual(
+            Object.keys(runtime.requires_lf_sha256).filter((file) => file.startsWith('docs/agent-prefetch/')),
+            [map],
+        );
+        assert.equal(runtime.requires_lf_sha256[map], digest(source(map)));
+        assert.equal(fs.readFileSync(path.join(target, manifest.host.profile), 'utf8'), source(manifest.host.profile));
+        assert(source(manifest.host.profile).includes(map));
+        assert(!fs.existsSync(path.join(target, 'docs')));
         assert(runtime.contracts.length > 0);
         if (id === reviewer) assert(runtime.npm_scripts_sha256['lt:evidence']);
         t.diagnostic(
@@ -144,6 +157,45 @@ for (const id of [reviewer, writer]) {
         await assert.rejects(exportAgent(id, 'governed', target, true), /INTEGRITY/);
     });
 }
+
+test('governed export and verification reject a stale map without coupling other bindings', async (t) => {
+    const parent = temporary(t);
+    const current = path.join(parent, 'current');
+    const stale = path.join(parent, 'stale');
+    await exportAgent(reviewer, 'governed', current);
+    const original = fs.readFileSync(path.join(projectRoot, 'docs/agent-prefetch/code-reviewer.md'));
+    const read = fs.readFileSync;
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+        const bytes = read(...args);
+        if (Buffer.isBuffer(bytes) && bytes.equals(original)) bytes[0] = 0x21;
+        return bytes;
+    });
+    await assert.rejects(exportAgent(reviewer, 'governed', stale), /Stale prefetch map/);
+    assert(!fs.existsSync(stale));
+    await assert.rejects(exportAgent(reviewer, 'governed', current, true), /Stale prefetch map/);
+    await exportAgent(reviewer, 'standalone', path.join(parent, 'independent'));
+    await exportAgent(writer, 'governed', path.join(parent, 'unrelated'));
+});
+
+test('governed export rejects another profile’s map or a trigger outside the plan', async (t) => {
+    const target = path.join(temporary(t), 'invalid');
+    const profile = fs.readFileSync(path.join(projectRoot, '.github/agents/code-reviewer.agent.md'));
+    const read = fs.readFileSync;
+    for (const [from, to, code] of [
+        ['agent-prefetch/code-reviewer.md', 'agent-prefetch/docs-engineer.md', /EXPORT_PREFETCH_MAP/],
+        ['PFretificar', 'PFinexistir', /EXPORT_PREFETCH$/],
+    ] as const) {
+        const altered = Buffer.from(profile.toString().replace(from, to));
+        assert.equal(altered.length, profile.length);
+        const fault = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+            const bytes = read(...args);
+            return Buffer.isBuffer(bytes) && bytes.equals(profile) ? altered : bytes;
+        });
+        await assert.rejects(exportAgent(reviewer, 'governed', target), code);
+        fault.mock.restore();
+        assert(!fs.existsSync(target));
+    }
+});
 
 test('export rejects unavailable agents, collisions, traversal and redirected parents', async (t) => {
     const parent = temporary(t);

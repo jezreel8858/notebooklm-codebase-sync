@@ -43,9 +43,12 @@ function check(condition: unknown, code: string): asserts condition {
     if (!condition) throw new Error('REGISTRY_' + code);
 }
 
+function instructionPath(file: string) {
+    check(typeof file === 'string' && (instruction.test(file) || skill.test(file)), 'UNSAFE_PATH');
+}
+
 // Only the structural pass may share checks. Actual reads always walk the path again.
 function target(root: string, file: string, directories?: Set<string>) {
-    check(typeof file === 'string' && (instruction.test(file) || skill.test(file)), 'UNSAFE_PATH');
     let name = path.resolve(root);
     try {
         const parts = file.split('/');
@@ -87,7 +90,7 @@ function sameFile(a: fs.Stats, b: fs.Stats) {
     );
 }
 
-export function readInstruction(root: string, file: string) {
+function readChecked(root: string, file: string) {
     const { name, info } = target(root, file);
     try {
         const fd = fs.openSync(name, 'r');
@@ -104,12 +107,24 @@ export function readInstruction(root: string, file: string) {
     }
 }
 
+export function readInstruction(root: string, file: string) {
+    instructionPath(file);
+    return readChecked(root, file);
+}
+
+// Derived maps are never accepted as instruction sources.
+export function readPrefetchMap(root: string, id: string) {
+    check(typeof id === 'string' && slug.test(id), 'UNSAFE_PATH');
+    return readChecked(root, 'docs/agent-prefetch/' + id + '.md');
+}
+
 type Reference = (file: string) => void;
 function references(root: string): Reference {
     const directories = new Set<string>();
     const files = new Set<string>();
     return (file) => {
         if (files.has(file)) return;
+        instructionPath(file);
         target(root, file, directories);
         files.add(file);
     };

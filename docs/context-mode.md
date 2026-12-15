@@ -11,15 +11,15 @@ A integração consiste em uma [skill compartilhada](../.github/skills/context-m
 
 ## Fluxos
 
-Todos os perfis priorizam a [política de leitura](../.github/skills/context-mode-usage/SKILL.md) desde o Pre-fetch. Mesmo em perfis sem terminal, `ctx_batch` permite executar comandos no servidor. Restrinja o MCP, a sessão e o armazenamento no host. A política limita os lotes a leituras locais autorizadas. Se o servidor não estiver disponível, use `read_file` no recorte permitido. Nenhuma ferramenta substitui a leitura integral das instruções obrigatórias.
+Todos os perfis priorizam a [política de leitura](../.github/skills/context-mode-usage/SKILL.md) desde o Pre-fetch. Mesmo em perfis sem terminal, `ctx_batch` permite executar comandos no servidor. Restrinja o MCP, a sessão e o armazenamento no host. A política limita os lotes a leituras locais autorizadas. Se o servidor não estiver disponível, verifique as condições da [leitura alternativa](#leitura-alternativa). Nenhuma ferramenta substitui a leitura integral das instruções obrigatórias.
 
 | Situação | Escolha |
 | --- | --- |
 | Retomada no mesmo papel e pedido | `ctx_resume` para localizar o estado e depois conferir os recibos originais |
 | Fonte atual já indexada | `ctx_search` com fonte específica e sessão atual |
-| Leitura nova | `ctx_batch` com o recorte da fase no Pre-fetch do perfil ativo ou leitura direta pelos caminhos literais aplicáveis |
+| Leitura nova | `ctx_batch` com o recorte da fase no Pre-fetch do perfil ativo e consulta pela mesma chave PF |
 | Lacuna | `ctx_search` na fonte exata da sessão ou lote focal nas linhas ausentes |
-| Falha técnica ou lacuna residual | `read_file` restrito ao que ainda falta |
+| Falha técnica comprovada ou lacuna residual delimitada | `read_file` somente no intervalo autorizado e ainda ausente |
 | Acesso negado ou identidade divergente | Interromper a operação |
 
 ### Limites por perfil
@@ -41,6 +41,16 @@ No fluxo de agentes, acrescente `--report` a `--receipt-only` para devolver a re
 Selecione ferramenta antes da primeira leitura de dados, não depois de carregar conteúdo volumoso. O upstream v2.2.13 limita retorno de ctx_execute a 16 KiB e pode indexar saída que excede o teto; projete antes da saída. O objetivo local é 4 KiB por chamada (até 8 KiB quando materialmente necessário). Os orçamentos da skill são metas instrucionais e podem ser medidos em homologação. Não reduza qualidade da evidência apenas para atingir números. A descoberta progressiva em [AGENTS.md](../AGENTS.md) e nos Pre-fetch dos perfis reduz a carga instrucional desnecessária; Context Mode atua sobre a saída, não elimina schemas de ferramentas ou instruções da entrada. A separação em subagentes reduz o volume levado à raiz, se o host efetivamente mantiver contextos separados. Context Mode não garante interceptação de Jira/MCP direto, não substitui autenticação/escopo, não altera NotebookLM e não concede permissão adicional. Sem hooks verificados, não o use como firewall de contexto. Consulte os [cenários LT](../eval/technical-lead/README.md) e [suporte](../eval/copilot-support/README.md) para aceites.
 
 Referências: [Context Mode v2.2.13 — ferramentas](https://github.com/mksglu/context-mode/blob/v2.2.13/docs/tools.md), [arquitetura](https://github.com/mksglu/context-mode/blob/v2.2.13/docs/how-it-works.md), [custom agents](https://docs.github.com/en/copilot/reference/custom-agents-configuration), [Agent Skills](https://agentskills.io/specification).
+
+## Leitura alternativa
+
+Na ativação, use o comando literal do perfil em `ctx_batch` com a chave PF também em `queries`. Se faltar só um dos dois arquivos iniciais, leia somente esse caminho exato. Não abra mapas como rotina. Num lote válido incompleto, recupere primeiro o trecho da fonte exata da sessão e depois apenas o intervalo residual identificado, com linhas numeradas. Se faltar a delimitação e não houver indisponibilidade técnica comprovada, bloqueie.
+
+Se o servidor ou leitor não estiver disponível por motivo técnico comprovado, confira com o host ou mantenedor a revisão confiável, perfil habilitado, configuração válida e integridade do checkout e do [mapa previamente verificado](agent-registry.md#mapas-derivados). A alternativa depende das permissões reais para leitura literal e por intervalo. Consulte somente `docs/agent-prefetch/<seu-id>.md`. Compare identidade e bundle, localize a fase autorizada e leia na ordem cada intervalo inclusivo, conferindo origens, limites, integridade e cobertura. Um arquivo com seções omitidas nunca deve ser lido inteiro. Não abra outros mapas ou explore diretórios.
+
+Exemplo de homologação com fixture pública para o revisor. Indisponibilize o leitor no host de teste e recupere pelo mapa próprio apenas os blocos de PFduravel. Compare a sequência de linhas com a CLI na mesma revisão. Deve incluir o retorno do especialista, sem a execução pela raiz. Omita uma linha obrigatória e teste a recuperação exclusiva da lacuna. Simule mapa desatualizado ou permissão negada e confirme interrupção sem alternativa.
+
+Erro indeterminado da CLI, agente desabilitado, workspace divergente, negação, link ou redirecionamento, adulteração, mapa necessário ausente, revisão incerta ou lacuna obrigatória interrompem a fase. O mapa não concede permissão, nem um hash no próprio arquivo comprova procedência. A conferência manual pelo modelo não oferece as garantias do helper ou isolamento do host.
 
 ## Homologação seletiva
 

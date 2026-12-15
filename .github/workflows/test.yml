@@ -17,6 +17,7 @@ jobs:
       - run: npm run typecheck
       - run: npm run lint
       - run: npm run format:check
+      - run: npm run agent:prefetch:check
   workflow-coverage:
     name: workflow-contract (100%)
     runs-on: ubuntu-latest

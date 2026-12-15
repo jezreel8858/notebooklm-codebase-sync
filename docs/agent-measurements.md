@@ -123,6 +123,91 @@ Recalculamos os digests diretamente dos arquivos versionados. Para cada origem, 
 | `ae0dfc0` | `c430b48793` | Composição fixada e projeção de autoria anterior |
 | `b632685` | `3bbad617c6` | Parecer LT ampliado e projeção consultiva anterior |
 
-A [lista de upgrades](../tools/workflow-upgrades.json) exige hashes integrais. O destino é `e91daa2648e55d9653b89731a10d34210a47dbf223d9200cb5d9dfd03efa5f5a`. Os cinco primeiros vínculos continuam condicionados à reconstrução inequívoca das etapas no upgrade.
+A [lista de upgrades](../tools/workflow-upgrades.json) exige hashes integrais. O destino no PR #60 foi `e91daa2648e55d9653b89731a10d34210a47dbf223d9200cb5d9dfd03efa5f5a`. Os cinco primeiros vínculos continuam condicionados à reconstrução inequívoca das etapas no upgrade.
 
 Na correção P1-02B, reservas novas de autoria e validação recebem os campos analíticos disponíveis de `CONSULT` e `RECOVER_CONSULTATION`, incluindo o fluxo, o diagrama e as referências. A resposta bruta fica fora dessa projeção. Para `ae0dfc0` e `b632685`, a leitura reproduz a seleção de campos da reserva e confere o digest original, inclusive após upgrades consecutivos. Em bases sintéticas das duas versões, a reserva de autoria Markdown passou a `UNCERTAIN` e o rascunho Jira salvo pôde ser registrado com o mesmo `result_ref`. Não houve migração da base do operador. Estes testes não homologam o host corporativo, não exercitam serviços externos e não medem tokens ou créditos.
+
+## Desacoplamento instrucional sobre `develop` em `0a09e19`
+
+A comparação usa a base que incorporou o PR #60 e a revisão dos perfis enxutos na mesma máquina. O fingerprint observado da revisão medida foi `0683841fe8c81ca84c6e7d6e54ed4af3ba8dbe084571f9126029a421e39b651f`. Os números descrevem entradas sintéticas de instruções, com Unicode contado em pontos de código, linhas LF e bytes UTF-8. O script lê as fontes reais e usa a saída de `agentContext` com identificadores, origens, intervalos e marcadores. Não houve execução no IntelliJ, consulta externa, leitura da base do operador ou medição de tokens, créditos e inferência.
+
+### Tamanhos e cobertura
+
+| Conjunto | Caracteres antes | Caracteres depois | Bytes antes | Bytes depois | Δ bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 10 perfis completos | 65.250 | 39.296 | 66.728 | 40.394 | −39,5% |
+| 10 corpos | 60.083 | 34.129 | 61.513 | 35.179 | −42,8% |
+| `AGENTS.md` | 4.976 | 5.070 | 5.194 | 5.292 | +1,9% |
+| `copilot-instructions.md` | 4.572 | 2.646 | 4.683 | 2.708 | −42,2% |
+| 24 fases essenciais | 232.328 | 235.716 | 238.381 | 241.826 | +1,4% |
+| 110 fases condicionais | 398.436 | 400.773 | 408.269 | 410.708 | +0,6% |
+| Trio durável, 30 pares | 259.222 | 262.610 | 265.898 | 269.343 | +1,3% |
+
+O corpo começa após o delimitador final do frontmatter e sua quebra de linha. A queda de 43,2% nos caracteres dos corpos supera a faixa exploratória de 25% a 40%. Em code-implementer, o corpo caiu 24,0% (3.514 para 2.669). O perfil era curto e preserva as verificações de baseline, plano, revisão e autorizações distintas para implementação e publicação. A seção Pre-fetch passou de 73 ocorrências de caminhos literais de skills para dez, uma de Context Mode por perfil para inicialização independente. A contagem de caminhos não avalia suficiência semântica.
+
+| Perfil completo | Caracteres antes | Caracteres depois | Bytes antes | Bytes depois | Δ caracteres | Fases |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| agent-root | 7.698 | 4.693 | 7.870 | 4.824 | −39,0% | 24 |
+| agent-router | 4.546 | 2.820 | 4.656 | 2.907 | −38,0% | 6 |
+| source-discovery | 6.615 | 3.635 | 6.750 | 3.716 | −45,0% | 11 |
+| prompt-engineer | 9.650 | 5.316 | 9.879 | 5.490 | −44,9% | 23 |
+| notebooklm-consultant | 8.571 | 4.721 | 8.749 | 4.830 | −44,9% | 11 |
+| lt-code-validator | 7.253 | 4.008 | 7.424 | 4.121 | −44,7% | 9 |
+| code-implementer | 3.955 | 3.110 | 4.037 | 3.189 | −21,4% | 6 |
+| code-reviewer | 4.249 | 2.802 | 4.335 | 2.870 | −34,1% | 4 |
+| docs-engineer | 6.274 | 4.176 | 6.404 | 4.307 | −33,4% | 28 |
+| jira-publisher | 6.439 | 4.015 | 6.624 | 4.140 | −37,6% | 12 |
+
+Os grupos abaixo são fixos para as duas revisões. As essenciais dos perfis novos incluem `PFinicio` e `PFcomum` para todos, `PFcatalogo` e `PFtriagem` para o router, `PFretorno` para descoberta e `PFcontrole` para publicação Jira. As demais fases são condicionais. A linha do trio durável reúne `PFinicio`, `PFduravel` e `PFcomum` por agente, sobrepondo os dois conjuntos. As somas incluem repetições entre perfis e não representam uma execução.
+
+O prefetch passou de 44 para 45 arquivos mapeados. As 71 chaves continuam disponíveis nos mesmos 134 pares. Os hashes SHA-256 dos lotes coincidiram em 117 pares. Mudaram os dez `PFinicio` com as salvaguardas da leitura alternativa e o `PFcomum` da raiz, do router e de source-discovery. Os novos textos distinguem a ordem controlada pelo serviço, o recibo legado, o retorno durável por referência e a conferência de suficiência. Nos quatro condicionais alterados, `PFlt` e `PFentrega` da raiz remetem a aplicação dos contratos ao especialista responsável. No validador, `PFparecer` orienta a seleção de riscos e `PFdesenho` passou a incluir `risk-checklist.md`, antes referenciado na skill sem mapeamento. Os acréscimos das duas classes entram nas projeções. Os testes de perfis, roteamento, mapas, exportação e workflows verificam a cobertura estrutural e exercícios de contrato. A capacidade do modelo de seguir os gatilhos depende de homologação no host.
+
+### Instruções previstas por cenário
+
+Cada ativação começa em contexto próprio sem instruções anteriores. A soma inclui o perfil, as instruções Copilot e o trio durável. `AGENTS.md` e Context Mode entram uma vez por `PFinicio`. Cada agente reutiliza os lotes integrais já lidos na mesma ativação, inclusive a raiz ao receber uma decisão. O cálculo pressupõe contextos separados para cada especialista. A coluna de operações conta um carregamento por fase, excluindo a injeção do perfil e do host. O cálculo exclui dados do pedido, recibos, relatórios, chamadas de negócio, consultas adicionais por truncamento e custos do transporte MCP.
+
+| Cenário | Caracteres antes | Caracteres depois | Bytes antes | Bytes depois | Δ bytes | Operações antes → depois |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Triagem e resposta direta | 98.370 | 90.161 | 100.714 | 92.351 | −8,3% | 8 → 8 |
+| Consulta simples de suporte | 299.779 | 280.278 | 307.078 | 287.213 | −6,5% | 28 → 28 |
+| Jira com anexo e consulta | 379.399 | 355.402 | 388.542 | 364.085 | −6,3% | 39 → 39 |
+| Notebook e fontes | 169.448 | 155.351 | 173.456 | 159.107 | −8,3% | 15 → 15 |
+| Liderança técnica e validação | 387.714 | 365.737 | 397.492 | 375.153 | −5,6% | 39 → 39 |
+| Tutorial Markdown após G11 | 352.910 | 329.771 | 361.675 | 338.129 | −6,5% | 37 → 37 |
+| Implementação vinculada e revisão | 259.613 | 243.508 | 266.162 | 249.798 | −6,1% | 26 → 26 |
+| Atualização Jira autorizada | 239.910 | 220.107 | 246.045 | 225.839 | −8,2% | 31 → 31 |
+| Recuperação de consulta incerta | 146.665 | 136.517 | 150.215 | 139.869 | −6,9% | 14 → 14 |
+| Retomada da investigação | 55.657 | 50.913 | 57.068 | 52.238 | −8,5% | 4 → 4 |
+| Falha técnica no Pre-fetch | 89.755 | 83.284 | 91.823 | 85.234 | −7,2% | 8 → 9 |
+| Revisor independente exportado | 2.825 | 2.825 | 2.916 | 2.916 | 0,0% | 1 → 1 |
+
+Os casos 1 a 8 incluem Router First. Em suporte, os cenários usam uma pergunta geral, um incidente com anexo no caso Jira e `catalog-page` na seleção isolada. As consultas chegam à apresentação G11 com `project-prepared`. Em liderança técnica a decisão libera inspeção, desenho e parecer. No tutorial, a entrega já estava prevista e a decisão libera a autoria local. O caso de implementação começa pela nova intenção após G11 e inclui validação, implementação e revisão independente. Na atualização de um bug no Jira Cloud, prévia e aplicação com autorização têm ativações separadas. Recuperação parte de uma consulta anterior e termina na apresentação, sem reenvio. A retomada isolada inclui apenas a raiz até recuperar o ponto de continuidade.
+
+Na falha técnica, a projeção termina na leitura integral do catálogo autorizado ao router. Inclui a tentativa sem saída, a leitura literal e, na nova revisão, uma operação adicional para o mapa verificado do próprio router. Pressupõe revisão confiável, permissões efetivas e cobertura comprovada. O script mede o caminho de leitura, sem simular que o host fornece essas garantias. No revisor independente entram o perfil exportado e uma leitura da skill. A política local do consumidor tem tamanho desconhecido.
+
+### Exportação e CLI
+
+| Pacote | Caracteres antes | Caracteres depois | Bytes antes | Bytes depois | Arquivos antes → depois |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| code-reviewer standalone | 4.294 | 4.294 | 4.403 | 4.403 | 4 → 4 |
+| code-reviewer governed | 8.748 | 7.468 | 8.899 | 7.601 | 4 → 4 |
+| docs-engineer standalone | 7.585 | 7.585 | 7.821 | 7.821 | 5 → 5 |
+| docs-engineer governed | 14.638 | 12.707 | 14.962 | 13.032 | 5 → 5 |
+
+As medidas incluem os arquivos de instalação e manifesto. As dependências locais declaradas pelo manifesto, inclusive o mapa do perfil governado, ficam fora dos bytes exportados.
+
+Para reproduzir, prepare dois checkouts Git com o mesmo lockfile e copie [o script de medição](../test/measure-agent-instructions.ts) para `test/` na base. Na revisão nova, execute `npm run agent:prefetch:check`. Para obter os tamanhos, rode `node test/measure-agent-instructions.ts --samples=1` em cada raiz. Os campos de conteúdo permaneceram idênticos entre duas medições da mesma revisão. O JSON registra tamanhos, fases, digest por par e observações individuais. O script cria os pacotes em diretório temporário e os remove no final.
+
+Cada amostra inicia um processo Node e confere a saída contra o lote em memória. O script descarta um aquecimento por fase e rodada. Windows, Node 24.15.0, cache do sistema sem limpeza. Não há limiar de tempo no CI.
+
+Para reduzir o viés de carga entre blocos, a tabela usa medições pareadas. Execute `node tools/agent-context.ts <agente> <fase>` nos dois checkouts para cada uma das três linhas da tabela. Inverta a revisão inicial a cada rodada. Após um aquecimento por fase, obtenha oito pares com `execFileSync`, conferindo o SHA-256 da saída sem a quebra final contra o digest do lote. A mediana é a média das posições 4 e 5 e os quartis usam as posições 3 e 7 na série ordenada. Oito amostras sob condições locais não permitem concluir ganho ou regressão de latência.
+
+| CLI em ms | Mediana antes | Q1–Q3 antes | Mediana depois | Q1–Q3 depois |
+| --- | ---: | ---: | ---: | ---: |
+| agent-root PFinicio | 707,82 | 698,42–843,42 | 678,70 | 592,17–1050,23 |
+| agent-router PFtriagem | 649,64 | 594,34–904,17 | 687,33 | 599,34–872,05 |
+| notebooklm-consultant PFconsulta | 695,83 | 668,15–906,98 | 615,02 | 591,30–759,69 |
+
+### Manutenção
+
+Antes, associar uma skill a um gatilho estável exigia editar o mapeamento e a lista manual de cada perfil consumidor. Agora basta uma entrada em `prefetch.yaml` para o vínculo. A skill e os testes continuam necessários. O [guia de registro](agent-registry.md) descreve a regeneração dos mapas. Um executor compatível precisa de identidade, perfil e vínculo próprios. Pode compartilhar o bundle, o contrato e os procedimentos sem alterar a extração de seções.
