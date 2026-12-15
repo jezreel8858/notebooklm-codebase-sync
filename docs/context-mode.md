@@ -46,6 +46,8 @@ Referências: [Context Mode v2.2.13 — ferramentas](https://github.com/mksglu/c
 
 No [primeiro lote do Copilot](../.github/copilot-instructions.md), confira em Input se os comandos leem arquivos. Listar nomes com `dir /s /b` e filtrar por `findstr` deixa os textos fora do lote. Em Output, reúna as linhas por marcador e confira a sequência até FIM. Uma consulta sem seção nova pode ter sido atendida em outra parte do mesmo retorno. Para uma linha cortada sem fonte pesquisável, restrinja o próximo lote à linha afetada, por exemplo `awk 'FNR==65 {print "PF5",FNR,$0}' .github/skills/source-discovery/references/receipt.md` com consulta `PF5` no perfil autorizado.
 
+Os recortes declarativos em [prefetch.yaml](../.github/agents/prefetch.yaml) são resolvidos pelo [registro](agent-registry.md). O agente informa apenas ID e chave da fase. Um bloco ausente, ambíguo ou acima do limite invalida a leitura da fase inteira.
+
 Nos dez perfis, confira se `ctx_batch` chamou `node tools/agent-context.ts` com o ID do próprio perfil e uma única chave do seu Pre-fetch. Por exemplo, `node tools/agent-context.ts prompt-engineer PFrecuperar` seleciona a recuperação de READY. O mesmo nome de fase pode ter conteúdo diferente em outro papel. Confira perfil, chave e blocos numerados no retorno, mesmo fora de ordem. Não busque outra cópia de um lote completo.
 
 O leitor aceita apenas combinações cadastradas e arquivos fixos na raiz do projeto. O ID recebido seleciona o conteúdo. A verificação de quem invocou a ferramenta e o isolamento do processo cabem ao host. Ao alterar títulos ou mover regras, atualize o [mapa de seções](../tools/agent-context.ts) e rode `node --test test/agent-context.test.ts test/agent-routing.test.ts`. Cada recorte cabe em 15 KiB, com margem para o cabeçalho do MCP. Esse limite se aplica às instruções de `ctx_batch`. As metas menores de `ctx_execute` continuam valendo para as projeções de dados.
@@ -61,3 +63,9 @@ O cwd do MCP deve identificar o checkout autorizado. Em servidor global com cwd 
 ## Validação determinística
 
 Consulte [NotebookLM Web Parity](notebooklm-web-parity.md#validação-determinística-e-projeção) para instalação opcional do parser Mermaid e exemplo de leitura do resultado existente. O índice é computado a partir do journal vinculado, não altera status histórico; métricas desconhecidas são null/NOT_CHECKED. Não é um benchmark de precisão.
+
+## Latência de leitura no host
+
+A [medição local](agent-measurements.md#otimização-do-pr-60-em-14122026) separa a invocação de uma CLI nova do reaproveitamento do registro em memória. Cada comando `node tools/agent-context.ts` inicia outro processo mesmo que o servidor Context Mode continue ativo. A duração observada no terminal exclui indexação, ranqueamento de blocos, transporte e filas do Copilot Chat. Para medir no IntelliJ, registre separadamente o tempo até receber o lote e até confirmar a cobertura completa, inclusive buscas de lacunas, sem gravar o texto do pedido.
+
+O lote continua limitado à chave PF ativa. Não foi identificada combinação universal de fases que preserve a leitura progressiva, os limites de blocos e a separação entre tarefas. Reaproveite recortes integrais já carregados apenas no mesmo contexto e revisão, conforme a skill.

@@ -1,3 +1,9 @@
+import { handoffProblem } from '../tools/agent-communication.ts';
+import { assertWorkflowBinding } from '../tools/workflow-binding.ts';
+import { hash, projectReceipt } from '../tools/workflow-packet.ts';
+import { applyUpgrade } from '../tools/workflow-upgrades.ts';
+import { registry, agentTasks } from '../tools/agent-registry.ts';
+import { taskContracts } from '../tools/task-contracts.ts';
 import { consultationTargetPolicy, consultationsDirectory } from '../tools/consultation-preparation.ts';
 import { prepareContext } from '../tools/consultation-catalog.ts';
 import { pinnedTarget } from '../tools/consultation-target.ts';
@@ -127,6 +133,108 @@ function subprocess(root: string, name: string, args: Fields): Promise<Fields> {
         });
     });
 }
+
+test('an absent store preserves legacy diagnostics and cannot create a reservation', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-absent-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const args = { workflow_id: randomUUID() };
+    const run = (name: string) => lifecycleAction(root, name, args, workflowResult);
+    assert.equal(run('resume_workflow').history_error, 'HISTORY_NOT_FOUND');
+    assert.equal(run('prepare_workflow').workflow_error, 'WORKFLOW_STORAGE_REQUIRED');
+});
+
+test('a missing executor is invalid for a live envelope', () => {
+    assert.equal(handoffProblem({ id: 'T1-1-1', from: 'agent-root', to: null }), 'HANDOFF_AGENT');
+});
+
+test('one verified database per frame, with fresh digests after the write lock and in independent helpers', (t) => {
+    const f = fixture(t);
+    const server = workflowServer(f.root);
+    const original = fs.readFileSync;
+    const contractFile = path.join(projectRoot, 'tools/workflow-rules.ts');
+    let hashes = 0,
+        markers = 0,
+        change = false;
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof original>) => {
+        if (args[0] === contractFile && ++hashes === 2 && change) {
+            const bytes = Buffer.from(original(contractFile));
+            bytes[0] = bytes[0] === 32 ? 33 : 32;
+            return bytes;
+        }
+        if (typeof args[0] === 'string' && path.basename(args[0]) === 'workflow.active') markers++;
+        return original(...args);
+    });
+    function call(name: string, args: Fields, expectedHashes: number) {
+        hashes = markers = 0;
+        const reply = invoke(server, name, args);
+        assert.equal(markers, 1, name);
+        assert.equal(hashes, expectedHashes, name);
+        return reply;
+    }
+    const start = { operation: 'start', start_key: randomUUID(), payload: { request } };
+    change = true;
+    assert.equal(call('prepare_workflow', start, 2).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
+    change = false;
+    const prepared = call('prepare_workflow', start, 2);
+    assert.equal(prepared.decision, 'PREPARED');
+    const context = ref(prepared);
+    const workflow_id = String(context.workflow_id);
+    const handoff_id = String(context.handoff_id);
+    assert.equal(call('read_workflow_context', context, 1).decision, 'CONTEXT');
+    assert.equal(call('resume_workflow', { workflow_id }, 1).next_action, 'RECOVER');
+    assert.equal(
+        call('resume_workflow', { workflow_id, verifiedAtEntry: 'a'.repeat(64) }, 1).workflow_error,
+        'WORKFLOW_INPUT',
+    );
+    hashes = 0;
+    assertWorkflowBinding(f.root, { workflow_id, handoff_id }, 'agent-router', 'CLASSIFY_INTENT');
+    assert.equal(hashes, 1);
+    const saved = call('submit_workflow_result', { workflow_id, handoff_id, receipt: receipt(prepared) }, 2);
+    assert.equal(saved.decision, 'RESULT_STORED');
+    const accepted = call('record_workflow', f.finishArgs(prepared, saved), 2);
+    assert.equal(accepted.decision, 'COMPLETE');
+    change = true;
+    assert.equal(call('prepare_workflow', f.nextArgs(accepted), 2).workflow_error, 'WORKFLOW_CONTRACT_CHANGED');
+    change = false;
+    assert.equal(call('resume_workflow', { workflow_id }, 1).next_action, 'PREPARE');
+    const next = call('prepare_workflow', f.nextArgs(accepted), 2);
+    assert.equal(next.decision, 'PREPARED');
+    const pending = call(
+        'prepare_workflow',
+        {
+            operation: 'reconcile',
+            workflow_id,
+            revision: history(next).revision,
+            handoff_id: ref(next).handoff_id,
+            disposition: 'unknown',
+        },
+        2,
+    );
+    assert.equal(pending.decision, 'RECONCILE_REQUIRED');
+});
+
+test('each reviewed release can resume and upgrade without changing a saved result or the original revision', (t) => {
+    const manifest: unknown = JSON.parse(
+        fs.readFileSync(path.join(projectRoot, 'tools/workflow-upgrades.json'), 'utf8'),
+    );
+    const releases = fields(manifest).from;
+    assert(Array.isArray(releases) && releases.length);
+    for (const previous of releases) {
+        const f = fixture(t);
+        const started = f.start();
+        const saved = f.submit(started);
+        withWorkflowDb(f.root, (db) => db.prepare('UPDATE investigations SET contract_sha256=?').run(String(previous)));
+        const before = f.resume(started);
+        const offer = fields(before.contract_upgrade);
+        assert.equal(offer.from_sha256, previous);
+        const upgraded = f.call('prepare_workflow', offer);
+        assert.equal(upgraded.decision, 'UPGRADED');
+        assert.equal(upgraded.can_dispatch, false);
+        assert.deepEqual(history(upgraded), { ...history(before), contract_sha256: offer.to_sha256 });
+        assert.deepEqual(history(upgraded).result_ref, saved.result_ref);
+        assert.equal(f.call('record_workflow', f.finishArgs(started, saved)).decision, 'COMPLETE');
+    }
+});
 
 test('bootstrap persists before routing and an identical creation retry never dispatches again', async (t) => {
     const f = fixture(t),
@@ -1098,4 +1206,347 @@ test('intelligent context stays pinned across active attempt resume and still ch
     });
     assert.equal(revoked.status, 'BLOQUEADO');
     assert.deepEqual(history(f.resume(next)), history(next));
+});
+
+test('distinct stage identities, same executor and task, domain preparation and mandatory human review', (t) => {
+    const f = fixture(t);
+    const route = registry.routes.SUPPORT_NOTEBOOK!;
+    const previous = route.stages;
+    const executor = 'fixture-advisor';
+    const tasks = ['SAMPLE_PREPARE', 'SAMPLE_CONSULT'];
+    registry.agents[executor] = {
+        ...registry.agents['notebooklm-consultant']!,
+        contracts: tasks,
+        prefetch: 'delegated',
+    };
+    agentTasks[executor] = tasks;
+    const bindings = ['sample-first', 'sample-second', 'sample-consultation'];
+    t.after(() => {
+        route.stages = previous;
+        delete registry.agents[executor];
+        delete agentTasks[executor];
+        for (const key of tasks) delete taskContracts[key];
+        for (const key of bindings) delete registry.stages[key];
+    });
+    taskContracts.SAMPLE_PREPARE = {
+        tasks: ['SAMPLE_PREPARE'],
+        validateResult: (_payload, result) => result.status === 'READY' && result.manifest === 'synthetic',
+    };
+    taskContracts.SAMPLE_CONSULT = {
+        tasks: ['SAMPLE_CONSULT'],
+        review: true,
+        inputs: ['SAMPLE_PREPARE'],
+        validateInput: (p) => p.manifest === 'synthetic',
+        validateResult: (p, r) =>
+            p.manifest === r.manifest &&
+            r.status === 'OK' &&
+            r.report === '# Resultado sintético' &&
+            isRecord(r.review) &&
+            r.review.markdown === r.report &&
+            r.review.checkpoint === 'sample-1',
+    };
+    for (const [i, id] of bindings.entries()) {
+        const task = tasks[Number(i === 2)]!;
+        registry.stages[id] = { executor, id, task, contract: task };
+    }
+    route.stages = bindings;
+    const router = f.start({ request, private_jira: 'irrelevant-data' });
+    const accepted = f.complete(router, ready());
+    const first = f.next(accepted);
+    assert.equal(fields(first.dispatch).stage_id, 'sample-first');
+    const prep = { status: 'READY', manifest: 'synthetic' };
+    const second = f.next(f.complete(first, prep));
+    assert.equal(fields(second.dispatch).stage_id, 'sample-second');
+    assert.equal(fields(second.dispatch).agent, executor);
+    assert.equal(fields(second.dispatch).task, fields(first.dispatch).task);
+    const prepared = f.complete(second, prep);
+    assert.equal(f.next(prepared).workflow_error, 'WORKFLOW_HANDOFF');
+    const payload = { manifest: 'synthetic' };
+    assert.equal(
+        f.call('prepare_workflow', { ...f.nextArgs(prepared), payload, input_refs: [ref(router).handoff_id] })
+            .workflow_error,
+        'WORKFLOW_INPUT_REFS',
+    );
+    const consult = f.next(prepared, payload);
+    assert.equal(consult.next_action, 'DISPATCH');
+    const projected = () => fields(f.call('read_workflow_context', ref(consult)).context);
+    const context = projected();
+    assert.equal(context.contract, 'SAMPLE_CONSULT');
+    assert(!/irrelevant-data|notebook_id|prepared_ref/.test(JSON.stringify(context)));
+    assert(Array.isArray(context.inputs));
+    assert.deepEqual(
+        context.inputs.map((i) => fields(i).handoff_id),
+        [ref(first).handoff_id, ref(second).handoff_id],
+    );
+    assert.equal(f.resume(consult).next_action, 'RECOVER');
+    assert.deepEqual(projected(), context);
+    assert.equal(
+        f.submit(
+            consult,
+            receipt(consult, {
+                ...payload,
+                status: 'OK',
+                report: '# Resultado sintético',
+                review: { checkpoint: 'sample-1', markdown: 'changed' },
+            }),
+        ).decision,
+        'INVALID_RECEIPT',
+    );
+    const reported = f.complete(consult, {
+        ...payload,
+        status: 'OK',
+        report: '# Resultado sintético',
+        review: { checkpoint: 'sample-1', markdown: '# Resultado sintético' },
+    });
+    assert.equal(reported.next_action, 'PRESENT_REPORT');
+    assert.equal(history(reported).status, 'AWAITING_USER_DECISION');
+    assert.equal(f.next(reported).workflow_error, 'WORKFLOW_WAITING');
+    const { workflow_id, revision } = history(reported);
+    const close = f.call('record_workflow', {
+        workflow_id,
+        revision,
+        review_decision: 'CLOSE',
+        checkpoint: 'sample-1',
+    });
+    assert.equal(close.next_action, 'COMPLETE');
+});
+
+test('stored stage, composition and original version constrain resumption and recording', (t) => {
+    const f = fixture(t);
+    const start = f.start();
+    const id = String(history(start).workflow_id);
+    const update = (sql: string) => withWorkflowDb(f.root, (db) => db.prepare(sql).run(id));
+    update("UPDATE workflow_attempts SET stage_id='other' WHERE workflow_id=?");
+    assert.equal(f.submit(start).workflow_error, 'WORKFLOW_HANDOFF');
+    assert.equal(f.call('read_workflow_context', ref(start)).workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+    update("UPDATE investigations SET composition='[]' WHERE id=?");
+    assert.equal(f.submit(start).decision, 'INVALID_WORKFLOW');
+    assert.equal(f.resume(start).can_dispatch, false);
+});
+
+test('only unambiguous old reservations can be rebound, with transactional rollback on conflict', (t) => {
+    for (const mode of ['normal', 'corrupt', 'incomplete', 'invalid-route', 'out-of-order']) {
+        const f = fixture(t);
+        const first = f.start();
+        const initial = f.complete(first, ready());
+        const next = f.next(initial);
+        const id = String(history(next).workflow_id);
+        withWorkflowDb(f.root, (db) => {
+            db.exec(
+                "UPDATE investigations SET composition=NULL, contract_sha256='256280dee475c363c145fcdf8e19d278246165af6b100d72f615a8b5492e2599';UPDATE workflow_attempts SET stage_id=NULL",
+            );
+            if (mode === 'corrupt') db.exec("UPDATE workflow_attempts SET agent='unknown' WHERE status='RESERVED'");
+            if (mode === 'incomplete') db.exec('DELETE FROM workflow_attempts');
+            if (mode === 'invalid-route') db.exec("UPDATE investigations SET route_id='UNKNOWN'");
+            if (mode === 'out-of-order') db.exec('UPDATE workflow_steps SET position=4');
+        });
+        const view = f.resume(next);
+        assert.equal(view.can_dispatch, false);
+        const result = f.call('prepare_workflow', fields(view.contract_upgrade));
+        if (mode !== 'normal') {
+            assert.equal(result.decision, 'INVALID_WORKFLOW');
+            assert.equal(
+                withWorkflowDb(
+                    f.root,
+                    (db) => db.prepare('SELECT count(*) n FROM workflow_attempts WHERE stage_id IS NOT NULL').get()?.n,
+                ),
+                0,
+            );
+        } else {
+            assert.equal(result.decision, 'UPGRADED', JSON.stringify(result));
+            assert.equal(fields(history(result).pending_attempt).status, 'UNCERTAIN');
+            assert.equal(fields(history(result).pending_attempt).stage_id, 'preparation');
+            assert.equal(history(result).workflow_id, id);
+        }
+    }
+});
+
+test('reconciling a reservation never changes the original context, even at a new revision', (t) => {
+    const f = fixture(t);
+    const start = f.start();
+    const { workflow_id, revision } = history(start);
+    const original = f.call('read_workflow_context', ref(start));
+    const later = f.call('prepare_workflow', {
+        operation: 'reconcile',
+        workflow_id,
+        revision,
+        handoff_id: ref(start).handoff_id,
+        disposition: 'unknown',
+    });
+    assert.notEqual(history(later).revision, revision);
+    assert.deepEqual(f.call('read_workflow_context', ref(start)).context, original.context);
+    withWorkflowDb(f.root, (db) =>
+        db.exec('UPDATE workflow_attempts SET reserved_revision=NULL,projection_sha256=NULL,stage_id=NULL'),
+    );
+    assert.equal(fields(f.call('read_workflow_context', ref(start)).context).legacy, true);
+});
+
+test('a pending catalog choice resumes SELECT_CONTEXT with the exact answer binding', (t) => {
+    const f = fixture(t);
+    const initial = f.complete(f.start(), ready({ route_id: 'NOTEBOOK_CATALOG' }));
+    const first = f.next(initial);
+    const catalog_sha256 = 'c'.repeat(64);
+    const waiting = f.complete(
+        first,
+        {
+            status: 'NEEDS_SELECTION',
+            question: 'Qual notebook?',
+            options: ['A', 'B'],
+            selection_type: 'notebook',
+            catalog_sha256,
+        },
+        'pending',
+    );
+    const resumed = f.resume(waiting);
+    assert.equal(resumed.can_dispatch, false);
+    assert.equal(history(resumed).status, 'WAIT_FOR_ANSWER');
+    const choice = { handoff_id: ref(first).handoff_id, user_answer: 'B', catalog_sha256, selection_type: 'notebook' };
+    assert.equal(f.next(resumed, choice).workflow_error, 'WORKFLOW_RESOLUTION_REQUIRED');
+    for (const bad of [
+        { user_answer: '' },
+        { handoff_id: 'T1-1-1' },
+        { catalog_sha256: 'b'.repeat(64) },
+        { selection_type: 'sources' },
+        { refinement_round: 2 },
+    ])
+        assert.equal(f.next(resumed, { ...choice, ...bad }, 'B').workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    const selected = f.next(resumed, choice, 'B');
+    assert.equal(fields(selected.dispatch).task, 'SELECT_CONTEXT');
+    assert.equal(fields(selected.dispatch).stage_id, fields(first.dispatch).stage_id);
+    assert.notEqual(ref(selected).handoff_id, ref(first).handoff_id);
+    assert.equal(f.payload(selected).user_answer, 'B');
+    assert.equal(f.payload(selected).catalog_sha256, catalog_sha256);
+    assert.equal(f.next(resumed, choice, 'B').can_dispatch, false);
+    const done = f.complete(selected, { status: 'CATALOG_READY', catalog_sha256 });
+    assert.equal(history(done).status, 'END');
+});
+
+test('authorship receives the technical opinion while old reservations retain their exact projection', (t) => {
+    const f = fixture(t);
+    const route = f.complete(f.start(), ready({ route_id: 'LT_REVIEW', delivery_mode: 'MARKDOWN_FILE' }));
+    const request_id = 'prep-' + randomUUID();
+    const validation = f.next(route, { request_id });
+    const prior = {
+        validation_status: 'COMPLETE',
+        readiness: 'READY_FOR_LT_REVIEW',
+        baseline: 'main',
+        local_evidence: ['V01 src/file.ts:2'],
+        findings: ['A01'],
+        limitations: ['Evidência local'],
+    };
+    const facts = {
+        ...prior,
+        request_id,
+        work_item: { type: 'story' },
+        consultation_status: 'OK',
+        conclusion: 'Preservar a decisão D01.',
+        claims: [{ id: 'V01', verdict: 'CONFIRMED' }],
+        as_is: 'Fluxo atual',
+        decisions: [{ id: 'D01', rationale: 'V01' }],
+        to_be: 'Fluxo proposto',
+        contracts: ['interface'],
+        impacts: ['consumidor'],
+        diagrams: ['sequenceDiagram\nA->>B: pedido'],
+        requirements: ['R01'],
+        acceptance_criteria: ['AC01'],
+        delivery: ['T01'],
+        acceptance_trace: ['R01/AC01 → D01/T01'],
+        validation_plan: ['caso zero'],
+        not_executed: ['integração'],
+        risks: ['compatibilidade'],
+        open_questions: ['prazo'],
+        recommended_next_step: 'Validar em ambiente isolado.',
+    };
+    const accepted = f.complete(validation, {
+        ...facts,
+        implementation_diff: 'excluded',
+        browser: 'excluded',
+        journal: 'excluded',
+        pr_authorized: true,
+    });
+    const docs = f.next(accepted);
+    const read = () => f.call('read_workflow_context', ref(docs));
+    const current = fields(read().context);
+    assert(Array.isArray(current.inputs));
+    const validated = fields(current.inputs.find((input) => fields(input).handoff_id === ref(validation).handoff_id));
+    assert.deepEqual(fields(validated.receipt).result, facts);
+    assert.deepEqual(read().context, current);
+    const reduced = structuredClone(current);
+    const oldInput = fields(
+        (reduced.inputs as Fields[]).find((input) => input.handoff_id === ref(validation).handoff_id),
+    );
+    fields(oldInput.receipt).result = prior;
+    const workflowId = String(history(docs).workflow_id);
+    const priorHash = 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852';
+    const setDigest = (digest: string) =>
+        withWorkflowDb(f.root, (db) =>
+            db
+                .prepare('UPDATE workflow_attempts SET projection_sha256=? WHERE workflow_id=? AND handoff_id=?')
+                .run(digest, workflowId, String(ref(docs).handoff_id)),
+        );
+    setDigest(hash(reduced));
+    assert.equal(read().workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+    withWorkflowDb(f.root, (db) =>
+        db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run(priorHash, workflowId),
+    );
+    assert.deepEqual(read().context, reduced);
+    // Both upgrades can occur at the same business revision. Only the first
+    // contract sealed the reduced LT view, even though both reduced CONSULT.
+    const intermediate = '3bbad617c611ac46723bdfb3976373834175d474309385b69fce359316117169';
+    for (const [from_sha256, to_sha256] of [
+        [priorHash, intermediate],
+        [intermediate, String(history(docs).contract_sha256)],
+    ] as const) {
+        withWorkflowDb(f.root, (db) =>
+            applyUpgrade(db, {
+                operation: 'upgrade',
+                workflow_id: workflowId,
+                revision: Number(history(docs).revision),
+                from_sha256,
+                to_sha256,
+            }),
+        );
+        assert.deepEqual(read().context, reduced);
+    }
+    setDigest(hash({ ...reduced, revision: 0 }));
+    assert.equal(read().workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+});
+
+test('a recovered consultation gives both consumers the same evidence without provider content', () => {
+    const facts = {
+        request_id: 'prep-' + randomUUID(),
+        conclusion: { summary: 'Recuperado.' },
+        limitations: ['Parcial.'],
+    };
+    const task = 'RECOVER_CONSULTATION';
+    for (const consumer of ['AUTHOR_DELIVERABLE', 'VALIDATE_CODE']) {
+        const result = {
+            ...facts,
+            answer: 'raw',
+            answer_markdown: 'raw',
+            transport_status: 'OK',
+            provider: 'excluded',
+        };
+        assert.deepEqual(projectReceipt(consumer, { task, result }), { task, result: facts });
+    }
+});
+
+test('document authors get validated findings and limits without the implementation diff or transport state', () => {
+    const facts = {
+        local_evidence: ['src/file.ts:2'],
+        readiness: 'READY_FOR_LT_REVIEW',
+        limitations: ['synthetic'],
+        baseline: 'main',
+    };
+    const receipt = {
+        task: 'VALIDATE_CODE',
+        result: { ...facts, implementation_diff: 'unrelated', browser: 'unrelated' },
+    };
+    assert.deepEqual(projectReceipt('AUTHOR_DELIVERABLE', receipt), { task: 'VALIDATE_CODE', result: facts });
+});
+
+test('unrelated catalog material cannot reenter a documentation handoff through explicit payload', (t) => {
+    const f = fixture(t);
+    const routed = f.complete(f.start(), ready({ route_id: 'DIRECT', delivery_mode: 'MARKDOWN_FILE' }));
+    assert.equal(f.next(routed, { notebook_candidates: ['private'] }).workflow_error, 'WORKFLOW_SCOPE');
 });

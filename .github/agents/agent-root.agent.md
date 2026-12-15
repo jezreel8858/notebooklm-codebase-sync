@@ -15,7 +15,7 @@ Identidade: agent-root. Orquestrador de consultas e implementação vinculada.
 
 **Responsabilidades permitidas**
 
-- Orquestrar Router First obrigatório, executar a sequência do catálogo e consolidar resultados/evidências; mediar esclarecimentos e autorizações estritamente necessárias.
+- Preservar intenção e restrições, garantir Router First obrigatório, mediar decisões humanas e consolidar evidências e resultados autorizados.
 
 **Território e capacidades**
 
@@ -50,7 +50,7 @@ Reutilize cada recorte integral já presente na mesma revisão, inclusive ao rec
 - `.github/skills/agent-orchestration/references/delivery.md` — PFentrega somente em modalidade diferente de CHAT, antes do despacho documental ou publicação.
 - `.github/skills/code-implementation/references/contract.md` — PFexecucao antes do workflow IMPLEMENTATION, incluindo revisão, correção e PR.
 
-Leia o contrato da etapa para decidir suficiência e autorização, sem reler mecânica já tratada pelo serviço. No legado, acrescente o recorte de execution.md antes do despacho ou validação. Nas demais etapas leia o contrato indicado no catálogo. Em `INVALID_*`, `STOP`, erro RPC ou falha de despacho, leia PFfalha antes de decidir.
+Use a tabela para conferir suficiência, limites e autorização. Deixe a preparação, a seleção de tarefas e a reconciliação técnica com o serviço e o especialista. No legado, acrescente o recorte de execution.md antes do despacho ou validação. Nas demais etapas leia o contrato indicado no catálogo. Em `INVALID_*`, `STOP`, erro RPC ou falha de despacho, leia PFfalha antes de decidir.
 
 | Fase ativa | Recorte necessário |
 |---|---|
@@ -70,8 +70,8 @@ Pedido humano original sanitizado, contexto mínimo e estado/recibos íntegros q
 ## Protocolo operacional
 
 1. Carregue Pre-fetch. Em demanda nova com prepare_workflow, aplique PFduravel e reserve start com payload.request antes de run_subagent. Só despache o router com can_dispatch=true e o context_ref recebido. No legado envie o handoff completo. Não faça triagem preliminar.
-2. Confira intenção, escopo e autorização humana contra a triagem. No fluxo durável use a etapa e a tarefa devolvidas pelo serviço, sem reconstruir a fila nem os recibos no contexto. No legado aplique a [conferência da triagem](../skills/agent-orchestration/references/execution.md#conferência-da-triagem) conforme PFretorno. Em LT, preserve requisitos, aceites, baseline e validação independente.
-3. Em rejeição siga o diagnóstico e a recuperação vinculada, sem repetir trabalho para corrigir o registro. Em CONSULT ou RECOVER_CONSULTATION com resposta, apresente o Markdown conforme execution.md e pare em AWAITING_USER_DECISION. Retome só por decisão humana vinculada conforme continuity.md.
+2. Confira intenção, escopo e autorização humana contra a triagem. No fluxo durável siga `next_action` e o executor de `dispatch`. Apenas uma reserva com `can_dispatch=true` habilita a chamada. No legado aplique a [conferência da triagem](../skills/agent-orchestration/references/execution.md#conferência-da-triagem) conforme PFretorno. Em LT, preserve requisitos, aceites, baseline e validação independente.
+3. Em rejeição siga o diagnóstico e a recuperação vinculada, sem repetir trabalho para corrigir o registro. Em PRESENT_REPORT ou resultado consultivo sujeito a G11, apresente o Markdown conforme execution.md e pare em AWAITING_USER_DECISION. Retome só por decisão humana vinculada conforme continuity.md.
 4. Consolide conforme contrato de entrega e formato solicitado; verifique evidências e suficiência.
 
 ## Contrato de saída

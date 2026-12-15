@@ -6,6 +6,8 @@ import test from 'node:test';
 import { parse, stringify } from 'yaml';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { assessReturn, consultationProblem, tasks, validReceipt } from '../tools/agent-communication.ts';
+import { registry } from '../tools/agent-registry.ts';
+import { taskContracts } from '../tools/task-contracts.ts';
 import { validDiscovery } from '../tools/discovery-receipt.ts';
 import { previewProblem, publicationProblem } from '../tools/workflow-rules.ts';
 import { diagnostic, workflowProblems, type Problem } from '../tools/workflow-diagnostics.ts';
@@ -18,7 +20,7 @@ const owners = {
     REQUEST_CORRECTION: 'producer',
     VERIFY_BINDING: 'agent-root',
     REQUEST_DECISION: 'developer',
-    RECOVER_PREPARATION: 'prompt-engineer',
+    RECOVER_PREPARATION: 'producer',
     RECONCILE: 'agent-root',
     STOP: 'agent-root',
 } as const;
@@ -640,7 +642,13 @@ function expected(code: Problem, field: string, action: Action) {
 }
 
 test('every diagnostic has a rejection scenario and a documented consumer action', () => {
-    const cases = [...Object.keys(toolFaults), ...Object.keys(protocolFaults), 'INTERNAL_FAILURE', 'RECEIPT_CONFLICT'];
+    const cases = [
+        ...Object.keys(toolFaults),
+        ...Object.keys(protocolFaults),
+        'INTERNAL_FAILURE',
+        'RECEIPT_CONFLICT',
+        'ROUTE_UNAVAILABLE',
+    ];
     assert.deepEqual(cases.sort(), Object.keys(workflowProblems).sort());
     const contract = fs.readFileSync(
         path.join(projectRoot, '.github/skills/agent-orchestration/references/execution.md'),
@@ -694,14 +702,10 @@ test('the RPC envelope handles a bad request id without losing the next ping', (
     assert.deepEqual(good, { jsonrpc: '2.0', id: 'alive', result: {} });
 });
 
-test('an internal catalog read failure stops the workflow without leaking the exception', () => {
-    // Inject only into the child. Neither the checkout nor the running host is changed.
-    const preload = `import fs from 'node:fs';
-        const read = fs.readFileSync;
-        fs.readFileSync = function (file,...args) {
-            if (String(file).endsWith('catalog.yaml') && args[0] === 'utf8') throw new Error('${secret}');
-            return read(file,...args);
-        };`;
+test('an internal catalog lookup failure stops the workflow without leaking the exception', () => {
+    // The registry now loads at module initialization. Fail the subsequent lookup in the child only.
+    const preload = `import { registry } from '${new URL('../tools/agent-registry.ts', import.meta.url).href}';
+        Object.defineProperty(registry, 'routes',{get(){throw new Error('${secret}');}});`;
     const [reply, receipt] = run(
         [rpc({ ...route, operation: 'validate_route' }), rpc(toolFaults.RESULT_MODE.input, 2)],
         ['--import', 'data:text/javascript,' + encodeURIComponent(preload)],
@@ -1199,4 +1203,88 @@ test('an accepted prefix and a valid envelope are both required for each dispatc
         'REVIEW_DECISION',
     );
     assert.equal(checkWorkflow({ ...transition, accepted_stages: done, review_decision: 'DELIVER' }), 'END');
+});
+
+test('disabled executors block exactly the routes that need their capability', (t) => {
+    const agent = registry.agents['notebooklm-consultant']!;
+    const previous = agent.enabled;
+    t.after(() => {
+        agent.enabled = previous;
+    });
+    agent.enabled = false;
+    const op = { operation: 'validate_route', ...route };
+    const detail = expected('ROUTE_UNAVAILABLE', 'route_id', 'STOP');
+    assert.deepEqual(workflowResult(op), { decision: 'INVALID_ROUTE', ...detail });
+    assert.equal(checkWorkflow({ ...op, route_id: 'LT_REVIEW' }), 'ROUTE');
+    assert.equal(checkWorkflow({ ...op, route_id: 'DIRECT', delivery_mode: 'JIRA_UPDATE' }), 'ROUTE');
+});
+
+test('stage IDs must be coherent with the attempted dispatch and may not be mixed with a legacy prefix', () => {
+    const hand = { operation: 'validate_handoff', route_id: 'SUPPORT_NOTEBOOK', delivery_mode: 'CHAT' };
+    const first = { ...hand, handoff: handoff('CLASSIFY_INTENT', { request: secret }), accepted_stage_ids: [] };
+    const next = { ...hand, handoff: handoff('REFINE_PROMPT', { objective: secret }), accepted_stage_ids: ['routing'] };
+    assert.equal(checkWorkflow({ ...first, stage_id: 'routing' }), 'HANDOFF');
+    assert.equal(checkWorkflow({ ...next, stage_id: 'preparation' }), 'HANDOFF');
+    for (const call of [first, next]) {
+        rejects({ ...call, stage_id: 3 }, 'INVALID_HANDOFF', 'HANDOFF_STAGE');
+        rejects({ ...call, stage_id: 'other' }, 'INVALID_HANDOFF', 'HANDOFF_STAGE');
+        rejects({ ...call, accepted_stages: [] }, 'INVALID_TRANSITION', 'STAGES_ORDER');
+        rejects({ ...call, accepted_stage_ids: ['routing', 0] }, 'INVALID_TRANSITION', 'STAGES_ORDER');
+    }
+    const transition = {
+        ...hand,
+        operation: 'evaluate_transition',
+        accepted_stage_ids: ['routing', 'preparation', 'consultation'],
+    };
+    rejects({ ...transition, stage_id: 'consultation' }, 'INVALID_HANDOFF', 'HANDOFF_STAGE');
+    assert.equal(checkWorkflow(transition), 'AWAITING_USER_DECISION');
+    assert.equal(checkWorkflow({ ...transition, review_decision: 'DELIVER' }), 'END');
+});
+
+test('a legacy executor list cannot serve as evidence of two distinct stages of the same task', (t) => {
+    const route = registry.routes.SUPPORT_EXTERNAL!;
+    const old = route.stages;
+    registry.stages['second-discovery'] = { ...registry.stages.discovery!, id: 'second-discovery' };
+    route.stages = ['discovery', 'second-discovery'];
+    t.after(() => {
+        route.stages = old;
+        delete registry.stages['second-discovery'];
+    });
+    const op = { operation: 'evaluate_transition', route_id: 'SUPPORT_EXTERNAL', delivery_mode: 'CHAT' };
+    rejects({ ...op, accepted_stages: ['agent-router', 'source-discovery'] }, 'INVALID_TRANSITION', 'STAGES_ORDER');
+    const accepted_stage_ids = ['routing', 'discovery'];
+    assert.equal(checkWorkflow({ ...op, accepted_stage_ids }), 'source-discovery');
+    assert.equal(checkWorkflow({ ...op, accepted_stage_ids: [...accepted_stage_ids, 'second-discovery'] }), 'END');
+    rejects({ ...op, accepted_stage_ids: ['routing', 'second-discovery'] }, 'INVALID_TRANSITION', 'STAGES_ORDER');
+});
+
+test('a new static domain requires an actual validator, an accepted outcome and a checkpoint for review', (t) => {
+    const task = 'SYNTHETIC_REVIEW';
+    tasks['synthetic-only'] = [task];
+    taskContracts[task] = { tasks: [task], review: true };
+    t.after(() => {
+        delete tasks['synthetic-only'];
+        delete taskContracts[task];
+    });
+    taskContracts[task].validateInput = (payload) => typeof payload.objective === 'string';
+    rejects(received(task, { unrelated: secret }, { report: 'text' }), 'INVALID_RECEIPT', 'HANDOFF_PAYLOAD');
+    const request = received(task, { objective: secret }, { report: 'text' });
+    rejects(request, 'INVALID_RECEIPT', 'RECEIPT_RESULT');
+    taskContracts[task].validateResult = (_input, result) => result.report === 'text';
+    rejects(request, 'INVALID_RECEIPT', 'REVIEW_CHECKPOINT');
+    rejects(
+        received(task, { objective: secret }, { report: 'text' }, { outcome: 'pending' }),
+        'INVALID_RECEIPT',
+        'RECEIPT_OUTCOME',
+    );
+    assert.equal(
+        checkWorkflow(received(task, { objective: secret }, { report: 'text', review: { checkpoint: hash } })),
+        'AWAITING_USER_DECISION',
+    );
+    taskContracts[task].review = false;
+    assert.equal(checkWorkflow(request), 'COMPLETE');
+    assert.equal(
+        checkWorkflow(received(task, { objective: secret }, { report: 'text' }, { outcome: 'partial' })),
+        'CHECK_GAPS',
+    );
 });

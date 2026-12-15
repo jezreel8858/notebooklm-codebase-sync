@@ -278,12 +278,7 @@ function page(
 
 function resolveContextTarget(options: Options, id?: string) {
     if (options.workflow)
-        assertWorkflowBinding(
-            path.resolve(options.directory, '../..'),
-            options.workflow,
-            'prompt-engineer',
-            'REFINE_PROMPT',
-        );
+        assertWorkflowBinding(path.resolve(options.directory, '../..'), options.workflow, undefined, 'REFINE_PROMPT');
     return contextTarget(options.directory, options.policy, options.env ?? {}, options.workflow, id);
 }
 

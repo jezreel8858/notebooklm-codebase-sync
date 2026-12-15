@@ -35,7 +35,12 @@ import { isPreparedCommand, parsePreparedArguments } from './consultation-argume
 import { projectPreparedResult } from './consultation-projection.ts';
 import { blockedConsultationReceipt, preparationReceipt } from './preparation-receipt.ts';
 import { recordDuration } from './consultation-storage.ts';
-import { assertWorkflowRead, validateWorkflowBinding, type WorkflowBinding } from './workflow-binding.ts';
+import {
+    assertWorkflowBinding,
+    assertWorkflowRead,
+    validateWorkflowBinding,
+    type WorkflowBinding,
+} from './workflow-binding.ts';
 
 function emit(value: object, code = 0): void {
     process.stdout.write(asciiJson(value) + '\n');
@@ -232,6 +237,8 @@ async function main(): Promise<void> {
             return;
         }
         const directory = consultationsDirectory(projectRoot, false);
+        const actor = (task: string) =>
+            parsed.workflow ? assertWorkflowBinding(projectRoot, parsed.workflow, undefined, task, true).to : undefined;
         if (parsed.command === 'prepare') {
             const start = performance.now();
             try {
@@ -244,7 +251,10 @@ async function main(): Promise<void> {
                     sanitizeReportQuestion,
                     parsed.workflow,
                 );
-                if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'REFINE_PROMPT'));
+                if (parsed.yamlId)
+                    process.stdout.write(
+                        preparationReceipt(ready, parsed.yamlId, 'REFINE_PROMPT', actor('REFINE_PROMPT')),
+                    );
                 else emit(ready);
                 recordDuration(directory, 'preparation', true, start);
             } catch (error) {
@@ -256,7 +266,10 @@ async function main(): Promise<void> {
         const { ref, rootAgent } = parsed;
         if (parsed.command === 'inspect-prepared') {
             const ready = inspectPreparedConsultation(directory, ref, rootAgent, parsed.workflow);
-            if (parsed.yamlId) process.stdout.write(preparationReceipt(ready, parsed.yamlId, 'RECOVER_PREPARATION'));
+            if (parsed.yamlId)
+                process.stdout.write(
+                    preparationReceipt(ready, parsed.yamlId, 'RECOVER_PREPARATION', actor('RECOVER_PREPARATION')),
+                );
             else emit(ready);
             return;
         }
@@ -303,7 +316,7 @@ async function main(): Promise<void> {
         );
         if (parsed.yamlId && consultation.result.status === 'BLOQUEADO') {
             const task = parsed.command === 'prepared' ? 'CONSULT' : 'RECOVER_CONSULTATION';
-            process.stdout.write(blockedConsultationReceipt(consultation, parsed.yamlId, task));
+            process.stdout.write(blockedConsultationReceipt(consultation, parsed.yamlId, task, actor(task)));
             process.exitCode = 1;
             return;
         }

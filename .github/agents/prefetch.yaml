@@ -1,0 +1,257 @@
+# O bundle herda as leituras dos pais. Uma única seção vazia indica arquivo integral.
+version: 1
+bundles:
+  common: []
+  delegated: [common]
+  root: [common]
+  router: [delegated]
+  discovery: [delegated]
+  prompt: [delegated]
+  consultant: [delegated]
+  validator: [delegated]
+  implementer: [delegated]
+  reviewer: [delegated]
+  author: [delegated]
+  publisher: [delegated]
+
+# Ordem de leitura e títulos de nível 2/3. Uma seção sem leitores é deliberadamente omitida.
+sources:
+  AGENTS.md:
+    "": {common: PFinicio}
+  .github/skills/context-mode-usage/SKILL.md:
+    "": {common: PFinicio}
+  docs/workflow-lifecycle.md:
+    "": {common: PFduravel}
+    "Identidade e limites": {common: PFduravel}
+    "Execução pela raiz": {root: PFduravel}
+    "Contexto e retorno do especialista": {delegated: PFduravel}
+    "Retomada e reconciliação": {root: PFduravel}
+    "Vínculo nos helpers de consulta": {prompt: PFduravel, consultant: PFduravel}
+    "Ativação e compatibilidade": {}
+  .github/skills/agent-orchestration/references/handoff.md:
+    "": {common: PFcomum}
+    "Entrada e retorno": {common: PFcomum}
+    "Rastreabilidade": {common: PFcomum}
+    "Retificação do recibo": {root: PFcomum, delegated: PFretificar}
+    "Diagnóstico do especialista": {common: PFcomum}
+  .github/skills/agent-orchestration/SKILL.md:
+    "": {root: PFcomum, router: PFcomum}
+  .github/agents/catalog.yaml:
+    "": {root: PFrota, router: PFcatalogo}
+    "Agentes": {router: PFcatalogo}
+    "Composição": {root: PFrota, router: PFcatalogo}
+  .github/skills/agent-orchestration/references/execution.md:
+    "": {root: PFrota}
+    "Protocolo canônico": {root: PFrota}
+    "Verificação local pela raiz": {root: PFrota}
+    "Rejeições do verificador": {root: PFfalha}
+    "Conferência de retorno": {root: PFretorno}
+    "Cobertura de DISCOVER": {root: PFdescoberta}
+    "Ilustração omitida em DISCOVER": {root: PFdescoberta}
+    "Conferência da triagem": {root: PFretorno}
+    "Matriz de avanço": {root: PFretorno}
+    "Avaliação humana obrigatória (G11)": {root: PFresposta}
+    "Despacho real pela raiz (Copilot)": {root: PFrota}
+    "Diagnóstico do host": {root: PFfalha}
+    "Tracking compacto (somente sessão)": {root: PFrota}
+    "Handoffs de domínio": {root: PFretorno}
+    "Evidências": {root: PFevidencias}
+    "Descoberta": {root: PFdescoberta}
+    "Catálogo": {root: PFselecao}
+    "Preparação": {root: PFpreparo}
+    "Consulta": {root: PFconsulta}
+    "Liderança técnica": {root: PFlt}
+    "Suporte": {root: PFsuporte}
+  .github/skills/agent-orchestration/references/continuity.md:
+    "": {root: PFretomar}
+    "Retomar AWAITING_USER_DECISION": {root: PFdecisao}
+    "Aprofundar a investigação": {root: PFaprofundar}
+    "Perda de contexto": {root: PFperda}
+    "Outras continuidades": {root: PFretomar}
+    "Recuperação focal da projeção READY": {root: PFprojecao}
+    "Correção focal de handoff da consulta": {root: PFcorrecao}
+    "Continuidade manual autorizada": {root: PFmanual}
+  .github/skills/agent-orchestration/references/delivery.md:
+    "": {root: PFentrega}
+  .github/skills/agent-orchestration/references/routing.md:
+    "": {router: PFtriagem}
+  .github/skills/lt-demand-analysis/SKILL.md:
+    "": {root: PFlt}
+  .github/skills/lt-demand-analysis/references/work-item-contract.md:
+    "": {root: PFlt, discovery: PFlt}
+  .github/skills/evidence-preparation/SKILL.md:
+    "": {root: PFevidencias, discovery: PFevidencias, prompt: PFevidencias, consultant: PFevidencias}
+    "Raiz de origem": {root: PFevidencias}
+    "Descoberta": {discovery: PFevidencias}
+    "Preparação": {prompt: PFevidencias}
+    "Consulta e recuperação": {consultant: PFevidencias}
+  .github/skills/source-discovery/SKILL.md:
+    "": {discovery: PFcomum}
+  .github/skills/source-discovery/references/receipt.md:
+    "": {root: PFdescoberta, discovery: PFcomum}
+    "Briefing do root (handoff.payload)": {root: PFdescoberta, discovery: PFcomum}
+    "Retorno comum (receipt.result)": {root: PFdescoberta, discovery: PFretorno}
+    "Conferência de achados e anexos": {root: PFdescoberta, discovery: PFretorno}
+    "Extensão TECHNICAL_LEAD": {root: PFdescoberta, discovery: PFlt}
+    "Exemplo completo de DISCOVER em liderança técnica": {}
+    "Orçamento e consumo": {root: PFdescoberta, discovery: PFcomum}
+    "Decisão de suficiência": {root: PFdescoberta, discovery: PFretorno}
+  .github/skills/jira-mcp-usage/SKILL.md:
+    "": {discovery: PFjira, publisher: PFcomum}
+    "Antes da chamada de coleta": {discovery: PFjira}
+    "Evidências do card (SUPPORT e TECHNICAL_LEAD)": {discovery: PFjira}
+    "Coleta mínima (workflow TECHNICAL_LEAD)": {discovery: PFlt}
+    "Orçamento de coleta por demanda / recorte": {discovery: PFjira}
+    "Falhas e segurança": {discovery: PFjira, publisher: PFcomum}
+  .github/skills/jira-mcp-usage/references/query-patterns.md:
+    "": {discovery: PFjira}
+    "Chave exata antes de JQL": {discovery: PFjira}
+    "Busca focal e em duas etapas": {discovery: PFbusca}
+    "Paginação: limite explícito e cobertura": {discovery: PFbusca}
+    "Critérios de aceite em campo customizado": {discovery: PFcampos}
+    "Proteção do servidor e do host": {discovery: PFjira}
+  .github/skills/jira-mcp-usage/references/attachments.md:
+    "": {discovery: PFanexos}
+    "Inventário antes do conteúdo": {discovery: PFanexos}
+    "Escolha sem duplicação": {discovery: PFanexos}
+    "Evidência, contexto e segurança": {discovery: PFanexos}
+    "Habilitação pelo mantenedor": {}
+  .github/skills/prompt-engineering-patterns/references/prompt-contract.md:
+    "": {root: PFselecao, prompt: PFcomum}
+    "Entrada da raiz": {root: PFselecao, prompt: PFcomum}
+    "Seleção de contexto": {root: PFselecao, prompt: PFselecao}
+    "Pergunta complementar": {root: PFaprofundar, prompt: PFaprofundar}
+    "Conteúdo do recibo READY no artefato": {prompt: PFpublicar}
+    "Vínculo e escopo de READY": {root: PFpreparo, prompt: PFpublicar}
+    "Elicitação e continuidade": {root: PFpreparo, prompt: PFrefinar}
+    "Publicação determinística (somente prompt-engineer)": {prompt: PFpublicar}
+    "Formato do recibo conversacional": {root: PFpreparo, prompt: PFcomum}
+    "Recuperação focal da projeção (RECOVER_PREPARATION)": {root: PFprojecao, prompt: PFrecuperar}
+    "Handoff e consumo": {root: PFpreparo, prompt: PFpublicar}
+    "Política local de destino e compatibilidade": {root: PFselecao, prompt: PFcomum}
+  .github/skills/prompt-engineering-patterns/SKILL.md:
+    "": {prompt: PFrefinar}
+  .github/skills/notebook-grounding/SKILL.md:
+    "": {prompt: PFsintese}
+  .github/skills/notebook-grounding/references/response-contract.md:
+    "": {root: PFconsulta, prompt: PFsintese, consultant: PFretorno}
+    "Resposta solicitada ao Gemini": {prompt: PFsintese}
+    "Registros verificáveis por modo": {root: PFresposta, prompt: PFsintese, consultant: PFresposta}
+    "Profundidade proporcional (não é rota, campo ou novo estado)": {root: PFresposta, prompt: PFsintese, consultant: PFresposta}
+    "Recibo do notebooklm-consultant para agent-root": {root: PFconsulta, consultant: PFretorno}
+    "Primeira entrega de agent-root": {root: PFresposta}
+    "Síntese posterior solicitada à raiz": {root: PFsintese}
+  .github/skills/notebook-grounding/references/evidence-policy.md:
+    "": {prompt: PFsintese, consultant: PFresposta, validator: PFinspecao}
+  .github/skills/notebook-grounding/references/investigation-modes.md:
+    "": {prompt: PFsintese}
+    "INCIDENT_DIAGNOSIS — diagnóstico de incidentes": {prompt: PFincidente}
+    "FLOW_TRACING — rastreamento de fluxo": {prompt: PFfluxo}
+    "IMPACT_ANALYSIS — análise de impacto": {prompt: PFimpacto}
+    "BUSINESS_RULES — regras de negócio": {prompt: PFregras}
+    "DATA_LINEAGE — rastreabilidade de dados": {prompt: PFdados}
+    "INTEGRATION_ANALYSIS — integrações": {prompt: PFintegracao}
+    "ARCHITECTURE_ANALYSIS — arquitetura": {prompt: PFarquitetura}
+    "CODE_LOCATION — localização de código": {prompt: PFlocalizacao}
+    "SOLUTION_ADVISORY — proposta de solução": {prompt: PFsolucao}
+    "GENERAL_SUPPORT — suporte geral": {prompt: PFsuporte}
+  .github/skills/lt-demand-analysis/references/notebook-brief.md:
+    "": {prompt: PFlt, consultant: PFlt}
+    "Prompt ao Gemini": {prompt: PFlt}
+    "Retorno à raiz de origem": {consultant: PFlt}
+  .github/skills/notebook-terminal/SKILL.md:
+    "": {consultant: PFcomum}
+    "Relatório operacional obrigatório": {consultant: PFcomum}
+    "Procedimento (agente)": {consultant: PFcomum}
+    "Submissão em CONSULT": {consultant: PFconsulta}
+    "Recibo dos dois comandos": {consultant: PFcomum}
+    "Nova tentativa autorizada em CONSULT": {consultant: PFconsulta}
+    "Conferência do resultado": {consultant: PFretorno}
+    "Recuperação explícita da mesma etapa": {consultant: PFrecuperar}
+    "Leitura integral sem sobrecarregar o contexto": {consultant: PFresposta}
+    "Dados e saída": {consultant: PFcomum}
+  .github/skills/context-mode-usage/references/tool-routing.md:
+    "": {prompt: PFprojecao, consultant: PFprojecao, validator: PFprojecao}
+    "Ferramentas autorizadas": {prompt: PFprojecao, consultant: PFprojecao, validator: PFprojecao}
+    "Code Mode em Windows e Linux": {prompt: PFprojecao, consultant: PFprojecao, validator: PFprojecao}
+    "Catálogo local de fontes": {prompt: PFprojecao}
+    "Resultado local NotebookLM — somente consultor": {consultant: PFprojecao}
+    "Validação LT — somente validador": {validator: PFprojecao}
+    "Busca em índice": {prompt: PFprojecao, consultant: PFprojecao, validator: PFprojecao}
+    "Limites observáveis": {prompt: PFprojecao, consultant: PFprojecao, validator: PFprojecao}
+  .github/skills/lt-code-validation/SKILL.md:
+    "": {validator: PFcomum}
+  .github/skills/lt-code-validation/references/local-inspection.md:
+    "": {validator: PFinspecao}
+  .github/skills/lt-code-validation/references/validation-ledger.md:
+    "": {validator: PFinspecao}
+  .github/skills/lt-solution-design/SKILL.md:
+    "": {validator: PFparecer}
+    "Desenho pelo validador": {validator: PFparecer}
+    "Consolidação pelo host": {}
+  .github/skills/lt-solution-design/references/solution-contract.md:
+    "": {validator: PFparecer}
+    "Recibo interno do validador": {validator: PFparecer}
+    "Entrega ao LT — Markdown pronto para copiar ao Jira": {validator: PFdesenho}
+  .github/skills/code-implementation/references/contract.md:
+    "": {root: PFexecucao, validator: PFexecucao, implementer: PFcomum, reviewer: PFcomum}
+    "Decisão, escopo e continuidade": {root: PFexecucao, validator: PFexecucao, implementer: PFcomum, reviewer: PFcomum}
+    "Resolução pelo lt-code-validator": {root: PFexecucao, validator: PFexecucao}
+    "Despacho e recibos": {root: PFexecucao, validator: PFexecucao, implementer: PFcomum, reviewer: PFcomum}
+  .github/skills/code-implementation/SKILL.md:
+    "": {implementer: PFcomum}
+    "IMPLEMENT e FIX_IMPLEMENTATION": {implementer: PFimplementar}
+    "PUBLISH_PR e RECONCILE_PR": {implementer: PFpublicar}
+  .github/skills/code-review/SKILL.md:
+    "": {reviewer: PFcomum}
+  .github/skills/documentation-writing-patterns/SKILL.md:
+    "": {author: PFcomum}
+  .github/skills/documentation-writing-patterns/references/delivery-contract.md:
+    "": {author: PFcomum}
+  .github/skills/documentation-writing-patterns/references/document-templates.md:
+    "": {author: PFmodelo}
+    "Solução técnica": {author: PFsolucao}
+    "ADR (MADR)": {author: PFadr}
+    "Plano de implementação": {author: PFplano}
+    "Runbook": {author: PFrunbook}
+    "Postmortem": {author: PFpostmortem}
+    "Regras de negócio": {author: PFregras}
+    "Integração": {author: PFintegracao}
+    "Tutorial / how-to": {author: PFtutorial}
+    "Referência / README": {author: PFreferencia}
+    "RFC / PRD": {author: PFrfc}
+    "Metadados opcionais": {author: PFmodelo}
+  .github/skills/documentation-writing-patterns/references/local-materialization.md:
+    "": {author: PFarquivo}
+  .github/skills/jira-writing-patterns/SKILL.md:
+    "": {author: PFjira}
+  .github/skills/jira-writing-patterns/references/issue-templates.md:
+    "": {author: PFjira}
+    "Épico": {author: PFepico}
+    "História": {author: PFhistoria}
+    "Task técnica": {author: PFtarefa}
+    "Subtask": {author: PFsubtarefa}
+    "Bug/incidente": {author: PFbug}
+    "Enabler": {author: PFenabler}
+    "Spike": {author: PFspike}
+    "Exemplo de critérios para história": {author: PFhistoria}
+    "Critérios por tipo": {author: PFjira}
+  .github/skills/jira-writing-patterns/references/formatting.md:
+    "": {author: PFformato, publisher: PFformato}
+    "Jira Cloud": {author: PFcloud, publisher: PFcloud}
+    "Server/DC": {author: PFserver, publisher: PFserver}
+    "Host ou versão desconhecida": {author: PFportatil, publisher: PFportatil}
+    "Preservação": {author: PFformato, publisher: PFformato}
+  .github/skills/jira-mcp-usage/references/publication-contract.md:
+    "": {publisher: PFcomum}
+    "Operação e alvo": {publisher: PFcomum}
+    "PREPARE (sem escrita)": {publisher: PFprevia}
+    "Autorização da prévia": {publisher: PFcontrole}
+    "RECONCILE_PUBLICATION": {publisher: PFreconciliar}
+    "APPLY": {publisher: PFaplicar}
+    "Resultado e limites": {publisher: PFcontrole}
+  .github/skills/jira-mcp-usage/references/write-operations.md:
+    "": {publisher: PFcomum}
+    "PREPARE": {publisher: PFprevia}
+    "APPLY": {publisher: PFaplicar}
+    "Verificação e orçamento": {publisher: PFcontrole}

@@ -51,14 +51,14 @@ CLASSIFY_INTENT conforme núcleo e handoff: pedido sanitizado, objetivo/formato,
 
 1. Carregue Pre-fetch e valide handoff, destinatário e entrada. Sem context_ref ou handoff legado com id válido, pare e informe a falta de vínculo à raiz. Nunca classifique com id nulo.
 2. Classifique a ação e o efeito solicitado pela precedência de routing.md, sem discovery; CLARIFY somente para lacuna material de rota/escopo/autorização.
-3. Selecione route_id, modalidade e alvo permitidos pelo catálogo. Preserve output_requirements e pistas; não converta chat em escrita.
+3. Selecione route_id, modalidade e alvo compatíveis com as capacidades habilitadas no catálogo. Não escolha substitutos nem infira capacidades novas. Preserve output_requirements e pistas; não converta chat em escrita.
 4. Antes de emitir READY, confira o par e preencha o [recibo de rota](../skills/agent-orchestration/SKILL.md#recibo-de-rota) campo a campo, inclusive para DIRECT e rotas terminais. Corrija omissões na própria resposta.
 
 ## Contrato de saída
 
 No fluxo durável, salve o receipt com submit_workflow_result e devolva result_ref e resumo conforme PFduravel. No legado, devolva apenas `receipt` em bloco YAML conforme o handoff comum, em qualquer estado.
 
-Em READY, use os nomes exatos de `receipt.result` conferidos ao final de [routing.md](../skills/agent-orchestration/references/routing.md#conferência-de-saída). O roteiro de execução pertence à raiz.
+Em READY, use os nomes exatos de `receipt.result` conferidos ao final de [routing.md](../skills/agent-orchestration/references/routing.md#conferência-de-saída). O serviço resolve a composição para a raiz.
 
 ## Condições de parada
 

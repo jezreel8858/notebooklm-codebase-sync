@@ -1,9 +1,10 @@
+import { pinnedStages, stageMatches } from './workflow-composition.ts';
 import { createHash } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import type { DatabaseSync } from 'node:sqlite';
 import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { isRecord } from '../src/shared/validation.ts';
-import { digestPattern, receiptIdPattern, validHandoff } from './agent-communication.ts';
+import { digestPattern, inspectableHandoff, receiptIdPattern, validHandoff } from './agent-communication.ts';
 import { isPreparedId, PreparationError } from './consultation-paths.ts';
 import { readPreparation } from './consultation-storage.ts';
 import type { PreparedReference } from './consultation-preparation.ts';
@@ -62,18 +63,18 @@ function attempt(
     binding: WorkflowBinding,
     agent?: string,
     task?: string | readonly string[],
-    mode: 'execute' | 'recover' | 'read' = 'execute',
+    mode: 'execute' | 'recover' | 'read' | 'inspect' = 'execute',
 ) {
     const row = db
         .prepare(
-            `SELECT a.agent,a.task,a.handoff,a.handoff_sha256,a.status,a.revision,
+            `SELECT a.stage_id,a.agent,a.task,a.handoff,a.handoff_sha256,a.status,a.revision,
             i.revision AS current_revision,i.status AS workflow_status,i.contract_sha256
             FROM workflow_attempts a JOIN investigations i ON i.id=a.workflow_id
             WHERE a.workflow_id=? AND a.handoff_id=?`,
         )
         .get(binding.workflow_id, binding.handoff_id);
     ensure(row, 'WORKFLOW_ATTEMPT_NOT_FOUND');
-    if (mode !== 'read') {
+    if (mode !== 'read' && mode !== 'inspect') {
         let currentContract: string;
         try {
             currentContract = workflowContractHash();
@@ -84,6 +85,8 @@ function attempt(
             );
         }
         ensure(row.contract_sha256 === currentContract, 'WORKFLOW_CONTRACT_CHANGED');
+        const stage = pinnedStages(db, binding.workflow_id).find((s) => s.id === row.stage_id);
+        ensure(stage && stageMatches(stage, row.agent, row.task), 'WORKFLOW_ATTEMPT_MISMATCH');
         ensure(
             row.revision === row.current_revision &&
                 row.workflow_status !== 'END' &&
@@ -100,8 +103,9 @@ function attempt(
     );
     ensure(typeof row.handoff === 'string', 'WORKFLOW_ATTEMPT_MISMATCH');
     const handoff: unknown = JSON.parse(row.handoff);
+    const validate = mode === 'inspect' ? inspectableHandoff : validHandoff;
     ensure(
-        validHandoff(handoff) &&
+        validate(handoff) &&
             handoff.id === binding.handoff_id &&
             handoff.to === row.agent &&
             handoff.task === row.task &&
@@ -114,7 +118,7 @@ function attempt(
 export function assertWorkflowBinding(
     root: string,
     binding: WorkflowBinding,
-    agent: string,
+    agent: string | undefined,
     task: string | readonly string[],
     recoverOnly = false,
 ) {
@@ -171,7 +175,7 @@ export function bindWorkflowPreparation(
     reference(ref);
     return active(root, (db) =>
         transaction(db, () => {
-            const handoff = attempt(db, binding, 'prompt-engineer', ['REFINE_PROMPT', 'RECOVER_PREPARATION']);
+            const handoff = attempt(db, binding, undefined, ['REFINE_PROMPT', 'RECOVER_PREPARATION']);
             ensure(
                 handoff.task === 'REFINE_PROMPT'
                     ? ref.source_receipt_id === handoff.id
@@ -198,7 +202,7 @@ export function bindWorkflowPreparation(
                     : attempt(
                           db,
                           { workflow_id: binding.workflow_id, handoff_id: ref.source_receipt_id },
-                          'prompt-engineer',
+                          undefined,
                           'REFINE_PROMPT',
                           'read',
                       );
@@ -214,6 +218,7 @@ export function bindWorkflowPreparation(
                 isRecord(artifact) &&
                     isRecord(artifact.receipt) &&
                     artifact.receipt.id === ref.source_receipt_id &&
+                    artifact.receipt.agent === source.to &&
                     artifact.receipt.return_to === handoff.from,
                 'WORKFLOW_PREPARATION_MISMATCH',
             );
@@ -242,7 +247,7 @@ export function assertWorkflowPreparation(
         const handoff = attempt(
             db,
             binding,
-            'notebooklm-consultant',
+            undefined,
             recoverOnly ? ['CONSULT', 'RECOVER_CONSULTATION'] : 'CONSULT',
             recoverOnly ? 'recover' : 'execute',
         );
@@ -263,7 +268,7 @@ export function assertWorkflowRead(root: string, binding: WorkflowBinding, ref: 
     validateWorkflowBinding(binding);
     reference(ref);
     active(root, (db) => {
-        attempt(db, binding, undefined, undefined, 'read');
+        attempt(db, binding, undefined, undefined, 'inspect');
         const row = db.prepare('SELECT * FROM workflow_preparations WHERE request_id=?').get(ref.request_id);
         ensure(
             row?.workflow_id === binding.workflow_id &&

@@ -16,12 +16,14 @@ Em `WORKFLOW_CONTRACT_UNAVAILABLE` ou `WORKFLOW_RELOAD_FAILED`, confira a atuali
 
 ## Execução pela raiz
 
+Siga `next_action`. Apenas DISPATCH com `can_dispatch=true` e nova reserva autoriza despacho. PREPARE permite solicitar a próxima reserva. RECORD pede o registro do resultado salvo. ASK_USER exige esclarecimento ou autorização. PRESENT_REPORT exige apresentação integral e decisão vinculada. RECOVER mantém a tentativa para reconciliação ou recuperação. BLOCKED pede tratamento da pendência. COMPLETE encerra a sequência autorizada. Retomada e replay nunca liberam despacho. Confira a intenção e qualquer efeito antes de prosseguir.
+
 Use este ciclo para uma demanda nova quando as ferramentas duráveis estiverem habilitadas. Um fluxo já iniciado assim exige o mesmo caminho até sua conclusão; erro, indisponibilidade ou perda de contexto não autorizam continuar pelo modo legado.
 
 1. Antes de chamar o router, conserve um `start_key` UUID e chame `prepare_workflow` com `operation: start` e o pedido original sanitizado em `payload.request`. Em `WORKFLOW_INTAKE`, corrija esse campo com a mesma chave. Objetivo, fontes e modalidade não substituem o pedido.
 2. Somente uma resposta com `can_dispatch: true` e `dispatch` permite o despacho correspondente. Use o perfil observado em `dispatch.agent`, a tarefa em `dispatch.task` e o `context_ref` devolvido, sem remontar o handoff. `REPLAYED`, `resume_workflow` e a repetição de um resultado não liberam novo despacho.
 3. Observe a seleção real no host. Recebido um `result_ref`, chame `record_workflow` com `workflow_id`, `revision`, `selected_agent` observado e essa referência. O serviço lê o resultado salvo, valida e atualiza a etapa e a revisão em uma transação. Um resultado salvo por `submit_workflow_result` ainda não é uma etapa aceita.
-4. Preserve a revisão e a próxima ação devolvidas. Para a etapa seguinte, chame `prepare_workflow` com `operation: next`, `workflow_id` e `revision`. Acrescente apenas os dados de domínio novos em `payload` e os `input_refs` necessários. O serviço determina o perfil e a tarefa e seleciona somente resultados aceitos da mesma execução; o padrão usa a triagem e o último resultado aceito. `task` só pode indicar uma variante válida da etapa, como a recuperação prevista.
+4. Preserve a revisão e a próxima ação devolvidas. Para a etapa seguinte, chame `prepare_workflow` com `operation: next`, `workflow_id` e `revision`. Acrescente apenas os dados de domínio novos em `payload` e os `input_refs` necessários. O contrato seleciona os resultados aceitos pertinentes e a última tentativa da própria etapa quando precisa recuperar. IDs adicionais não ampliam esse conjunto. `task` só pode indicar uma variante válida da etapa, como a recuperação prevista.
 5. Em `AWAITING_USER_DECISION`, apresente o relatório integral conforme G11 e encerre o turno. Após a decisão humana vinculada, registre `checkpoint` e `review_decision` com a revisão atual. O pedido anterior e um resumo de agente não substituem essa decisão.
 
 Se a triagem aceita indicar `source-discovery` com chamado principal definido e não houver dados novos, envie apenas `{"operation":"next","workflow_id":"<id recebido>","revision":2}`, usando a revisão recebida. O serviço monta o handoff de `DISCOVER` com objetivo, fontes e inventário de anexos. O exemplo de briefing do especialista descreve o handoff resultante.
@@ -48,7 +50,7 @@ Mantenha no contexto da raiz o pedido e as restrições relevantes, `workflow_id
 
 ## Contexto e retorno do especialista
 
-Ao receber `context_ref`, carregue `PFduravel` e chame `read_workflow_context` com `workflow_id`, `handoff_id` e o próprio perfil em `agent`. O retorno contém `context.handoff`, o intake e os resultados anteriores selecionados em `inputs`. Use esse handoff completo como entrada do contrato de domínio. Preserve `id`, `from`, `to`, `task` e referências; não crie IDs ou procure outros fluxos. Ler contexto não concede novo despacho nem autorização de efeito.
+Ao receber `context_ref`, carregue `PFduravel` e chame `read_workflow_context` com `workflow_id`, `handoff_id` e o próprio perfil em `agent`. O retorno contém `context.handoff`, identificação de etapa, contrato, revisão, campos pertinentes do intake e resultados selecionados em `inputs`. Na consulta vinculada, use a preparação por referência. Use esse handoff completo como entrada do contrato de domínio. Preserve `id`, `from`, `to`, `task` e referências; não crie IDs ou procure outros fluxos. Ler contexto não concede novo despacho nem autorização de efeito.
 
 Execute somente a tentativa recebida. Forme o objeto `receipt` convencional, com `id`, `agent`, `return_to`, `task`, `outcome`, `result` e, quando aplicável, `diagnostic`. Submeta esse objeto em `submit_workflow_result`, junto de `workflow_id` e `handoff_id`. Envie o `summary` opcional somente ao lado de `receipt`. O serviço elimina apenas uma cópia idêntica do resumo no envelope antes de validar e calcular o hash. O retorno `result_ref` confirma o armazenamento, sem avançar o fluxo.
 
@@ -72,7 +74,7 @@ Ao pedir nova tentativa após atualização, use `resume_workflow` antes de dele
 
 “Tente novamente” retoma a etapa pendente da mesma demanda. Use a tarefa que o serviço indicar. Não volte a uma etapa aceita, não refaça a triagem e não crie outra demanda para repetir um efeito. Em `AWAITING_USER_DECISION`, preserve a pausa de avaliação.
 
-Uma tentativa pendente sem resultado não comprova que o host deixou de executar. Use `prepare_workflow` com `operation: reconcile`, revisão, `handoff_id` e `disposition: unknown` para preservar a incerteza. `disposition: not_run` exige `evidence` da não execução; timeout, ausência de resposta ou silêncio não bastam. A reconciliação não apaga nem repete efeitos externos. Use o journal e a recuperação do executor, quando aplicáveis.
+Uma tentativa pendente sem resultado não comprova que o host deixou de executar. Use `prepare_workflow` com `operation: reconcile`, revisão, `handoff_id` e `disposition: unknown` para preservar a incerteza. `disposition: not_run` exige `evidence` da não execução; timeout, ausência de resposta ou silêncio não bastam. A reconciliação não apaga nem repete efeitos externos. Preserve a referência e siga o diagnóstico retornado pelo serviço e pelo executor vinculado.
 
 Após `STOP`, `CHECK_GAPS`, `WAIT_FOR_ANSWER` ou `WAIT_FOR_AUTHORIZATION`, `next` exige `resolution` não vazia com a correção ou decisão observada. Em `WAIT_FOR_ANSWER`, envie a resposta humana em `payload.user_answer`. Para `NEEDS_SELECTION`, inclua o mesmo `payload.catalog_sha256` do recibo pendente. Para `NEEDS_CLARIFICATION`, o serviço acrescenta a resposta à pergunta de origem no histórico e incrementa a rodada. Se fornecer o histórico completo, preserve o prefixo e a correlação com o handoff. A justificativa não autentica aprovação nem substitui a validação.
 
@@ -80,7 +82,7 @@ Se `REFINE_PROMPT` publicou a preparação e o retorno se perdeu, confira a `pre
 
 Em `RECOVER_ONLY` na etapa de consulta, reserve primeiro `RECOVER_CONSULTATION` com a mesma `prepared_ref`. Somente depois de aceitar esse retorno, corrigir a causa e confirmar pelo estado local que não houve envio, solicite `next` com `task: CONSULT`, a mesma referência e `resolution`. O serviço verifica essa exceção. O relato do agente ou a reserva da etapa não comprovam ausência de submissão.
 
-Se o journal original registra `BLOQUEADO` com `submission: not_sent` elegível, essa retomada exige `payload.retry_not_sent: true` e nenhuma segunda tentativa já reservada. Ela permite apenas a tentativa adicional prevista pelo helper. Se a recuperação comprova `PREPARATION_NOT_SUBMITTED`, use a mesma referência sem a flag. PENDENTE, efeito incerto ou recuperação não aceita não liberam envio. Pedido exclusivo de recuperação termina na leitura; cancelamento exige nova solicitação humana antes de consultar.
+Se o executor confirma que o journal original registra `BLOQUEADO` com `submission: not_sent` elegível, essa retomada exige `payload.retry_not_sent: true` e nenhuma segunda tentativa já reservada. Ela permite apenas a tentativa adicional prevista pelo helper. Se a recuperação comprova `PREPARATION_NOT_SUBMITTED`, use a mesma referência sem a flag. PENDENTE, efeito incerto ou recuperação não aceita não liberam envio. Pedido exclusivo de recuperação termina na leitura; cancelamento exige nova solicitação humana antes de consultar.
 
 Se a própria recuperação devolveu `BROWSER_TURN_*` após envio, reler o mesmo erro não aplica o novo comparador à conversa. Oriente o operador a conferir a [conversa original](notebooklm-web-parity.md#recuperar-uma-conversa-após-falha-de-correlação) com `node tools/consultation-browser-worker.ts recover-turn <request_id>`, usando o ID da `prepared_ref`. Só o operador pode reconhecer o par no Chrome. Após a confirmação e gravação local, use `next` sem payload para reservar outra `RECOVER_CONSULTATION`. Registre o retorno parcial e pare em G11. Sem confirmação ou com ambiguidade, preserve a reserva e informe o impedimento.
 
@@ -99,6 +101,8 @@ Os IDs do workflow ficam fora do payload de `CONSULT` e `RECOVER_CONSULTATION`: 
 Acrescente `--retry-not-sent` somente quando o handoff reservado de CONSULT contiver `payload.retry_not_sent: true`. O helper confere a correspondência entre a flag e o handoff; não adicione nem retire a flag para contornar uma rejeição. RECOVER_CONSULTATION nunca usa essa opção.
 
 ## Ativação e compatibilidade
+
+Consulte a [decisão arquitetural](agent-architecture.md) e a [migração do schema 3](workflow-storage.md).
 
 Na manutenção, confira as mudanças de regras, armazenamento, vínculos e efeitos antes de declarar compatibilidade em `tools/workflow-upgrades.json`. O campo `to` é o hash exato devolvido por `workflowContractHash()` no checkout de destino. Inclua em `from` apenas versões revisadas que preservam a interpretação dos dados existentes. Para uma versão incompatível, remova a origem da lista. A transição registra os dois hashes e a revisão em `workflow_upgrades` na mesma transação.
 

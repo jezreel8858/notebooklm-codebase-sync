@@ -1,3 +1,4 @@
+import { bindLegacyStages } from './workflow-composition.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -25,6 +26,7 @@ export function upgradeOffer(workflowId: string, revision: number, from: string)
 // A contract change is not a business step. Preserve the revision used by
 // CHECK_GAPS, pending results and human decisions.
 export function applyUpgrade(db: DatabaseSync, offer: NonNullable<ReturnType<typeof upgradeOffer>>) {
+    bindLegacyStages(db, offer.workflow_id);
     const now = Date.now();
     db.exec(`CREATE TABLE IF NOT EXISTS workflow_upgrades (
         workflow_id TEXT NOT NULL REFERENCES investigations(id), revision INTEGER NOT NULL,

@@ -5,6 +5,8 @@ import test from 'node:test';
 import { activeRoot, assessReturn, inspectExchange, tasks } from '../tools/agent-communication.ts';
 import { checkMessageFixture } from '../tools/compare-agent-evals.ts';
 import { parse } from 'yaml';
+import { registry } from '../tools/agent-registry.ts';
+import { taskContracts } from '../tools/task-contracts.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 
 type Workflow = 'NONE' | 'SUPPORT' | 'TECHNICAL_LEAD' | 'IMPLEMENTATION';
@@ -39,12 +41,10 @@ interface Catalog {
         publication: string;
     };
     review_policy: {
-        after_stage: string;
         status: string;
         automatic_advance: boolean;
         requires_explicit_user_decision: boolean;
         reuse_existing_result: boolean;
-        tasks: string[];
         delivery: Record<string, unknown>;
     };
     agents: Record<string, AgentEntry>;
@@ -97,6 +97,7 @@ function readProfile(relativePath: string): Profile {
 }
 
 const catalog = parse(read('.github/agents/catalog.yaml')) as Catalog;
+const executor = (stage: string) => registry.stages[stage]!.executor;
 const agentsDir = path.join(projectRoot, '.github', 'agents');
 const scenarios = parse(read('eval/agent-routing/cases.yaml')) as { cases: RoutingCase[] };
 
@@ -109,10 +110,13 @@ function messageExamples(source: string) {
     return examples.map(([, body]) => parse(body ?? '') as Record<string, unknown>);
 }
 
-test('the common handoff and the executable task list cover exactly the same agents', () => {
+test('the executable task list is derived from the registered capabilities', () => {
     const contract = read('.github/skills/agent-orchestration/references/handoff.md');
-    const table = [...contract.matchAll(/^\| ([a-z-]+) \| ([A-Z_, ]+) \|\r?$/gm)];
-    assert.deepEqual(Object.fromEntries(table.map(([, agent, list]) => [agent, list?.split(', ')])), tasks);
+    for (const [id, capabilities] of Object.entries(tasks))
+        assert.deepEqual(
+            capabilities,
+            registry.agents[id]!.contracts.flatMap((c) => taskContracts[c]!.tasks),
+        );
     assert.deepEqual(
         Object.keys(tasks).sort(),
         Object.keys(catalog.agents)
@@ -503,9 +507,9 @@ test('implementation cannot advance across different findings, plans, revisions 
 });
 
 test('catalog covers every workspace agent exactly once with real profile and contract paths', () => {
-    assert.equal(catalog.version, 2);
-    assert.equal(catalog.entry_stage, 'agent-router');
-    assert.equal(catalog.agents[catalog.entry_stage]?.role, 'router');
+    assert.equal(catalog.version, 3);
+    assert.equal(executor(catalog.entry_stage), 'agent-router');
+    assert.equal(catalog.agents[executor(catalog.entry_stage)]?.role, 'router');
     const profiles = fs.readdirSync(agentsDir).filter((name) => name.endsWith('.agent.md'));
     const registered = Object.keys(catalog.agents).map((id) => id + '.agent.md');
     assert.deepEqual(profiles.sort(), registered.sort());
@@ -612,20 +616,20 @@ test('routes dispatch only compatible specialists once and keep independent LT v
         }
         assert(route.stages.length > 0, id);
         for (const slug of [...route.stages, ...(route.after_review ?? [])]) {
-            const agent = catalog.agents[slug];
+            const agent = catalog.agents[executor(slug)];
             assert(agent, `Unknown destination: ${slug}`);
             assert.equal(agent.role, 'specialist');
             assert(agent.workflows?.includes(route.workflow), id);
         }
-        if (route.stages.includes('source-discovery')) {
-            assert.equal(route.stages[0], 'source-discovery', id);
+        if (route.stages.includes('discovery')) {
+            assert.equal(route.stages[0], 'discovery', id);
         }
         if (id === 'LT_REVIEW') {
             assert.equal(route.workflow, 'TECHNICAL_LEAD');
-            assert.deepEqual(route.stages, ['lt-code-validator']);
+            assert.deepEqual(route.stages, ['validation']);
         } else if (route.workflow === 'TECHNICAL_LEAD') {
-            assert.equal(route.stages.at(-1), catalog.review_policy.after_stage, id);
-            assert.deepEqual(route.after_review, ['lt-code-validator'], id);
+            assert.equal(route.stages.at(-1), 'consultation', id);
+            assert.deepEqual(route.after_review, ['validation'], id);
         } else if (route.workflow === 'IMPLEMENTATION') {
             const expected: Record<string, string[]> = {
                 IMPLEMENTATION: ['lt-code-validator', 'code-implementer', 'code-reviewer'],
@@ -633,18 +637,17 @@ test('routes dispatch only compatible specialists once and keep independent LT v
                 IMPLEMENTATION_FIX: ['code-implementer', 'code-reviewer'],
                 PULL_REQUEST: ['code-implementer'],
             };
-            assert.deepEqual(route.stages, expected[id]);
+            assert.deepEqual(route.stages.map(executor), expected[id]);
         } else {
-            assert(!route.stages.includes('lt-code-validator'), id);
+            assert(!route.stages.includes('validation'), id);
         }
     }
 });
 
 test('review policy interrupts the single root after consultation or recovery before any validation or delivery', () => {
     const policy = catalog.review_policy;
+    assert(taskContracts[registry.stages.consultation!.contract]!.review);
     assert.deepEqual(policy, {
-        after_stage: 'notebooklm-consultant',
-        tasks: ['CONSULT', 'RECOVER_CONSULTATION'],
         delivery: { format: 'markdown', self_contained: true, return_to: 'originating_root' },
         status: 'AWAITING_USER_DECISION',
         automatic_advance: false,
@@ -673,22 +676,22 @@ test('review policy interrupts the single root after consultation or recovery be
 
 test('every NotebookLM route refines the prompt immediately before its single consultation stage', () => {
     for (const [id, route] of Object.entries(catalog.routes)) {
-        const index = route.stages.indexOf('notebooklm-consultant');
+        const index = route.stages.indexOf('consultation');
         if (id === 'NOTEBOOK_CATALOG') {
-            assert.deepEqual(route.stages, ['prompt-engineer']);
+            assert.deepEqual(route.stages, ['selection']);
             continue;
         }
         if (index === -1) {
-            assert(!route.stages.includes('prompt-engineer'), id);
+            assert(!route.stages.includes('preparation'), id);
             continue;
         }
         assert(index > 0, id);
-        assert.equal(route.stages[index - 1], 'prompt-engineer', id);
-        assert.equal(route.stages.indexOf('prompt-engineer'), route.stages.lastIndexOf('prompt-engineer'), id);
+        assert.equal(route.stages[index - 1], 'preparation', id);
+        assert.equal(route.stages.indexOf('preparation'), route.stages.lastIndexOf('preparation'), id);
     }
     for (const delivery of Object.values(catalog.deliveries)) {
-        assert(!delivery.stages.includes('prompt-engineer'));
-        assert(!delivery.stages.includes('notebooklm-consultant'));
+        assert(!delivery.stages.includes('preparation'));
+        assert(!delivery.stages.includes('consultation'));
     }
 });
 
@@ -704,7 +707,7 @@ test('router accepts only combinations declared by the catalog for all 75 route 
         rejected = 0;
     for (const [route_id, route] of Object.entries(catalog.routes))
         for (const [delivery_mode, delivery] of Object.entries(catalog.deliveries)) {
-            const external = route.stages.includes('source-discovery');
+            const external = route.stages.includes('discovery');
             const briefing = external ? { ...h, payload: { request: 'Consultar SQUAD-125 no Jira' } } : h;
             const result = {
                 status: 'READY',
@@ -741,7 +744,7 @@ test('router accepts only combinations declared by the catalog for all 75 route 
                               route_id,
                               delivery_mode,
                               workflow: route.workflow,
-                              next_stage: route.stages[0] ?? 'END',
+                              next_stage: route.stages[0] ? executor(route.stages[0]) : 'END',
                           },
                       }
                     : allowed && route.workflow === 'IMPLEMENTATION'
@@ -766,7 +769,7 @@ test('delivery modes append only compatible specialists and terminal routes neve
     };
     assert.deepEqual(Object.keys(catalog.deliveries).sort(), Object.keys(expected).sort());
     for (const [mode, delivery] of Object.entries(catalog.deliveries)) {
-        assert.deepEqual(delivery.stages, expected[mode], mode);
+        assert.deepEqual(delivery.stages.map(executor), expected[mode], mode);
         assert.equal(new Set(delivery.allowed_routes).size, delivery.allowed_routes.length, mode);
         const allowed = Object.keys(catalog.routes).filter(
             (id) => mode === 'CHAT' || (!terminal.has(id) && catalog.routes[id]?.workflow !== 'IMPLEMENTATION'),
@@ -779,17 +782,17 @@ test('delivery modes append only compatible specialists and terminal routes neve
             assert.equal(new Set(stages).size, stages.length, mode);
             if (route.workflow !== 'TECHNICAL_LEAD' || id === 'LT_REVIEW') assert.equal(route.after_review, undefined);
             for (const slug of delivery.stages) {
-                const agent = catalog.agents[slug];
+                const agent = catalog.agents[executor(slug)];
                 assert(agent, slug);
                 assert.equal(agent.role, 'specialist');
                 assert(agent.workflows?.includes(route.workflow), slug);
             }
             if (id === 'LT_REVIEW') {
                 assert.equal(route.workflow, 'TECHNICAL_LEAD');
-                assert.deepEqual(route.stages, ['lt-code-validator']);
+                assert.deepEqual(route.stages, ['validation']);
             } else if (route.workflow === 'TECHNICAL_LEAD') {
-                assert.equal(route.stages.at(-1), catalog.review_policy.after_stage, id);
-                assert.deepEqual(route.after_review, ['lt-code-validator'], id);
+                assert.equal(route.stages.at(-1), 'consultation', id);
+                assert.deepEqual(route.after_review, ['validation'], id);
             }
         }
     }
@@ -809,12 +812,12 @@ test('synthetic routing cases cover all canonical routes and delivery modes with
         const delivery = catalog.deliveries[scenario.expected_delivery];
         assert(delivery, `Unknown expected delivery: ${scenario.expected_delivery}`);
         assert(delivery.allowed_routes.includes(scenario.expected_route), scenario.id);
-        const consultation = route.stages.includes(catalog.review_policy.after_stage);
+        const consultation = route.stages.includes('consultation');
         const initial = [catalog.entry_stage, ...route.stages, ...(consultation ? [] : delivery.stages)];
         const deferred = consultation ? [...(route.after_review ?? []), ...delivery.stages] : [];
-        assert.deepEqual(initial, scenario.expected_stages, scenario.id);
-        assert.deepEqual(deferred, scenario.expected_after_review ?? [], scenario.id);
-        if (consultation) assert.equal(initial.at(-1), catalog.review_policy.after_stage);
+        assert.deepEqual(initial.map(executor), scenario.expected_stages, scenario.id);
+        assert.deepEqual(deferred.map(executor), scenario.expected_after_review ?? [], scenario.id);
+        if (consultation) assert.equal(initial.at(-1), 'consultation');
         if (
             scenario.expected_route === 'LT_REVIEW' ||
             scenario.expected_route === 'IMPLEMENTATION' ||
@@ -943,8 +946,8 @@ test('both hosts and evidence specialists load the attachment contract without w
     assert.deepEqual(policy.workflows, ['SUPPORT', 'TECHNICAL_LEAD']);
     assert.deepEqual(policy.modes, ['inline', 'sources']);
     assert.equal(policy.publication, 'explicit_operator_only');
-    assert.equal(policy.bind_at, 'prompt-engineer');
-    for (const id of ['agent-root', 'source-discovery', policy.bind_at, 'notebooklm-consultant']) {
+    assert.equal(executor(policy.bind_at), 'prompt-engineer');
+    for (const id of ['agent-root', 'source-discovery', executor(policy.bind_at), 'notebooklm-consultant']) {
         assert(prefetchPaths(catalog.agents[id]!.profile).conditional.includes(policy.contract), id);
     }
 });
@@ -1053,7 +1056,7 @@ test('canonical login handoff and routing receipt preserve correlation, target a
     assert(scenario);
     assert.equal(inspectExchange(handoff, receipt), 'COMPLETE');
     assert.equal(handoff.from, scenario.entry);
-    assert.equal(handoff.to, catalog.entry_stage);
+    assert.equal(handoff.to, executor(catalog.entry_stage));
     assert.equal(handoff.task, 'CLASSIFY_INTENT');
     assert.equal(handoff.payload.request, scenario.request);
     assert.equal(receipt.id, handoff.id);

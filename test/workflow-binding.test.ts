@@ -1,3 +1,5 @@
+import { composition } from '../tools/workflow-composition.ts';
+import { contractForTask } from '../tools/task-contracts.ts';
 import assert from 'node:assert/strict';
 import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
@@ -6,6 +8,8 @@ import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
+import { registry } from '../tools/agent-registry.ts';
+import { tasks } from '../tools/agent-communication.ts';
 import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
 import { workflowContractHash } from '../tools/workflow-contract-version.ts';
 import {
@@ -59,20 +63,30 @@ function reserve(
     task: string,
     payload: Record<string, unknown> = { route_id: 'SUPPORT_NOTEBOOK' },
 ) {
+    const stages = composition('SUPPORT_NOTEBOOK', 'CHAT');
     const handoff = { id: handoffId, from: rootAgent, to: agent, task, payload };
     const body = JSON.stringify(handoff);
     withWorkflowDb(root, (db) => {
         db.prepare(
-            `INSERT INTO investigations(id,route_id,delivery_mode,revision,status,updated_at,contract_sha256)
-             VALUES(?,'SUPPORT_NOTEBOOK','CHAT',0,?,0,?) ON CONFLICT(id) DO NOTHING`,
-        ).run(workflowId, agent, workflowContractHash());
+            `INSERT INTO investigations(id,route_id,delivery_mode,revision,status,updated_at,contract_sha256,composition)
+             VALUES(?,'SUPPORT_NOTEBOOK','CHAT',0,?,0,?,?) ON CONFLICT(id) DO NOTHING`,
+        ).run(workflowId, agent, workflowContractHash(), JSON.stringify(stages));
         db.prepare("UPDATE workflow_attempts SET status='COMPLETED' WHERE workflow_id=?").run(workflowId);
         db.prepare('UPDATE investigations SET revision=revision+1,status=? WHERE id=?').run(agent, workflowId);
         const revision = Number(db.prepare('SELECT revision FROM investigations WHERE id=?').get(workflowId)?.revision);
         db.prepare(
-            `INSERT INTO workflow_attempts(workflow_id,handoff_id,revision,agent,task,handoff,handoff_sha256,status,created_at,updated_at)
-             VALUES(?,?,?,?,?,?,?,'RESERVED',0,0)`,
-        ).run(workflowId, handoffId, revision, agent, task, body, createHash('sha256').update(body).digest('hex'));
+            `INSERT INTO workflow_attempts(workflow_id,handoff_id,revision,stage_id,agent,task,handoff,handoff_sha256,status,created_at,updated_at)
+             VALUES(?,?,?,?,?,?,?,?,'RESERVED',0,0)`,
+        ).run(
+            workflowId,
+            handoffId,
+            revision,
+            stages.find((s) => s.contract === contractForTask(task))!.id,
+            agent,
+            task,
+            body,
+            createHash('sha256').update(body).digest('hex'),
+        );
     });
     return { workflow_id: workflowId, handoff_id: handoffId };
 }
@@ -165,6 +179,14 @@ test('binding identifiers are checked before resolving a workflow or artifact', 
 test('a preparation and its workflow ownership are published atomically', (t) => {
     const { root, directory } = workspace(t);
     const binding = reserve(root, randomUUID(), 'T01-02-01', 'prompt-engineer', 'REFINE_PROMPT');
+    assert.throws(
+        () => assertWorkflowBinding(root, binding, 'agent-router', 'REFINE_PROMPT'),
+        errorCode('WORKFLOW_ATTEMPT_MISMATCH'),
+    );
+    assert.throws(
+        () => assertWorkflowBinding(root, binding, 'prompt-engineer', 'CONSULT'),
+        errorCode('WORKFLOW_ATTEMPT_MISMATCH'),
+    );
     const id = draft(directory, binding.handoff_id);
     withWorkflowDb(root, (db) =>
         db.exec(
@@ -290,6 +312,46 @@ test('unavailable local contract blocks a bound attempt while preserving its rea
         errorCode('WORKFLOW_CONTRACT_CHANGED'),
     );
     assert.doesNotThrow(() => assertWorkflowRead(root, binding, ref));
+});
+
+test('a disabled consultant retains correlated local inspection but cannot execute or recover', async (t) => {
+    const { root, directory, workflowId, ref } = prepared(t);
+    const binding = consultBinding(root, workflowId, ref);
+    const id = 'notebooklm-consultant';
+    const profile = registry.agents[id]!;
+    const live = tasks[id]!;
+    profile.enabled = false;
+    delete tasks[id];
+    t.after(() => {
+        tasks[id] = live;
+        profile.enabled = true;
+    });
+    withWorkflowDb(root, (db) =>
+        db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run('0'.repeat(64), workflowId),
+    );
+    assert.doesNotThrow(() => assertWorkflowRead(root, binding, ref));
+    assert.throws(
+        () => assertWorkflowRead(root, binding, { ...ref, sha256: 'f'.repeat(64) }),
+        errorCode('WORKFLOW_PREPARATION_MISMATCH'),
+    );
+    assert.throws(
+        () => assertWorkflowBinding(root, binding, id, 'CONSULT', true),
+        errorCode('WORKFLOW_CONTRACT_CHANGED'),
+    );
+    await assert.rejects(
+        runPreparedConsultation(
+            directory,
+            ref,
+            rootAgent,
+            async () => assert.fail('disabled consultant must not run'),
+            {
+                targetPolicy: () => policy,
+                workflow: binding,
+            },
+        ),
+        errorCode('WORKFLOW_CONTRACT_CHANGED'),
+    );
+    assert.equal(readReservedConsultation(directory, ref.request_id, ref.sha256), null);
 });
 
 test('a changed workflow contract blocks a prepared effect without discarding the original reference', async (t) => {

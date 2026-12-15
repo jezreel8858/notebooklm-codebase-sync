@@ -1,35 +1,55 @@
 # Registro canônico de papéis, investigação e entrega. Modelos/tools pertencem ao frontmatter dos perfis.
-version: 2
-entry_stage: agent-router
+version: 3
+entry_stage: routing
+
+## Agentes
 agents:
   agent-root:
+    enabled: true
+    contracts: []
+    prefetch: root
     role: orchestrator
     profile: .github/agents/agent-root.agent.md
     purpose: Entrada única para suporte e liderança técnica. Executa rotas e consolida recibos.
   agent-router:
+    enabled: true
+    contracts: [CLASSIFY_INTENT]
+    prefetch: router
     role: router
     profile: .github/agents/agent-router.agent.md
     contract: .github/skills/agent-orchestration/SKILL.md
     purpose: Classifica intenção e seleciona rota pelo pedido, sem investigar o domínio.
   source-discovery:
+    enabled: true
+    contracts: [DISCOVER]
+    prefetch: discovery
     role: specialist
     profile: .github/agents/source-discovery.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/source-discovery/references/receipt.md
     purpose: Coleta focal de fontes externas e normalização de evidências/requisitos; Jira atualmente.
   prompt-engineer:
+    enabled: true
+    contracts: [REFINE_PROMPT, SELECT_CONTEXT]
+    prefetch: prompt
     role: specialist
     profile: .github/agents/prompt-engineer.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/prompt-engineering-patterns/references/prompt-contract.md
     purpose: Refina a intenção e publica preparação validada, com referência para a consulta única.
   notebooklm-consultant:
+    enabled: true
+    contracts: [CONSULT]
+    prefetch: consultant
     role: specialist
     profile: .github/agents/notebooklm-consultant.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/notebook-grounding/references/response-contract.md
     purpose: Executa ou recupera a consulta e devolve o Markdown integral por referência à raiz de origem.
   lt-code-validator:
+    enabled: true
+    contracts: [VALIDATE_CODE]
+    prefetch: validator
     role: specialist
     profile: .github/agents/lt-code-validator.agent.md
     workflows: [TECHNICAL_LEAD, IMPLEMENTATION]
@@ -37,41 +57,73 @@ agents:
     purpose: Contesta premissas no código local e produz solução/plano fundamentado.
 
   code-implementer:
+    enabled: true
+    contracts: [IMPLEMENT, FIX_IMPLEMENTATION, PUBLISH_PR]
+    prefetch: implementer
     role: specialist
     profile: .github/agents/code-implementer.agent.md
     workflows: [IMPLEMENTATION]
     contract: .github/skills/code-implementation/SKILL.md
     purpose: Implementa, testa e corrige em clones independentes. Publica PR somente por tarefa autorizada.
   code-reviewer:
+    enabled: true
+    contracts: [REVIEW_IMPLEMENTATION]
+    prefetch: reviewer
+    portable:
+      skill: .github/skills/code-review/SKILL.md
+      helpers: [lt:evidence]
+      standalone: .github/skills/code-review/references/standalone.md
     role: specialist
     profile: .github/agents/code-reviewer.agent.md
     workflows: [IMPLEMENTATION]
     contract: .github/skills/code-review/SKILL.md
     purpose: Revisa a revisão implementada contra o recorte validado em modo de leitura.
   docs-engineer:
+    enabled: true
+    contracts: [AUTHOR_DELIVERABLE]
+    prefetch: author
+    portable:
+      skill: .github/skills/documentation-writing-patterns/SKILL.md
+      standalone: .github/skills/documentation-writing-patterns/references/standalone.md
     role: specialist
     profile: .github/agents/docs-engineer.agent.md
     workflows: [NONE, SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/documentation-writing-patterns/references/delivery-contract.md
     purpose: Redige textos e materializa Markdown no território documental autorizado.
   jira-publisher:
+    enabled: true
+    contracts: [PREPARE]
+    prefetch: publisher
     role: specialist
     profile: .github/agents/jira-publisher.agent.md
     workflows: [NONE, SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/jira-mcp-usage/references/publication-contract.md
     purpose: Prepara, aplica e verifica criação/atualização textual autorizada no Jira.
 
+## Composição
+stages:
+  routing: {task: CLASSIFY_INTENT, contract: CLASSIFY_INTENT, executor: agent-router}
+  discovery: {task: DISCOVER, contract: DISCOVER, executor: source-discovery}
+  preparation: {task: REFINE_PROMPT, contract: REFINE_PROMPT, executor: prompt-engineer}
+  selection: {task: SELECT_CONTEXT, contract: SELECT_CONTEXT, executor: prompt-engineer}
+  consultation: {task: CONSULT, contract: CONSULT, executor: notebooklm-consultant}
+  validation: {task: VALIDATE_CODE, contract: VALIDATE_CODE, executor: lt-code-validator}
+  implementation: {task: IMPLEMENT, contract: IMPLEMENT, executor: code-implementer}
+  fix: {task: FIX_IMPLEMENTATION, contract: FIX_IMPLEMENTATION, executor: code-implementer}
+  pull-request: {task: PUBLISH_PR, contract: PUBLISH_PR, executor: code-implementer}
+  review: {task: REVIEW_IMPLEMENTATION, contract: REVIEW_IMPLEMENTATION, executor: code-reviewer}
+  documentation: {task: AUTHOR_DELIVERABLE, contract: AUTHOR_DELIVERABLE, executor: docs-engineer}
+  publication: {task: PREPARE, contract: PREPARE, executor: jira-publisher}
+
 evidence_policy:
   contract: .github/skills/evidence-preparation/SKILL.md
   origins: [chat, jira]
   workflows: [SUPPORT, TECHNICAL_LEAD]
-  bind_at: prompt-engineer
+  bind_at: preparation
   modes: [inline, sources]
   publication: explicit_operator_only
-# Aplica-se a toda ocorrência dessa etapa, inclusive na recuperação.
+# Aplica-se a toda ocorrência de contrato consultivo, inclusive na recuperação.
 review_policy:
-  after_stage: notebooklm-consultant
-  tasks: [CONSULT, RECOVER_CONSULTATION]
   delivery: {format: markdown, self_contained: true, return_to: originating_root}
   status: AWAITING_USER_DECISION
   automatic_advance: false
@@ -99,49 +151,49 @@ routes:
     purpose: Fonte/capability não suportada ou acesso não autorizado; explique limitação.
   NOTEBOOK_CATALOG:
     workflow: SUPPORT
-    stages: [prompt-engineer]
+    stages: [selection]
     purpose: Listar, filtrar ou escolher notebooks e fontes no chat, sem preparar ou enviar pergunta.
   SUPPORT_EXTERNAL:
     workflow: SUPPORT
-    stages: [source-discovery]
+    stages: [discovery]
     purpose: Leitura de chamado, print ou pequeno anexo que basta ao objetivo de suporte.
   SUPPORT_NOTEBOOK:
     workflow: SUPPORT
-    stages: [prompt-engineer, notebooklm-consultant]
+    stages: [preparation, consultation]
     purpose: Explicar, mapear ou investigar tecnicamente o ecossistema com informação inicial suficiente.
   SUPPORT_EXTERNAL_NOTEBOOK:
     workflow: SUPPORT
-    stages: [source-discovery, prompt-engineer, notebooklm-consultant]
+    stages: [discovery, preparation, consultation]
     purpose: Investigação técnica que precisa tanto de evidência externa quanto do ecossistema.
   IMPLEMENTATION:
     workflow: IMPLEMENTATION
-    stages: [lt-code-validator, code-implementer, code-reviewer]
+    stages: [validation, implementation, review]
     purpose: Validar e implementar correção explicitamente autorizada após G11, testar e revisar.
   IMPLEMENTATION_REVIEW:
     workflow: IMPLEMENTATION
-    stages: [code-reviewer]
+    stages: [review]
     purpose: Revisar os commits locais vinculados, sem edição ou publicação.
   IMPLEMENTATION_FIX:
     workflow: IMPLEMENTATION
-    stages: [code-implementer, code-reviewer]
+    stages: [fix, review]
     purpose: Corrigir achados ou falhas de testes na mesma implementação e revisar a nova revisão.
   PULL_REQUEST:
     workflow: IMPLEMENTATION
-    stages: [code-implementer]
+    stages: [pull-request]
     purpose: Publicar PR draft da revisão aprovada ou reconciliar efeito incerto em leitura.
   LT_REVIEW:
     workflow: TECHNICAL_LEAD
-    stages: [lt-code-validator]
+    stages: [validation]
     purpose: Validar no código um resultado já apresentado, com referência íntegra e recorte escolhido pelo desenvolvedor.
   LT_NOTEBOOK:
     workflow: TECHNICAL_LEAD
-    stages: [prompt-engineer, notebooklm-consultant]
-    after_review: [lt-code-validator]
+    stages: [preparation, consultation]
+    after_review: [validation]
     purpose: Solução técnica consultiva com requisitos e escopo já fornecidos.
   LT_EXTERNAL_NOTEBOOK:
     workflow: TECHNICAL_LEAD
-    stages: [source-discovery, prompt-engineer, notebooklm-consultant]
-    after_review: [lt-code-validator]
+    stages: [discovery, preparation, consultation]
+    after_review: [validation]
     purpose: Solução técnica que exige coleta externa de requisitos antes da consulta e validação.
 
 # Com consulta, stages termina no consultor. after_review e toda entrega aguardam decisão.
@@ -154,17 +206,17 @@ deliveries:
     purpose: Resposta ou parecer no chat, sem persistência.
   JIRA_DRAFT:
     allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
-    stages: [docs-engineer]
+    stages: [documentation]
     purpose: Card para revisão, sem escrita Jira.
   MARKDOWN_FILE:
     allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
-    stages: [docs-engineer]
+    stages: [documentation]
     purpose: Documento Markdown local autorizado.
   JIRA_UPDATE:
     allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
-    stages: [docs-engineer, jira-publisher]
+    stages: [documentation, publication]
     purpose: Atualização autorizada de título/descrição de item existente.
   JIRA_CREATE:
     allowed_routes: [DIRECT, SUPPORT_EXTERNAL, SUPPORT_NOTEBOOK, SUPPORT_EXTERNAL_NOTEBOOK, LT_NOTEBOOK, LT_EXTERNAL_NOTEBOOK, LT_REVIEW]
-    stages: [docs-engineer, jira-publisher]
+    stages: [documentation, publication]
     purpose: Criação autorizada de itens explicitamente delimitados.

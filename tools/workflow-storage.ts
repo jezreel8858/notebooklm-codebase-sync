@@ -10,7 +10,7 @@ import {
     withWorkflowDb,
 } from '../src/infrastructure/persistence/workflow-db.ts';
 import { stateSchema, importPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
-import { historyMigration, historySchema } from './workflow-schema.ts';
+import { compositionMigration, historyMigration, historySchema } from './workflow-schema.ts';
 import { evidenceSchema, importEvidence } from './evidence-storage.ts';
 import { consultationSchema } from './consultation-storage.ts';
 import { importConsultations } from './consultation-import.ts';
@@ -70,8 +70,9 @@ export function initializeWorkflowDb(root: string) {
 }
 
 export function migrateWorkflowDb(root: string) {
-    const upgraded = upgradeWorkflowDb(root, (db) => {
-        db.exec(historyMigration);
+    const upgraded = upgradeWorkflowDb(root, (db, previous) => {
+        if (previous === 1) db.exec(historyMigration);
+        db.exec(compositionMigration);
         return overview(db);
     });
     if (!upgraded) return initializeWorkflowDb(root);
