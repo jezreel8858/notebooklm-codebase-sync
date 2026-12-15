@@ -278,11 +278,13 @@ function reserveConsultation(
 const previousContract = '3bbad617c611ac46723bdfb3976373834175d474309385b69fce359316117169';
 const requestedDiagram = { format: 'mermaid', diagram_type: 'sequenceDiagram', requirements: ['Descrever o fluxo.'] };
 
+const pr61Contract = '0683841fe8c81ca84c6e7d6e54ed4af3ba8dbe084571f9126029a421e39b651f';
 const pr60Contract = 'e91daa2648e55d9653b89731a10d34210a47dbf223d9200cb5d9dfd03efa5f5a';
 for (const [delivery_mode, previous] of [
     ['MARKDOWN_FILE', previousContract],
     ['JIRA_DRAFT', 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852'],
     ['MARKDOWN_FILE', pr60Contract],
+    ['JIRA_DRAFT', pr61Contract],
 ] as const) {
     test(`G11 DELIVER preserves the analytical consultation for ${delivery_mode} authorship from ${previous.slice(0, 7)}`, async (t) => {
         const f = beforePreparation(t, scope, scope, { delivery_mode, output_requirements: requestedDiagram });
@@ -385,7 +387,7 @@ for (const [delivery_mode, previous] of [
 
         // The old seven-field view included the raw answer. Only its original reservation may use that digest.
         const historical = structuredClone(context);
-        if (previous !== pr60Contract) {
+        if (previous !== pr60Contract && previous !== pr61Contract) {
             consultInput(historical).result = {
                 status: facts.status,
                 review,

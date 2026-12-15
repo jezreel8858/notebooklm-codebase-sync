@@ -54,3 +54,7 @@ A política considera um salto nos dois sentidos, até oito projetos. Erros visu
 - Uma reserva incerta exige recuperação da mesma referência. A decisão humana G11 continua obrigatória.
 
 Veja o [protocolo comparativo A–E](../eval/context/README.md). A homologação do Gemini real, do navegador e do host do agente cabe ao operador.
+
+## Contexto do provedor local
+
+A resolução local reutiliza a normalização e os sinais estruturais. A disponibilidade vem de gerações verificadas no mesmo SQLite, separada das publicações confirmadas usadas por NotebookLM. Grupos sem destino permanecem isolados por grupo e ambiente. Uma seleção humana não amplia a autorização de inferência. Consulte o [guia de operação e segurança](local-artifact-intelligence.md) e o [benchmark entre provedores](../eval/providers/README.md).

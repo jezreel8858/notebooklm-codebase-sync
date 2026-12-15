@@ -2,6 +2,8 @@
 
 Use somente dados e notebooks autorizados. Separe o diretório local da avaliação dos clones exportados. Nunca publique gabaritos, avaliações ou relatórios. Este ensaio depende de execução supervisionada pelo operador. O comparador apenas lê arquivos locais.
 
+A [suíte complementar D/E/F/G](../providers/README.md) compara os braços inteligentes com a consulta local em consolidated e hybrid. As células A–E e seus controles permanecem inalterados.
+
 ## Preparar
 
 1. Fixe revisões, ambiente, configurações, versão do gerador, ferramentas, modelo e perguntas antes da execução. Congele também o conjunto de casos, o número de repetições e os critérios humanos. Use [as fixtures e perguntas originais](../README.md) e [as referências de integração](../integrations/README.md).

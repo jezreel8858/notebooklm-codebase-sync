@@ -1,5 +1,7 @@
 import { pathToFileURL } from 'node:url';
 import childProcess from 'node:child_process';
+import { limits as evidenceLimits } from '../src/application/local/retrieval.ts';
+import { policy } from './local-contract.ts';
 import { randomUUID } from 'node:crypto';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
@@ -78,12 +80,23 @@ function respond(line: string, oversized: boolean, root: string, enabled: boolea
                         !(enabled && [...historyTools, ...lifecycleTools].some((t) => t.name === name)))
                 )
                     return error(-32602, 'Invalid params', 'RPC_PARAMS');
+                // Reserve room for the JSON-RPC envelope before recording any evidence delivery.
+                const focal = name === 'read_local_evidence' || name === 'search_local_evidence';
+                if (focal && Buffer.byteLength(JSON.stringify(id)) > 128) {
+                    id = null;
+                    return error(-32600, 'Evidence request ID exceeds 128 bytes', 'RPC_SIZE');
+                }
                 const durableReply = (result: Record<string, unknown>) => {
                     const { decision, ...detail } = result;
+                    // Avoid duplicating large evidence in both MCP representations.
+                    const duplicate =
+                        !focal ||
+                        Buffer.byteLength(JSON.stringify([result, JSON.stringify(detail)])) <=
+                            evidenceLimits.bytes - 320;
                     return ok({
                         content: [
                             { type: 'text', text: String(decision) },
-                            { type: 'text', text: JSON.stringify(detail) },
+                            ...(duplicate ? [{ type: 'text', text: JSON.stringify(detail) }] : []),
                         ],
                         structuredContent: result,
                         isError: String(decision).startsWith('INVALID_'),
@@ -107,6 +120,18 @@ function respond(line: string, oversized: boolean, root: string, enabled: boolea
                         reload(JSON.stringify(req), id, root, enabled, current) ?? unavailable('WORKFLOW_RELOAD_FAILED')
                     );
                 if (name !== tool.name) return durableReply(lifecycleAction(root, name, args, workflowResult, current));
+                if (
+                    !enabled &&
+                    args.operation === 'validate_handoff' &&
+                    isRecord(args.handoff) &&
+                    args.handoff.task === 'CLASSIFY_INTENT' &&
+                    policy(root).provider !== 'notebooklm'
+                )
+                    return durableReply({
+                        decision: 'INVALID_WORKFLOW',
+                        workflow_error: 'WORKFLOW_STORAGE_REQUIRED',
+                        can_dispatch: false,
+                    });
                 const result = workflowResult(args);
                 const content = [{ type: 'text', text: result.decision }];
                 if ('route' in result && result.route)

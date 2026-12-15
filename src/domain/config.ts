@@ -7,6 +7,8 @@ export type ToolName = 'git' | 'nlm' | 'codegraph' | 'repomix';
 
 export interface CliOptions {
     publicationTarget?: NotebookMode;
+    localPackaging?: Packaging;
+    adoptLocal?: boolean;
     configPath: string;
     envPath: string;
     force: boolean;

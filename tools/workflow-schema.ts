@@ -1,3 +1,4 @@
+import { LOCAL_CATALOG_SCHEMA } from '../src/application/local/schema.ts';
 // Existing history stays intact when the controller acquires durable attempts.
 const historyV1 = `
 CREATE TABLE investigations (
@@ -52,4 +53,32 @@ ALTER TABLE workflow_attempts ADD COLUMN stage_id TEXT;
 ALTER TABLE workflow_attempts ADD COLUMN projection_sha256 TEXT;
 ALTER TABLE workflow_attempts ADD COLUMN reserved_revision INTEGER;`;
 
-export const historySchema = historyV1 + historyMigration + compositionMigration;
+export const localMigration =
+    LOCAL_CATALOG_SCHEMA +
+    `
+ALTER TABLE investigations ADD COLUMN provider TEXT CHECK(provider IN ('local','notebooklm'));
+ALTER TABLE investigations ADD COLUMN parent_id TEXT REFERENCES investigations(id);
+CREATE TABLE local_selection (
+ workflow_id TEXT PRIMARY KEY REFERENCES investigations(id), catalog_id TEXT NOT NULL, scope TEXT NOT NULL,
+ projects TEXT NOT NULL, method TEXT NOT NULL, handoff_id TEXT NOT NULL,
+ FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
+) STRICT;
+CREATE TABLE local_preparations (
+ workflow_id TEXT PRIMARY KEY REFERENCES investigations(id), handoff_id TEXT NOT NULL,
+ request_id TEXT UNIQUE NOT NULL, body TEXT NOT NULL, digest TEXT NOT NULL, lineage TEXT NOT NULL REFERENCES investigations(id),
+ FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
+) STRICT;
+CREATE TABLE local_operations (
+ workflow_id TEXT NOT NULL, handoff_id TEXT NOT NULL, request_id TEXT NOT NULL REFERENCES local_preparations(request_id),
+ lineage TEXT NOT NULL REFERENCES investigations(id), operation TEXT NOT NULL, fingerprint TEXT NOT NULL,
+ metadata TEXT NOT NULL, bytes INTEGER NOT NULL CHECK(bytes>=0), duration_ms REAL NOT NULL,
+ PRIMARY KEY(workflow_id,handoff_id,fingerprint),
+ FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
+) STRICT;
+CREATE INDEX local_budget ON local_operations(lineage,operation);
+CREATE TABLE local_reports (
+ workflow_id TEXT PRIMARY KEY, handoff_id TEXT NOT NULL, request_id TEXT UNIQUE NOT NULL REFERENCES local_preparations(request_id),
+ result TEXT NOT NULL, digest TEXT NOT NULL, input_hash TEXT NOT NULL, checkpoint TEXT UNIQUE NOT NULL,
+ FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
+) STRICT;`;
+export const historySchema = historyV1 + historyMigration + compositionMigration + localMigration;

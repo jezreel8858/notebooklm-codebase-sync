@@ -111,6 +111,16 @@ export function parseCliArgs(argv: string[]): CliOptions {
                 opts.publicationTarget = target;
                 break;
             }
+            case '--local-packaging': {
+                const policy = next();
+                if (opts.localPackaging || (policy !== 'hybrid' && policy !== 'consolidated'))
+                    throw new Error('Use --local-packaging consolidated ou hybrid uma única vez.');
+                opts.localPackaging = policy;
+                break;
+            }
+            case '--adopt-local':
+                opts.adoptLocal = true;
+                break;
             case '--skip-upload':
                 opts.skipUpload = true;
                 break;
@@ -119,6 +129,13 @@ export function parseCliArgs(argv: string[]): CliOptions {
         }
     }
 
+    if ((opts.localPackaging || opts.adoptLocal) && (!opts.skipUpload || opts.publicationTarget))
+        throw new Error('--local-packaging e --adopt-local exigem --skip-upload sem --publication-target.');
+    if (
+        opts.adoptLocal &&
+        (opts.localPackaging || opts.dryRun || opts.validateOnly || opts.force || opts.branchOverride)
+    )
+        throw new Error('--adopt-local é uma operação de registro sem regeneração, simulação ou alteração de branch.');
     if (opts.recoverMissingIds?.length) {
         opts.recoverMissingIds = [...new Set(opts.recoverMissingIds)];
         if (
@@ -154,6 +171,8 @@ Opcoes:
       --skip-codegraph          Pula build e dump do Codegraph
       --skip-repomix            Pula geracao e split do Repomix
       --publication-target modo Publica os projetos de NOTEBOOK_ID em baseline ou intelligent
+      --local-packaging formato Gera consolidated ou hybrid com --skip-upload e SQLite ativo
+      --adopt-local             Registra com --skip-upload uma geração verificável pelo estado SQLite
       --skip-upload             Gera apenas os arquivos locais sem enviar ao NotebookLM
       --verbose                 Exibe saida completa dos comandos externos no console
   -h, --help                    Exibe esta ajuda

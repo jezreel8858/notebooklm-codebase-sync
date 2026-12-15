@@ -1,3 +1,11 @@
+import {
+    localTools,
+    localAction,
+    localStart,
+    verifyLocalReceipt,
+    checkLocalRead,
+    preventLostWork,
+} from './local-actions.ts';
 import { registry, type Stage } from './agent-registry.ts';
 import { pinnedStages, composition, stageMatches } from './workflow-composition.ts';
 import {
@@ -55,6 +63,7 @@ function schema(required: string[], properties: Fields) {
 }
 
 export const lifecycleTools = [
+    ...localTools,
     {
         name: 'prepare_workflow',
         description:
@@ -65,6 +74,7 @@ export const lifecycleTools = [
             from_sha256: { type: 'string', pattern: digestPattern.source },
             to_sha256: { type: 'string', pattern: digestPattern.source },
             start_key: identifier,
+            parent_workflow_id: identifier,
             ...refProperties,
             revision: { type: 'integer', minimum: 0 },
             payload: {
@@ -240,8 +250,8 @@ function reserve(
     );
     return ready(db, workflowId, { handoff_id, agent, task }, stage);
 }
-function start(db: DatabaseSync, args: Fields, check: Check) {
-    keys(args, ['operation', 'start_key', 'payload']);
+function start(root: string, db: DatabaseSync, args: Fields, check: Check) {
+    keys(args, ['operation', 'start_key', 'payload', 'parent_workflow_id']);
     id(args.start_key);
     if (!isRecord(args.payload) || typeof args.payload.request !== 'string' || !args.payload.request.trim())
         return {
@@ -253,17 +263,21 @@ function start(db: DatabaseSync, args: Fields, check: Check) {
             can_dispatch: false,
         };
     const intake = canonical(args.payload);
-    const previous = db.prepare('SELECT id,intake FROM investigations WHERE start_key=?').get(args.start_key);
+    const previous = db.prepare('SELECT id,intake,parent_id FROM investigations WHERE start_key=?').get(args.start_key);
     if (previous) {
-        ensure(previous.intake === intake, 'WORKFLOW_START_CONFLICT');
+        ensure(
+            previous.intake === intake && previous.parent_id === (args.parent_workflow_id ?? null),
+            'WORKFLOW_START_CONFLICT',
+        );
         return { decision: 'REPLAYED', history: compact(db, String(previous.id)), can_dispatch: false, replayed: true };
     }
+    const { provider, parent } = localStart(root, db, args.parent_workflow_id);
     const workflowId = randomUUID();
     const stages = composition('', '');
     const entry = stages[0]!;
     db.prepare(
-        `INSERT INTO investigations(id,route_id,delivery_mode,revision,status,updated_at,contract_sha256,start_key,intake,composition)
-        VALUES(?,'','',0,?,?,?,?,?,?)`,
+        `INSERT INTO investigations(id,route_id,delivery_mode,revision,status,updated_at,contract_sha256,start_key,intake,composition,provider,parent_id)
+        VALUES(?,'','',0,?,?,?,?,?,?,?,?)`,
     ).run(
         workflowId,
         entry.executor,
@@ -272,6 +286,8 @@ function start(db: DatabaseSync, args: Fields, check: Check) {
         args.start_key,
         intake,
         JSON.stringify(stages),
+        provider,
+        parent,
     );
     return reserve(db, workflowId, entry, entry.task, args.payload, [], check);
 }
@@ -304,6 +320,7 @@ function reconcile(db: DatabaseSync, workflowId: string, args: Fields) {
     sameContract(db, workflowId);
     const state = currentRevision(db, workflowId, args.revision);
     const { row, handoff } = attempt(db, workflowId, args.handoff_id);
+    preventLostWork(db, workflowId, row, args);
     const { published, retry } = reconciliation(db, workflowId, row, handoff, args);
     if (!published && args.disposition === 'unknown' && row.status === 'UNCERTAIN')
         return { decision: 'RECONCILE_REQUIRED', history: compact(db, workflowId), can_dispatch: false };
@@ -394,6 +411,7 @@ function submit(db: DatabaseSync, workflowId: string, args: Fields, check: Check
         message: receiptMessage(receipt),
     });
     if (checked.decision.startsWith('INVALID_')) return checked;
+    verifyLocalReceipt(db, workflowId, handoff, receipt, checked.decision);
     verifyPreparation(db, workflowId, handoff, receipt.result, checked.decision);
     canonical({ ...storedPacket(db, workflowId, row, handoff), result: receipt });
     db.prepare(
@@ -504,6 +522,7 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
     );
     if (row.status === 'RESULT_READY') ensure(row.revision === args.revision, 'WORKFLOW_REVISION');
     const result = isRecord(receipt.result) ? receipt.result : {};
+    verifyLocalReceipt(db, workflowId, handoff, receipt, checked.decision);
     verifyPreparation(db, workflowId, handoff, result, checked.decision);
     const recorded = storeReceipt(
         db,
@@ -552,10 +571,13 @@ function perform(root: string, name: string, args: Fields, check: Check, verifie
             return transaction(
                 db,
                 () => {
-                    if (name === 'prepare_workflow' && args.operation === 'start') return start(db, args, check);
+                    if (name === 'prepare_workflow' && args.operation === 'start') return start(root, db, args, check);
                     id(args.workflow_id);
                     const workflowId = args.workflow_id;
                     run(db, workflowId);
+                    if (localTools.some((t) => t.name === name)) return localAction(root, db, name, workflowId, args);
+                    if (name !== 'resume_workflow' && (name !== 'prepare_workflow' || args.operation === 'next'))
+                        checkLocalRead(root, db, workflowId, args);
                     switch (name) {
                         case 'prepare_workflow':
                             if (args.operation === 'upgrade') return upgrade(db, workflowId, args);

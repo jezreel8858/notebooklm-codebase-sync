@@ -2,23 +2,23 @@
 
 Gerado por `npm run agent:prefetch:generate`. Não edite. Uso restrito a G05.
 
-Bundle `prompt` · SHA-256 do plano `40e43be325dc8828d73e51b58aedee672dae85dfb3d2f6bd4dca2d2f6f8b3db5`
+Bundle `prompt` · SHA-256 do plano `34f6b77defa0eba029c669fe6b144d824ae9d49af6db9729e2581fb07135ead5`
 
 Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre os corpos UTF-8 concatenados (linha vazia vira um espaço, LF após cada linha).
 
 ## PFinicio
 
-- `AGENTS.md` · 1-12, 13-18 · integral · `f3e153fb178ae0e8c087b97138f2522330865c74c4aaab8cb7af4ad434636306`
+- `AGENTS.md` · 1-12, 13-18 · integral · `166aebd70430df1261c628a7b0eaed8ed1f32c059d17f09ebe341f9bbc8431d9`
 - `.github/skills/context-mode-usage/SKILL.md` · 1-19 · integral · `b8926b3d6849e137623cfaba26a957d576fa5e23ac151e4d8397e9cdc8462d3a`
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-16, 51-68, 93-102 · início / `Identidade e limites` / `Contexto e retorno do especialista` / `Vínculo nos helpers de consulta` · `893643689c3d23761d36705b7cb8d0e4ebce963080ecb1998005f2cbf917db03`
+- `docs/workflow-lifecycle.md` · 1-18, 53-70, 97-108 · início / `Identidade e limites` / `Contexto e retorno do especialista` / `Vínculo nos helpers de consulta` · `791abc7338ec66a2d011778692c297dfc73a47cbadf22e0953a7519796889e1c`
 
 ## PFcomum
 
 - `.github/skills/agent-orchestration/references/handoff.md` · 1-50, 51-70, 77-79 · início / `Entrada e retorno` / `Rastreabilidade` / `Diagnóstico do especialista` · `d9326777ef03d68d7f5e942dd6437d9021010a211b0ff1dca949fffbef4e0b38`
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 1-16, 159-202, 219-221 · início / `Entrada da raiz` / `Formato do recibo conversacional` / `Política local de destino e compatibilidade` · `4e6c762140a0b44eadf3176e0b3934d542a32f06a4e389c8b05016d3c34f7d7f`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 1-18, 161-204, 221-223 · início / `Entrada da raiz` / `Formato do recibo conversacional` / `Política local de destino e compatibilidade` · `c1ed126784e31965be34c02f1fb222a8cba9cd89f0f99825bec29aa883d24de5`
 
 ## PFretificar
 
@@ -26,28 +26,32 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFevidencias
 
-- `.github/skills/evidence-preparation/SKILL.md` · 1-9, 22-31 · início / `Preparação` · `283d28a64fdaf1e2c1f8b75e0a50b9725bed3efffd6bd160c08c49705eb2b174`
+- `.github/skills/evidence-preparation/SKILL.md` · 1-11, 24-33 · início / `Preparação` · `b664eefc6ede5cb50398528eae86de7b1171a183353cb9c00ab029704fb13ab4`
 
 ## PFselecao
 
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 17-30, 31-36, 37-46 · `Seleção de contexto` · `7f1e57735e6dd8607e0a37d21f38da052fb0506646095eb887163a3a453ccf8d`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 19-32, 33-38, 39-48 · `Seleção de contexto` · `7f1e57735e6dd8607e0a37d21f38da052fb0506646095eb887163a3a453ccf8d`
 
 ## PFaprofundar
 
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 47-63 · `Pergunta complementar` · `13ba5e2d975b178db8ac3dd959a012300349e5019c6e4b428bd958cad22456e2`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 49-65 · `Pergunta complementar` · `13ba5e2d975b178db8ac3dd959a012300349e5019c6e4b428bd958cad22456e2`
 
 ## PFpublicar
 
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 64-108, 132-137, 138-158, 213-218 · `Conteúdo do recibo READY no artefato` / `Vínculo e escopo de READY` / `Publicação determinística (somente prompt-engineer)` / `Handoff e consumo` · `63fe16ce2268033d54aeb1c4aa319b148a4010cb04873e2ff177f9d815f7ec36`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 66-110, 134-139, 140-160, 215-220 · `Conteúdo do recibo READY no artefato` / `Vínculo e escopo de READY` / `Publicação determinística (somente prompt-engineer)` / `Handoff e consumo` · `63fe16ce2268033d54aeb1c4aa319b148a4010cb04873e2ff177f9d815f7ec36`
 
 ## PFrefinar
 
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 109-127, 128-131 · `Elicitação e continuidade` · `d5afdff2c2c0079ae17155b4d3194375b65f562c31e4119a4c6ab6152ff19ef7`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 111-129, 130-133 · `Elicitação e continuidade` · `d5afdff2c2c0079ae17155b4d3194375b65f562c31e4119a4c6ab6152ff19ef7`
 - `.github/skills/prompt-engineering-patterns/SKILL.md` · 1-14, 15-18 · integral · `6cbc047a15712ef645ce22bd96e40ddca529a074bc357ee050ff52c3a0d128bf`
 
 ## PFrecuperar
 
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 203-212 · `Recuperação focal da projeção (RECOVER_PREPARATION)` · `a6081aab1a0c7893e05c1a3a439e3df7cf1860ea7cbb1c15fbdbb7a18fc6c0b5`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 205-214 · `Recuperação focal da projeção (RECOVER_PREPARATION)` · `a6081aab1a0c7893e05c1a3a439e3df7cf1860ea7cbb1c15fbdbb7a18fc6c0b5`
+
+## PFlocal
+
+- `.github/skills/artifact-grounding/SKILL.md` · 1-20 · início / `Seleção e preparação` · `71b4655b1fb3e49064f6fa6f59e931931e2e5847b7971068f903a0d52b97b4f2`
 
 ## PFsintese
 

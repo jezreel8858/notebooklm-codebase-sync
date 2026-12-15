@@ -1098,6 +1098,19 @@ test('implementation is pinned to the plan accepted from code validation', (t) =
     const implement = f.next(approved, authorization);
     assert.equal(fields(implement.dispatch).task, 'IMPLEMENT');
     assert.equal(f.payload(implement).plan_sha256, plan_sha256);
+    const input = f.payload(implement);
+    withWorkflowDb(f.root, (db) =>
+        db
+            .prepare('UPDATE investigations SET provider=NULL, contract_sha256=? WHERE id=?')
+            .run(
+                '0683841fe8c81ca84c6e7d6e54ed4af3ba8dbe084571f9126029a421e39b651f',
+                String(history(implement).workflow_id),
+            ),
+    );
+    const migration = f.call('prepare_workflow', fields(f.resume(implement).contract_upgrade));
+    assert.equal(migration.decision, 'UPGRADED');
+    assert.equal(migration.can_dispatch, false);
+    assert.deepEqual(f.payload(implement), input);
 });
 
 test('an uncertain PR retains its original target and revision for read-only reconciliation', (t) => {

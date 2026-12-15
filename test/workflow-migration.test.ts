@@ -12,7 +12,7 @@ import { isProcessAlive } from '../src/shared/time.ts';
 import { consultationSchema } from '../tools/consultation-storage.ts';
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 import { evidenceSchema } from '../tools/evidence-storage.ts';
-import { historyMigration } from '../tools/workflow-schema.ts';
+import { historyMigration, compositionMigration } from '../tools/workflow-schema.ts';
 import { initializeWorkflowDb, migrateWorkflowDb, storageStatus } from '../tools/workflow-storage.ts';
 
 // Frozen v1 history fixture: do not derive it from the migration under test.
@@ -131,9 +131,9 @@ function frozenRows(db: DatabaseSync) {
         });
 }
 
-test('fresh activation creates v3 with one live attempt and one owner per preparation', (t) => {
+test('fresh activation creates v4 with one live attempt and one owner per preparation', (t) => {
     const root = rootFolder(t);
-    assert.equal(initializeWorkflowDb(root).schema, 3);
+    assert.equal(initializeWorkflowDb(root).schema, 4);
     withWorkflowDb(root, (db) => {
         for (const id of ['a', 'b'])
             db.prepare(
@@ -173,7 +173,7 @@ test('v1 upgrade preserves all existing rows, pending consultation and identity,
     assert.equal(fs.existsSync(path.join(runtime, 'backups')), false);
     const upgraded = migrateWorkflowDb(root);
     assert.ok('upgraded' in upgraded && upgraded.upgraded && 'backup' in upgraded);
-    assert.equal(upgraded.schema, 3);
+    assert.equal(upgraded.schema, 4);
     assert.equal(upgraded.previous_schema, 1);
     assert.equal(upgraded.verified, true);
     assert.equal(fs.readFileSync(marker, 'utf8'), identity);
@@ -192,7 +192,7 @@ test('v1 upgrade preserves all existing rows, pending consultation and identity,
     }
     const result = await runConsultationOnce(directory, 'reserved', async () => assert.fail('must not resend'));
     assert.equal(result.status, 'PENDENTE');
-    assert.deepEqual(migrateWorkflowDb(root), { storage: 'sqlite', upgraded: false, schema: 3 });
+    assert.deepEqual(migrateWorkflowDb(root), { storage: 'sqlite', upgraded: false, schema: 4 });
     assert.equal(fs.readdirSync(path.join(runtime, 'backups')).length, 1);
 });
 
@@ -222,7 +222,7 @@ test('a failed upgrade rolls back DDL, data and version, retaining its backup an
     }
     assert.equal(fs.existsSync(path.join(root, 'pipeline.lock')), false);
     assert.equal(fs.existsSync(path.join(runtime, 'workflow.migrating')), false);
-    assert.equal(migrateWorkflowDb(root).schema, 3);
+    assert.equal(migrateWorkflowDb(root).schema, 4);
 });
 
 test('future versions and mismatched or missing markers block migration without a fallback or backup', async (t) => {
@@ -281,7 +281,7 @@ test('v2 upgrade keeps old attempts unbound, receipts, decisions and evidence in
     const before = frozenRows(db);
     assert.throws(() => withWorkflowDb(root, () => true), /v2/);
     const upgrade = migrateWorkflowDb(root);
-    assert('backup' in upgrade && upgrade.previous_schema === 2 && upgrade.schema === 3);
+    assert('backup' in upgrade && upgrade.previous_schema === 2 && upgrade.schema === 4);
     const archived = new DatabaseSync(path.join(root, upgrade.backup), { readOnly: true });
     try {
         assert.equal(archived.prepare('PRAGMA user_version').get()?.user_version, 2);
@@ -291,4 +291,25 @@ test('v2 upgrade keeps old attempts unbound, receipts, decisions and evidence in
     for (const { query, rows } of before) assert.deepEqual(db.prepare(query).all(), rows);
     assert.equal(db.prepare('SELECT stage_id FROM workflow_attempts WHERE status=?').get('UNCERTAIN')?.stage_id, null);
     assert.equal(db.prepare('SELECT composition FROM investigations WHERE id=?').get(id)?.composition, null);
+});
+
+test('schema 3 preserves exact prior rows, backup and nullable historical provider', (t) => {
+    const { root, db } = legacy(t);
+    db.exec(historyMigration + compositionMigration + 'PRAGMA user_version=3');
+    const before = frozenRows(db);
+    assert.throws(() => withWorkflowDb(root, () => true), /v3/);
+    const upgrade = migrateWorkflowDb(root);
+    assert('backup' in upgrade && upgrade.previous_schema === 3 && upgrade.schema === 4);
+    const old = new DatabaseSync(path.join(root, upgrade.backup), { readOnly: true });
+    try {
+        assert.equal(old.prepare('PRAGMA user_version').get()?.user_version, 3);
+        for (const { query, rows } of before) {
+            assert.deepEqual(old.prepare(query).all(), rows);
+            assert.deepEqual(db.prepare(query).all(), rows);
+        }
+    } finally {
+        old.close();
+    }
+    assert.equal(db.prepare('SELECT provider FROM investigations LIMIT 1').get()?.provider, null);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });

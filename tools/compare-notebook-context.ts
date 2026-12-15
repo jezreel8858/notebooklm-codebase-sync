@@ -17,7 +17,12 @@ function ensure(condition: unknown, field: string): asserts condition {
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 // Compare logical sources across notebooks, keeping physical artifact IDs local to their own run.
-function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
+export function contextCorpus(
+    raw: unknown,
+    packaging: 'hybrid' | 'consolidated',
+    read: (p: string) => unknown,
+    all = false,
+) {
     ensure(Array.isArray(raw) && raw.length, 'manifests');
     const entries = new Map<string, string>();
     const chosen: string[] = [];
@@ -29,7 +34,7 @@ function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
         ensure(
             isRecord(m) &&
                 isRecord(m.packaging) &&
-                m.packaging.policy === (arm === 'E' ? 'hybrid' : 'consolidated') &&
+                m.packaging.policy === packaging &&
                 typeof m.repo_identity === 'string' &&
                 typeof m.branch === 'string' &&
                 digest(m.snapshot_id) &&
@@ -75,7 +80,7 @@ function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
                 files,
             ]),
         );
-        if (arm === 'E') {
+        if (packaging === 'hybrid') {
             const categories = new Set(m.artifacts.map((a: unknown) => (isRecord(a) ? a.category : null)));
             ensure(
                 categories.has('context') &&
@@ -103,7 +108,7 @@ function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
         available += keys.size;
         selected += row.selected.length;
     }
-    ensure(selected > 0 && (arm !== 'A' || available === selected), 'sources');
+    ensure(selected > 0 && (!all || available === selected), 'sources');
     return { available, selected, projects: hashIdentity(chosen.sort()), corpus: hashIdentity([...entries].sort()) };
 }
 
@@ -164,7 +169,7 @@ export function compareContext(input: unknown, read: (p: string) => unknown) {
                     dimensions.every((k) => [null, 'pass', 'fail'].includes(review[k] as string | null)),
                 'review',
             );
-            const coverage = corpus(r.manifests, arm, read);
+            const coverage = contextCorpus(r.manifests, arm === 'E' ? 'hybrid' : 'consolidated', read, arm === 'A');
             ensure(r.available === coverage.available && r.selected === coverage.selected, 'inventory counts');
             return {
                 arm,

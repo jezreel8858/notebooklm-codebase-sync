@@ -54,6 +54,7 @@ export function workflowResult(input: unknown, onChecked?: (receipt: Record<stri
     return result;
 }
 
+import { localContext } from './local-contract.ts';
 const invalidHandoff = (code: Problem) => problem('INVALID_HANDOFF', code);
 const transition = (code: Problem) => problem('INVALID_TRANSITION', code);
 
@@ -97,7 +98,8 @@ function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>)
             ? 'HANDOFF'
             : transition('STAGES_BEFORE_ROUTER');
     }
-    const choice = workflow(route_id, delivery_mode);
+    const variants = localContext in input ? registry.localStages : registry.stages;
+    const choice = workflow(route_id, delivery_mode, variants);
     if (!choice) return problem('INVALID_ROUTE', routeProblem(route_id, delivery_mode) ?? 'ROUTE_UNKNOWN');
     if (operation === 'validate_route') return 'ROUTE';
     if (!Array.isArray(done) || !done.length) return transition('STAGES_REQUIRED');
@@ -106,7 +108,7 @@ function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>)
         if (new Set(names).size !== names.length) return transition('STAGES_ORDER');
     }
     const stages = choice.stage_ids;
-    const identity = (id: string) => (byId ? id : registry.stages[id]!.executor);
+    const identity = (id: string) => (byId ? id : variants[id]!.executor);
     if (choice.requires_review && done.length >= stages.length) {
         if (!stages.every((id, i) => identity(id) === done[i])) return transition('STAGES_ORDER');
         if (!input.review_decision)
@@ -121,7 +123,7 @@ function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>)
     }
     if (done.length > stages.length || !done.every((value: unknown, i: number) => value === identity(stages[i]!)))
         return transition('STAGES_ORDER');
-    const next = registry.stages[stages[done.length]!];
+    const next = variants[stages[done.length]!];
     if (operation === 'evaluate_transition') return next?.executor ?? 'END';
     if (!validHandoff(h)) return invalidHandoff(handoffProblem(h) ?? 'HANDOFF_SHAPE');
     if (!next) return invalidHandoff('STAGES_FINISHED');

@@ -1,3 +1,5 @@
+import { localContext } from './local-contract.ts';
+import { releaseLocalCatalog } from '../src/application/local/catalog.ts';
 import { composition } from './workflow-composition.ts';
 import { contractForTask, taskContracts } from './task-contracts.ts';
 import { createHash } from 'node:crypto';
@@ -100,7 +102,7 @@ function pendingPreparation(result: Fields) {
 export function snapshot(db: DatabaseSync, id: string) {
     const flow = db
         .prepare(
-            'SELECT route_id, delivery_mode, revision, status, composition IS NOT NULL AS pinned FROM investigations WHERE id=?',
+            'SELECT provider, parent_id, route_id, delivery_mode, revision, status, composition IS NOT NULL AS pinned FROM investigations WHERE id=?',
         )
         .get(id);
     if (!flow) return;
@@ -136,6 +138,8 @@ export function snapshot(db: DatabaseSync, id: string) {
         .get(id)?.decision;
     return {
         workflow_id: id,
+        provider: flow.provider ?? 'notebooklm',
+        ...(flow.parent_id && { parent_workflow_id: flow.parent_id }),
         revision: flow.revision,
         route_id: flow.route_id,
         delivery_mode: flow.delivery_mode,
@@ -154,6 +158,7 @@ type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
 export function context(state: Snapshot) {
     const { route_id, delivery_mode, accepted_stages, review_decision } = state;
     return {
+        ...(state.provider === 'local' && { [localContext]: true }),
         route_id,
         delivery_mode,
         ...(state.accepted_stage_ids ? { accepted_stage_ids: state.accepted_stage_ids } : { accepted_stages }),
@@ -171,6 +176,7 @@ export function progress(db: DatabaseSync, id: string, revision: number, check: 
         Date.now(),
         id,
     );
+    if (status === 'END' && state.provider === 'local') releaseLocalCatalog(db, id);
     return { ...state, revision, status };
 }
 
@@ -259,7 +265,7 @@ export function storeReceipt(
         db.prepare('UPDATE investigations SET route_id=?,delivery_mode=?,composition=? WHERE id=?').run(
             route.route_id,
             route.delivery_mode,
-            JSON.stringify(composition(route.route_id, route.delivery_mode)),
+            JSON.stringify(composition(route.route_id, route.delivery_mode, current.provider)),
             id,
         );
         current = snapshot(db, id)!;
@@ -274,9 +280,9 @@ export function storeReceipt(
         const contract = taskContracts[contractForTask(h.task)!]!;
         if (current.status === 'RECOVER_ONLY') ensure(h.task === contract.recover);
         if (current.status === 'RECONCILE_ONLY') ensure(h.task === contract.reconcile);
-        if (contractForTask(h.task) === 'CONSULT')
+        if (contract.requiresPreparation)
             ensure(current.prepared_ref && isDeepStrictEqual(current.prepared_ref, h.payload.prepared_ref));
-        if (contractForTask(h.task) === 'REFINE_PROMPT' && decision === 'COMPLETE')
+        if (['REFINE_PROMPT', 'REFINE_LOCAL_PROMPT'].includes(contractForTask(h.task)!) && decision === 'COMPLETE')
             ensure(result.route_id === current.route_id);
     }
     ensure(
@@ -289,7 +295,7 @@ export function storeReceipt(
         'HISTORY_ORDER',
     );
     const prepared =
-        contractForTask(h.task) === 'REFINE_PROMPT' && decision === 'COMPLETE'
+        ['REFINE_PROMPT', 'REFINE_LOCAL_PROMPT'].includes(contractForTask(h.task)!) && decision === 'COMPLETE'
             ? JSON.stringify(result.prepared_ref)
             : null;
     const checkpoint =

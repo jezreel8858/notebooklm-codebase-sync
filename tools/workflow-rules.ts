@@ -4,17 +4,17 @@ import { isRecord } from '../src/shared/validation.ts';
 import { jiraKey } from './evidence-jira.ts';
 import { registry } from './agent-registry.ts';
 import { taskContracts } from './task-contracts.ts';
-import { isPreparedId } from './consultation-paths.ts';
+import { isReviewId } from './local-contract.ts';
 
 type Fields = Record<string, unknown>;
-export function routeProblem(route: unknown, delivery: unknown) {
+export function routeProblem(route: unknown, delivery: unknown, stages = registry.stages) {
     if (!text(route) || !Object.hasOwn(registry.routes, route)) return 'ROUTE_UNKNOWN';
     if (!text(delivery) || !Object.hasOwn(registry.deliveries, delivery)) return 'DELIVERY_UNKNOWN';
     const choice = registry.routes[route]!,
         mode = registry.deliveries[delivery]!;
     if (!mode.allowed_routes.includes(route)) return 'DELIVERY_INCOMPATIBLE';
     const ids = [registry.entry_stage, ...choice.stages, ...(choice.after_review ?? []), ...mode.stages];
-    if (ids.some((id) => !registry.agents[registry.stages[id]!.executor]!.enabled)) return 'ROUTE_UNAVAILABLE';
+    if (ids.some((id) => !registry.agents[stages[id]!.executor]!.enabled)) return 'ROUTE_UNAVAILABLE';
     return undefined;
 }
 
@@ -23,14 +23,14 @@ export function includesContract(ids: readonly string[], contract: string) {
 }
 
 /** Resolve the declarative route once. Legacy callers see executors, durable callers use IDs. */
-export function workflow(route: unknown, delivery: unknown) {
-    if (routeProblem(route, delivery) || !text(route) || !text(delivery)) return undefined;
+export function workflow(route: unknown, delivery: unknown, stages = registry.stages) {
+    if (routeProblem(route, delivery, stages) || !text(route) || !text(delivery)) return undefined;
     const choice = registry.routes[route]!,
         mode = registry.deliveries[delivery]!;
-    const requires_review = choice.stages.some((id) => taskContracts[registry.stages[id]!.contract]!.review);
+    const requires_review = choice.stages.some((id) => taskContracts[stages[id]!.contract]!.review);
     const stage_ids = [registry.entry_stage, ...choice.stages, ...(requires_review ? [] : mode.stages)];
     const after_review_ids = requires_review ? [...(choice.after_review ?? []), ...mode.stages] : [];
-    const executor = (id: string) => registry.stages[id]!.executor;
+    const executor = (id: string) => stages[id]!.executor;
     return {
         workflow: choice.workflow,
         stage_ids,
@@ -236,21 +236,21 @@ export function validationProblem(payload: Fields, result: Fields): Problem | un
         if (!(key in payload)) continue;
         const source = payload[key];
         if (!isRecord(source)) return key === 'review' ? 'HANDOFF_REVIEW' : 'HANDOFF_REF';
-        if (!text(source.request_id) || !isPreparedId(source.request_id))
+        if (!text(source.request_id) || !isReviewId(source.request_id))
             return key === 'review' ? 'HANDOFF_REVIEW' : 'HANDOFF_REQUEST';
         ids.push(source.request_id);
     }
     if ('request_id' in payload) {
-        if (!text(payload.request_id) || !isPreparedId(payload.request_id)) return 'HANDOFF_VALIDATION_ID';
+        if (!text(payload.request_id) || !isReviewId(payload.request_id)) return 'HANDOFF_VALIDATION_ID';
         ids.push(payload.request_id);
     }
     if ('checkpoint' in payload) {
         const id = text(payload.checkpoint) && payload.checkpoint.split(':')[0];
-        if (!id || !isPreparedId(id)) return 'HANDOFF_CHECKPOINT';
+        if (!id || !isReviewId(id)) return 'HANDOFF_CHECKPOINT';
         ids.push(id);
     }
     if (!ids.length) return 'HANDOFF_VALIDATION_LINK';
-    if (!text(result.request_id) || !isPreparedId(result.request_id) || ids.some((id) => id !== result.request_id))
+    if (!text(result.request_id) || !isReviewId(result.request_id) || ids.some((id) => id !== result.request_id))
         return 'RESULT_REQUEST';
     if ('rounds' in payload) {
         if (!list(payload.rounds)) return 'HANDOFF_ROUNDS';
@@ -262,7 +262,7 @@ export function validationProblem(payload: Fields, result: Fields): Problem | un
                 !isRecord(item.prepared_ref) ||
                 !isRecord(item.review) ||
                 !text(item.review.request_id) ||
-                !isPreparedId(item.review.request_id) ||
+                !isReviewId(item.review.request_id) ||
                 item.review.request_id !== item.prepared_ref.request_id
             )
                 return 'HANDOFF_ROUNDS';

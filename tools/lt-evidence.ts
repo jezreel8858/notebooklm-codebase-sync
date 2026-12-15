@@ -18,7 +18,14 @@ import {
 } from './lt-evidence-core.ts';
 
 import { consultationTargetPolicy, consultationsDirectory, reviewSources } from './consultation-preparation.ts';
-import { implementationRequest, resolveImplementation, loadEvidenceConfig } from './implementation-resolution.ts';
+import { localRequest } from './local-contract.ts';
+import {
+    implementationRequest,
+    resolveImplementation,
+    loadEvidenceConfig,
+    localTasks,
+    reviewManifests,
+} from './implementation-resolution.ts';
 import { implementationCheckout, inspectReserved, CheckoutError } from './implementation-checkout.ts';
 import { digestPattern } from './agent-communication.ts';
 
@@ -41,7 +48,7 @@ async function main(): Promise<void> {
     const [operation, argument, ...extra] = process.argv.slice(2);
     if (operation === '--help' && argument === undefined) {
         console.log(
-            'lt:evidence -- inventory [notebookId] | verify <pedido> | resolve <checkpoint> | plan <pedido> | isolate <pedido> <sha256> --approved | resume|inspect <pedido> <sha256>',
+            'lt:evidence -- inventory [notebookId|checkpoint] | verify <pedido> | resolve <checkpoint> | plan <pedido> | isolate <pedido> <sha256> --approved | resume|inspect <pedido> <sha256>',
         );
         return;
     }
@@ -62,27 +69,51 @@ async function main(): Promise<void> {
         throw new Error('Pedido deve conter checks.');
     }
     const scope = implementation && operation !== 'resolve' ? implementationRequest(requestFile(argument!)) : undefined;
-    const selection = implementation
-        ? reviewSources(consultationsDirectory(projectRoot, false), scope?.checkpoint ?? argument!, sanitize)
-        : undefined;
-    if (selection && !consultationTargetPolicy(process.env).allowedNotebookIds.includes(selection.notebook))
+    const checkpoint =
+        scope?.checkpoint ?? (operation === 'verify' && isRecord(request) ? request.checkpoint : argument);
+    const local = typeof checkpoint === 'string' && localRequest.test(checkpoint.split(':')[0]!);
+    if (
+        operation === 'verify' &&
+        isRecord(request) &&
+        Object.hasOwn(request, 'checkpoint') &&
+        (!local || Object.keys(request).length !== 2)
+    )
+        throw new Error('INVALID_LOCAL_CHECK');
+    const review = local ? (await import('./local-review.ts')).verifyLocalReview(projectRoot, checkpoint) : undefined;
+    const remote =
+        !review && implementation
+            ? reviewSources(consultationsDirectory(projectRoot, false), scope?.checkpoint ?? argument!, sanitize)
+            : undefined;
+    if (remote && !consultationTargetPolicy(process.env).allowedNotebookIds.includes(remote.notebook))
         throw Error('DENIED');
-    const notebookId =
-        selection?.notebook ??
-        (operation === 'inventory' ? argument : isRecord(request) ? request.notebookId : undefined) ??
-        process.env.NOTEBOOK_ID;
-    if (typeof notebookId !== 'string' || !uuid.test(notebookId) || /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(notebookId)) {
+    const notebookId = review
+        ? undefined
+        : (remote?.notebook ??
+          (operation === 'inventory' ? argument : isRecord(request) ? request.notebookId : undefined) ??
+          process.env.NOTEBOOK_ID);
+    if (
+        !review &&
+        (typeof notebookId !== 'string' || !uuid.test(notebookId) || /^0{8}-0{4}-0{4}-0{4}-0{12}$/.test(notebookId))
+    ) {
         throw new Error('Notebook autorizado não identificado; configure NOTEBOOK_ID ou informe UUID.');
     }
-    const { config, tasks } = await loadEvidenceConfig(projectRoot, implementation);
-    const scoped = tasks.filter((task) => task.notebookId === notebookId);
-    if (!scoped.length || scoped.length > 100) throw new Error('Escopo de notebook ausente ou acima de 100 tarefas.');
+    const { config, tasks } = await loadEvidenceConfig(projectRoot, implementation && !review);
+    if (review && fs.realpathSync.native(config.baseDir) !== fs.realpathSync.native(projectRoot))
+        throw Error('LOCAL_ROOT');
+    const scoped = review
+        ? localTasks(review, tasks, config.baseDir)
+        : tasks.filter((task) => task.notebookId === notebookId);
+    if (!scoped.length || scoped.length > 100) throw new Error('Escopo ausente ou acima de 100 tarefas.');
+    const selection = review ?? remote;
+    const identity = review
+        ? { provider: review.provider, scope: review.scope, catalog_id: review.catalog_id }
+        : { notebook_id: notebookId };
     const executable = resolvePipelineExecutable('git', config.runtime.binaries.git, config.baseDir);
     const git = executable ? createGitReader(executable) : () => null;
-    if (selection) {
+    if (selection && (implementation || operation === 'inventory')) {
         const resolved = resolveImplementation(
             selection,
-            loadLocalState(config.runtime.stateFile),
+            review ? undefined : loadLocalState(config.runtime.stateFile),
             scoped,
             config.baseDir,
             git,
@@ -96,7 +127,7 @@ async function main(): Promise<void> {
                 executable,
             };
             output(
-                inspectReserved(context, scope, selection.notebook, extra[0]!, operation, resolved.plan_sha256),
+                inspectReserved(context, scope, review ?? remote!.notebook, extra[0]!, operation, resolved.plan_sha256),
                 true,
                 sanitize,
             );
@@ -107,7 +138,7 @@ async function main(): Promise<void> {
             output(
                 {
                     status: !scope ? 'RESOLUTION' : valid ? 'PLAN_READY' : 'BLOCKED',
-                    notebook_id: notebookId,
+                    ...identity,
                     ...(scope ? { finding_ids: scope.finding_ids, checkpoint: scope.checkpoint } : {}),
                     sources: resolved.sources,
                     plan_sha256: resolved.plan_sha256,
@@ -148,10 +179,16 @@ async function main(): Promise<void> {
             ),
         )
         .map((task) => inspectRepository(config.baseDir, task, git));
-    const results = checks.map((check) => verifyEvidence(repositories, check, git, sanitize));
+    const pins = review ? reviewManifests(review, repositories, config.baseDir) : undefined;
+    const results = checks.map((check) => verifyEvidence(repositories, check, git, sanitize, pins));
     const complete = results.every((result) => result.status === 'MATCHED');
     output(
-        { status: complete ? 'OK' : 'PARCIAL', coordinate_checks: summarizeEvidenceChecks(results), results },
+        {
+            status: complete ? 'OK' : 'PARCIAL',
+            ...(review ? identity : {}),
+            coordinate_checks: summarizeEvidenceChecks(results),
+            results,
+        },
         complete,
         sanitize,
     );
