@@ -308,6 +308,8 @@ export async function loadPipelineConfig(
     }
     const cfg = decodeConfig(interpolateDeep(rawConfig, process.env));
 
+    if (cli.localPackaging && (!cli.skipUpload || cli.publicationTarget))
+        throw new Error('--local-packaging exige --skip-upload sem --publication-target.');
     const target = cli.publicationTarget && publicationTarget(cli.publicationTarget, process.env);
     const configDir = path.dirname(resolvedConfigPath);
     const baseDir = path.resolve(configDir, cfg.baseDir || '.');
@@ -342,7 +344,7 @@ export async function loadPipelineConfig(
         uploadConcurrency: Math.max(1, parseIntSafe(cli.uploadConcurrency ?? cfg.runtime?.uploadConcurrency, 3)),
         maxLogFiles: Math.max(1, parseIntSafe(cfg.runtime?.maxLogFiles, 30)),
         stateFile: path.resolve(baseDir, cfg.runtime?.stateFile || '.pipeline-state.json'),
-        nlm: nlmReadPolicy(cfg.runtime?.nlm),
+        nlm: cli.skipUpload ? nlmReadPolicy(undefined, {}) : nlmReadPolicy(cfg.runtime?.nlm),
         binaries: {
             git: cfg.runtime?.binaries?.git || 'git',
             nlm: cfg.runtime?.binaries?.nlm || 'nlm',
@@ -370,6 +372,7 @@ export async function loadPipelineConfig(
         warnings.push('targetSourceWords é legado e foi ignorado. Os campos limits controlam a divisão das fontes.');
     }
     const expanded: ResolvedTask[] = [];
+    const localGroups = new Map<string, number>();
     // Preserve disambiguated source and clone names even when the other branch belongs to another notebook.
     const slugCount = new Map<string, number>();
 
@@ -415,7 +418,18 @@ export async function loadPipelineConfig(
             slugCount.set(slug, (slugCount.get(slug) ?? 0) + 1);
             const configured = (entry.notebookId || groupNotebookId).trim();
             if (target && configured.toLowerCase() !== target.baseline) continue;
-            const notebookId = target && cli.publicationTarget === 'intelligent' ? target.notebookId : configured;
+            const notebookId =
+                target && cli.publicationTarget === 'intelligent'
+                    ? target.notebookId
+                    : cli.skipUpload && !validNotebookTarget(configured)
+                      ? ''
+                      : configured;
+            if (!notebookId) {
+                const prior = localGroups.get(groupId);
+                if (prior !== undefined && prior !== gIdx)
+                    throw new Error(`Identidade de grupo local duplicada: ${groupId}.`);
+                localGroups.set(groupId, gIdx);
+            }
             const enableCodegraph = cli.skipCodegraph ? false : parseBool(entry.enableCodegraph, groupEnableCg);
             const enableRepomix = cli.skipRepomix ? false : parseBool(entry.enableRepomix, groupEnableRm);
             const enableUpload = cli.skipUpload ? false : parseBool(entry.enableUpload, groupEnableUp);
@@ -431,6 +445,7 @@ export async function loadPipelineConfig(
                 profile,
                 notebookId,
                 ...(target && { packaging: target.packaging }),
+                ...(cli.localPackaging && { packaging: cli.localPackaging }),
                 enableCodegraph,
                 enableRepomix,
                 enableUpload,
@@ -451,10 +466,12 @@ export async function loadPipelineConfig(
                     parseIntSafe(entry.uploadRetryDelayMs ?? group.uploadRetryDelayMs, defaults.uploadRetryDelayMs),
                 ),
                 limits: normalizeLimits(entry.limits, groupLimits),
-                notebookSourceLimit: sourceLimit(
-                    entry.notebookSourceLimit ?? group.notebookSourceLimit ?? defaults.notebookSourceLimit,
-                    `${groupId}/${repoSlug}`,
-                ),
+                notebookSourceLimit: cli.skipUpload
+                    ? 50
+                    : sourceLimit(
+                          entry.notebookSourceLimit ?? group.notebookSourceLimit ?? defaults.notebookSourceLimit,
+                          `${groupId}/${repoSlug}`,
+                      ),
                 moduleRoots: moduleRoots(entry.moduleRoots ?? group.moduleRoots ?? defaults.moduleRoots),
                 integrations: integrationSettings(repoSlug, [
                     cfg.defaults?.integrations,
@@ -476,7 +493,7 @@ export async function loadPipelineConfig(
     const localDirectories = new Set<string>();
     const legacyDirectories = new Map<string, number>();
     for (const task of expanded) {
-        if (task.notebookId) {
+        if (!cli.skipUpload && task.notebookId) {
             const existingLimit = notebookLimits.get(task.notebookId);
             if (existingLimit !== undefined && existingLimit !== task.notebookSourceLimit) {
                 throw new Error(`Capacidades notebookSourceLimit conflitantes para o notebook ${task.notebookId}.`);

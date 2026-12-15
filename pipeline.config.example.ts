@@ -28,6 +28,8 @@ export default defineConfig<ExampleProfile>({
     defaults: {
         branch: '${DEFAULT_BRANCH:-develop}',
         // --publication-target intelligent reutiliza estes projetos. Não duplique grupos.
+        // Sem NOTEBOOK_ID, use --skip-upload. Cada grupo id + ambiente delimita um escopo local.
+        // Com SQLite ativo, --skip-upload --local-packaging hybrid dispensa destino experimental.
         notebookId: '${NOTEBOOK_ID}',
         profile: 'springboot',
         enableCodegraph: true,

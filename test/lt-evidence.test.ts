@@ -1,3 +1,9 @@
+import { localTasks, reviewManifests } from '../tools/implementation-resolution.ts';
+import { localScope } from '../src/domain/integration.ts';
+import { localCatalog, listLocalCatalogs } from '../src/application/local/catalog.ts';
+import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
+import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
+import { generateLocalFixture } from './helpers/local-pipeline.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -449,4 +455,141 @@ test('coordinate verification percent includes mismatches and unavailable checks
         { total: 3, matched: 1, conflicting: 1, unavailable: 1, verification_percent: 100 / 3 },
     );
     assert.equal(summarizeEvidenceChecks([]).verification_percent, null);
+});
+
+test('G12 resolves selected immutable local projects and isolates changes only at the verified Git revision', async (t) => {
+    const base = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'local-review-')));
+    t.after(() => fs.rmSync(base, { recursive: true, force: true }));
+    const workspace = path.join(base, 'workspace'),
+        root = path.join(base, 'isolated');
+    fs.mkdirSync(root);
+    fs.mkdirSync(workspace);
+    initializeWorkflowDb(workspace);
+    const { task, scope, commit, origin, directory } = await generateLocalFixture(workspace, 'hybrid');
+    const catalog = withWorkflowDb(workspace, (db) => localCatalog(db, listLocalCatalogs(db)[0]!.id))!;
+    const review = { provider: 'local' as const, scope, catalog_id: catalog.id, projects: catalog.projects };
+    const project = review.projects[0]!;
+    assert.equal(project.commit, commit);
+    const executable = resolveExecutable('git', base)!;
+    const git = createGitReader(executable);
+    const ctx = { workspace, baseDir: workspace, executable, root };
+    const { tasks } = await loadEvidenceConfig(workspace, false);
+    assert.equal(tasks[0]?.enableUpload, false);
+    assert.deepEqual(
+        localTasks(review, tasks, workspace).map((t) => t.stateKey),
+        [task.stateKey],
+    );
+    assert.deepEqual(localTasks({ ...review, scope: 'another' }, tasks, workspace), []);
+    const req = implementationRequest({
+        checkpoint: 'local-checkpoint',
+        finding_ids: ['A01'],
+        targets: [{ source_id: project.id, head: commit, files: ['orders.ts'], new_files: ['orders.test.ts'] }],
+    });
+    const resolve = () => resolveImplementation(review, undefined, tasks, workspace, git, req);
+    const check = parseEvidenceCheck({
+        repository: origin,
+        id: 'V01',
+        branch: 'develop',
+        path: 'orders.ts',
+        commit,
+        first: 3,
+        last: 3,
+        excerpt: "        if (total < 10) throw new Error('MINIMUM_ORDER');",
+    });
+    const verify = (evidence = check) => {
+        const repo = inspectRepository(workspace, task, git);
+        const pins = reviewManifests(review, [repo], workspace);
+        return verifyEvidence([repo], evidence, git, (s) => s, pins);
+    };
+    assert.equal(verify().status, 'MATCHED');
+    assert.equal(verify({ ...check, snapshotId: 'a'.repeat(64) }).reason, 'REVIEW_REVISION_CHANGED');
+    assert.equal(verify({ ...check, path: 'missing.ts' }).reason, 'FILE_NOT_VERIFIED_IN_MANIFEST');
+    const { plan, plan_sha256: key } = resolve();
+    assert(plan && key && 'provider' in plan && plan.provider === 'local');
+    assert.equal(plan.catalog_id, catalog.id);
+    assert.equal(plan.scope, scope);
+    assert(!('notebook' in plan));
+    assert.equal(plan.targets[0]?.revision_status, 'MATCHED_COMMIT');
+    assert.equal(key, hashIdentity(plan));
+    req.targets[0]!.source_id = 'invented';
+    assert(!resolve().plan);
+    req.targets[0]!.source_id = project.id;
+    const isolated = implementationCheckout(ctx, plan, key, 'isolate');
+    const independent = isolated.repositories[0]!.directory;
+    assert(independent.startsWith(root + path.sep));
+    assert.notEqual(independent, plan.targets[0]?.directory);
+    assert.equal(inspectReserved(ctx, req, review, key, 'resume', key).baseline_status, 'CURRENT');
+    assert.throws(
+        () => inspectReserved(ctx, req, { ...review, scope: 'changed' }, key, 'resume', key),
+        /INVALID_RESERVATION/,
+    );
+    assert.throws(() => inspectReserved(ctx, req, notebookId, key, 'resume', key), /INVALID_RESERVATION/);
+    assert.throws(() => implementationCheckout(ctx, plan, key, 'inspect'), /EMPTY_DIFF/);
+    const filename = path.join(directory, 'manifest.json');
+    const original = fs.readFileSync(filename);
+    const manifest = JSON.parse(original.toString()) as Record<string, unknown>;
+    fs.writeFileSync(filename, JSON.stringify({ ...manifest, profile: 'altered' }));
+    assert(!resolve().plan);
+    assert.equal(verify().reason, 'REVIEW_MANIFEST_UNVERIFIED');
+    fs.writeFileSync(filename, original);
+    const clone = plan.targets[0]!.directory;
+    gitCommand(clone, [
+        '-c',
+        'user.name=Test',
+        '-c',
+        'user.email=test@example.invalid',
+        'commit',
+        '--allow-empty',
+        '-m',
+        'drift',
+    ]);
+    assert.equal(resolve().sources[0]?.revision_status, 'STALE');
+    assert(!resolve().plan);
+    assert.equal(verify().reason, 'REVIEW_REVISION_CHANGED');
+    assert.equal(inspectReserved(ctx, req, review, key, 'resume', null).baseline_status, 'REVALIDATION_REQUIRED');
+});
+
+test('local snapshots without verified commits do not grant G12 even if current file bytes match', async (t) => {
+    const f = await setupImplementation(t);
+    const { head } = f.req.targets[0]!;
+    const profileFingerprint = 'e'.repeat(64);
+    Object.assign(f.manifest, { profile_fingerprint: profileFingerprint });
+    f.save();
+    const id = hashIdentity(f.configured.stateKey);
+    const scope = localScope(f.configured);
+    const review = {
+        provider: 'local' as const,
+        scope,
+        catalog_id: 'd'.repeat(64),
+        projects: [
+            {
+                id,
+                task: id,
+                name: f.configured.sourceName,
+                repo: repository,
+                branch: 'develop',
+                snapshot: snapshotId,
+                generation: generationId,
+                manifest: hashIdentity(f.manifest),
+                profile: f.configured.profile,
+                profileFingerprint,
+                packaging: 'consolidated',
+                coverage: {
+                    code: { enabled: true, included: 1, not_exported: 0 },
+                    graph: { enabled: false as const },
+                    transformations: '',
+                },
+                limitations: [],
+            },
+        ],
+    };
+    const request = implementationRequest({ ...f.req, targets: [{ source_id: id, head, files: ['service.ts'] }] });
+    const local = resolveImplementation(review, undefined, [f.configured], f.ctx.baseDir, f.git, request);
+    assert.equal(local.sources[0]?.revision_status, 'UNVERIFIED');
+    assert(!local.plan);
+    const remote = f.resolve();
+    assert(remote.plan && 'notebook' in remote.plan);
+    assert.deepEqual(Object.keys(remote.plan), ['checkpoint', 'finding_ids', 'targets', 'notebook']);
+    assert.equal(remote.plan_sha256, hashIdentity(remote.plan));
+    assert.equal(remote.plan.targets[0]?.revision_status, 'MATCHED_CONTENT');
 });

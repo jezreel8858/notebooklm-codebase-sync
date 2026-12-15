@@ -73,7 +73,10 @@ function unquote(value: string): string {
  * Carrega arquivo .env sem dependencias externas.
  * Nao sobrescreve variaveis ja definidas no ambiente, salvo se override=true.
  */
-export function loadEnvFile(envPath: string, { override = false }: { override?: boolean } = {}): EnvLoadResult {
+export function loadEnvFile(
+    envPath: string,
+    { override = false, env = process.env }: { override?: boolean; env?: NodeJS.ProcessEnv } = {},
+): EnvLoadResult {
     const resolved = path.resolve(envPath);
     const loadedKeys: string[] = [];
     const secrets: string[] = [];
@@ -99,12 +102,12 @@ export function loadEnvFile(envPath: string, { override = false }: { override?: 
         const rawVal = stripInlineComment(cleaned.slice(eqIdx + 1));
         const value = unquote(rawVal);
 
-        if (override || process.env[key] === undefined) {
-            process.env[key] = value;
+        if (override || env[key] === undefined) {
+            env[key] = value;
             loadedKeys.push(key);
         }
 
-        const currentValue = process.env[key];
+        const currentValue = env[key];
         if (SECRET_KEY_PATTERN.test(key) && !isPublicNlmConfigurationKey(key) && currentValue) {
             secrets.push(currentValue);
         }

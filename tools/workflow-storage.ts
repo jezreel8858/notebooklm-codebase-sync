@@ -1,3 +1,4 @@
+import { listLocalCatalogs } from '../src/application/local/catalog.ts';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { DatabaseSync } from 'node:sqlite';
@@ -10,7 +11,7 @@ import {
     withWorkflowDb,
 } from '../src/infrastructure/persistence/workflow-db.ts';
 import { stateSchema, importPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
-import { compositionMigration, historyMigration, historySchema } from './workflow-schema.ts';
+import { localMigration, compositionMigration, historyMigration, historySchema } from './workflow-schema.ts';
 import { evidenceSchema, importEvidence } from './evidence-storage.ts';
 import { consultationSchema } from './consultation-storage.ts';
 import { importConsultations } from './consultation-import.ts';
@@ -72,7 +73,8 @@ export function initializeWorkflowDb(root: string) {
 export function migrateWorkflowDb(root: string) {
     const upgraded = upgradeWorkflowDb(root, (db, previous) => {
         if (previous === 1) db.exec(historyMigration);
-        db.exec(compositionMigration);
+        if (previous < 3) db.exec(compositionMigration);
+        db.exec(localMigration);
         return overview(db);
     });
     if (!upgraded) return initializeWorkflowDb(root);
@@ -87,6 +89,7 @@ export function storageStatus(root: string) {
             storage: 'sqlite',
             schema: db.prepare('PRAGMA user_version').get()?.user_version,
             counts: overview(db),
+            local_catalogs: listLocalCatalogs(db),
             metrics: db
                 .prepare(
                     `SELECT operation,outcome,count(*) AS samples,

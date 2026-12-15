@@ -1,0 +1,553 @@
+import type { DatabaseSync } from 'node:sqlite';
+import { randomUUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { isRecord } from '../src/shared/validation.ts';
+import { listLocalCatalogs, localCatalog, pinLocalCatalog } from '../src/application/local/catalog.ts';
+import {
+    candidates,
+    oneHop,
+    limits,
+    usage,
+    terms,
+    search,
+    readEvidence,
+    RetrievalError,
+} from '../src/application/local/retrieval.ts';
+import { policy, providerOf, sanitized } from './local-contract.ts';
+import { pinnedStages, stageMatches } from './workflow-composition.ts';
+import { snapshot, type Fields } from './workflow-history.ts';
+import {
+    attempt,
+    canonical,
+    ensure,
+    hash,
+    id,
+    keys,
+    LifecycleError,
+    object,
+    sameContract,
+    storedPacket,
+    text,
+} from './workflow-packet.ts';
+import { finalizeReport, recoverReport, type Preparation, readPreparation } from './local-report.ts';
+
+const str = { type: 'string', minLength: 1 };
+const strings = { type: 'array', items: str };
+const claim = {
+    type: 'object',
+    required: ['text', 'support', 'refs'],
+    additionalProperties: false,
+    properties: { text: str, support: { enum: ['supported', 'inference', 'hypothesis'] }, refs: strings },
+};
+const resultSchema = {
+    type: 'object',
+    additionalProperties: false,
+    required: ['conclusion', 'status', 'evidence', 'findings', 'limitations'],
+    properties: {
+        conclusion: str,
+        status: { enum: ['OK', 'PARCIAL'] },
+        flow: str,
+        diagram: str,
+        limitations: strings,
+        evidence: strings,
+        ...Object.fromEntries(
+            [
+                'findings',
+                'impacts',
+                'business_rules',
+                'data_lineage',
+                'alternatives',
+                'validation',
+                'hypotheses',
+                'recommended_actions',
+            ].map((k) => [k, { type: 'array', items: claim }]),
+        ),
+        relationships: {
+            type: 'array',
+            items: {
+                ...claim,
+                required: [...claim.required, 'source', 'target'],
+                properties: { ...claim.properties, source: str, target: str },
+            },
+        },
+    },
+};
+function tool(name: string, description: string, properties: Fields, required: string[] = [], readOnlyHint = false) {
+    return {
+        name,
+        description,
+        annotations: { readOnlyHint, destructiveHint: false, openWorldHint: false, idempotentHint: true },
+        inputSchema: {
+            type: 'object',
+            required: ['workflow_id', 'handoff_id', ...required],
+            additionalProperties: false,
+            properties: { workflow_id: str, handoff_id: str, ...properties },
+        },
+    };
+}
+export const localTools = [
+    tool(
+        'resolve_local_context',
+        'Resolve sinais autorizados. Confirme uma seleção imutável com catalog_id, projects e method.',
+        {
+            terms: strings,
+            catalog_id: str,
+            projects: strings,
+            method: { enum: ['single', 'root_chat', 'ask_questions'] },
+            page: { type: 'integer', minimum: 0 },
+        },
+        ['terms'],
+    ),
+    tool(
+        'prepare_local_consultation',
+        'Publica pergunta sanitizada e requisitos. Sem novos campos recupera o preparo reservado.',
+        {
+            question: str,
+            mode: str,
+            requirements: strings,
+            diagram_required: { type: 'boolean' },
+            external_facts: {
+                type: 'array',
+                items: {
+                    type: 'object',
+                    properties: { origin: str, text: str },
+                    required: ['origin', 'text'],
+                    additionalProperties: false,
+                },
+            },
+        },
+    ),
+    tool(
+        'search_local_evidence',
+        'Busca focal auditada, debita orçamento. Página inicial zero. Expansão requer justificativa e referência entregue.',
+        { terms: strings, page: { type: 'integer', minimum: 0 }, expand_from: str, justification: str },
+        ['terms'],
+    ),
+    tool(
+        'read_local_evidence',
+        'Entrega trecho não confiável de candidato e registra consumo na tentativa.',
+        { evidence_ref: str },
+        ['evidence_ref'],
+    ),
+    tool(
+        'finalize_local_report',
+        'Valida afirmações e referências entregues. Materializa relatório imutável e devolve receipt.',
+        { result: resultSchema },
+        ['result'],
+    ),
+    tool(
+        'recover_local_report',
+        'Recupera o mesmo relatório e receipt pelo handoff consultivo, sem novo despacho.',
+        {},
+        [],
+        true,
+    ),
+];
+
+export function localStart(root: string, db: DatabaseSync, parent: unknown) {
+    if (parent !== undefined) {
+        id(parent);
+        const prior = snapshot(db, parent);
+        ensure(prior?.checkpoint && prior.review_decision && prior.status === 'END', 'LOCAL_PARENT');
+        return { provider: String(prior.provider), parent };
+    }
+    const { provider } = policy(root);
+    ensure(provider === 'notebooklm' || provider === 'local', 'CONSULTATION_PROVIDER_INVALID');
+    return { provider, parent: null };
+}
+
+function selection(db: DatabaseSync, workflow: string) {
+    return db.prepare('SELECT * FROM local_selection WHERE workflow_id=?').get(workflow);
+}
+function requireAccess(db: DatabaseSync, workflow: string, scopes: string[]) {
+    const row = selection(db, workflow);
+    if (!row) return;
+    ensure(scopes.includes(String(row.scope)), 'LOCAL_SCOPE_DENIED');
+    const catalog = localCatalog(db, String(row.catalog_id));
+    const ids = JSON.parse(String(row.projects)) as string[];
+    const projects = ids.map((id) => catalog.projects.find((p) => p.id === id)!);
+    ensure(catalog.scope === row.scope && projects.length && projects.every(Boolean), 'LOCAL_SELECTION');
+    return { catalog, projects };
+}
+export function checkLocalRead(root: string, db: DatabaseSync, workflow: string, args: Fields) {
+    if (providerOf(db, workflow) !== 'local' || args.review_decision === 'CLOSE') return;
+    requireAccess(db, workflow, policy(root).scopes);
+    const report = db.prepare('SELECT request_id,handoff_id FROM local_reports WHERE workflow_id=?').get(workflow);
+    if (report)
+        recoverReport(root, db, {
+            workflow_id: workflow,
+            handoff_id: String(report.handoff_id),
+            request_id: String(report.request_id),
+            lineage: readPreparation(db, workflow).body.lineage,
+        });
+}
+function receipt(h: Fields, result: Fields) {
+    return {
+        id: h.id,
+        task: h.task,
+        agent: h.to,
+        return_to: h.from,
+        outcome: result.status === 'PARCIAL' ? 'partial' : 'completed',
+        result,
+    };
+}
+const selectionResult = (catalog: string, projects: string[]) => ({
+    provider: 'local',
+    status: 'CATALOG_READY',
+    catalog_id: catalog,
+    projects,
+});
+function preparedResult(h: Fields & { payload: Fields }, prep: Preparation) {
+    return { provider: 'local', status: 'READY', route_id: h.payload.route_id, prepared_ref: prep.ref };
+}
+
+function resolve(
+    db: DatabaseSync,
+    workflow: string,
+    h: Fields & { id: string; payload: Fields },
+    args: Fields,
+    scopes: string[],
+    parent: unknown,
+) {
+    ensure(
+        !h.payload.notebook_id &&
+            !(isRecord(h.payload.scope) && h.payload.scope.notebook_id) &&
+            !/\b(?:no|via|ao|use|usar|consulte|consultar)\s+(?:o\s+)?notebooklm\b/i.test(String(h.payload.request)),
+        'LOCAL_REMOTE_REQUIRED',
+    );
+    const input = terms(args.terms);
+    const scope = isRecord(h.payload.scope) ? h.payload.scope : {};
+    const options = listLocalCatalogs(db).filter(
+        (c) => scopes.includes(c.scope) && (!text(scope.environment) || scope.environment === c.environment),
+    );
+    const page = Number(args.page ?? 0);
+    ensure(Number.isSafeInteger(page) && page >= 0, 'LOCAL_PAGE');
+    const current = selection(db, workflow);
+    const prior = typeof parent === 'string' ? selection(db, parent) : undefined;
+    const fixed = current ?? prior;
+    const chosen = args.catalog_id ?? fixed?.catalog_id ?? (options.length === 1 ? options[0]!.id : undefined);
+    if (!chosen) {
+        ensure(options.length, 'LOCAL_SCOPE_DENIED');
+        return {
+            status: 'NEEDS_SELECTION',
+            catalogs: options.slice(page * 12, page * 12 + 12),
+            more: options.length > page * 12 + 12,
+        };
+    }
+    ensure(
+        typeof chosen === 'string' && (fixed ? fixed.catalog_id === chosen : options.some((c) => c.id === chosen)),
+        'LOCAL_CATALOG',
+    );
+    const catalog = localCatalog(db, chosen);
+    ensure(
+        scopes.includes(catalog.scope) && (!text(scope.environment) || scope.environment === catalog.environment),
+        'LOCAL_SCOPE_DENIED',
+    );
+    const { entries, seeds } = fixed ? { entries: catalog.projects, seeds: [] } : candidates(db, catalog, input);
+    const request = args.projects;
+    if (!request && !fixed)
+        return {
+            status: 'NEEDS_SELECTION',
+            catalog_id: chosen,
+            scope: catalog.scope,
+            environment: catalog.environment,
+            partial: catalog.partial,
+            unavailable: catalog.unavailable.length,
+            projects: entries.slice(page * 8, page * 8 + 8),
+            more: entries.length > page * 8 + 8,
+            recommended: seeds.length === 1 ? [seeds[0]!.id] : [],
+        };
+    const ids = request ?? (JSON.parse(String(fixed!.projects)) as unknown);
+    ensure(
+        Array.isArray(ids) &&
+            ids.length &&
+            ids.length <= limits.projects &&
+            new Set(ids).size === ids.length &&
+            ids.every((id) => entries.some((p) => p.id === id)),
+        'LOCAL_PROJECT',
+    );
+    const method = args.method ?? fixed?.method;
+    if (!fixed) {
+        ensure(
+            (method === 'single' &&
+                options.length === 1 &&
+                seeds.length === 1 &&
+                ids.length === 1 &&
+                seeds[0]!.id === ids[0]) ||
+                (method === 'root_chat' && text(h.payload.user_answer)) ||
+                method === 'ask_questions',
+            'LOCAL_SELECTION_REQUIRED',
+        );
+    }
+    const selected =
+        fixed || (Array.isArray(scope.repositories) && scope.repositories.length)
+            ? { ids: ids as string[], gaps: [] }
+            : oneHop(catalog, ids as string[]);
+    ensure(!fixed || JSON.stringify(selected.ids) === fixed.projects, 'LOCAL_SELECTION');
+    const projects = selected.ids.map((id) => catalog.projects.find((p) => p.id === id)!);
+    if (Array.isArray(scope.repositories) && scope.repositories.length) {
+        const allowed = scope.repositories;
+        ensure(
+            projects.every((p) => allowed.includes(p.repo) || allowed.includes(p.name) || allowed.includes(p.id)),
+            'LOCAL_PROJECT',
+        );
+    }
+    if (text(scope.revision)) {
+        const revision = scope.revision;
+        ensure(
+            projects.every((p) => p.commit?.startsWith(revision) || p.branch === revision || p.snapshot === revision),
+            'LOCAL_REVISION',
+        );
+    }
+    pinLocalCatalog(db, workflow, chosen, selected.ids);
+    if (!current)
+        db.prepare('INSERT INTO local_selection VALUES (?,?,?,?,?,?)').run(
+            workflow,
+            chosen,
+            catalog.scope,
+            JSON.stringify(selected.ids),
+            String(method),
+            h.id,
+        );
+    const result = selectionResult(chosen, selected.ids);
+    return {
+        ...result,
+        gaps: selected.gaps,
+        partial: catalog.partial,
+        environment: catalog.environment,
+        ...(h.task === 'SELECT_LOCAL_CONTEXT' && { receipt: receipt(h, result) }),
+    };
+}
+function prepare(
+    db: DatabaseSync,
+    workflow: string,
+    h: Fields & { id: string; payload: Fields },
+    args: Fields,
+    bound: NonNullable<ReturnType<typeof requireAccess>>,
+    parent: unknown,
+    sanitize: (s: string) => string,
+) {
+    const { catalog, projects } = bound;
+    const prior = typeof parent === 'string' ? readPreparation(db, parent) : undefined;
+    const existing = db.prepare('SELECT 1 FROM local_preparations WHERE workflow_id=?').get(workflow);
+    if (!existing || Object.keys(args).length > 2) {
+        ensure(
+            h.task === 'REFINE_LOCAL_PROMPT' &&
+                text(args.question) &&
+                args.question.length <= 8000 &&
+                text(args.mode) &&
+                args.mode.length <= 64 &&
+                Array.isArray(args.requirements) &&
+                args.requirements.length <= 40 &&
+                args.requirements.every(text) &&
+                typeof args.diagram_required === 'boolean',
+            'LOCAL_PREPARATION',
+        );
+        const external = args.external_facts ?? [];
+        ensure(
+            Array.isArray(external) &&
+                external.length <= 20 &&
+                external.every((f) => isRecord(f) && text(f.origin) && text(f.text) && Object.keys(f).length === 2),
+            'LOCAL_FACTS',
+        );
+        const output = isRecord(h.payload.output_requirements) ? h.payload.output_requirements : {};
+        const body = {
+            provider: 'local',
+            workflow_id: workflow,
+            handoff_id: h.id,
+            question: args.question,
+            mode: args.mode,
+            requirements: args.requirements,
+            objective: h.payload.objective ?? null,
+            original_request: h.payload.request,
+            output,
+            clarifications: h.payload.clarification_history,
+            diagram_required:
+                args.diagram_required || text(output.diagram_type) || String(output.format).toLowerCase() === 'mermaid',
+            external_facts: external,
+            catalog_id: catalog.id,
+            scope: catalog.scope,
+            environment: catalog.environment,
+            partial: catalog.partial,
+            unavailable: catalog.unavailable.length,
+            projects,
+            budget: limits,
+            lineage: prior?.body.lineage ?? workflow,
+            parent_request_id: prior?.ref.request_id ?? null,
+        };
+        const encoded = canonical(body);
+        ensure(Buffer.byteLength(encoded) <= 32768 && sanitized(body, sanitize), 'LOCAL_SENSITIVE');
+        if (existing) ensure(readPreparation(db, workflow).ref.sha256 === hash(body), 'LOCAL_PREPARATION_CONFLICT');
+        else
+            db.prepare('INSERT INTO local_preparations VALUES(?,?,?,?,?,?)').run(
+                workflow,
+                h.id,
+                'local-' + randomUUID(),
+                encoded,
+                hash(body),
+                body.lineage,
+            );
+    }
+    const prep = readPreparation(db, workflow);
+    ensure(
+        (h.task === 'REFINE_LOCAL_PROMPT' && prep.ref.source_receipt_id === h.id) ||
+            (h.task === 'CONSULT_ARTIFACTS' && isDeepStrictEqual(h.payload.prepared_ref, prep.ref)),
+        'LOCAL_ATTEMPT',
+    );
+    return {
+        preparation: prep.body,
+        prepared_ref: prep.ref,
+        usage: usage(db, prep.body.lineage),
+        ...(h.task === 'REFINE_LOCAL_PROMPT' && { receipt: receipt(h, preparedResult(h, prep)) }),
+    };
+}
+function linked(db: DatabaseSync, workflow: string, handoff: unknown) {
+    return !!db
+        .prepare(
+            `SELECT 1 FROM local_preparations WHERE workflow_id=? AND handoff_id=?
+ UNION ALL SELECT 1 FROM local_reports WHERE workflow_id=? AND handoff_id=?
+ UNION ALL SELECT 1 FROM local_operations WHERE workflow_id=? AND handoff_id=?
+ UNION ALL SELECT 1 FROM local_selection WHERE workflow_id=? AND handoff_id=?`,
+        )
+        .get(
+            workflow,
+            String(handoff),
+            workflow,
+            String(handoff),
+            workflow,
+            String(handoff),
+            workflow,
+            String(handoff),
+        );
+}
+export function preventLostWork(db: DatabaseSync, workflow: string, row: Fields, args: Fields) {
+    if (args.disposition === 'not_run') ensure(!linked(db, workflow, row.handoff_id), 'WORKFLOW_EFFECT_UNCERTAIN');
+}
+
+export function verifyLocalReceipt(
+    db: DatabaseSync,
+    workflow: string,
+    h: Fields & { id: string; payload: Fields },
+    submitted: Fields,
+    decision: string,
+) {
+    if (!['REFINE_LOCAL_PROMPT', 'CONSULT_ARTIFACTS', 'SELECT_LOCAL_CONTEXT'].includes(String(h.task))) return;
+    if (decision === 'WAIT_FOR_ANSWER' || decision === 'STOP') {
+        ensure(
+            !db
+                .prepare(
+                    'SELECT 1 FROM local_preparations WHERE workflow_id=? AND handoff_id=? UNION ALL SELECT 1 FROM local_reports WHERE workflow_id=? AND handoff_id=?',
+                )
+                .get(workflow, h.id, workflow, h.id),
+            'LOCAL_RESULT_EXISTS',
+        );
+        return;
+    }
+    const selected = selection(db, workflow);
+    ensure(selected, 'LOCAL_SELECTION');
+    let expected: Fields;
+    if (h.task === 'SELECT_LOCAL_CONTEXT')
+        expected = selectionResult(String(selected.catalog_id), JSON.parse(String(selected.projects)) as string[]);
+    else if (h.task === 'REFINE_LOCAL_PROMPT') expected = preparedResult(h, readPreparation(db, workflow));
+    else {
+        const stored = db
+            .prepare('SELECT result,digest FROM local_reports WHERE workflow_id=? AND handoff_id=?')
+            .get(workflow, h.id);
+        ensure(stored && hash(object(stored.result)) === stored.digest, 'LOCAL_REPORT_REQUIRED');
+        expected = object(stored.result);
+    }
+    ensure(isDeepStrictEqual(receipt(h, expected), submitted), 'LOCAL_RECEIPT');
+}
+
+export function localAction(root: string, db: DatabaseSync, name: string, workflow: string, args: Fields): Fields {
+    try {
+        keys(args, Object.keys(localTools.find((t) => t.name === name)!.inputSchema.properties));
+        sameContract(db, workflow);
+        const state = snapshot(db, workflow)!;
+        ensure(state.provider === 'local', 'LOCAL_PROVIDER');
+        const { row, handoff: h } = attempt(db, workflow, args.handoff_id);
+        const recovering = name === 'recover_local_report';
+        const ready = row.status === 'RESERVED' || row.status === 'UNCERTAIN';
+        if (!recovering || ready) {
+            const stage = pinnedStages(db, workflow)[state.accepted_stages.length];
+            ensure(
+                ready &&
+                    row.revision === state.revision &&
+                    stage &&
+                    stage.id === row.stage_id &&
+                    stageMatches(stage, row.agent, row.task),
+                'LOCAL_ATTEMPT',
+            );
+        } else ensure(['RESULT_READY', 'COMPLETED'].includes(String(row.status)), 'LOCAL_ATTEMPT');
+        storedPacket(db, workflow, row, h);
+        const { scopes, sanitize } = policy(root);
+        const bound = requireAccess(db, workflow, scopes);
+        function reply(data: Fields) {
+            return { decision: 'LOCAL_RESULT', can_dispatch: false, ...data };
+        }
+        if (name === 'resolve_local_context') {
+            ensure(
+                row.status === 'RESERVED' && ['SELECT_LOCAL_CONTEXT', 'REFINE_LOCAL_PROMPT'].includes(String(h.task)),
+                'LOCAL_PHASE',
+            );
+            return reply(resolve(db, workflow, h, args, scopes, state.parent_workflow_id));
+        }
+        ensure(bound, 'LOCAL_SELECTION');
+        if (name === 'prepare_local_consultation') {
+            ensure(row.status === 'RESERVED' || Object.keys(args).length === 2, 'LOCAL_ATTEMPT');
+            return reply(prepare(db, workflow, h, args, bound, state.parent_workflow_id, sanitize));
+        }
+        ensure(h.task === 'CONSULT_ARTIFACTS', 'LOCAL_PHASE');
+        const prep = readPreparation(db, workflow);
+        ensure(
+            isDeepStrictEqual(prep.ref, h.payload.prepared_ref) &&
+                prep.body.catalog_id === bound.catalog.id &&
+                isDeepStrictEqual(prep.body.projects, bound.projects),
+            'LOCAL_PREPARATION',
+        );
+        const ctx = {
+            ...bound,
+            attempt: {
+                workflow_id: workflow,
+                handoff_id: h.id,
+                request_id: prep.ref.request_id,
+                lineage: prep.body.lineage,
+            },
+        };
+        if (recovering) {
+            const recovered = recoverReport(root, db, ctx.attempt);
+            return reply({ markdown: recovered.markdown, receipt: receipt(h, recovered.result) });
+        }
+        if (name === 'finalize_local_report') {
+            ensure(
+                row.status === 'RESERVED' ||
+                    db.prepare('SELECT 1 FROM local_reports WHERE workflow_id=?').get(workflow),
+                'LOCAL_ATTEMPT',
+            );
+            const result = finalizeReport(root, db, ctx, prep, args.result, sanitize);
+            return reply({ receipt: receipt(h, result) });
+        }
+        ensure(!db.prepare('SELECT 1 FROM local_reports WHERE workflow_id=?').get(workflow), 'LOCAL_RESULT_EXISTS');
+        ensure(row.status === 'RESERVED', 'LOCAL_ATTEMPT');
+        const result =
+            name === 'search_local_evidence'
+                ? search(db, root, ctx, args.terms, args.page ?? 0, args.expand_from, args.justification)
+                : readEvidence(db, root, ctx, args.evidence_ref, sanitize);
+        return reply({ ...result, usage: usage(db, prep.body.lineage) });
+    } catch (error) {
+        if (error instanceof LifecycleError) throw error;
+        if (error instanceof RetrievalError && error.message.endsWith('_BUDGET'))
+            return {
+                decision: 'INVALID_WORKFLOW',
+                workflow_error: error.message,
+                can_dispatch: false,
+                coverage: 'incomplete',
+                gaps: [error.message],
+                next_step:
+                    'Respeite o limite acumulado. Indique as lacunas em resultado parcial ou bloqueado. Não reinicie a investigação.',
+            };
+        if (error instanceof RetrievalError || (error instanceof Error && /^LOCAL_[A-Z_]+$/.test(error.message)))
+            throw new LifecycleError(error.message);
+        throw new LifecycleError('LOCAL_INTEGRITY');
+    }
+}

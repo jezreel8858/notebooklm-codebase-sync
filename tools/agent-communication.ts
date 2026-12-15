@@ -1,3 +1,4 @@
+import { localExchange } from './local-contract.ts';
 import { registry as agentCatalog, agentTasks } from './agent-registry.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
@@ -546,6 +547,10 @@ function exchange(h: unknown, r: unknown, accepted?: ReadonlyMap<string, unknown
     const p = h.payload;
     // Recovery and publication tasks share the same domain guards as the original stage.
     switch (contract) {
+        case 'CONSULT_ARTIFACTS':
+        case 'SELECT_LOCAL_CONTEXT':
+        case 'REFINE_LOCAL_PROMPT':
+            return localExchange(h, r, pendingAnswers);
         case 'CONSULT': {
             const issue = consultationProblem(h);
             if (issue || !isRecord(p.prepared_ref)) return invalidReceipt(issue ?? 'HANDOFF_REF');

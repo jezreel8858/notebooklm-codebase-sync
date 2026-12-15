@@ -235,6 +235,18 @@ export function projectReceipt(contract: string, receipt: Fields, origin?: strin
                 'limitations',
             ]),
         };
+    if (source === 'CONSULT_ARTIFACTS')
+        return {
+            ...receipt,
+            result: pick(receipt.result, [
+                ...consultation,
+                'provider',
+                'configured_model',
+                'observed_model',
+                'verification',
+                'coverage',
+            ]),
+        };
     if (source === 'CONSULT' && contract !== 'CONSULT')
         return {
             ...receipt,
@@ -286,7 +298,7 @@ export function packet(
                 ? intake
                 : pick(
                       intake,
-                      contract === 'CONSULT'
+                      taskContracts[contract]!.requiresPreparation
                           ? ['constraints', 'limitations']
                           : [
                                 'request',

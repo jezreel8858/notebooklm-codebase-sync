@@ -212,6 +212,12 @@ antes de publicar. Se o Git direto também falhar, confira o acesso e o GCM com 
 mesmo executável configurado na pipeline. Não desative a validação TLS nem altere
 as políticas corporativas para contornar falhas de autenticação.
 
+## Consulta de artefatos locais
+
+Com [SQLite ativo](docs/workflow-storage.md), execute `npm start -- --skip-upload --local-packaging consolidated` ou use `hybrid`. Confira os IDs de escopo com `node tools/workflow-storage.ts status`. Autorize explicitamente os escopos em `CONSULT_LOCAL_ALLOWED_SCOPES` e configure `CONSULTATION_PROVIDER=local` para novas investigações. Consulte o [guia do Artifact Consultant](docs/local-artifact-intelligence.md) para geração sem notebook, recuperação, validação e exemplo até G11.
+
+NotebookLM continua padrão. A escolha do provedor consultivo não controla upload. O perfil local solicita MAI Code 2 ao Copilot. A inferência pode enviar os trechos autorizados ao host remoto. Consulte o [benchmark comparativo](eval/providers/README.md) antes de avaliar qualidade ou custos.
+
 ## Integração com o NotebookLM
 
 A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
@@ -485,6 +491,8 @@ Os comandos antigos `node pipeline.js`, `node setup.js` e `node tools/score-note
 | `--skip-git` | Pula `clone`, `fetch` e `reset`. Exige que a cópia local do projeto já exista em `repos/`. |
 | `--skip-codegraph` | Pula a geração e exportação do grafo de dependências. |
 | `--skip-repomix` | Pula a geração e divisão do arquivo Markdown do código-fonte. |
+| `--local-packaging consolidated` ou `hybrid` | Seleciona o formato local com `--skip-upload` e SQLite ativo. |
+| `--adopt-local` | Registra uma geração já confirmada pelo estado confiável de uma única tarefa com `--skip-upload`. |
 | `--skip-upload` | Gera os artefatos localmente sem enviá-los ao NotebookLM. |
 | `--verbose` | Exibe em tempo real no terminal toda a saída dos comandos externos. |
 | `-h, --help` | Exibe a ajuda completa no terminal. |
@@ -720,7 +728,7 @@ O fingerprint do gerador conserva os módulos que podem alterar os artefatos, ex
 
 O catálogo fica em `repos/.integrations/<conjunto>/catalog.json` e o recibo local da publicação em `publication.json`. Esses JSON não são enviados ao notebook. As integrações entram no Markdown do próprio projeto e contam nos mesmos limites de palavras, bytes e transporte. Não há fonte adicional por protocolo, diretório ou integração.
 
-A confirmação e a recuperação continuam organizadas por projeto, com retomada de pendências e preservação das fontes antigas até confirmar as novas. As fontes podem ficar visíveis progressivamente durante o envio; não existe transação remota envolvendo todos os projetos. O recibo só marca `complete: true` quando todas as publicações participantes estão confirmadas e nenhum projeto do conjunto ficou indisponível. Execuções filtradas, projetos com análise desabilitada, falhas de preparação e `--skip-upload` mantêm esse recibo parcial ou local. Consulte o estado e os logs antes de concluir que todas as revisões referenciadas já chegaram ao notebook.
+A confirmação e a recuperação continuam organizadas por projeto, com retomada de pendências e preservação das fontes antigas até confirmar as novas. As fontes podem ficar visíveis progressivamente durante o envio; não existe transação remota envolvendo todos os projetos. O recibo só marca `complete: true` quando todas as publicações participantes estão confirmadas e nenhum projeto do conjunto ficou indisponível. Execuções filtradas, projetos com análise desabilitada, ou falhas de preparação podem deixar esse recibo parcial. A geração com `--skip-upload` preserva os recibos de publicação remota e usa um catálogo próprio no SQLite. Consulte o estado e os logs antes de concluir que todas as revisões referenciadas já chegaram ao notebook.
 
 Se a sincronização de um projeto falhar, a pipeline registra a falha e preserva as fontes anteriores desse projeto. Os demais podem concluir com cobertura explicitamente parcial. Uma cópia antiga do projeto que falhou não é usada para declarar que a sincronização foi concluída. Falhas e interrupções ficam visíveis nos resultados por projeto e no recibo do conjunto.
 
@@ -803,7 +811,7 @@ A [decisão arquitetural](docs/agent-architecture.md) descreve os contratos, as 
 
 Para manter as instruções, edite os gatilhos no perfil e os recortes em [prefetch.yaml](.github/agents/prefetch.yaml). Rode `npm run agent:prefetch:generate` e `npm run agent:prefetch:check` e versione os [mapas derivados](docs/agent-registry.md#mapas-derivados). A [leitura alternativa](docs/context-mode.md#leitura-alternativa) é restrita a indisponibilidade técnica comprovada.
 
-Antes de retomar uma base SQLite anterior ao schema 3, siga a [migração local](docs/workflow-storage.md).
+Antes de retomar uma base SQLite anterior ao schema 4, siga a [migração local](docs/workflow-storage.md).
 
 O workspace oferece `agent-root` como entrada consultiva padrão, `agent-router` para triagem sem discovery, `source-discovery` para coleta focal de fontes externas (Jira atualmente), `prompt-engineer` para refinamento e publicação local validada antes de nova consulta e `notebooklm-consultant` para submissão/recuperação por referência (ID, SHA-256 e recibo de origem). O [catálogo](.github/agents/catalog.yaml) define as rotas; a raiz executa delegações planas e recebe recibos compactos. As regras globais ficam em [AGENTS.md](AGENTS.md); cada perfil define Pre-fetch essencial e condicional, com referências carregadas por papel/fase. A descoberta externa só integra a rota quando necessária. Consulte [papéis e roteamento](docs/agent-orchestration.md). O helper aguarda a resposta do NotebookLM com prazo limitado e reserva local. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Drafts, preparações, reservas e resultados ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
 

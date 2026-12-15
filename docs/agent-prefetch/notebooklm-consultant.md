@@ -2,18 +2,18 @@
 
 Gerado por `npm run agent:prefetch:generate`. Não edite. Uso restrito a G05.
 
-Bundle `consultant` · SHA-256 do plano `d8e3eb735de4ead3dda0e3a91acaeda21326cfb52a0760f4e26d7363a91c1895`
+Bundle `consultant` · SHA-256 do plano `4b215cc81a617415d84cc9174ee2c97c16623c4da01b3f50ab5583b67c092a10`
 
 Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre os corpos UTF-8 concatenados (linha vazia vira um espaço, LF após cada linha).
 
 ## PFinicio
 
-- `AGENTS.md` · 1-12, 13-18 · integral · `f3e153fb178ae0e8c087b97138f2522330865c74c4aaab8cb7af4ad434636306`
+- `AGENTS.md` · 1-12, 13-18 · integral · `166aebd70430df1261c628a7b0eaed8ed1f32c059d17f09ebe341f9bbc8431d9`
 - `.github/skills/context-mode-usage/SKILL.md` · 1-19 · integral · `b8926b3d6849e137623cfaba26a957d576fa5e23ac151e4d8397e9cdc8462d3a`
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-16, 51-68, 93-102 · início / `Identidade e limites` / `Contexto e retorno do especialista` / `Vínculo nos helpers de consulta` · `893643689c3d23761d36705b7cb8d0e4ebce963080ecb1998005f2cbf917db03`
+- `docs/workflow-lifecycle.md` · 1-18, 53-70, 97-108 · início / `Identidade e limites` / `Contexto e retorno do especialista` / `Vínculo nos helpers de consulta` · `791abc7338ec66a2d011778692c297dfc73a47cbadf22e0953a7519796889e1c`
 
 ## PFcomum
 
@@ -26,11 +26,11 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFevidencias
 
-- `.github/skills/evidence-preparation/SKILL.md` · 1-9, 32-34 · início / `Consulta e recuperação` · `242d5454bc21c27a44864a434c608e10e0b819c482f461ff471bf9bb2d7e09b6`
+- `.github/skills/evidence-preparation/SKILL.md` · 1-11, 34-36 · início / `Consulta e recuperação` · `f2ad5f335243766663c1d86fbafe5554ce0eda6b7ff01e3d4d453fd6d23ad3eb`
 
 ## PFretorno
 
-- `.github/skills/notebook-grounding/references/response-contract.md` · 1-6, 39-109, 110-116, 117-122 · início / `Recibo do notebooklm-consultant para agent-root` · `549b30d8ce45efe2f7db27c84dd31e5fa99778e410e5c5cbccfe11885801a834`
+- `.github/skills/notebook-grounding/references/response-contract.md` · 1-6, 39-110, 111-122, 123-128 · início / `Recibo do notebooklm-consultant para agent-root` / `Conteúdo analítico por modo` / `Verificações do NotebookLM` · `0f7dc1b0797d1c6996cfce8a314b119945545a27a1e48048905189aa2a64c98c`
 - `.github/skills/notebook-terminal/SKILL.md` · 43-47, 48-49 · `Conferência do resultado` · `5a8633e1098425177ee8efb2314161ae49e16373e6d3bbf2fc9cbb33d5e7962f`
 
 ## PFresposta

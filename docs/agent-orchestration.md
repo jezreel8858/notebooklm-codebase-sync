@@ -19,6 +19,7 @@ Adotamos esses princípios, com adaptação ao domínio consultivo. Não copiamo
 | source-discovery | Coleta externa focal e intake/evidências. | Claude Haiku 5.5 |
 | prompt-engineer | Delimita Problem Space, elicita decisões humanas materiais e consolida pergunta para a consulta. | GPT-6.1 Terra |
 | notebooklm-consultant | Consulta única com question exata e recibo. | Claude Haiku 5.5 |
+| artifact-consultant | Investigação focal por referências verificadas no catálogo local. | MAI Code 2 |
 | lt-code-validator | Contraprovas no código, solução/plano verificáveis. | GPT-6.2 Sol |
 | code-implementer | Correção, testes e publicação autorizada da revisão conferida. | GPT-6.2 Sol |
 | code-reviewer | Revisão independente dos commits em leitura. | GPT-6.2 Sol |
@@ -35,7 +36,8 @@ Usuário → agent-root
          │← route_id + delivery_mode + output_requirements + motivo/lacunas
          ├→ etapas de uma rota consultiva com entrega opcional
          │    DISCOVER (quando previsto)
-         │    REFINE_PROMPT → CONSULT (prepared_ref READY, uma submissão)
+         │    REFINE_PROMPT → CONSULT (NotebookLM)
+         │    ou REFINE_LOCAL_PROMPT → CONSULT_ARTIFACTS (catálogo local)
          │    → raiz de origem apresenta Markdown → aguarda decisão humana
          │    VALIDATE_CODE (quando autorizado em LT)
          │    AUTHOR_DELIVERABLE (se entrega documental ou Jira)
@@ -44,7 +46,7 @@ Usuário → agent-root
          └→ conclusão
 ```
 
-O [catálogo](../.github/agents/catalog.yaml) é a referência canônica de slugs, papéis, caminhos, contratos e sequências. O [protocolo de orquestração](../.github/skills/agent-orchestration/SKILL.md) define briefing, precedência de seleção, recibo de rota, avanço, continuidade e falhas. No catálogo v3, `stages` contém os vínculos das etapas. A rota e a modalidade referenciam seus IDs. Se o contrato exige avaliação humana, o serviço retém `after_review` e a entrega até G11. Consulte [entregáveis técnicos](technical-deliverables.md) para os contratos de escrita. Nem root nem router precisam varrer diretórios, ler todos os perfis ou buscar dados do domínio para descobrir o agente adequado. Toda demanda nova começa na etapa `routing`, vinculada a agent-router, inclusive em DIRECT e rotas terminais. Use a ferramenta nativa e o ID canônico; não exija um inventário prévio de agentes para tentar a chamada. A seleção efetiva e o retorno devem ser conferidos conforme o [handoff comum](../.github/skills/agent-orchestration/references/handoff.md). Um slug registrado não é autorização de acesso.
+O [catálogo](../.github/agents/catalog.yaml) é a referência canônica de slugs, papéis, caminhos, contratos e sequências. O [protocolo de orquestração](../.github/skills/agent-orchestration/SKILL.md) define briefing, precedência de seleção, recibo de rota, avanço, continuidade e falhas. No catálogo v3, `stages` contém os vínculos das etapas e `local_stages` as variantes para o provedor local. A rota e a modalidade referenciam seus IDs. Se o contrato exige avaliação humana, o serviço retém `after_review` e a entrega até G11. Consulte [entregáveis técnicos](technical-deliverables.md) para os contratos de escrita. Nem root nem router precisam varrer diretórios, ler todos os perfis ou buscar dados do domínio para descobrir o agente adequado. Toda demanda nova começa na etapa `routing`, vinculada a agent-router, inclusive em DIRECT e rotas terminais. Use a ferramenta nativa e o ID canônico; não exija um inventário prévio de agentes para tentar a chamada. A seleção efetiva e o retorno devem ser conferidos conforme o [handoff comum](../.github/skills/agent-orchestration/references/handoff.md). Um slug registrado não é autorização de acesso.
 
 Exemplos: leitura de print Jira → SUPPORT_EXTERNAL; explicação de fluxo já delimitado → SUPPORT_NOTEBOOK; investigação técnica com evidências de chamado → SUPPORT_EXTERNAL_NOTEBOOK; solução técnica com ou sem coleta externa → LT_EXTERNAL_NOTEBOOK ou LT_NOTEBOOK. DIRECT não exige investigação e pode despachar entrega; lacuna, manutenção e fonte não suportada são terminais, somente CHAT. As sequências e os gatilhos normativos estão no catálogo e na skill, não neste resumo.
 
@@ -64,13 +66,15 @@ Para trocar um executor, registre o perfil com o contrato e o workflow compatív
 
 Toda resposta, inclusive parcial ou recuperada, volta à raiz que iniciou a consulta. A raiz mostra o link para o Markdown autocontido e reproduz a resposta no chat quando couber. O estado AWAITING_USER_DECISION interrompe a sequência antes da validação e de qualquer entrega adicional. A resposta continua consultiva. A validação independente permanece obrigatória para emitir uma solução LT validada.
 
-O Markdown das novas preparações mostra a integridade da captura, a estrutura dos registros do modo, a rastreabilidade dos IDs E e a validação no código ainda pendente. Por exemplo, **95% · 19/20 referências E resolvidas** significa que 19 dos 20 IDs citados têm uma declaração única com descrição na mesma linha. Mesmo 100% pode acompanhar uma hipótese contraditória. A verificação da hipótese depende de análise independente.
+No [provedor local](local-artifact-intelligence.md), a raiz usa `recover_local_report` e apresenta o Markdown exato. O vínculo entre citações e evidências entregues é verificável. A leitura pela ferramenta não comprova interpretação pelo modelo. No NotebookLM, o Markdown das novas preparações mostra a integridade da captura, a estrutura dos registros do modo, a rastreabilidade dos IDs E e a validação no código ainda pendente. Por exemplo, **95% · 19/20 referências E resolvidas** significa que 19 dos 20 IDs citados têm uma declaração única com descrição na mesma linha. Mesmo 100% pode acompanhar uma hipótese contraditória. A verificação da hipótese depende de análise independente.
 
 Cada rodada tem seus próprios denominadores. Um esclarecimento em texto livre sem registros V1 fica com a estrutura não verificada. Sem IDs E citados, o relatório omite o percentual. O índice `project-prepared` mantém os detalhes e a verificação de sintaxe Mermaid separada. O helper fixa `reportVersion: 2` na preparação publicada. Preparações anteriores mantêm o Markdown e os hashes originais, inclusive quando usadas como origem de novas rodadas.
 
-Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova ao NotebookLM recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação explícita de uma solução apresentada segue [IMPLEMENTATION](implementation.md). A manutenção da própria pipeline permanece separada.
+Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação explícita de uma solução apresentada segue [IMPLEMENTATION](implementation.md). A manutenção da própria pipeline permanece separada.
 
 ## Perguntas complementares
+
+No provedor local, mantenha o catálogo, gerações e orçamento vinculados à investigação. Uma troca de provedor exige investigação independente. O exemplo e os procedimentos de notebook a seguir aplicam-se ao NotebookLM.
 
 Depois da análise de um bug, peça “Aprofunde no NotebookLM a hipótese A03 da primeira rodada e identifique as tabelas envolvidas”. Em seguida você pode pedir “Considere também este log” e, após avaliar o retorno, “Valide no código as hipóteses das três rodadas”. Uma explicação do relatório já recebido, sua recuperação ou uma validação local dispensam outra consulta. Se o sentido de “continue” for incerto, a raiz pergunta qual ação você deseja.
 
@@ -115,7 +119,7 @@ Entregue o relatório ao desenvolvedor para avaliação. O recibo mantém `retur
 
 ## Protocolo operacional e handoff
 
-Os dez perfis seguem a [estrutura comum](agent-registry.md#perfil-e-manutenção). No durável a raiz segue a próxima ação do controlador. O handoff comum define correlação e envelopes. Os contratos de domínio entram na fase pertinente. A [decisão arquitetural](agent-architecture.md#decisão-sobre-as-instruções) registra o que permanece visível ao modelo. A adaptação se baseia também no [protocolo da raiz do Deep Agents](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-root.agent.md) e no [contrato de despacho](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/references/dispatch-runtime.md), sem importar controlador, manifests ou gates daquele projeto.
+Os onze perfis seguem a [estrutura comum](agent-registry.md#perfil-e-manutenção). No durável a raiz segue a próxima ação do controlador. O handoff comum define correlação e envelopes. Os contratos de domínio entram na fase pertinente. A [decisão arquitetural](agent-architecture.md#decisão-sobre-as-instruções) registra o que permanece visível ao modelo. A adaptação se baseia também no [protocolo da raiz do Deep Agents](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/agents/agent-root.agent.md) e no [contrato de despacho](https://github.com/jezreel8858/deep-agents-copilot/blob/ab30431b01811ccad950d9d4353a7385629ba4c9/.github/skills/agent-contracts/references/dispatch-runtime.md), sem importar controlador, manifests ou gates daquele projeto.
 
 ### Verificador local do fluxo
 
@@ -169,15 +173,17 @@ No ciclo durável, a raiz envia o context_ref reservado. O especialista lê o ha
 
 Se o Jira já trouxe o sintoma e a expectativa, uma descoberta parcial pode sustentar a preparação da consulta. A raiz verifica o retorno e registra as limitações na mesma tentativa. Se o texto só mencionar uma imagem que contém a única evidência do erro, a raiz solicita o dado que falta. O [contrato de descoberta](../.github/skills/source-discovery/references/receipt.md#decisão-de-suficiência) separa essas situações e mantém a contagem de chamadas. Um defeito de formato nunca justifica repetir uma leitura ou um efeito.
 
-O [handoff comum](../.github/skills/agent-orchestration/references/handoff.md) correlaciona id, origem, destinatário, task e payload com receipt.id, agent, return_to, task, outcome e result. O resultado de domínio mantém seus status e identificadores; o envelope não é prova de execução. O [protocolo de execução](../.github/skills/agent-orchestration/references/execution.md) exige resultado aceito antes de avançar. No ciclo durável, a sessão conserva IDs, revisão, resumo e decisões humanas; o serviço guarda o contexto recuperável. Em pendência, preserve o vínculo e a fase. O journal de consulta continua sendo a autoridade de submissão, sem outro journal paralelo.
+O [handoff comum](../.github/skills/agent-orchestration/references/handoff.md) correlaciona id, origem, destinatário, task e payload com receipt.id, agent, return_to, task, outcome e result. O resultado de domínio mantém seus status e identificadores; o envelope não é prova de execução. O [protocolo de execução](../.github/skills/agent-orchestration/references/execution.md) exige resultado aceito antes de avançar. No ciclo durável, a sessão conserva IDs, revisão, resumo e decisões humanas; o serviço guarda o contexto recuperável. Em pendência, preserve o vínculo e a fase. Para NotebookLM o journal de consulta continua sendo a autoridade de submissão, sem outro journal paralelo.
 
-Exemplo: "Quero o Mermaid sequencial do login do frontend sistema-x, integrações, backend e banco." A rota esperada é SUPPORT_NOTEBOOK/CHAT, com agent-router → prompt-engineer → notebooklm-consultant, todos despachados pela raiz. O router preserva o tipo sequenceDiagram e os alvos como pistas; o prompt-engineer pede rastreamento/evidência por elo, não pede ao usuário o nome da tabela a descobrir. O consultor preserva diagrama/passos e referências; a raiz formata a entrega, rotulando elos não demonstrados. Se o usuário pedir arquivo .md, a modalidade muda; se pedir solução técnica validada, a rota LT mantém o validador. Não faça Jira por padrão.
+Exemplo: "Quero o Mermaid sequencial do login do frontend sistema-x, integrações, backend e banco." A rota esperada é SUPPORT_NOTEBOOK/CHAT, com agent-router → prompt-engineer → consultor do provedor fixado, todos despachados pela raiz. O router preserva o tipo sequenceDiagram e os alvos como pistas; o prompt-engineer pede rastreamento/evidência por elo, não pede ao usuário o nome da tabela a descobrir. O consultor preserva diagrama/passos e referências; a raiz formata a entrega, rotulando elos não demonstrados. Se o usuário pedir arquivo .md, a modalidade muda; se pedir solução técnica validada, a rota LT mantém o validador. Não faça Jira por padrão.
 
 ## Seleção por investigação
 
 A [decisão de arquitetura sobre contexto inteligente](intelligent-context.md#decisão-de-arquitetura) mantém descoberta e expansão no serviço local. O prompt-engineer interpreta o pedido na etapa existente. O workflow verifica a tentativa e conserva a decisão. O consultor continua operando a referência autorizada.
 
-Para listar ou escolher o contexto sem fazer uma consulta, peça ao agent-root “Liste os notebooks disponíveis”. O router seleciona NOTEBOOK_CATALOG e a raiz despacha SELECT_CONTEXT ao prompt-engineer, com entrega CHAT. A decisão vale para a próxima investigação indicada. Em rotas com consulta, REFINE_PROMPT inclui a [escolha de notebook e fontes](notebook-selection.md) após a descoberta pertinente. O consultor recebe apenas prepared_ref. Uma seleção nunca autoriza publicação ou execução de etapas após G11.
+No provedor local, `SELECT_LOCAL_CONTEXT` é a variante de seleção sem consulta. Com pergunta, `REFINE_LOCAL_PROMPT` delimita o objetivo, resolve o contexto e solicita a escolha humana em caso de ambiguidade. O agente entrega uma referência imutável. A [skill de consulta local](../.github/skills/artifact-grounding/SKILL.md) descreve essa preparação e o procedimento do consultor. Se precisar de uma operação exclusiva do NotebookLM, abra investigação própria com esse provedor.
+
+No NotebookLM, para listar ou escolher o contexto sem fazer uma consulta, peça ao agent-root “Liste os notebooks disponíveis”. O router seleciona NOTEBOOK_CATALOG e a raiz despacha SELECT_CONTEXT ao prompt-engineer, com entrega CHAT. A decisão vale para a próxima investigação indicada. Em rotas com consulta, REFINE_PROMPT inclui a [escolha de notebook e fontes](notebook-selection.md) após a descoberta pertinente. O consultor recebe apenas prepared_ref. Uma seleção nunca autoriza publicação ou execução de etapas após G11.
 
 ## Preparação da pergunta
 
@@ -195,6 +201,7 @@ Três níveis: (1) regras globais, metadados e identificação do papel; (2) per
 | agent-router | Núcleo, catálogo, referência de triagem | Nenhuma investigação do domínio. |
 | source-discovery | Skill e recibo de descoberta | Skill da fonte antes do acesso; intake LT quando necessário; mídia só quando pertinente. |
 | prompt-engineer | Entrada, destino e recibo do contrato de prompt | Seleção e recuperação têm recortes próprios. REFINE_PROMPT carrega elicitação, depois grounding e publicação se aplicáveis. `ctx_execute` somente para catalog-page de fontes. |
+| artifact-consultant | Limites, vínculo e contrato durável | Evidências focais, parecer ou recuperação da mesma tentativa conforme o [mapa](agent-prefetch/artifact-consultant.md). |
 | notebooklm-consultant | Procedimento de terminal (contrato do consumidor) | Antes de normalizar: contrato/política de evidências e extensão LT; Context Mode: seleção antes da leitura de resultado utilizável/validado, com readPreparedResult para projeção volumosa. Não carrega contrato de autoria. |
 | lt-code-validator | Validação local e seleção de Context Mode antes da investigação | Solução, contrato de parecer e riscos pertinentes antes da entrega. |
 | code-implementer | Execução vinculada, isolamento e entrega | Orientações do projeto após a resolução. |

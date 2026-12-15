@@ -193,7 +193,8 @@ function resumeAnswer(db: DatabaseSync, workflowId: string, last: unknown, suppl
     const result = object(row.receipt).result;
     ensure(
         isRecord(result) &&
-            (row.task === 'REFINE_PROMPT' || (row.task === 'SELECT_CONTEXT' && result.status === 'NEEDS_SELECTION')) &&
+            (['REFINE_PROMPT', 'REFINE_LOCAL_PROMPT', 'SELECT_LOCAL_CONTEXT'].includes(String(row.task)) ||
+                (row.task === 'SELECT_CONTEXT' && result.status === 'NEEDS_SELECTION')) &&
             (!('handoff_id' in supplied) || supplied.handoff_id === handoff.id),
         'WORKFLOW_ANSWER_REQUIRED',
     );
@@ -244,7 +245,10 @@ function refinementPayload(db: DatabaseSync, state: NonNullable<ReturnType<typeo
     if (state.status === 'WAIT_FOR_ANSWER') {
         // resumeAnswer has already checked the prefix, catalog and originating question.
         history = (payload.clarification_history ?? []) as unknown[];
-    } else if (state.last?.task === 'REFINE_PROMPT') {
+    } else if (
+        state.last &&
+        ['REFINE_PROMPT', 'REFINE_LOCAL_PROMPT', 'SELECT_LOCAL_CONTEXT'].includes(String(state.last.task))
+    ) {
         const { row, handoff } = attempt(db, state.workflow_id, state.last.handoff_id);
         const result = object(row.receipt).result;
         const prior = pendingAnswers(handoff, isRecord(result) ? result : {});
@@ -373,7 +377,8 @@ export function prepareInput(db: DatabaseSync, state: State, stage: Stage, args:
             'WORKFLOW_SCOPE',
         );
     let payload = stagePayload(stage.contract, base, routed, supplied);
-    if (task === 'REFINE_PROMPT') payload = refinementPayload(db, state, payload);
+    if (task === 'REFINE_PROMPT' || task === 'REFINE_LOCAL_PROMPT' || task === 'SELECT_LOCAL_CONTEXT')
+        payload = refinementPayload(db, state, payload);
     if (task === 'IMPLEMENT' || (task === 'REVIEW_IMPLEMENTATION' && state.route_id !== 'IMPLEMENTATION_REVIEW'))
         bindCodeStage(db, workflowId, task, payload);
     if (task === 'RECOVER_PREPARATION') {
@@ -400,6 +405,16 @@ export function prepareInput(db: DatabaseSync, state: State, stage: Stage, args:
         for (const field of Object.keys(supplied))
             ensure(isDeepStrictEqual(supplied[field], originalPayload[field]), 'WORKFLOW_SCOPE');
         payload = originalPayload;
+    }
+    if (stage.contract === 'CONSULT_ARTIFACTS') {
+        keys(supplied, []);
+        ensure(isRecord(state.prepared_ref), 'WORKFLOW_PREPARATION_REQUIRED');
+        payload = { prepared_ref: state.prepared_ref };
+    }
+    if (state.provider === 'local' && task === 'VALIDATE_CODE' && state.checkpoint) {
+        ensure(!('checkpoint' in supplied) || supplied.checkpoint === state.checkpoint, 'WORKFLOW_SCOPE');
+        payload.checkpoint = state.checkpoint;
+        payload.prepared_ref = state.prepared_ref;
     }
     if (stage.contract === 'CONSULT') {
         ensure(state.prepared_ref, 'WORKFLOW_PREPARATION_REQUIRED');
