@@ -278,8 +278,13 @@ function reserveConsultation(
 const previousContract = '3bbad617c611ac46723bdfb3976373834175d474309385b69fce359316117169';
 const requestedDiagram = { format: 'mermaid', diagram_type: 'sequenceDiagram', requirements: ['Descrever o fluxo.'] };
 
-for (const delivery_mode of ['MARKDOWN_FILE', 'JIRA_DRAFT']) {
-    test(`G11 DELIVER preserves the analytical consultation for ${delivery_mode} authorship`, async (t) => {
+const pr60Contract = 'e91daa2648e55d9653b89731a10d34210a47dbf223d9200cb5d9dfd03efa5f5a';
+for (const [delivery_mode, previous] of [
+    ['MARKDOWN_FILE', previousContract],
+    ['JIRA_DRAFT', 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852'],
+    ['MARKDOWN_FILE', pr60Contract],
+] as const) {
+    test(`G11 DELIVER preserves the analytical consultation for ${delivery_mode} authorship from ${previous.slice(0, 7)}`, async (t) => {
         const f = beforePreparation(t, scope, scope, { delivery_mode, output_requirements: requestedDiagram });
         const { rpc, accept, root, directory } = f;
         const { consultation, consultant, ref, remote } = reserveConsultation(f, f.prompt, f.publish());
@@ -379,30 +384,28 @@ for (const delivery_mode of ['MARKDOWN_FILE', 'JIRA_DRAFT']) {
         assert.equal(next(docs).workflow_error, 'WORKFLOW_ATTEMPT_ACTIVE');
 
         // The old seven-field view included the raw answer. Only its original reservation may use that digest.
-        const legacy = structuredClone(context);
-        consultInput(legacy).result = {
-            status: facts.status,
-            review,
-            evidence,
-            limitations,
-            answer: raw,
-            report_ref: review.report,
-            prepared_ref: ref,
-        };
-        const previous =
-            delivery_mode === 'MARKDOWN_FILE'
-                ? previousContract
-                : 'c430b4879362b40504fdea666d2db750560dc90b60318013dec7764bfcfd4852';
-        withWorkflowDb(root, (db) =>
-            db
-                .prepare('UPDATE workflow_attempts SET projection_sha256=? WHERE workflow_id=? AND handoff_id=?')
-                .run(hash(legacy), workflow_id, author.handoff_id),
-        );
-        assert.equal(read().workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+        const historical = structuredClone(context);
+        if (previous !== pr60Contract) {
+            consultInput(historical).result = {
+                status: facts.status,
+                review,
+                evidence,
+                limitations,
+                answer: raw,
+                report_ref: review.report,
+                prepared_ref: ref,
+            };
+            withWorkflowDb(root, (db) =>
+                db
+                    .prepare('UPDATE workflow_attempts SET projection_sha256=? WHERE workflow_id=? AND handoff_id=?')
+                    .run(hash(historical), workflow_id, author.handoff_id),
+            );
+            assert.equal(read().workflow_error, 'WORKFLOW_CONTEXT_INVALID');
+        }
         withWorkflowDb(root, (db) =>
             db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run(previous, workflow_id),
         );
-        assert.deepEqual(read().context, legacy);
+        assert.deepEqual(read().context, historical);
         const resumed = rpc('resume_workflow', { workflow_id });
         assert.equal(resumed.can_dispatch, false);
         const upgraded = rpc('prepare_workflow', object(resumed.contract_upgrade));
@@ -412,7 +415,7 @@ for (const delivery_mode of ['MARKDOWN_FILE', 'JIRA_DRAFT']) {
         assert.deepEqual(object(upgraded.history).prepared_ref, ref);
         const inspected = read();
         assert.equal(inspected.attempt_status, 'UNCERTAIN');
-        assert.deepEqual(inspected.context, legacy);
+        assert.deepEqual(inspected.context, historical);
         assert.equal(next(upgraded).workflow_error, 'WORKFLOW_ATTEMPT_ACTIVE');
         assert.equal(calls, 1);
         withWorkflowDb(root, (db) =>

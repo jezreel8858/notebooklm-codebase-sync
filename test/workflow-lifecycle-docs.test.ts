@@ -31,7 +31,7 @@ test('workflow mutation and context tools follow the declared root and specialis
         for (const eol of ['\n', '\r\n']) {
             const text = profile.replace(/\r?\n/g, eol);
             const prefetch = text.split(/\r?\n## Pre-fetch\r?\n/)[1]?.split(/\r?\n## /)[0];
-            assert(prefetch?.includes('`docs/workflow-lifecycle.md` — PFduravel'), agent);
+            assert(prefetch?.includes('- `PFduravel` — '), agent);
         }
     }
 });

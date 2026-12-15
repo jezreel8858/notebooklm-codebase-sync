@@ -6,10 +6,11 @@ import { projectRoot } from '../src/shared/project-root.ts';
 import { prefetchPlan, readInstruction, registry } from './agent-registry.ts';
 
 // Keep numbered blocks together in ctx_batch, which ranks paragraphs out of order.
-export function agentContext(agent: string, phase: string): string {
+export function resolvePhase(agent: string, phase: string) {
     const role = Object.hasOwn(registry.agents, agent) && registry.agents[agent]!.enabled && agent;
-    if (!role || typeof phase !== 'string') throw new Error('Invalid agent or phase');
-    const blocks: string[] = [];
+    // Empty plan values mark excluded sections and must never be selectable.
+    if (!role || typeof phase !== 'string' || !phase) throw new Error('Invalid agent or phase');
+    const blocks: { file: string; start: number; end: number; body: string }[] = [];
     for (const [file, plan] of Object.entries(prefetchPlan(role))) {
         if (!Object.values(plan).includes(phase)) continue;
         const text = readInstruction(projectRoot, file).replaceAll('\r\n', '\n').trimEnd();
@@ -26,7 +27,7 @@ export function agentContext(agent: string, phase: string): string {
         let body = '';
         let bodyBytes = 0;
         function flush(end: number) {
-            if (body.trim()) blocks.push(`${file}:${start}-${end}\n${body}`);
+            if (body.trim()) blocks.push({ file, start, end, body });
             body = '';
             bodyBytes = 0;
         }
@@ -58,10 +59,17 @@ export function agentContext(agent: string, phase: string): string {
     }
     if (!blocks.length) throw new Error('Invalid or empty phase');
     const output = blocks
-        .map((block, i) => `${phase} ${i + 1}/${blocks.length} ${role} ${block}${phase} FIM ${i + 1}`)
+        .map(
+            ({ file, start, end, body }, i) =>
+                `${phase} ${i + 1}/${blocks.length} ${role} ${file}:${start}-${end}\n${body}${phase} FIM ${i + 1}`,
+        )
         .join('\n\n');
     if (blocks.length > 20 || Buffer.byteLength(output) > 15 * 1024) throw new Error('Oversized instruction batch');
-    return output;
+    return { blocks, output };
+}
+
+export function agentContext(agent: string, phase: string): string {
+    return resolvePhase(agent, phase).output;
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

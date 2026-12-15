@@ -4,7 +4,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
-import { registry, loadRegistry, prefetchFile, readInstruction } from '../tools/agent-registry.ts';
+import { createHash } from 'node:crypto';
+import { verifiedPrefetchMap } from '../tools/agent-prefetch.ts';
+import {
+    registry,
+    loadRegistry,
+    prefetchFile,
+    prefetchPlan,
+    readPrefetchMap,
+    readInstruction,
+} from '../tools/agent-registry.ts';
 import { taskContracts } from '../tools/task-contracts.ts';
 import { routeProblem } from '../tools/workflow-rules.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
@@ -19,20 +28,73 @@ const rootContext = (key: string) => agentContext('agent-root', key);
 const { agents } = parse(read('.github/agents/catalog.yaml')) as { agents: Record<string, { profile: string }> };
 const profiles = Object.entries(agents).map(([id, { profile }]) => {
     const text = read(profile);
-    const prefetch = text.split('\n## Pre-fetch\n')[1]!.split('\n## ')[0]!;
-    return {
-        id,
-        text,
-        phases: new Set(text.match(/\bPF[a-z]+\b/g)),
-        files: new Set(Array.from(prefetch.matchAll(/^- `([^`]+)`/gm), (m) => m[1]!)),
-    };
+    const plan = prefetchPlan(id);
+    const phases = new Set(Object.values(plan).flatMap(Object.values).filter(Boolean));
+    return { id, text, plan, phases, files: new Set(Object.keys(plan)) };
 });
 const keys = new Set(profiles.flatMap((p) => [...p.phases]));
+const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
+
+test('0a09e19 frontmatter and ordered file, section and phase assignments are preserved', () => {
+    // Independent snapshot of the original ten bindings. Review intentional changes against that revision.
+    const risk = '.github/skills/lt-solution-design/references/risk-checklist.md';
+    const snapshot = profiles.map(({ id, text, plan }) => {
+        const original = { ...plan };
+        if (id === 'lt-code-validator') {
+            assert.deepEqual(Object.entries(original[risk]!), [['', 'PFdesenho']]);
+            delete original[risk];
+        }
+        return [id, sha256(text.split('---\n')[1]!), sha256(JSON.stringify(original))];
+    });
+    assert.equal(snapshot.length, 10);
+    assert.equal(keys.size, 71);
+    assert.equal(
+        profiles.reduce((n, p) => n + p.phases.size, 0),
+        134,
+    );
+    assert.equal(new Set(profiles.flatMap((p) => [...p.files])).size, 45);
+    assert.equal(sha256(JSON.stringify(snapshot)), '815e5882cc3639bb0cf6e1258205edbae56e205739da052dc9bf38e9e044849a');
+});
+
+test('mapped Markdown references exist without granting the reader a different role', () => {
+    const sources = new Set(profiles.flatMap(({ files }) => [...files]));
+    for (const file of sources) {
+        if (!file.endsWith('.md')) continue;
+        for (const [, reference] of read(file).matchAll(/\[[^\]\n]*\]\(([^\s)#]+\.md)(?:#[^)]*)?\)/g)) {
+            if (reference!.includes('://')) continue;
+            const target = path.posix.join(path.posix.dirname(file), reference!);
+            assert(!target.startsWith('../') && !path.isAbsolute(target), file);
+            if (target.startsWith('.github/skills/')) assert(sources.has(target), file + ' -> ' + target);
+            else assert(fs.statSync(path.join(projectRoot, target)).isFile(), file + ' -> ' + target);
+        }
+    }
+    const validator = 'lt-code-validator';
+    assert.match(agentContext(validator, 'PFparecer'), /PFdesenho.*risk-checklist\.md/);
+    assert.match(agentContext(validator, 'PFdesenho'), /## Entrega ao LT[\s\S]*# Checklist de qualidade proporcional/);
+    assert.doesNotMatch(agentContext(validator, 'PFparecer'), /# Checklist de qualidade proporcional/);
+    assert.doesNotMatch(rootContext('PFlt'), /# Checklist de qualidade proporcional/);
+    assert.doesNotMatch(rootContext('PFentrega'), /## APPLY|## Autorização da prévia/);
+    assert.match(agentContext('docs-engineer', 'PFcomum'), /delivery-contract\.md:/);
+    assert.match(agentContext('jira-publisher', 'PFcomum'), /publication-contract\.md:/);
+});
 
 for (const { id, text, phases, files } of profiles) {
     test(`${id} loads only its own phases in complete, disjoint batches from declared sources`, () => {
-        assert(text.includes(`{"commands":["node tools/agent-context.ts ${id} PFinicio"],"queries":["PFinicio"]}`));
+        const section = text.split('\n## Pre-fetch\n')[1]!.split('\n## ')[0]!;
+        const triggers = [...section.matchAll(/^- `(PF[a-z][a-z0-9]*)` — \S/gm)].map((m) => m[1]!);
+        assert.equal(triggers.length, phases.size, id);
+        assert.deepEqual(new Set(triggers), phases);
+        assert.deepEqual(new Set(text.match(/\bPF[a-z][a-z0-9]*\b/g)), phases);
+        assert.deepEqual(section.match(/\.github\/skills\/[\w./-]+\.md/g), [
+            '.github/skills/context-mode-usage/SKILL.md',
+        ]);
+        assert.deepEqual(text.match(/docs\/agent-prefetch\/[\w-]+\.md/g), ['docs/agent-prefetch/' + id + '.md']);
+        assert.deepEqual(
+            [...text.matchAll(/node tools\/agent-context\.ts (\S+) (\S+?)`/g)].map((m) => m.slice(1)),
+            [[id, 'PFinicio']],
+        );
         const loaded = new Set<string>();
+        assert.throws(() => agentContext(id, ''), /Invalid agent or phase/);
         for (const key of keys)
             if (!phases.has(key)) assert.throws(() => agentContext(id, key), /Invalid or empty phase/, key);
         const seen = new Set<string>();
@@ -71,11 +133,8 @@ for (const { id, text, phases, files } of profiles) {
                 }
             }
         }
-        if (id !== 'agent-root') {
-            assert.deepEqual(loaded, files);
-            return;
-        }
-        for (const file of files) assert(loaded.has(file), file);
+        assert.deepEqual(loaded, files);
+        if (id !== 'agent-root') return;
         for (const name of ['execution', 'continuity']) {
             const file = `.github/skills/agent-orchestration/references/${name}.md`;
             for (const [i, line] of read(file).split('\n').entries()) {
@@ -88,6 +147,11 @@ for (const { id, text, phases, files } of profiles) {
 test('activation, triage and the Jira route keep gates while deferring unrelated procedures', () => {
     const start = ['PFinicio', 'PFcomum', 'PFrota'].map(rootContext).join('\n');
     assert.match(start, /Router First/);
+    assert.match(rootContext('PFcomum'), /ciclo durável segue PFduravel/);
+    assert.match(
+        read('.github/agents/agent-root.agent.md'),
+        /Mesmo com COMPLETE.*pedido integral.*PFfalha sem reclassificar/,
+    );
     assert.match(start, /entry_stage: routing/);
     assert.match(start, /validate_handoff/);
     assert.doesNotMatch(start, /## (Conferência da triagem|Handoffs de domínio|Outras continuidades|Preparação)/);
@@ -205,6 +269,7 @@ function fixture(t: TestContext) {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'agent-context-'));
     t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
     for (const file of [
+        'tools/agent-prefetch.ts',
         'tools/agent-context.ts',
         'tools/agent-registry.ts',
         'tools/task-contracts.ts',
@@ -245,6 +310,7 @@ test('CLI refuses paths, extra arguments and incomplete sources without partial 
         ['agent-root', 'PFretomar'],
         ['agent-root', 'PFinicio'],
         ['agent-router', 'PFretomar'],
+        ['agent-router', ''],
     ]) {
         const rejected = run(...args);
         assert.equal(rejected.status, 1);
@@ -394,6 +460,8 @@ test('a same-size change while the descriptor is open invalidates the bytes alre
 
 test('a phase opens only the requested sources and fails closed on the second read', (t) => {
     const opened = t.mock.method(fs, 'openSync');
+    assert.throws(() => agentContext('agent-router', ''), /Invalid agent or phase/);
+    assert.equal(opened.mock.calls.length, 0);
     const first = rootContext('PFinicio');
     assert.deepEqual(
         opened.mock.calls.map((call) => call.arguments[0]),
@@ -430,6 +498,7 @@ test('disabled bindings affect only dependent routes and cannot be fetched', (t)
         assert.equal(routeProblem('SUPPORT_EXTERNAL', 'CHAT'), undefined);
         assert.equal(routeProblem('LT_REVIEW', 'CHAT'), undefined);
         assert.throws(() => agentContext('notebooklm-consultant', 'PFconsulta'));
+        assert.throws(() => verifiedPrefetchMap('notebooklm-consultant'), /Disabled agent/);
     } finally {
         registry.agents['notebooklm-consultant'] = before;
     }
@@ -484,6 +553,12 @@ test('an alternative CONSULT executor inherits its full pre-fetch and a new phas
             'alternate-consultant .github/',
         ),
     );
+    mapCommand(dir, 'generate');
+    const map = fs.readFileSync(path.join(dir, 'docs/agent-prefetch/alternate-consultant.md'), 'utf8');
+    assert.match(map, /^# alternate-consultant\n/);
+    assert.match(map, /## PFconsulta/);
+    assert.match(map, /## PFextra[\s\S]*extra\.md. · 2-3/);
+    assert.doesNotMatch(map, /Conteúdo focal/);
     const extra = run('PFextra');
     assert.equal(extra.status, 0, extra.stderr);
     assert.match(extra.stdout, /Conteúdo focal/);
@@ -511,4 +586,171 @@ test('an alternative CONSULT executor inherits its full pre-fetch and a new phas
     const oversized = run('PFextra');
     assert.equal(oversized.status, 1);
     assert.equal(oversized.stdout, '');
+});
+
+test('verified fallback ranges reconstruct every authorized batch by literal lines, with no extra sections', () => {
+    for (const { id, phases } of profiles) {
+        const map = verifiedPrefetchMap(id);
+        assert.deepEqual(map.phases, phases);
+        assert.deepEqual(
+            [...map.content.matchAll(/^## (\w+)$/gm)].map((m) => m[1]),
+            [...phases],
+        );
+        for (const phase of phases) {
+            const section = map.content.split('\n## ' + phase + '\n')[1]!.split('\n## ')[0]!;
+            const blocks: string[] = [];
+            for (const [, file, ranges, hash] of section.matchAll(
+                /^- `([^`]+)` · ([\d, -]+) · .* · `([\da-f]{64})`$/gm,
+            )) {
+                const source = read(file!).split('\n');
+                let slice = '';
+                for (const range of ranges!.split(', ')) {
+                    const [start, end] = range.split('-').map(Number);
+                    assert(start && end && end >= start && end <= source.length);
+                    const body = source
+                        .slice(start - 1, end)
+                        .map((line) => (line || ' ') + '\n')
+                        .join('');
+                    slice += body;
+                    blocks.push(file + ':' + range + '\n' + body);
+                }
+                assert.equal(sha256(slice), hash, file);
+            }
+            const batch = blocks
+                .map((b, i) => `${phase} ${i + 1}/${blocks.length} ${id} ${b}${phase} FIM ${i + 1}`)
+                .join('\n\n');
+            assert.equal(batch, agentContext(id, phase));
+        }
+    }
+    const map = verifiedPrefetchMap('agent-root').content;
+    assert.doesNotMatch(map, /## PFcatalogo|`Agentes`|\.agent\.md|workflow_id|handoff_id|\.pipeline-runtime/);
+    assert.throws(() => readInstruction(projectRoot, 'docs/agent-prefetch/agent-root.md'), /UNSAFE_PATH/);
+    assert.throws(() => readPrefetchMap(projectRoot, '../agent-root'), /UNSAFE_PATH/);
+});
+
+test('technical unavailability, a residual gap and a security denial have different reading limits', () => {
+    const start = rootContext('PFinicio');
+    assert.match(start, /indisponibilidade técnica comprovada.*perfil habilitado/);
+    assert.match(start, /ctx_search.*source.*linhas faltantes/);
+    assert.match(start, /read_file.*lacuna residual delimitada/);
+    assert.match(start, /nunca todo o arquivo parcialmente mapeado/);
+    assert.match(
+        start,
+        /Pare em erro desconhecido da CLI, negativa, redirecionamento, divergência.*lacuna obrigatória/,
+    );
+    assert.match(start, /Sem instrução obrigatória, bloqueie a fase/);
+    const durable = agentContext('code-reviewer', 'PFduravel');
+    assert.match(durable, /submit_workflow_result[\s\S]*result_ref/);
+    assert.doesNotMatch(durable, /## Execução pela raiz/);
+});
+
+function mapCommand(dir: string, mode: 'check' | 'generate', ok = true) {
+    const result = spawnSync(process.execPath, ['tools/agent-prefetch.ts', mode], { cwd: dir, encoding: 'utf8' });
+    assert.equal(result.status, ok ? 0 : 1, result.stderr);
+    if (!ok) assert.equal(result.stdout, '');
+}
+
+test('generation is deterministic, check is read-only and maps never replace a rejected or missing input', (t) => {
+    const dir = fixture(t);
+    const folder = path.join(dir, 'docs/agent-prefetch');
+    const file = path.join(folder, 'agent-root.md');
+    mapCommand(dir, 'check', false);
+    assert(!fs.existsSync(folder));
+    mapCommand(dir, 'generate');
+    const snapshot = () =>
+        fs
+            .readdirSync(folder)
+            .sort()
+            .map((name) => [name, fs.readFileSync(path.join(folder, name), 'utf8')]);
+    const baseline = snapshot();
+    assert.equal(baseline.length, 10);
+    const original = fs.readFileSync(file, 'utf8');
+    assert.equal(original, verifiedPrefetchMap('agent-root').content);
+    for (const name of ['AGENTS.md', prefetchFile])
+        fs.writeFileSync(path.join(dir, name), read(name).replaceAll('\n', '\r\n') + '\r\n');
+    mapCommand(dir, 'generate');
+    assert.deepEqual(snapshot(), baseline);
+    const time = new Date('2000-01-01');
+    fs.utimesSync(file, time, time);
+    mapCommand(dir, 'check');
+    assert.equal(fs.statSync(file).mtimeMs, time.getTime());
+    fs.unlinkSync(file);
+    mapCommand(dir, 'check', false);
+    assert(!fs.existsSync(file));
+    for (const invalid of [
+        read('docs/agent-prefetch/agent-router.md'),
+        original.replace(/[a-f0-9]{64}/, '0'.repeat(64)),
+        original.replace('1-', '2-'),
+    ]) {
+        fs.writeFileSync(file, invalid);
+        mapCommand(dir, 'check', false);
+        assert.equal(fs.readFileSync(file, 'utf8'), invalid);
+    }
+    fs.writeFileSync(file, original);
+    const extra = path.join(folder, 'extra.md');
+    fs.writeFileSync(extra, 'extra');
+    mapCommand(dir, 'check', false);
+    fs.unlinkSync(extra);
+    const hardlink = path.join(dir, 'link.md');
+    fs.linkSync(file, hardlink);
+    mapCommand(dir, 'check', false);
+    mapCommand(dir, 'generate', false);
+    assert.equal(fs.readFileSync(hardlink, 'utf8'), original);
+    fs.unlinkSync(hardlink);
+    const reader = path.join(dir, 'tools/agent-context.ts');
+    const literal = spawnSync(process.execPath, [reader, 'agent-root', 'PFinicio'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(literal.stdout.trimEnd().replaceAll('\r\n', '\n'), rootContext('PFinicio'));
+    const skill = path.join(dir, '.github/skills/context-mode-usage/SKILL.md');
+    fs.appendFileSync(skill, '\nNova obrigação.\n');
+    mapCommand(dir, 'check', false);
+    fs.unlinkSync(skill);
+    mapCommand(dir, 'generate', false);
+    assert.deepEqual(snapshot(), baseline);
+    const failed = spawnSync(process.execPath, [reader, 'agent-root', 'PFinicio'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(failed.status, 1);
+    assert.equal(failed.stdout, '');
+});
+
+test('adding a skill to an existing trigger requires no change to the profile or loader', (t) => {
+    const dir = fixture(t);
+    const key = 'code-reviewer';
+    const profile = registry.agents[key]!.profile;
+    const map = path.join(dir, 'docs/agent-prefetch/' + key + '.md');
+    const skill = '.github/skills/review-checks/SKILL.md';
+    const extra = path.join(dir, skill);
+    fs.mkdirSync(path.dirname(extra));
+    fs.writeFileSync(extra, '# Quality\n## Critérios\nVerificar regressões\n## Privado\nNão projetar');
+    const yaml = path.join(dir, prefetchFile);
+    const plan =
+        read(prefetchFile) +
+        '\n  ' +
+        skill +
+        ':\n    "": {}\n    "Critérios": {reviewer: PFcomum}\n    "Privado": {}\n';
+    fs.writeFileSync(yaml, plan);
+    mapCommand(dir, 'generate');
+    const first = fs.readFileSync(map, 'utf8');
+    assert(first.includes(skill + '` · 2-3 · `Critérios`'));
+    assert.doesNotMatch(first, /Privado|Verificar regressões/);
+    assert.equal(fs.readFileSync(path.join(dir, profile), 'utf8').replaceAll('\r\n', '\n').trimEnd(), read(profile));
+    const run = spawnSync(process.execPath, ['tools/agent-context.ts', key, 'PFcomum'], { cwd: dir, encoding: 'utf8' });
+    assert.equal(run.status, 0, run.stderr);
+    assert.match(run.stdout, /Verificar regressões/);
+    assert.doesNotMatch(run.stdout, /Privado|Não projetar/);
+    for (const changed of [
+        plan.replace('reviewer: PFcomum}\n    "Privado"', 'reviewer: PFextra}\n    "Privado"'),
+        read(prefetchFile),
+        plan.replace(
+            '"Critérios": {reviewer: PFcomum}\n    "Privado": {}',
+            '"Critérios": {}\n    "Privado": {reviewer: PFcomum}',
+        ),
+    ]) {
+        fs.writeFileSync(yaml, changed);
+        mapCommand(dir, 'check', false);
+    }
+    const renamed = skill.replace('review-checks', 'other-checks');
+    fs.mkdirSync(path.dirname(path.join(dir, renamed)));
+    fs.copyFileSync(extra, path.join(dir, renamed));
+    fs.writeFileSync(yaml, plan.replace(skill, renamed));
+    mapCommand(dir, 'check', false);
+    assert.equal(fs.readFileSync(map, 'utf8'), first);
 });

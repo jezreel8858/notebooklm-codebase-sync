@@ -193,6 +193,8 @@ sources:
     "": {validator: PFparecer}
     "Recibo interno do validador": {validator: PFparecer}
     "Entrega ao LT — Markdown pronto para copiar ao Jira": {validator: PFdesenho}
+  .github/skills/lt-solution-design/references/risk-checklist.md:
+    "": {validator: PFdesenho}
   .github/skills/code-implementation/references/contract.md:
     "": {root: PFexecucao, validator: PFexecucao, implementer: PFcomum, reviewer: PFcomum}
     "Decisão, escopo e continuidade": {root: PFexecucao, validator: PFexecucao, implementer: PFcomum, reviewer: PFcomum}

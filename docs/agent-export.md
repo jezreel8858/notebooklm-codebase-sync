@@ -22,7 +22,7 @@ Não use um diretório compartilhado com escritores concorrentes. Uma falha de E
 
 ## Independente
 
-Escolha explicitamente o perfil com sufixo `-standalone` para uma demanda independente, sem investigação durável vinculada. Em caso de falha de MCP ou dúvida sobre o vínculo, volte ao controlador. O pacote declara somente `read_file`, sem terminal, escrita, delegação ou rede. Os dois perfis devolvem texto no chat e usam os procedimentos técnicos compartilhados das respectivas skills. Não exigem Node ou MCP no consumidor.
+Escolha explicitamente o perfil com sufixo `-standalone` para uma demanda independente, sem investigação durável vinculada. Em caso de falha de MCP ou dúvida sobre o vínculo, volte ao controlador. O pacote declara somente `read_file`, sem terminal, escrita, delegação ou rede. Os dois perfis devolvem texto no chat e usam os procedimentos técnicos compartilhados das respectivas skills. O consumidor dispensa Node, MCP, SQLite, catálogo, Workflow Contract e mapas governados. O vínculo independente vem de `references/standalone.md`, separado do bootstrap do perfil normal.
 
 | Perfil | Entrada de exemplo | Resultado esperado |
 | --- | --- | --- |
@@ -32,6 +32,8 @@ Escolha explicitamente o perfil com sufixo `-standalone` para uma demanda indepe
 ## Governado
 
 O pacote requer runtime deste projeto previamente instalado em revisão compatível. Ele usa o perfil normal, as skills técnicas e as mesmas restrições do fluxo de [orquestração](agent-orchestration.md). O manifesto declara o restante como dependências externas, incluindo versão Node, scripts npm por digest da string do comando, contratos, binding de Pre-fetch, catálogo e cada instrução exigida com SHA-256 após normalização para LF.
+
+Ao gerar e ao verificar, o exportador confere as fases do perfil com o plano e recalcula o [mapa de leitura alternativa](agent-registry.md) do próprio agente. O arquivo `docs/agent-prefetch/<id>.md` fica no runtime e seu digest em `dependencies.runtime.requires_lf_sha256`. Mapa ausente ou divergente impede a operação. Corrija a fonte canônica e regenere o mapa na origem antes de exportar novamente.
 
 Confira `dependencies.runtime` contra a instalação autorizada, inclusive o fingerprint global do servidor e os hashes de instruções. Execute a verificação abaixo no runtime confiável para comparar o fingerprint com `workflow_contract_sha256`.
 
@@ -45,7 +47,7 @@ O host deve dispor de Context Mode, `workflow-contract`, ferramentas do frontmat
 
 No [catálogo](../.github/agents/catalog.yaml), o bloco opcional `portable` indica `skill`, o perfil de leitura `standalone` em `references/standalone.md` e os nomes de scripts npm requeridos em `helpers`. Separe a técnica das regras do host. O perfil independente declara nome com sufixo `-standalone`, descrição e somente `read_file`. O modelo vem do perfil governado. Não adicione configuração proprietária ao frontmatter.
 
-Declare a skill e suas referências no Pre-fetch do agente. Use links Markdown locais explícitos como `[modelo](references/modelo.md)` na skill e `[outro](outro.md)` entre referências irmãs. O exportador percorre apenas esse conjunto, não aceita dependências implícitas, ciclos ou navegação para fora da skill. Links remotos, definições indiretas e parâmetros de URL são recusados. Os controles estruturais não detectam todo conteúdo sensível em texto livre. Versione e revise esses arquivos como instruções públicas, sem dados privados. Teste as duas modalidades e os limites do host.
+Declare a skill e suas referências no Pre-fetch do agente. No perfil governado, mantenha os gatilhos das fases e o caminho literal do próprio mapa. Gere-o com `npm run agent:prefetch:generate` e valide com `npm run agent:prefetch:check`. Use links Markdown locais explícitos como `[modelo](references/modelo.md)` na skill e `[outro](outro.md)` entre referências irmãs. O exportador percorre apenas esse conjunto, não aceita dependências implícitas, ciclos ou navegação para fora da skill. Links remotos, definições indiretas e parâmetros de URL são recusados. Os controles estruturais não detectam todo conteúdo sensível em texto livre. Versione e revise esses arquivos como instruções públicas, sem dados privados. Teste as duas modalidades e os limites do host.
 
 ## Verificação sintética
 

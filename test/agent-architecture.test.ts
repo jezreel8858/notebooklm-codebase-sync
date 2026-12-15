@@ -17,7 +17,7 @@ function source(file: string) {
 }
 
 test('the registry never imports the controller or dynamically executes YAML references', () => {
-    for (const file of ['agent-registry.ts', 'task-contracts.ts', 'agent-context.ts']) {
+    for (const file of ['agent-registry.ts', 'task-contracts.ts', 'agent-context.ts', 'agent-prefetch.ts']) {
         const tree = source(file);
         function visit(node: ts.Node) {
             if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {

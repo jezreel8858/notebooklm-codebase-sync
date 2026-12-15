@@ -5,7 +5,8 @@ import test from 'node:test';
 import { activeRoot, assessReturn, inspectExchange, tasks } from '../tools/agent-communication.ts';
 import { checkMessageFixture } from '../tools/compare-agent-evals.ts';
 import { parse } from 'yaml';
-import { registry } from '../tools/agent-registry.ts';
+import { agentContext } from '../tools/agent-context.ts';
+import { prefetchPlan, registry } from '../tools/agent-registry.ts';
 import { taskContracts } from '../tools/task-contracts.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 
@@ -842,35 +843,21 @@ test('synthetic routing cases cover all canonical routes and delivery modes with
     assert.deepEqual([...deliveries].sort(), Object.keys(catalog.deliveries).sort());
 });
 
-function prefetchPaths(profilePath: string): { essential: string[]; conditional: string[] } {
-    const content = read(profilePath).replace(/\r\n/g, '\n');
-    const sections = content.split('\n## Pre-fetch\n');
-    assert.equal(sections.length, 2, `Expected one Pre-fetch in ${profilePath}`);
-    const section = sections[1]?.split(/\n## /)[0];
-    assert(section, profilePath);
-    const essential = section.split('\n### Essencial\n')[1];
-    assert(essential, `Missing essential instructions in ${profilePath}`);
-    const groups = essential.split('\n### Condicional\n');
-
-    function paths(markdown: string): string[] {
-        return markdown
-            .split('\n')
-            .filter((line) => line.startsWith('- '))
-            .map((line) => {
-                const target = /^- `([^`]+)`(?: — |$)/.exec(line)?.[1];
-                assert(target, `Expected a literal workspace path in ${profilePath}: ${line}`);
-                assert(
-                    target === 'AGENTS.md' ||
-                        target === '.github/agents/catalog.yaml' ||
-                        /^\.github\/skills\/[a-z0-9-]+\/(?:SKILL\.md|references\/[a-z0-9-]+\.md)$/.test(target),
-                    `Invalid Pre-fetch destination: ${target}`,
-                );
-                assert(read(target).trim(), target);
-                return target;
-            });
+function prefetchPaths(profilePath: string) {
+    const { name } = readProfile(profilePath);
+    const plan = prefetchPlan(name);
+    const groups = read(profilePath)
+        .replaceAll('\r\n', '\n')
+        .split('\n## Pre-fetch\n')[1]!
+        .split('\n## ')[0]!
+        .split('\n### Essencial\n')[1]!
+        .split('\n### Condicional\n');
+    assert.equal(groups.length, 2, name);
+    function paths(group: string) {
+        const keys = new Set([...group.matchAll(/^- `(PF[a-z0-9]+)` — \S/gm)].map((match) => match[1]));
+        return Object.keys(plan).filter((file) => Object.values(plan[file]!).some((phase) => keys.has(phase)));
     }
-
-    return { essential: paths(groups[0] ?? ''), conditional: paths(groups[1] ?? '') };
+    return { essential: paths(groups[0]!), conditional: paths(groups[1]!) };
 }
 
 test('every agent declares essential and phase-specific instructions with existing canonical paths', () => {
@@ -883,10 +870,10 @@ test('every agent declares essential and phase-specific instructions with existi
             id,
         );
         const all = [...essential, ...conditional];
-        assert.equal(new Set(all).size, all.length, `Repeated Pre-fetch: ${id}`);
+        assert.deepEqual(new Set(all), new Set(Object.keys(prefetchPlan(id))), id);
         if (entry.role === 'orchestrator') {
-            assert(essential.includes('.github/agents/catalog.yaml'), id);
-            assert(essential.includes('.github/skills/agent-orchestration/references/execution.md'), id);
+            assert(conditional.includes('.github/agents/catalog.yaml'), id);
+            assert(conditional.includes('.github/skills/agent-orchestration/references/execution.md'), id);
             assert(conditional.includes('.github/skills/agent-orchestration/references/continuity.md'), id);
             assert(conditional.includes('.github/skills/agent-orchestration/references/delivery.md'), id);
             assert(!all.includes('.github/skills/agent-orchestration/references/routing.md'), id);
@@ -899,34 +886,44 @@ test('every agent declares essential and phase-specific instructions with existi
                 '.github/skills/context-mode-usage/SKILL.md',
                 'AGENTS.md',
             ]);
-            assert.deepEqual(conditional, []);
+            assert.deepEqual(conditional, [
+                'docs/workflow-lifecycle.md',
+                '.github/skills/agent-orchestration/references/handoff.md',
+            ]);
         } else {
             assert(entry.contract && all.includes(entry.contract), id);
             assert(!all.includes('.github/agents/catalog.yaml'), id);
-            const orchestration = all.filter((target) => target.startsWith('.github/skills/agent-orchestration/'));
+            const orchestration = [...new Set(all)].filter((target) =>
+                target.startsWith('.github/skills/agent-orchestration/'),
+            );
             assert.deepEqual(orchestration, ['.github/skills/agent-orchestration/references/handoff.md'], id);
         }
     }
     assert.equal(read('CLAUDE.md').trim(), '@AGENTS.md');
 });
 
-test('Copilot starts with literal content reads of the two common prerequisites of every agent', () => {
+test('Copilot and each profile bootstrap their own phase without depending on automatic skill discovery', () => {
     const host = read('.github/copilot-instructions.md');
     const example = /```json\s+([\s\S]*?)\s+```/.exec(host)?.[1];
     assert(example);
-    const { commands, queries } = JSON.parse(example) as { commands: string[]; queries: string[] };
+    assert.deepEqual(JSON.parse(example), {
+        commands: ['node tools/agent-context.ts agent-root PFinicio'],
+        queries: ['PFinicio'],
+    });
     const paths = ['AGENTS.md', '.github/skills/context-mode-usage/SKILL.md'];
-    assert.deepEqual(queries, ['PF0', 'PF1']);
-    assert.deepEqual(
-        commands,
-        paths.map((file, i) => `awk '{print "PF${i}",FNR,$0} END{print "PF${i} FIM",FNR}' ${file}`),
-    );
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const { tools } = readProfile(entry.profile);
         assert.equal(tools[0], 'context-mode/ctx_batch', id);
         assert.equal(tools.at(-1), 'read_file', id);
-        const opening = read(entry.profile).split('# Perfil operacional')[1]?.split('## Escopo')[0] ?? '';
-        assert.match(opening, /`ctx_batch`[\s\S]*`ctx_search`[\s\S]*`read_file`/, id);
+        const bootstrap = read(entry.profile).split('## Pre-fetch')[1]!.split('### Essencial')[0]!;
+        for (const term of [
+            'ctx_batch',
+            ...paths,
+            'node tools/agent-context.ts ' + id + ' PFinicio',
+            'consulta `PFinicio`',
+            'indisponibilidade técnica comprovada',
+        ])
+            assert(bootstrap.includes(term), id + ' ' + term);
         const { essential } = prefetchPaths(entry.profile);
         assert.deepEqual(essential.slice(0, 2), paths, id);
     }
@@ -965,7 +962,8 @@ test('prompt authoring and consultation load only their respective instructions'
     assert(author.essential.includes(contract));
     assert(author.conditional.includes(grounding));
     assert(author.conditional.includes(engineering));
-    assert(author.conditional.indexOf(engineering) < author.conditional.indexOf(grounding));
+    const profile = read(synthesizer.profile);
+    assert(profile.indexOf('PFrefinar') < profile.indexOf('PFsintese'));
     assert(![...author.essential, ...author.conditional].includes(terminal));
     assert(consumer.essential.includes(terminal));
     assert(![...consumer.essential, ...consumer.conditional].includes(contract));
@@ -994,15 +992,16 @@ test('all profiles expose ordered operational sections and a numbered protocol',
     for (const [id, entry] of Object.entries(catalog.agents)) {
         const profile = read(entry.profile).replace(/\r\n/g, '\n');
         const output = profile.split('\n## Contrato de saída\n')[1]?.split('\n## ')[0] ?? '';
-        const key = entry.role === 'orchestrator' ? 'handoff' : 'receipt';
-        assert(output.includes('`' + key + '` em bloco YAML') && output.includes('handoff comum'), id);
-        assert(profile.includes(`# Perfil operacional — ${id}`), id);
+        assert(profile.includes('# Responsabilidade\n'), id);
         const guardrails = profile.split('\n## Escopo e Guardrails\n')[1]?.split('\n## ')[0] ?? '';
-        assert.deepEqual(
-            [...guardrails.matchAll(/^\*\*(.+)\*\*$/gm)].map((match) => match[1]),
-            ['Responsabilidades permitidas', 'Território e capacidades', 'Fora de escopo', 'Guardrails críticos'],
-            id,
-        );
+        assert(guardrails.trim() && output.trim(), id);
+        if (entry.role !== 'orchestrator') {
+            assert.match(profile, /context_ref/, id);
+            assert.match(agentContext(id, 'PFduravel'), /receipt[\s\S]*submit_workflow_result[\s\S]*result_ref/, id);
+            assert.match(output, /handoff comum/, id);
+        }
+        const common = read('.github/skills/agent-orchestration/references/handoff.md');
+        assert.match(common, /único bloco Markdown[\s\S]*envia somente .handoff.[\s\S]*devolve somente .receipt./);
         assert.deepEqual(
             [...profile.matchAll(/^## (.+)$/gm)].map((match) => match[1]),
             expected,
