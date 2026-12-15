@@ -176,13 +176,15 @@ function coordinates(ctx: Context, b: LocalBlock) {
         bytes: b.size,
     };
 }
-function rank(b: LocalBlock, project: LocalProject, input: Signals) {
+function rank(b: LocalBlock, terms: Set<string>, fragments: Set<string>) {
     const path = normalized(b.path),
         symbol = normalized(b.symbol ?? '');
-    for (const [i, v] of [project.name, project.repo, path, path.split('/').pop(), symbol].entries())
-        if (v && input.terms.has(normalized(v))) return i + 1;
-    if ([...input.terms].some((t) => symbol.includes(t))) return 6;
-    if ([...input.terms].some((t) => path.includes(t))) return 7;
+    // A repository slug may itself be the method or file being sought.
+    if (terms.has(path)) return 1;
+    if (terms.has(path.split('/').pop()!)) return 2;
+    if (terms.has(symbol)) return 3;
+    for (const term of fragments) if (symbol.includes(term)) return 4;
+    for (const term of fragments) if (path.includes(term)) return 5;
     return 0;
 }
 type Hit = {
@@ -198,8 +200,6 @@ type Hit = {
 };
 const reasons = [
     '',
-    'project',
-    'repository',
     'path',
     'file',
     'symbol',
@@ -207,6 +207,8 @@ const reasons = [
     'path_fragment',
     'text',
     'related',
+    'project',
+    'repository',
 ];
 type Page = { hits: Hit[]; more: boolean; incomplete: boolean; next_page?: number; scanned: number; gaps: string[] };
 export function search(
@@ -244,38 +246,64 @@ export function search(
         const linked = oneHop(ctx.catalog, [base.project]);
         projects = projects.filter((p) => linked.ids.includes(p.id));
     } else requireThat(why === undefined, 'LOCAL_EXPANSION');
-    const byId = new Map(projects.map((p) => [p.id, p]));
-    const ranked = localBlocks(db, [...byId.keys()]).map((b) => ({ b, score: rank(b, byId.get(b.project)!, input) }));
-    const paths = new Set(ranked.filter((r) => r.score).map((r) => r.b.project + '\0' + r.b.path));
-    ranked.sort(
-        (a, b) =>
-            (a.score || 10) - (b.score || 10) ||
-            Number(paths.has(b.b.project + '\0' + b.b.path)) - Number(paths.has(a.b.project + '\0' + a.b.path)) ||
-            a.b.ref.localeCompare(b.b.ref),
-    );
+    // An exact project/repository term scopes the query. It must not also match
+    // every path or excerpt mentioning that name.
+    const specific = new Set(input.terms);
+    const scope = new Map<string, number>();
+    for (const p of projects) {
+        for (const term of input.terms) {
+            const matches = matchSignals(
+                { ...input, terms: new Set([term]) },
+                { source: p.name, repo_identity: p.repo },
+            );
+            if (matches.includes('project')) scope.set(p.id, 8);
+            else if (matches.includes('repository')) scope.set(p.id, scope.get(p.id) ?? 9);
+            else continue;
+            specific.delete(term);
+        }
+    }
+    const ranked = localBlocks(
+        db,
+        projects.map((p) => p.id),
+    ).map((b) => ({
+        b,
+        score: rank(b, input.terms, specific),
+        scope: scope.get(b.project) ?? 0,
+        lexical: 0,
+    }));
+    const key = (b: LocalBlock) => b.project + '\0' + b.path;
+    const paths = new Set(ranked.filter((r) => r.score).map((r) => key(r.b)));
+    const tie = (a: (typeof ranked)[number], b: (typeof ranked)[number]) =>
+        (a.scope || 10) - (b.scope || 10) || a.b.ref.localeCompare(b.b.ref);
+    // When a method is repeated, the error can disambiguate even blocks that
+    // already match structurally. Keep a single bounded lexical pass.
+    const candidates = specific.size ? ranked.filter((r) => !r.score || input.terms.size > 1) : [];
+    candidates.sort((a, b) => Number(paths.has(key(b.b))) - Number(paths.has(key(a.b))) || tie(a, b));
+    const scanned = Math.min(candidates.length, limits.scan);
+    const more = candidates.length > scanned;
     const excerpts = readLocalBlocks(
         db,
         root,
-        ranked
-            .filter((x) => !x.score)
-            .slice(0, limits.scan)
-            .map((x) => x.b),
+        candidates.slice(0, scanned).map((r) => r.b),
     );
-    let scanned = 0,
-        more = false;
-    const matches: Hit[] = [];
-    for (const { b, score } of ranked) {
-        let reason = score;
-        if (!reason) {
-            if (scanned === limits.scan) {
-                more = true;
-                break;
-            }
-            const content = excerpts[scanned++]!.toLowerCase();
-            if ([...input.terms].some((term) => content.includes(term))) reason = 8;
-            else if (paths.has(b.project + '\0' + b.path)) reason = 9;
-            else continue;
+    for (const [i, text] of excerpts.entries()) {
+        const candidate = candidates[i]!;
+        const content = text.toLowerCase();
+        // Do not reward inventory text for repeating the very path it matched.
+        const metadata = normalized(candidate.b.path + '\0' + (candidate.b.symbol ?? ''));
+        for (const term of specific) if (content.includes(term) && !metadata.includes(term)) candidate.lexical++;
+        if (!candidate.score) {
+            if (candidate.lexical) candidate.score = 6;
+            else if (paths.has(key(candidate.b))) candidate.score = 7;
         }
+    }
+    ranked.sort(
+        (a, b) => (a.score || a.scope || 10) - (b.score || b.scope || 10) || b.lexical - a.lexical || tie(a, b),
+    );
+    const matches: Hit[] = [];
+    for (const { b, score, scope } of ranked) {
+        const reason = score || scope;
+        if (!reason) continue;
         matches.push({
             block: b.ref,
             evidence_ref: reference(ctx, b),

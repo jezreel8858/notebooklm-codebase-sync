@@ -13,6 +13,7 @@ import {
     readEvidence,
     RetrievalError,
 } from '../src/application/local/retrieval.ts';
+import { validSourceGroups } from './agent-communication.ts';
 import { policy, providerOf, sanitized } from './local-contract.ts';
 import { pinnedStages, stageMatches } from './workflow-composition.ts';
 import { snapshot, type Fields } from './workflow-history.ts';
@@ -42,9 +43,11 @@ const claim = {
 const resultSchema = {
     type: 'object',
     additionalProperties: false,
-    required: ['conclusion', 'status', 'evidence', 'findings', 'limitations'],
+    required: ['status', 'evidence', 'findings', 'limitations'],
     properties: {
         conclusion: str,
+        abstention: { type: 'boolean', const: true },
+        diagram_unavailable: str,
         status: { enum: ['OK', 'PARCIAL'] },
         flow: str,
         diagram: str,
@@ -88,10 +91,12 @@ function tool(name: string, description: string, properties: Fields, required: s
 export const localTools = [
     tool(
         'resolve_local_context',
-        'Resolve sinais autorizados. Confirme uma seleção imutável com catalog_id, projects e method.',
+        'Confirme catalog_id, projects e method. Escolha humana exige catalog_sha256 da página e resposta numérica vinculada (user_answer em ask_questions, histórico em root_chat).',
         {
             terms: strings,
             catalog_id: str,
+            catalog_sha256: str,
+            user_answer: str,
             projects: strings,
             method: { enum: ['single', 'root_chat', 'ask_questions'] },
             page: { type: 'integer', minimum: 0 },
@@ -131,7 +136,7 @@ export const localTools = [
     ),
     tool(
         'finalize_local_report',
-        'Valida afirmações e referências entregues. Materializa relatório imutável e devolve receipt.',
+        'Exige conclusion e achados citados, salvo abstenção fundamentada (PARCIAL, abstention=true, evidence e findings vazios). Em PARCIAL explique a ausência de diagrama obrigatório em diagram_unavailable.',
         { result: resultSchema },
         ['result'],
     ),
@@ -201,6 +206,82 @@ function preparedResult(h: Fields & { payload: Fields }, prep: Preparation) {
     return { provider: 'local', status: 'READY', route_id: h.payload.route_id, prepared_ref: prep.ref };
 }
 
+const selectionPrompt = 'Seleção local · ';
+function projectOptions(
+    workflow: string,
+    catalog: string,
+    environment: string,
+    page: number,
+    entries: ReturnType<typeof candidates>['entries'],
+) {
+    const projects = entries.slice(page * limits.projects, (page + 1) * limits.projects);
+    // Stable across the clarification handoff, specific to the ordered options in this investigation.
+    const catalog_sha256 = hash({ workflow, catalog, page, projects });
+    const labels = projects.map((p, i) =>
+        [
+            i + 1 + '.',
+            p.name.slice(0, 48),
+            p.branch.slice(0, 28),
+            (p.commit ?? p.snapshot).slice(0, 12),
+            p.id.slice(0, 12),
+        ].join(' '),
+    );
+    const question = [
+        selectionPrompt + catalog_sha256,
+        environment + ' · ' + catalog.slice(0, 12),
+        ...labels,
+        'Quais projetos? Responda com os números separados por vírgula.',
+    ].join('\n');
+    return {
+        projects,
+        catalog_sha256,
+        clarification: { question, reason: 'Confirmar o catálogo e as revisões', missing: 'projetos' },
+        more: entries.length > (page + 1) * limits.projects,
+    };
+}
+
+function confirmProjects(payload: Fields, args: Fields, options: ReturnType<typeof projectOptions>, single: boolean) {
+    const history = Array.isArray(payload.clarification_history) ? payload.clarification_history : [];
+    const recorded = history.filter(
+        (item: unknown) => isRecord(item) && text(item.question) && item.question.startsWith(selectionPrompt),
+    );
+    ensure(recorded.length <= 1, 'LOCAL_SELECTION_REQUIRED');
+    const observed: unknown = recorded[0];
+    if (args.method === 'single') {
+        ensure(
+            single && !observed && args.user_answer === undefined && args.catalog_sha256 === undefined,
+            'LOCAL_SELECTION_REQUIRED',
+        );
+        return;
+    }
+    ensure(args.catalog_sha256 === options.catalog_sha256, 'LOCAL_SELECTION_REQUIRED');
+    // Correlate what the host reported. The MCP cannot authenticate the person answering.
+    let answer: unknown;
+    if (isRecord(observed)) {
+        ensure(
+            args.method === observed.channel &&
+                observed.question === options.clarification.question &&
+                (args.user_answer === undefined ||
+                    (args.method === 'ask_questions' && args.user_answer === observed.answer)),
+            'LOCAL_SELECTION_REQUIRED',
+        );
+        answer = observed.answer;
+    } else {
+        ensure(args.method === 'ask_questions', 'LOCAL_SELECTION_REQUIRED');
+        answer = args.user_answer;
+    }
+    ensure(text(answer) && /^\d+(?:\s*,\s*\d+)*$/.test(answer.trim()), 'LOCAL_SELECTION_REQUIRED');
+    const indexes = answer.split(',').map(Number);
+    ensure(
+        validSourceGroups(indexes, options.projects.length) &&
+            isDeepStrictEqual(
+                indexes.map((index) => options.projects[index - 1]!.id),
+                args.projects,
+            ),
+        'LOCAL_SELECTION',
+    );
+}
+
 function resolve(
     db: DatabaseSync,
     workflow: string,
@@ -243,42 +324,39 @@ function resolve(
         scopes.includes(catalog.scope) && (!text(scope.environment) || scope.environment === catalog.environment),
         'LOCAL_SCOPE_DENIED',
     );
-    const { entries, seeds } = fixed ? { entries: catalog.projects, seeds: [] } : candidates(db, catalog, input);
-    const request = args.projects;
-    if (!request && !fixed)
-        return {
-            status: 'NEEDS_SELECTION',
-            catalog_id: chosen,
-            scope: catalog.scope,
-            environment: catalog.environment,
-            partial: catalog.partial,
-            unavailable: catalog.unavailable.length,
-            projects: entries.slice(page * 8, page * 8 + 8),
-            more: entries.length > page * 8 + 8,
-            recommended: seeds.length === 1 ? [seeds[0]!.id] : [],
-        };
-    const ids = request ?? (JSON.parse(String(fixed!.projects)) as unknown);
+    const ids: unknown = args.projects ?? (fixed && JSON.parse(String(fixed.projects)));
+    const method = fixed?.method ?? args.method;
+    // Recovery without a new choice keeps the exact pinned set, including one-hop expansion.
+    if (!fixed || args.method !== undefined || args.catalog_sha256 !== undefined || args.user_answer !== undefined) {
+        const { entries, seeds } = candidates(db, catalog, input);
+        const choices = projectOptions(workflow, chosen, catalog.environment, page, entries);
+        if (ids === undefined)
+            return {
+                status: 'NEEDS_SELECTION',
+                catalog_id: chosen,
+                scope: catalog.scope,
+                environment: catalog.environment,
+                partial: catalog.partial,
+                unavailable: catalog.unavailable.length,
+                ...choices,
+                recommended: seeds.length === 1 ? [seeds[0]!.id] : [],
+            };
+        ensure(method === args.method, 'LOCAL_SELECTION');
+        confirmProjects(
+            h.payload,
+            args,
+            choices,
+            options.length === 1 && seeds.length === 1 && isDeepStrictEqual(ids, [seeds[0]!.id]),
+        );
+    }
     ensure(
         Array.isArray(ids) &&
             ids.length &&
             ids.length <= limits.projects &&
             new Set(ids).size === ids.length &&
-            ids.every((id) => entries.some((p) => p.id === id)),
+            ids.every((id) => catalog.projects.some((p) => p.id === id)),
         'LOCAL_PROJECT',
     );
-    const method = args.method ?? fixed?.method;
-    if (!fixed) {
-        ensure(
-            (method === 'single' &&
-                options.length === 1 &&
-                seeds.length === 1 &&
-                ids.length === 1 &&
-                seeds[0]!.id === ids[0]) ||
-                (method === 'root_chat' && text(h.payload.user_answer)) ||
-                method === 'ask_questions',
-            'LOCAL_SELECTION_REQUIRED',
-        );
-    }
     const selected =
         fixed || (Array.isArray(scope.repositories) && scope.repositories.length)
             ? { ids: ids as string[], gaps: [] }

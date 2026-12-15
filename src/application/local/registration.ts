@@ -10,7 +10,7 @@ import { validateManifest } from '../generation/artifacts.ts';
 import { integrationIdentity } from '../integration/reconcile.ts';
 import { blockIndex, privatePath } from './blocks.ts';
 import type { LocalCatalog, LocalProject, LocalRelation } from './catalog.ts';
-import { ensure, generationDirectory, verifiedFile } from './verified-file.ts';
+import { ensure, verifyGenerationDirectory, verifiedFile } from './verified-file.ts';
 
 export interface LocalGeneration {
     task: ResolvedTask;
@@ -30,7 +30,7 @@ function prepare(db: DatabaseSync, root: string, input: LocalGeneration): Prepar
     const taskId = hashIdentity(task.stateKey),
         territory = taskId.slice(0, 16),
         generation = path.basename(directory);
-    ensure(path.resolve(directory) === generationDirectory(root, territory, generation));
+    verifyGenerationDirectory(root, territory, generation, directory);
     const file = verifiedFile(root, territory, generation, 'manifest.json');
     const document = validateManifest(JSON.parse(file.bytes.toString()), directory);
     ensure(hashIdentity(document) === manifestSha256 && document.artifact_schema_version === 2);

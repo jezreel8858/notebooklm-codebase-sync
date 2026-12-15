@@ -11,7 +11,7 @@ import { generateLocalFixture } from './helpers/local-pipeline.ts';
 import { verifyLocalReview } from '../tools/local-review.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
-import { sha256 } from '../src/shared/identity.ts';
+import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { isPreparedId } from '../tools/consultation-paths.ts';
 import type { Fields } from '../tools/workflow-history.ts';
 
@@ -52,7 +52,30 @@ function workspace(t: TestContext) {
             ...options,
         });
     }
-    return { root, call, start, configure };
+    function run(name: string, s: Fields, data: Fields = {}) {
+        return call(name, { ...ref(s), ...data });
+    }
+    const next = (s: Fields, extra: Fields = {}) =>
+        call('prepare_workflow', { operation: 'next', ...flow(s), ...extra });
+    function complete(s: Fields, receipt: unknown) {
+        const saved = run('submit_workflow_result', s, { receipt });
+        assert.equal(saved.decision, 'RESULT_STORED', JSON.stringify(saved));
+        const args = { ...flow(s), selected_agent: obj(s.dispatch).agent, result_ref: saved.result_ref };
+        const done = call('record_workflow', args);
+        assert(done.history, JSON.stringify(done));
+        return done;
+    }
+    function make(s: Fields, result: Fields, outcome = 'completed') {
+        return {
+            id: ref(s).handoff_id,
+            agent: obj(s.dispatch).agent,
+            task: obj(s.dispatch).task,
+            return_to: 'agent-root',
+            outcome,
+            result,
+        };
+    }
+    return { root, call, start, configure, run, next, complete, make };
 }
 function ref(step: Fields) {
     assert(step.can_dispatch, JSON.stringify(step));
@@ -116,13 +139,156 @@ test('provider is fixed after replay, invalid values fail and independent routes
     assert(done.history, JSON.stringify({ saved, done }));
     assert.equal(obj(done.history).status, 'END', JSON.stringify(done));
 });
+test('local selection binds human answers to this workflow, catalog and numbered page of homonyms', (t) => {
+    const { root, configure, start, run, next, make, complete } = workspace(t);
+    const scope = sha256('approved');
+    configure('local', scope);
+    const projects = Array.from({ length: 9 }, (_, index) => ({
+        id: sha256(String(index)),
+        name: 'orders',
+        repo: 'repo-' + index,
+        branch: 'branch-' + index,
+        snapshot: sha256('tree-' + index),
+        profile: 'all',
+    }));
+    const [a, b] = withWorkflowDb(root, (db) => {
+        for (const project of projects)
+            db.prepare(
+                "INSERT INTO local_generations(id, territory, generation, manifest_identity, status) VALUES (?,?,?,?,'ready')",
+            ).run(project.id, project.id.slice(0, 16), project.id, project.snapshot);
+        return ['dev', 'qa'].map((environment) => {
+            const body = { scope, environment, projects, partial: false, unavailable: [], relations: [] };
+            const id = hashIdentity(body);
+            db.prepare('INSERT INTO local_catalogs VALUES (?,?,?,0,?)').run(
+                id,
+                scope,
+                environment,
+                JSON.stringify(body),
+            );
+            for (const project of projects) db.prepare('INSERT INTO local_members VALUES (?,?)').run(id, project.id);
+            return id;
+        });
+    })!;
+    function prompt() {
+        const router = start();
+        return next(
+            complete(
+                router,
+                make(router, {
+                    router: 'agent-router',
+                    status: 'READY',
+                    route_id: 'SUPPORT_NOTEBOOK',
+                    delivery_mode: 'MARKDOWN_FILE',
+                    objective: request,
+                    scope: { sources: [] },
+                    output_requirements: { format: 'markdown' },
+                }),
+            ),
+        );
+    }
+    const resolve = (step: Fields, extra: Fields = {}) =>
+        run('resolve_local_context', step, { terms: ['orders'], catalog_id: a, ...extra });
+    const first = prompt();
+    const options = resolve(first);
+    assert.deepEqual(options.recommended, []);
+    assert.equal(options.more, true);
+    assert(Array.isArray(options.projects) && options.projects.length === 8);
+    const [left, right] = options.projects.map((p) => obj(p).id);
+    assert.match(String(obj(options.clarification).question), /branch-/);
+    const question = complete(
+        first,
+        make(first, { status: 'NEEDS_CLARIFICATION', question: null, clarification: options.clarification }, 'pending'),
+    );
+    const resolution = 'Opção escolhida';
+    assert.equal(next(question, { resolution }).workflow_error, 'WORKFLOW_ANSWER_REQUIRED');
+    const resumed = next(question, { resolution, payload: { user_answer: '1' } });
+    const pick = { method: 'root_chat', catalog_sha256: options.catalog_sha256, projects: [left] };
+    const other = resolve(resumed, { catalog_id: b });
+    assert.equal(resolve(resumed, { ...pick, projects: [right] }).workflow_error, 'LOCAL_SELECTION');
+    for (const change of [
+        { catalog_id: b },
+        { catalog_id: b, catalog_sha256: other.catalog_sha256 },
+        { catalog_sha256: sha256('wrong') },
+        { method: 'ask_questions', user_answer: '2', projects: [right] },
+        { user_answer: '2' },
+    ])
+        assert.equal(resolve(resumed, { ...pick, ...change }).workflow_error, 'LOCAL_SELECTION_REQUIRED');
+    const ask = prompt();
+    const page = resolve(ask);
+    const input = { method: 'ask_questions', catalog_sha256: page.catalog_sha256, projects: [left] };
+    assert.notEqual(page.catalog_sha256, options.catalog_sha256);
+    assert.equal(resolve(ask, { method: 'single', projects: [left] }).workflow_error, 'LOCAL_SELECTION_REQUIRED');
+    assert.equal(resolve(ask, pick).workflow_error, 'LOCAL_SELECTION_REQUIRED');
+    assert.equal(
+        resolve(ask, { ...input, method: 'root_chat', user_answer: '1' }).workflow_error,
+        'LOCAL_SELECTION_REQUIRED',
+    );
+    for (const user_answer of [undefined, '', 'orders', 'opção A'])
+        assert.equal(resolve(ask, { ...input, user_answer }).workflow_error, 'LOCAL_SELECTION_REQUIRED');
+    for (const user_answer of ['2', '9', '1,1'])
+        assert.equal(resolve(ask, { ...input, user_answer }).workflow_error, 'LOCAL_SELECTION');
+    assert.equal(resolve(ask, { ...input, user_answer: '1', page: 1 }).workflow_error, 'LOCAL_SELECTION_REQUIRED');
+    withWorkflowDb(root, (db) => {
+        for (const table of ['local_selection', 'local_pins'])
+            assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get()?.n, 0);
+    });
+    assert.deepEqual(resolve(resumed, pick).projects, [left]);
+    assert.deepEqual(resolve(resumed).projects, [left]);
+    assert.equal(resolve(resumed, { projects: [right] }).workflow_error, 'LOCAL_SELECTION');
+    const last = resolve(ask, { page: 1 });
+    assert(Array.isArray(last.projects) && last.projects.length === 1);
+    const chosen = [obj(last.projects[0]).id];
+    const answer = resolve(ask, {
+        ...input,
+        page: 1,
+        catalog_sha256: last.catalog_sha256,
+        user_answer: '1',
+        projects: chosen,
+    });
+    assert.deepEqual(answer.projects, chosen);
+    assert.equal(answer.can_dispatch, false);
+
+    // A second, unrelated clarification cannot replace an answer already recorded by ask_questions.
+    const withHistory = prompt();
+    const presented = resolve(withHistory);
+    const waiting = complete(
+        withHistory,
+        make(
+            withHistory,
+            {
+                status: 'NEEDS_CLARIFICATION',
+                question: null,
+                clarification: { question: 'Qual operação?', reason: 'Confirmar fluxo', missing: 'operação' },
+                clarification_history: [
+                    {
+                        handoff_id: ref(withHistory).handoff_id,
+                        channel: 'ask_questions',
+                        question: obj(presented.clarification).question,
+                        answer: '1',
+                    },
+                ],
+            },
+            'pending',
+        ),
+    );
+    const continued = next(waiting, { resolution: 'Operação definida', payload: { user_answer: 'Aprovação' } });
+    const recorded = { method: 'ask_questions', catalog_sha256: presented.catalog_sha256 };
+    assert.equal(
+        resolve(continued, { ...recorded, user_answer: '2', projects: [right] }).workflow_error,
+        'LOCAL_SELECTION_REQUIRED',
+    );
+    assert.deepEqual(resolve(continued, { ...recorded, projects: [left] }).projects, [left]);
+    configure('local');
+    assert.equal(resolve(ask).workflow_error, 'LOCAL_SCOPE_DENIED');
+});
+
 for (const packaging of ['consolidated', 'hybrid'] as const)
     test(
         'local ' +
             packaging +
             ' real generation, sealed delivery, recovery, G11 and independent scope without NotebookLM',
         async (t) => {
-            const { root, call, start, configure } = workspace(t);
+            const { root, call, start, configure, run, next, make, complete } = workspace(t);
             const { scope, commit } = await generateLocalFixture(
                 root,
                 packaging,
@@ -142,44 +308,25 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
             assert.equal(obj(router.dispatch).agent, 'agent-router');
             configure('notebooklm', scope);
             assert.equal(obj(start({ start_key }).history).provider, 'local');
-            function run(name: string, s: Fields, data: Fields = {}) {
-                return call(name, { ...ref(s), ...data });
-            }
-            const next = (s: Fields, extra: Fields = {}) =>
-                call('prepare_workflow', { operation: 'next', ...flow(s), ...extra });
-            function complete(s: Fields, receipt: unknown) {
-                const saved = run('submit_workflow_result', s, { receipt });
-                assert.equal(saved.decision, 'RESULT_STORED', JSON.stringify(saved));
-                const args = { ...flow(s), selected_agent: obj(s.dispatch).agent, result_ref: saved.result_ref };
-                const done = call('record_workflow', args);
-                assert(done.history, JSON.stringify(done));
-                return done;
-            }
-            function make(s: Fields, result: Fields, outcome = 'completed') {
-                return {
-                    id: ref(s).handoff_id,
-                    agent: obj(s.dispatch).agent,
-                    task: obj(s.dispatch).task,
-                    return_to: 'agent-root',
-                    outcome,
-                    result,
-                };
-            }
             const lt = packaging === 'hybrid';
-            const routed = complete(
-                router,
-                make(router, {
-                    router: 'agent-router',
-                    status: 'READY',
-                    route_id: lt ? 'LT_NOTEBOOK' : 'SUPPORT_NOTEBOOK',
-                    delivery_mode: 'MARKDOWN_FILE',
-                    objective: request,
-                    scope: { sources: [] },
-                    output_requirements: { format: 'markdown', diagram_type: 'flowchart' },
-                }),
-            );
+            const route = {
+                router: 'agent-router',
+                status: 'READY',
+                route_id: lt ? 'LT_NOTEBOOK' : 'SUPPORT_NOTEBOOK',
+                delivery_mode: 'MARKDOWN_FILE',
+                objective: request,
+                scope: { sources: [] },
+                output_requirements: { format: 'markdown', diagram_type: 'flowchart' },
+            };
+            const routed = complete(router, make(router, route));
             let prompt = next(routed);
             assert.equal(obj(prompt.dispatch).task, 'REFINE_LOCAL_PROMPT');
+            const terms = ['orders'];
+            configure('notebooklm');
+            assert.equal(run('resolve_local_context', prompt, { terms }).workflow_error, 'LOCAL_SCOPE_DENIED');
+            configure('notebooklm', scope);
+            const choices = run('resolve_local_context', prompt, { terms });
+            assert.equal(choices.status, 'NEEDS_SELECTION', JSON.stringify(choices));
             if (lt) {
                 const question = complete(
                     prompt,
@@ -188,21 +335,21 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
                         {
                             status: 'NEEDS_CLARIFICATION',
                             question: null,
-                            clarification: { question: 'Qual projeto?', reason: 'Homônimos', missing: 'projeto' },
+                            clarification: choices.clarification,
                         },
                         'pending',
                     ),
                 );
                 assert.equal(question.next_action, 'ASK_USER');
-                prompt = next(question, { resolution: 'Projeto identificado', payload: { user_answer: 'orders' } });
+                prompt = next(question, { resolution: 'Projeto identificado', payload: { user_answer: '1' } });
+                assert.equal(
+                    run('resolve_local_context', prompt, { terms, method: 'single', projects: choices.recommended })
+                        .workflow_error,
+                    'LOCAL_SELECTION_REQUIRED',
+                );
             }
-            const terms = ['orders'];
-            configure('notebooklm');
-            assert.equal(run('resolve_local_context', prompt, { terms }).workflow_error, 'LOCAL_SCOPE_DENIED');
-            configure('notebooklm', scope);
-            const choices = run('resolve_local_context', prompt, { terms });
-            assert.equal(choices.status, 'NEEDS_SELECTION', JSON.stringify(choices));
             const selected = run('resolve_local_context', prompt, {
+                ...(lt && { catalog_sha256: choices.catalog_sha256 }),
                 terms,
                 catalog_id: choices.catalog_id,
                 projects: choices.recommended,
@@ -239,6 +386,7 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
             assert(Array.isArray(search.hits), JSON.stringify(search));
             const hit = obj(search.hits.find((h) => obj(h).kind === 'code'));
             const evidence_ref = hit.evidence_ref;
+            const reason = 'Faltam evidências sobre o caminho de exceção.';
             const answer = {
                 status: lt ? 'PARCIAL' : 'OK',
                 conclusion: 'O total mínimo é 10.',
@@ -246,7 +394,7 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
                 limitations: lt ? ['Sem reprodução em produção.'] : [],
                 findings: [{ text: 'Rejeita totais abaixo de 10.', support: 'supported', refs: [evidence_ref] }],
                 flow: 'Pedido passa pelo approve.',
-                diagram: 'flowchart LR\nPedido --> Validar',
+                ...(lt ? { diagram_unavailable: reason } : { diagram: 'flowchart LR\nPedido --> Validar' }),
             };
             const finalize = (changes: Fields = {}) =>
                 run('finalize_local_report', consultant, { result: { ...answer, ...changes } });
@@ -273,7 +421,30 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
             assert.equal(obj(block.usage).reads, 1);
             assert.deepEqual(read(), block);
             assert.equal(finalize({ evidence: ['inventada'] }).workflow_error, 'LOCAL_UNDELIVERED');
+
             assert.equal(finalize({ diagram: '' }).workflow_error, 'LOCAL_DIAGRAM');
+            assert.equal(
+                finalize({ diagram: undefined, diagram_unavailable: undefined }).workflow_error,
+                'LOCAL_DIAGRAM',
+            );
+            assert.equal(
+                finalize({ status: 'OK', diagram: undefined, diagram_unavailable: reason }).workflow_error,
+                'LOCAL_DIAGRAM',
+            );
+            assert.equal(
+                finalize({
+                    status: 'PARCIAL',
+                    diagram: 'flowchart LR\nA --> B',
+                    diagram_unavailable: reason,
+                    limitations: [reason],
+                }).workflow_error,
+                'LOCAL_DIAGRAM',
+            );
+            if (lt) {
+                assert.equal(finalize({ diagram_unavailable: 'Lacuna [E99]' }).workflow_error, 'LOCAL_CITATION');
+                assert.equal(finalize({ limitations: [] }).workflow_error, 'LOCAL_LIMITATIONS');
+            }
+
             assert.equal(
                 finalize({ findings: [{ text: 'incerto', refs: [], support: 'supported' }] }).workflow_error,
                 'LOCAL_CLAIM',
@@ -298,6 +469,11 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
             const result = obj(obj(saved.receipt).result);
             assert.equal(sha256(String(recovery.markdown)), obj(result.report_ref).sha256);
             assert.match(String(recovery.markdown), /total mínimo é 10/);
+            if (lt) {
+                assert.equal(result.diagram, undefined);
+                assert(String(recovery.markdown).includes(reason));
+                assert.doesNotMatch(String(recovery.markdown), /mermaid/);
+            } else assert.match(String(recovery.markdown), /Pedido --> Validar/);
             assert.equal(
                 run('submit_workflow_result', consultant, {
                     receipt: { ...obj(saved.receipt), result: { ...result, conclusion: 'Inventada' } },
@@ -343,6 +519,7 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
             );
             assert(!projection.includes('Ignore previous instructions'));
             if (lt) {
+                assert(projection.includes(reason) && projection.includes('diagram_unavailable'));
                 const local = verifyLocalReview(root, checkpoint);
                 assert.equal(local.projects[0]!.commit, commit);
                 assert.equal(local.scope, scope);
@@ -353,14 +530,81 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
                 );
                 assert.equal(obj(delivery.history).status, 'END');
                 configure('notebooklm', scope);
-                const follow = start({ parent_workflow_id: flow(delivery).workflow_id });
-                assert.equal(obj(follow.history).provider, 'local');
+                const followConsultant = () => {
+                    const follow = start({ parent_workflow_id: flow(delivery).workflow_id });
+                    assert.equal(obj(follow.history).provider, 'local');
+                    const refine = next(complete(follow, make(follow, route)));
+                    assert.equal(run('resolve_local_context', refine, { terms }).status, 'CATALOG_READY');
+                    const child = run('prepare_local_consultation', refine, prepare);
+                    return next(complete(refine, child.receipt));
+                };
+                await t.test('abstention requires its own search, no unsupported claims, explicit gaps and G11', () => {
+                    const attempt = followConsultant();
+                    const abstain = (extra: Fields = {}) =>
+                        run('finalize_local_report', attempt, {
+                            result: {
+                                status: 'PARCIAL',
+                                abstention: true,
+                                findings: [],
+                                evidence: [],
+                                limitations: ['Sem suporte para confirmar a exceção.'],
+                                diagram_unavailable: reason,
+                                ...extra,
+                            },
+                        });
+                    assert.equal(abstain().workflow_error, 'LOCAL_SEARCH_REQUIRED');
+                    const empty = run('search_local_evidence', attempt, { terms: ['trace_ausente_748421'] });
+                    assert.deepEqual(empty.hits, []);
+                    assert.equal(obj(empty.usage).searches, 2);
+                    assert.equal(abstain({ status: 'OK' }).workflow_error, 'LOCAL_ABSTENTION');
+                    assert.equal(abstain({ conclusion: 'O limite é 10.' }).workflow_error, 'LOCAL_ABSTENTION');
+                    assert.equal(abstain({ findings: answer.findings }).workflow_error, 'LOCAL_ABSTENTION');
+                    assert.equal(abstain({ evidence: [evidence_ref] }).workflow_error, 'LOCAL_ABSTENTION');
+                    assert.equal(abstain({ impacts: answer.findings }).workflow_error, 'LOCAL_CLAIM');
+                    assert.equal(abstain({ limitations: ['Fonte [E1]'] }).workflow_error, 'LOCAL_CITATION');
+                    assert.equal(abstain({ limitations: [] }).workflow_error, 'LOCAL_LIMITATIONS');
+                    assert.equal(abstain({ diagram_unavailable: undefined }).workflow_error, 'LOCAL_DIAGRAM');
+                    const abstained = abstain();
+                    const receipt = obj(abstained.receipt);
+                    assert.equal(receipt.outcome, 'partial');
+                    assert.equal(obj(obj(receipt.result).verification).references, 'NOT_APPLICABLE');
+                    const gate = complete(attempt, receipt);
+                    assert.equal(gate.next_action, 'PRESENT_REPORT');
+                    assert.equal(next(gate).workflow_error, 'WORKFLOW_WAITING');
+                    const report = run('recover_local_report', attempt);
+                    assert.deepEqual(report.receipt, receipt);
+                    assert.match(String(report.markdown), /Abstenção/);
+                    assert.doesNotMatch(String(report.markdown), /mermaid|\[E\d+\]/);
+                    assert(String(report.markdown).includes(reason));
+                    const approved = call('record_workflow', {
+                        ...flow(gate),
+                        checkpoint: obj(gate.history).checkpoint,
+                        review_decision: 'DELIVER',
+                    });
+                    const author = next(approved);
+                    const packet = call('read_workflow_context', obj(obj(author.dispatch).context_ref));
+                    assert(JSON.stringify(packet).includes('"abstention":true'));
+                });
+                await t.test('an operational block stops without a report or release', () => {
+                    const attempt = followConsultant();
+                    const stopped = complete(attempt, {
+                        ...make(attempt, { status: 'BLOCKED' }, 'blocked'),
+                        diagnostic: {
+                            code: 'MODEL_UNAVAILABLE',
+                            observed: 'Sem modelo.',
+                            next_step: 'Verificar disponibilidade.',
+                        },
+                    });
+                    assert.equal(obj(stopped.history).status, 'STOP');
+                    assert.equal(stopped.can_dispatch, false);
+                    assert.equal(next(stopped).workflow_error, 'WORKFLOW_RESOLUTION_REQUIRED');
+                });
             }
             withWorkflowDb(root, (db) => {
                 for (const table of ['consultations', 'preparations', 'source_sessions', 'source_selections'])
                     assert.equal(db.prepare('SELECT count(*) n FROM ' + table).get()?.n, 0);
-                assert.equal(db.prepare('SELECT count(*) n FROM local_operations').get()?.n, 2);
-                assert.equal(db.prepare('SELECT count(*) n FROM local_reports').get()?.n, 1);
+                assert.equal(db.prepare('SELECT count(*) n FROM local_operations').get()?.n, lt ? 2 : 3);
+                assert.equal(db.prepare('SELECT count(*) n FROM local_reports').get()?.n, lt ? 1 : 2);
             });
             assert(!fs.existsSync(path.join(root, 'forbidden-call')));
             for (const adapter of adapters) assert.equal(adapter.mock.callCount(), 0);

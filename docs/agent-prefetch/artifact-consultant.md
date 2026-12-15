@@ -31,7 +31,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFretorno
 
-- `.github/skills/artifact-grounding/SKILL.md` · 34-41 · `Parecer vinculado` · `dea747a7ebce99e0526fa617ca5bc57c931d499d8600d556dee8ddd28a7f5f38`
+- `.github/skills/artifact-grounding/SKILL.md` · 34-41 · `Parecer vinculado` · `046a58535a095c3e0d72896417b7689a035430092c90721cb1e4028dae769b04`
 - `.github/skills/notebook-grounding/references/response-contract.md` · 100-112 · `Conteúdo analítico por modo` · `b8c9d2aca0f7d4b315f0a1c24e29dda4cced88cbadcbc119d28bb36dc775571b`
 
 ## PFrecuperar

@@ -68,24 +68,61 @@ function strings(value: unknown): value is string[] {
 }
 function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unknown, sanitize: (s: string) => string) {
     ensure(isRecord(value), 'LOCAL_RESULT');
-    keys(value, ['status', 'conclusion', 'evidence', 'limitations', 'flow', 'diagram', ...Object.keys(sections)]);
-    const { status, conclusion, evidence, limitations, flow, diagram } = value;
+    keys(value, [
+        'status',
+        'conclusion',
+        'evidence',
+        'limitations',
+        'flow',
+        'diagram',
+        'diagram_unavailable',
+        'abstention',
+        ...Object.keys(sections),
+    ]);
+    const { status, evidence, limitations, flow, diagram, diagram_unavailable, abstention } = value;
     const encoded = canonical(value);
     ensure(Buffer.byteLength(encoded) < 36000 && sanitized(value, sanitize), 'LOCAL_SENSITIVE');
     ensure(
         (status === 'OK' || status === 'PARCIAL') &&
-            text(conclusion) &&
             strings(limitations) &&
             Array.isArray(value.findings) &&
-            value.findings.length &&
             strings(evidence) &&
-            evidence.length &&
             new Set(evidence).size === evidence.length,
         'LOCAL_RESULT',
     );
     ensure(status === 'PARCIAL' ? limitations.length : !ctx.catalog.partial, 'LOCAL_LIMITATIONS');
+    if (abstention !== undefined) {
+        ensure(
+            abstention === true &&
+                status === 'PARCIAL' &&
+                value.conclusion === undefined &&
+                flow === undefined &&
+                diagram === undefined &&
+                evidence.length === 0 &&
+                value.findings.length === 0,
+            'LOCAL_ABSTENTION',
+        );
+        // A prior question in the same lineage must not justify abstaining on this attempt.
+        const { workflow_id, handoff_id, request_id } = ctx.attempt;
+        ensure(
+            db
+                .prepare(
+                    "SELECT 1 FROM local_operations WHERE workflow_id=? AND handoff_id=? AND request_id=? AND operation IN ('search','expand')",
+                )
+                .get(workflow_id, handoff_id, request_id),
+            'LOCAL_SEARCH_REQUIRED',
+        );
+    } else ensure(value.findings.length && evidence.length, 'LOCAL_RESULT');
+    const conclusion = abstention
+        ? 'Abstenção por falta de evidências suficientes para concluir no escopo consultado.'
+        : value.conclusion;
+    ensure(text(conclusion), 'LOCAL_RESULT');
     const requested = prep.body.output.diagram_type;
-    ensure(!prep.body.diagram_required || diagram, 'LOCAL_DIAGRAM');
+    const missingDiagram = prep.body.diagram_required && diagram === undefined;
+    ensure(
+        missingDiagram ? status === 'PARCIAL' && text(diagram_unavailable) : diagram_unavailable === undefined,
+        'LOCAL_DIAGRAM',
+    );
     if (diagram !== undefined)
         ensure(
             text(diagram) &&
@@ -105,7 +142,10 @@ function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unkn
         }
     };
     aliases(conclusion, evidence);
-    for (const limitation of limitations) aliases(limitation, evidence);
+    const gaps = missingDiagram
+        ? [...limitations, 'Diagrama solicitado indisponível. ' + String(diagram_unavailable)]
+        : limitations;
+    for (const limitation of gaps) aliases(limitation, evidence);
     if (text(flow)) aliases(flow, evidence);
     if (text(diagram)) aliases(diagram, evidence);
     const used = new Set<string>();
@@ -158,7 +198,7 @@ function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unkn
     }
     ensure(used.size === evidence.length, 'LOCAL_UNUSED_REFERENCE');
     ensure(status !== 'OK' || claims.findings!.some((c) => c.support !== 'hypothesis'), 'LOCAL_LIMITATIONS');
-    return { status, conclusion, limitations, claims, verified, flow, diagram };
+    return { status, conclusion, limitations: gaps, claims, verified, flow, diagram, abstention };
 }
 
 function render(
@@ -243,6 +283,7 @@ function render(
     lines.push(
         '',
         '## Evidências',
+        ...(analysis.abstention ? ['Nenhuma evidência citada. A busca não comprova ausência no sistema.'] : []),
         ...verified.map(
             (v, i) =>
                 '- [E' +
@@ -357,6 +398,8 @@ export function finalizeReport(
     };
     const result = {
         ...input,
+        conclusion: answer.conclusion,
+        limitations: answer.limitations,
         provider: 'local',
         configured_model: 'MAI Code 2',
         observed_model: null,
@@ -371,7 +414,11 @@ export function finalizeReport(
         },
         coverage: { partial: ctx.catalog.partial, unavailable: ctx.catalog.unavailable.length },
         evidence: answer.verified,
-        verification: { references: 'verified', semantics: 'NOT_CHECKED', metrics },
+        verification: {
+            references: answer.abstention ? 'NOT_APPLICABLE' : 'verified',
+            semantics: 'NOT_CHECKED',
+            metrics,
+        },
         review,
         report_ref: report,
     };

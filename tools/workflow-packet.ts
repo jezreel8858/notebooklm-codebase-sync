@@ -243,6 +243,8 @@ export function projectReceipt(contract: string, receipt: Fields, origin?: strin
                 'provider',
                 'configured_model',
                 'observed_model',
+                'abstention',
+                'diagram_unavailable',
                 'verification',
                 'coverage',
             ]),

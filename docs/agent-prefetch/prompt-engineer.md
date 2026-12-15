@@ -51,7 +51,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFlocal
 
-- `.github/skills/artifact-grounding/SKILL.md` · 1-20 · início / `Seleção e preparação` · `c7df092fd4f745e2da242b56b648b63606c1e41040ff952d0a7bc18a8fb4b331`
+- `.github/skills/artifact-grounding/SKILL.md` · 1-20 · início / `Seleção e preparação` · `71b4655b1fb3e49064f6fa6f59e931931e2e5847b7971068f903a0d52b97b4f2`
 
 ## PFsintese
 

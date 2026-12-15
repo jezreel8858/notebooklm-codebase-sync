@@ -1,6 +1,7 @@
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import { execFileSync } from 'node:child_process';
 import path from 'node:path';
 import os from 'node:os';
 import type { DatabaseSync } from 'node:sqlite';
@@ -42,8 +43,8 @@ import type { IntegrationProjectFacts, IntegrationProjection } from '../src/doma
 import type { Snapshot } from '../src/domain/snapshot.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 
-function storage(t: TestContext) {
-    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'catalog-')));
+function storage(t: TestContext, prefix = 'catalog-') {
+    const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), prefix)));
     createWorkflowDb(root, (db) => db.exec(historySchema));
     const db = openWorkflowDb(root)!;
     t.after(() => {
@@ -480,12 +481,53 @@ test('indexing failure has no consultable catalog, digest and linked descriptor 
     );
 });
 
+test(
+    'Windows aliases preserve generation, adoption and evidence identity across paths with spaces',
+    {
+        skip: process.platform !== 'win32',
+    },
+    (t) => {
+        const { db, root } = storage(t, 'catalog with spaces ');
+        const canonical = fs.realpathSync.native(root);
+        const short = execFileSync('cmd.exe', ['/d', '/u', '/c', 'for %I in (.) do @echo %~fsI'], {
+            cwd: canonical,
+            windowsHide: true,
+            encoding: 'utf16le',
+        }).trim();
+        // Volumes may disable 8.3 creation. Exercise a distinct spelling in either case.
+        const alias =
+            short === canonical ? path.join(path.dirname(canonical), path.basename(canonical).toUpperCase()) : short;
+        assert.notEqual(alias, canonical);
+        assert.equal(fs.realpathSync.native(alias), canonical);
+        t.diagnostic(short === canonical ? 'Windows case alias' : 'Windows 8.3 alias');
+        const input = project(alias, 'front');
+        const { projections } = reconcileIntegrations([input.facts], []);
+        const { task, material, manifest } = input.generate(projections.get(input.task.stateKey));
+        const [id] = registerLocalCatalog(db, alias, [task], [material], false);
+        assert.deepEqual(registerLocalCatalog(db, canonical, [task], [material], false), [id]);
+        const adopted = {
+            ...material,
+            directory: fs.realpathSync.native(material.directory),
+            adoptedSnapshot: manifest.snapshot_id,
+        };
+        assert.deepEqual(registerLocalCatalog(db, alias, [task], [adopted], false), [id]);
+        const p = localCatalog(db, id!).projects[0]!;
+        const block = localBlocks(db, [p.id]).find((b) => b.kind === 'code')!;
+        assert.equal(sha256(readLocalBlock(db, alias, block)), block.digest);
+        assert.equal(sha256(readLocalBlock(db, canonical, block)), block.digest);
+    },
+);
+
 test('junctions or symlinks cannot replace a generation or redirect reads', (t) => {
     const { db, root } = storage(t);
     const { task, material, directory } = project(root, 'front').generate();
     const [id] = registerLocalCatalog(db, root, [task], [material], false);
     const projectId = localCatalog(db, id!).projects[0]!.id;
     const descriptor = localBlocks(db, [projectId])[0]!;
+    const linked = path.join(root, 'linked-territory');
+    fs.symlinkSync(path.dirname(directory), linked, process.platform === 'win32' ? 'junction' : 'dir');
+    const redirected = { ...material, directory: path.join(linked, path.basename(directory)) };
+    assert.throws(() => registerLocalCatalog(db, root, [task], [redirected], false), /LOCAL_ARTIFACT_INTEGRITY/);
     const moved = path.join(root, 'moved');
     fs.renameSync(directory, moved);
     fs.symlinkSync(moved, directory, process.platform === 'win32' ? 'junction' : 'dir');

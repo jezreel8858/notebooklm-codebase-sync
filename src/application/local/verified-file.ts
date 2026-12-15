@@ -7,7 +7,7 @@ export function ensure(ok: unknown): asserts ok {
     if (!ok) throw Error('LOCAL_ARTIFACT_INTEGRITY');
 }
 
-export function generationDirectory(root: string, territory: string, generation: string): string {
+function generationDirectory(root: string, territory: string, generation: string): string {
     ensure(/^[a-f0-9]{16}$/.test(territory) && /^[a-f0-9]{64}$/.test(generation));
     let dir = fs.realpathSync.native(root);
     for (const component of ['repos', '.artifacts', territory, generation]) {
@@ -16,6 +16,17 @@ export function generationDirectory(root: string, territory: string, generation:
     }
     ensure(fs.realpathSync.native(dir) === dir);
     return dir;
+}
+
+export function verifyGenerationDirectory(root: string, territory: string, generation: string, directory: string) {
+    const expected = generationDirectory(root, territory, generation);
+    const candidate = path.resolve(directory);
+    if (candidate === expected) return;
+    // Native realpath expands Windows 8.3 names, but also follows junctions.
+    // Reject links in the supplied spelling even if they resolve back into the territory.
+    ensure(process.platform === 'win32' && fs.realpathSync.native(candidate) === expected);
+    for (let part = candidate; path.dirname(part) !== part; part = path.dirname(part))
+        ensure(fs.lstatSync(part).isDirectory());
 }
 
 function identity(stat: fs.BigIntStats): string {
