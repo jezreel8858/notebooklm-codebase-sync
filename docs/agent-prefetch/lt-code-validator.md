@@ -46,4 +46,4 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFexecucao
 
-- `.github/skills/code-implementation/references/contract.md` · 1-17, 18-48, 49-54 · início / `Decisão, escopo e continuidade` / `Resolução pelo lt-code-validator` / `Despacho e recibos` · `e74f84de13f6fbed4b1af5581c542f7634851c4e900f0da90902531df26f015a`
+- `.github/skills/code-implementation/references/contract.md` · 1-18, 19-49, 50-56 · início / `Decisão, escopo e continuidade` / `Resolução pelo lt-code-validator` / `Despacho e recibos` · `1baa2e663c5ab269a58e632629a2ffe9d8eb8d088c0f26447e6f799e2674042c`

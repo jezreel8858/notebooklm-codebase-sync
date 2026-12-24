@@ -6,7 +6,7 @@ import {
     checkLocalRead,
     preventLostWork,
 } from './local-actions.ts';
-import { checkLocalValidation, prepareLocalValidation } from './local-review.ts';
+import { bindLocalImplementation, checkLocalValidation, prepareLocalValidation } from './local-review.ts';
 import { workflow } from './workflow-rules.ts';
 import { registry, type Stage } from './agent-registry.ts';
 import { pinnedStages, composition, stageMatches } from './workflow-composition.ts';
@@ -78,7 +78,14 @@ export const lifecycleTools = [
             start_key: identifier,
             parent_workflow_id: identifier,
             validation: schema(['decision', 'checkpoint', 'focus', 'projects'], {
-                decision: { const: 'VALIDATE' },
+                decision: { enum: ['VALIDATE', 'IMPLEMENT'] },
+                finding_ids: {
+                    type: 'array',
+                    minItems: 1,
+                    maxItems: 24,
+                    uniqueItems: true,
+                    items: { type: 'string', pattern: '^A[0-9]{1,6}$' },
+                },
                 checkpoint: { type: 'string' },
                 focus: { type: 'string', minLength: 1, maxLength: 1600 },
                 projects: {
@@ -153,6 +160,13 @@ function compact(db: DatabaseSync, workflowId: string, state = snapshot(db, work
             'SELECT handoff_id,agent,task,status,receipt_sha256,receipt,summary FROM workflow_attempts WHERE workflow_id=? AND receipt IS NOT NULL ORDER BY revision DESC,rowid DESC LIMIT 1',
         )
         .get(workflowId);
+    // Administrative projections also reach start replay, resume, upgrade and
+    // reconciliation. Never include free text from local agents on these paths.
+    const local = state.provider === 'local';
+    if (local) {
+        delete pending?.summary;
+        delete rest.pending_preparation;
+    }
     const last = pending?.receipt_sha256 ? pending : latest;
     const preparation = state.prepared_ref ?? publishedPreparation(db, workflowId);
     return {
@@ -163,8 +177,8 @@ function compact(db: DatabaseSync, workflowId: string, state = snapshot(db, work
         completed_stages: stages.length,
         contract_sha256: run(db, workflowId).contract_sha256,
         ...(pending && { pending_attempt: pending }),
-        ...(last && { result_ref: reference(workflowId, last), summary: last.summary }),
-        ...(latest?.receipt && { attention: attention(object(latest.receipt), workflowId) }),
+        ...(last && { result_ref: reference(workflowId, last), ...(!local && { summary: last.summary }) }),
+        ...(!local && latest?.receipt && { attention: attention(object(latest.receipt), workflowId) }),
     };
 }
 function currentRevision(db: DatabaseSync, workflowId: string, expected: unknown) {
@@ -337,11 +351,17 @@ function next(root: string, db: DatabaseSync, workflowId: string, args: Fields, 
     const stage = pinnedStages(db, workflowId)[state.accepted_stages.length]!;
     ensure(stage.executor === agent, 'WORKFLOW_HANDOFF');
     const { task, payload, resumedConsultation } = prepareInput(db, state, stage, args);
-    const continuation = state.provider === 'local' && state.route_id === 'LT_REVIEW' && task === 'VALIDATE_CODE';
+    const implementing = state.provider === 'local' && state.route_id === 'IMPLEMENTATION';
+    const continuation =
+        state.provider === 'local' && (state.route_id === 'LT_REVIEW' || implementing) && task === 'VALIDATE_CODE';
+    if (implementing && task === 'IMPLEMENT') bindLocalImplementation(root, db, workflowId, payload);
     ensure(continuation || args.validation === undefined, 'WORKFLOW_INPUT');
-    if (continuation) keys((args.payload ?? {}) as Fields, []);
+    if (continuation) {
+        keys((args.payload ?? {}) as Fields, implementing ? ['intent'] : []);
+        if (implementing) ensure(payload.intent === 'IMPLEMENT', 'LOCAL_REVIEW_REQUIRED');
+    }
     const authorize = continuation
-        ? prepareLocalValidation(root, db, workflowId, state.parent_workflow_id, args.validation, payload)
+        ? prepareLocalValidation(root, db, workflowId, state.parent_workflow_id, args.validation, payload, implementing)
         : undefined;
     const refs = selectInputs(db, workflowId, stage, args.input_refs);
     // The new reservation records a proven continuation; the original recovery stays immutable.
@@ -619,7 +639,23 @@ function perform(root: string, name: string, args: Fields, check: Check, verifie
                     if (localTools.some((t) => t.name === name)) return localAction(root, db, name, workflowId, args);
                     if (name !== 'resume_workflow' && (name !== 'prepare_workflow' || args.operation === 'next')) {
                         checkLocalRead(root, db, workflowId, args);
-                        checkLocalValidation(root, db, workflowId);
+                        // A correlated late result is an observation, never a dispatch or acceptance.
+                        // Preserve it for reconciliation even if policy now denies inspection.
+                        if (
+                            name === 'submit_workflow_result' &&
+                            typeof args.handoff_id === 'string' &&
+                            db
+                                .prepare(
+                                    `SELECT 1 FROM workflow_attempts a JOIN local_validations v USING(workflow_id,handoff_id)
+                              WHERE a.workflow_id=? AND a.handoff_id=? AND a.task='VALIDATE_CODE' AND a.status='UNCERTAIN'`,
+                                )
+                                .get(workflowId, args.handoff_id)
+                        ) {
+                            const stored: Fields = submit(db, workflowId, args, check);
+                            delete stored.summary;
+                            return stored;
+                        }
+                        checkLocalValidation(root, db, workflowId, args.handoff_id);
                     }
                     switch (name) {
                         case 'prepare_workflow':

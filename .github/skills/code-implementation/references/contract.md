@@ -11,6 +11,8 @@ A raiz carrega este contrato no workflow IMPLEMENTATION. Encaminhe somente pelos
 
 ## Resolução pelo lt-code-validator
 
+Em G12 local siga o [mandato](../../../../docs/local-artifact-intelligence.md#validação-implantação-e-retorno) e acrescente `--implementation-workflow <UUID de IMPLEMENTATION>` ao final de cada comando, também em isolate, resume e inspect. Preserve o UUID original nas revisões. Informe os arquivos novos em targets.new_files e mantenha a ordem do plano.
+
 Use os comandos a partir da raiz da pipeline. Identifique o provedor e o escopo autorizado pelo checkpoint íntegro. Para ler código respeite o [protocolo LT](../../lt-code-validation/references/local-inspection.md).
 
 1. Execute `npm run --silent lt:evidence -- resolve <checkpoint>`. Confira a cadeia, a tarefa, o manifesto e o clone. No NotebookLM exija os IDs permanentes selecionados com publicação confirmada. No provedor local use o ID de projeto fixado devolvido em source_id e exija equivalência comprovada ao commit. Identifique os alvos necessários por contraprova no código. Uma seleção pode conter referências que não devem receber edição. Várias partes do mesmo projeto usam um alvo com um ID confirmado representativo. Sem vínculo não use título aproximado, outra fonte ou diretório digitado. Desambigue apenas a decisão necessária pela raiz.

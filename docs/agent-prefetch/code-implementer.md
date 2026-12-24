@@ -18,7 +18,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 ## PFcomum
 
 - `.github/skills/agent-orchestration/references/handoff.md` · 1-50, 51-70, 77-79 · início / `Entrada e retorno` / `Rastreabilidade` / `Diagnóstico do especialista` · `d9326777ef03d68d7f5e942dd6437d9021010a211b0ff1dca949fffbef4e0b38`
-- `.github/skills/code-implementation/references/contract.md` · 1-11, 35-53, 54-54 · início / `Decisão, escopo e continuidade` / `Despacho e recibos` · `d54d79532148231e2e6a1c392195a5772a106c980afaf8fdece696895a693d60`
+- `.github/skills/code-implementation/references/contract.md` · 1-11, 37-55, 56-56 · início / `Decisão, escopo e continuidade` / `Despacho e recibos` · `d54d79532148231e2e6a1c392195a5772a106c980afaf8fdece696895a693d60`
 - `.github/skills/code-implementation/SKILL.md` · 1-9 · início · `b53ce3441d24a9da46b6db23a444cac6739671e18e86a98f7e4bb91abc463af0`
 
 ## PFretificar

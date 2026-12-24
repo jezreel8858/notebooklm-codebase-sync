@@ -72,7 +72,7 @@ Em repetição da mesma gravação, preserve os mesmos vínculos e conteúdo. Re
 
 Ao continuar uma consulta encerrada, informe `parent_workflow_id` no novo `start`. A mesma chave e entrada recuperam o estado sem repetir despacho. A primeira reserva após o router em uma rota consultiva vincula o sucessor sob a transação de escrita do SQLite. Outra chave pode passar pelo router, mas recebe `ROUND_ALREADY_LINKED` ao tentar reservar essa etapa. Use o `history.workflow_id` devolvido para retomar o sucessor. Conserve o resultado salvo ou reconcilie o efeito incerto. Um novo aprofundamento parte dele. Vários sucessores históricos bloqueiam a escolha automática com `ROUND_LINK_AMBIGUOUS`. Rotas de validação e implementação têm mandatos próprios.
 
-Para validar posteriormente uma resposta local de suporte, siga o [contrato de LT_REVIEW](local-artifact-intelligence.md#validação-implantação-e-retorno).
+Para validar ou implementar após suporte local siga o [contrato de continuidade](local-artifact-intelligence.md#validação-implantação-e-retorno). A retomada administrativa local omite resumos livres. Para inspecionar o conteúdo use a referência exata em `read_workflow_context`. Uma tentativa incerta ou encerrada mantém o controle de acesso e não volta a autorizar execução.
 
 Na perda de contexto, a raiz chama `resume_workflow` com o `workflow_id` exato. A projeção contém a etapa, a revisão, a tentativa pendente, referências, resumo e `attention` quando há pergunta, diagnóstico ou revisão humana. Com retorno salvo ainda não aceito, registre o `result_ref`; não repita o especialista. Sem ID confiável, solicite a referência da demanda. Não selecione o fluxo mais recente por suposição.
 

@@ -46,12 +46,19 @@ function output(value: unknown, success = true, sanitize = (text: string) => tex
 
 async function main(): Promise<void> {
     const [operation, argument, ...extra] = process.argv.slice(2);
+    const implementationWorkflow = extra.at(-2) === '--implementation-workflow' ? extra.at(-1) : undefined;
+    if (implementationWorkflow && uuid.test(implementationWorkflow)) extra.splice(-2);
     const validation = extra[0] === '--validation-workflow' && extra.length === 2 ? extra[1] : undefined;
-    if (validation && uuid.test(validation) && ['inventory', 'resolve', 'verify'].includes(String(operation)))
+    if (
+        !implementationWorkflow &&
+        validation &&
+        uuid.test(validation) &&
+        ['inventory', 'resolve', 'verify'].includes(String(operation))
+    )
         extra.splice(0);
     if (operation === '--help' && argument === undefined) {
         console.log(
-            'lt:evidence -- inventory [notebookId|checkpoint] [--validation-workflow <uuid>] | verify <pedido> | resolve <checkpoint> | plan <pedido> | isolate <pedido> <sha256> --approved | resume|inspect <pedido> <sha256>',
+            'lt:evidence -- inventory [notebookId|checkpoint] [--validation-workflow <uuid>] | verify <pedido> | resolve <checkpoint> | plan <pedido> | isolate <pedido> <sha256> --approved | resume|inspect <pedido> <sha256>. Para G12 local, acrescente --implementation-workflow <uuid> ao final.',
         );
         return;
     }
@@ -82,9 +89,23 @@ async function main(): Promise<void> {
         (!local || Object.keys(request).length !== 2)
     )
         throw new Error('INVALID_LOCAL_CHECK');
-    if (validation && !local) throw Error('INVALID_LOCAL_CHECK');
+    if ((validation || implementationWorkflow) && !local) throw Error('INVALID_LOCAL_CHECK');
+    if (local && checkout && !implementationWorkflow) throw Error('LOCAL_REVIEW_REQUIRED');
     const review = local
-        ? (await import('./local-review.ts')).verifyLocalReview(projectRoot, checkpoint, validation)
+        ? (await import('./local-review.ts')).verifyLocalReview(
+              projectRoot,
+              checkpoint,
+              validation,
+              implementationWorkflow
+                  ? {
+                        workflow: implementationWorkflow,
+                        operation: operation!,
+                        name: argument!,
+                        request: scope,
+                        digest: extra[0],
+                    }
+                  : undefined,
+          )
         : undefined;
     const remote =
         !review && implementation
@@ -209,6 +230,7 @@ main().catch((error: unknown) => {
             (error instanceof Error &&
                 [
                     'LOCAL_REVIEW_REQUIRED',
+                    'LOCAL_REVIEW_SCOPE',
                     'LOCAL_SCOPE_DENIED',
                     'LOCAL_GENERATION_UNAVAILABLE',
                     'LOCAL_REPORT_INTEGRITY',

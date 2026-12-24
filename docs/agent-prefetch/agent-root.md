@@ -13,7 +13,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-22, 23-38, 39-52, 71-86, 87-100 · início / `Identidade e limites` / `Execução pela raiz` / `Retomada e reconciliação` · `34eca7e2ef7d2b0d15ddb524494a0dcb745e84d419a892b22056d21308cad475`
+- `docs/workflow-lifecycle.md` · 1-22, 23-38, 39-52, 71-84, 85-98, 99-100 · início / `Identidade e limites` / `Execução pela raiz` / `Retomada e reconciliação` · `ddef4711b9286a3db1f7156a7f01eefe24773438eeef60f3cf9b9c145066a6c9`
 
 ## PFcomum
 
@@ -75,33 +75,33 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFretomar
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 1-6, 33-46, 47-50, 51-56 · início / `Outras continuidades` · `5d35a193920bf3585be12c228c17a6797d84e6ee389d628fcef1760972edba1b`
+- `.github/skills/agent-orchestration/references/continuity.md` · 1-6, 34-47, 48-51, 52-57 · início / `Outras continuidades` · `5d35a193920bf3585be12c228c17a6797d84e6ee389d628fcef1760972edba1b`
 
 ## PFdecisao
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 7-14 · `Retomar AWAITING_USER_DECISION` · `bfba3e63ec3e72509048415f7d64dbc63f4f5c24f4658e3449c9c093470d4df0`
+- `.github/skills/agent-orchestration/references/continuity.md` · 7-15 · `Retomar AWAITING_USER_DECISION` · `bee6ebcc8e1778252b0d82531b484f87cc4124330e3af557be005e68e475ccbe`
 
 ## PFaprofundar
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 15-22 · `Aprofundar a investigação` · `6172d337df597c39e54e621662de89dc672b5dd97b25abf6bf634e005badef38`
+- `.github/skills/agent-orchestration/references/continuity.md` · 16-23 · `Aprofundar a investigação` · `6172d337df597c39e54e621662de89dc672b5dd97b25abf6bf634e005badef38`
 - `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 49-65 · `Pergunta complementar` · `13ba5e2d975b178db8ac3dd959a012300349e5019c6e4b428bd958cad22456e2`
 
 ## PFperda
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 23-32 · `Perda de contexto` · `5983af84f19a308b257163267dd6f53615b55a0f21099339b073869e5d73eb2b`
+- `.github/skills/agent-orchestration/references/continuity.md` · 24-33 · `Perda de contexto` · `5983af84f19a308b257163267dd6f53615b55a0f21099339b073869e5d73eb2b`
 
 ## PFprojecao
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 57-60 · `Recuperação focal da projeção READY` · `33d37161c67790caa13f0a24ffb7c9a0843ca21578f62f5444c308849d91ca4d`
+- `.github/skills/agent-orchestration/references/continuity.md` · 58-61 · `Recuperação focal da projeção READY` · `33d37161c67790caa13f0a24ffb7c9a0843ca21578f62f5444c308849d91ca4d`
 - `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 205-214 · `Recuperação focal da projeção (RECOVER_PREPARATION)` · `a6081aab1a0c7893e05c1a3a439e3df7cf1860ea7cbb1c15fbdbb7a18fc6c0b5`
 
 ## PFcorrecao
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 61-70 · `Correção focal de handoff da consulta` · `48c91bc16ea43b9b3f80f213461d4c95f2125b31014dd8ace8b3e04123606f5f`
+- `.github/skills/agent-orchestration/references/continuity.md` · 62-71 · `Correção focal de handoff da consulta` · `48c91bc16ea43b9b3f80f213461d4c95f2125b31014dd8ace8b3e04123606f5f`
 
 ## PFmanual
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 71-80 · `Continuidade manual autorizada` · `d1ae18bc8d3a4fb0df30ce2753539aa80e4449c0a62f956067256d7cd18ee811`
+- `.github/skills/agent-orchestration/references/continuity.md` · 72-81 · `Continuidade manual autorizada` · `d1ae18bc8d3a4fb0df30ce2753539aa80e4449c0a62f956067256d7cd18ee811`
 
 ## PFentrega
 
@@ -117,4 +117,4 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFexecucao
 
-- `.github/skills/code-implementation/references/contract.md` · 1-17, 18-48, 49-54 · início / `Decisão, escopo e continuidade` / `Resolução pelo lt-code-validator` / `Despacho e recibos` · `e74f84de13f6fbed4b1af5581c542f7634851c4e900f0da90902531df26f015a`
+- `.github/skills/code-implementation/references/contract.md` · 1-18, 19-49, 50-56 · início / `Decisão, escopo e continuidade` / `Resolução pelo lt-code-validator` / `Despacho e recibos` · `1baa2e663c5ab269a58e632629a2ffe9d8eb8d088c0f26447e6f799e2674042c`

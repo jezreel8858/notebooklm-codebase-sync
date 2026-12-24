@@ -10,6 +10,7 @@ test('migration policy fails closed on a different target, missing or malformed 
     const current = workflowContractHash();
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade(previous, current), true);
+    assert.equal(reviewedUpgrade('fecb7d5bdb23d6e07537e0e5a69f63a0ea69bbd98496f47121f03aaa39a79881', current), true);
     assert.equal(reviewedUpgrade(previous, 'f'.repeat(64)), false);
     const read = fs.readFileSync;
     let manifest = JSON.stringify({ to: current, from: previous });
@@ -24,6 +25,8 @@ test('migration policy fails closed on a different target, missing or malformed 
 // Select guards independently of the fingerprint manifest. Only the reads made by
 // the verifier see the changed bytes, leaving the checkout and other tests intact.
 for (const [file, before, after] of [
+    ['tools/local-review.ts', "a.status='RESERVED'", "a.status='UNCERTAIN'"],
+    ['tools/lt-evidence.ts', '--implementation-workflow', '--unbound'],
     ['tools/local-report.ts', 'LOCAL_UNUSED_REFERENCE', 'WEAK_REFERENCE'],
     ['src/application/generation/compact-graph.ts', 'if (!match)', 'if (false)'],
     ['src/application/local/retrieval.ts', 'LOCAL_READ_BUDGET', 'WEAK_BUDGET'],
