@@ -1,4 +1,5 @@
 import type { Packaging } from './notebook.ts';
+import type { GraphFormat } from './config.ts';
 import type { GraphCoverage, GraphSymbol } from './graph.ts';
 import type { IntegrationProjection } from './integration.ts';
 import type { InventoryEntry, SnapshotMetadata } from './snapshot.ts';
@@ -75,6 +76,7 @@ export interface GenerationMetadata extends SnapshotMetadata {
     coverage_mode: CoverageMode;
     packaging: {
         policy: Packaging;
+        graphFormat?: 'compact-v1';
         maxBytes: number;
         maxWords: number;
         moduleRoots?: string[];
@@ -121,6 +123,7 @@ export interface GeneratedManifest extends ArtifactManifest {
 
 export interface GenerationTask {
     packaging?: Packaging;
+    graphFormat?: GraphFormat;
     sourceName: string;
     profile: string;
     enableRepomix: boolean;

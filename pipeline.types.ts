@@ -2,6 +2,7 @@ export type EnvPlaceholder = `\${${string}}`;
 export type ConfigurableNumber = number | EnvPlaceholder;
 export type ConfigurableBoolean = boolean | EnvPlaceholder;
 export type ConfigurableString<T extends string = string> = T | EnvPlaceholder;
+export type GraphFormat = 'expanded' | 'compact';
 
 export interface PipelineBinaryConfig {
     git?: string;
@@ -74,6 +75,8 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     notebookId?: string;
     profile?: ConfigurableString<TProfile>;
     enableCodegraph?: ConfigurableBoolean;
+    /** Formato do grafo no Markdown. O padrão é expanded. */
+    graphFormat?: ConfigurableString<GraphFormat>;
     enableRepomix?: ConfigurableBoolean;
     enableUpload?: ConfigurableBoolean;
     gitAuthFromEnv?: ConfigurableBoolean;

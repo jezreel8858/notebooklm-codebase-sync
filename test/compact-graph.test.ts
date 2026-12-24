@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test, { type TestContext } from 'node:test';
+import { generateArtifacts, generationMetadata, transportMarker } from '../src/application/generation/artifacts.ts';
+import type { GenerationTask } from '../src/domain/artifact.ts';
+import type { GraphRelation, GraphSnapshot, GraphSymbol } from '../src/domain/graph.ts';
+import { countWords } from '../src/domain/limits.ts';
+import type { Snapshot } from '../src/domain/snapshot.ts';
+
+function fixture(): GraphSnapshot {
+    const method = (file: string): GraphSymbol => ({
+        file,
+        name: 'processar',
+        kind: 'method',
+        qualified_name: 'Pedido.processar',
+        line: 12,
+        end_line: 17,
+        parent: { name: 'Pedido', file, line: 3 },
+        reference: `${file}:L000012–L000017`,
+        visibility: 'public',
+        exported: 1,
+    });
+    const first = method('src/emissão/Pedido.ts');
+    const second = method('src/consulta/Pedido.ts');
+    const entry = { name: 'main.ts', file: 'src/main.ts', kind: 'file', line: null };
+    const isolated = { name: 'ajuda', file: 'src/util.ts', line: 7 };
+    const symbols = [first, second, entry, isolated];
+    const call: GraphRelation = {
+        kind: 'calls',
+        source: first,
+        target: second,
+        limitation: null,
+        analyzer_confidence: 0.95,
+        dynamic: 0,
+        technique: 'static',
+        dynamic_kind: null,
+    };
+    const relations: GraphRelation[] = [
+        { ...call, source: entry, kind: 'imports', analyzer_confidence: null },
+        { ...call, target: first },
+        {
+            ...call,
+            target: null,
+            limitation: 'Chamada dinâmica sem alvo resolvido.',
+            analyzer_confidence: 0,
+            dynamic: 1,
+            technique: null,
+            dynamic_kind: 'computed',
+        },
+        ...Array.from({ length: 60 }, (_, i) => (i % 2 ? call : { ...call, source: second, target: first })),
+    ];
+    return { symbols, relations, coverage: { enabled: true, symbols: symbols.length, relations: relations.length } };
+}
+
+function generate(
+    t: TestContext,
+    graph: GraphSnapshot,
+    options: Pick<GenerationTask, 'graphFormat' | 'packaging'> = {},
+    limits = { dbMaxBytes: 8000, dbMaxWords: 10_000 },
+) {
+    const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'compact-graph-'));
+    t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+    const task: GenerationTask = {
+        sourceName: 'pedidos',
+        profile: 'fixture',
+        enableRepomix: false,
+        enableCodegraph: true,
+        ...options,
+        moduleRoots: [],
+        limits: { rmMaxBytes: 8000, rmMaxWords: 1200, ...limits },
+    };
+    const snapshot: Snapshot = {
+        root: directory,
+        inventory: new Map(graph.symbols.map(({ file }) => [file, { path: file, reason: null }])),
+        meta: { repo_identity: 'pedidos', branch: 'main', snapshot_type: 'local', snapshot_id: 'a'.repeat(64) },
+    };
+    const meta = generationMetadata(snapshot, task, {}, {}, 'generator');
+    const manifest = generateArtifacts({ directory, task, snapshot, meta, graph, selected: new Map() });
+    const parts = manifest.artifacts.map((artifact) => {
+        const body = fs.readFileSync(path.join(directory, artifact.localPath), 'utf8');
+        const marker = transportMarker({
+            owner: 'a'.repeat(16),
+            operationId: '00000000-0000-4000-8000-000000000000',
+            snapshotId: meta.snapshot_id,
+            generationId: meta.generation_id,
+            ...artifact,
+        });
+        const payload = marker + '\n\n' + body;
+        assert.equal(artifact.uploadBytes, Buffer.byteLength(payload));
+        assert.equal(artifact.uploadWords, countWords(payload));
+        assert(artifact.uploadBytes <= meta.packaging.maxBytes);
+        assert(artifact.uploadWords <= meta.packaging.maxWords);
+        return body;
+    });
+    return { manifest, parts };
+}
+
+test('expanded graph stays the default and compact has a separate deterministic generation', (t) => {
+    const graph = fixture();
+    const baseline = generate(t, graph);
+    assert.deepEqual(generate(t, graph, { graphFormat: 'expanded' }), baseline);
+    assert(!('graphFormat' in baseline.manifest.packaging));
+    assert(baseline.parts.some((part) => part.includes(`Relação ${JSON.stringify(graph.relations[0])}`)));
+    const compact = generate(t, graph, { graphFormat: 'compact' });
+    assert.equal(compact.manifest.packaging.graphFormat, 'compact-v1');
+    assert.notEqual(compact.manifest.generation_id, baseline.manifest.generation_id);
+    assert.deepEqual(generate(t, fixture(), { graphFormat: 'compact' }), compact);
+    assert.deepEqual(compact.manifest.coverage, baseline.manifest.coverage);
+    assert.deepEqual(compact.manifest.symbols, baseline.manifest.symbols);
+    assert(compact.parts.length > 1 && compact.parts.length < baseline.parts.length);
+    for (const field of ['uploadBytes', 'uploadWords'] as const) {
+        const total = ({ manifest }: typeof compact) => manifest.artifacts.reduce((sum, part) => sum + part[field], 0);
+        assert(total(compact) < total(baseline));
+    }
+});
+
+test('each compact graph part resolves every endpoint locally and preserves the complete graph', (t) => {
+    const graph = fixture();
+    const original = structuredClone(graph);
+    const { parts, manifest } = generate(
+        t,
+        graph,
+        { graphFormat: 'compact', packaging: 'hybrid' },
+        { dbMaxBytes: 100_000, dbMaxWords: 1050 },
+    );
+    assert(manifest.artifacts.every((part) => part.category === 'context'));
+    const definitions = new Map<string, GraphSymbol>();
+    const relations: GraphRelation[] = [];
+    let partsWithRelations = 0;
+    for (const part of parts) {
+        const local = new Map<string, GraphSymbol>();
+        const resolve = (label: unknown) => {
+            assert(typeof label === 'string');
+            const [id] = label.split(' ');
+            assert(id);
+            const symbol = local.get(id);
+            assert(symbol, `Undefined endpoint in this part: ${label}`);
+            assert(label.includes(symbol.parent ? `${symbol.parent.name}.${symbol.name}` : symbol.name));
+            if (symbol.parent) assert(label.includes(' ' + symbol.file.slice('src/'.length) + ' '));
+            if (symbol.line === null) assert.doesNotMatch(label, / L(?:\d+|null|undefined)$/);
+            else assert(label.endsWith(` L${symbol.line}`));
+            return symbol;
+        };
+        const previous = relations.length;
+        for (const line of part.split('\n')) {
+            const match = /^Símbolo (S\d+) (\{.*\})$/.exec(line);
+            if (match) {
+                const [, id, json] = match;
+                assert(id && json);
+                const symbol: GraphSymbol = JSON.parse(json);
+                assert(!local.has(id), `Duplicate definition in this part: ${id}`);
+                if (definitions.has(id)) assert.deepEqual(symbol, definitions.get(id));
+                definitions.set(id, symbol);
+                local.set(id, symbol);
+            } else if (line.startsWith('Relação ')) {
+                const { source, target, ...fields } = JSON.parse(line.slice('Relação '.length));
+                relations.push({
+                    ...fields,
+                    source: resolve(source),
+                    target: target === null ? null : resolve(target),
+                });
+            }
+        }
+        if (relations.length > previous) {
+            assert.match(part, /Cada ID S identifica uma definição nesta parte/);
+            partsWithRelations++;
+        }
+    }
+    assert(partsWithRelations > 1);
+    assert.deepEqual(graph, original);
+    const edges = (items: GraphRelation[]) =>
+        items.map(({ source, target, ...fields }) => JSON.stringify({ ...fields, source, target })).sort();
+    assert.deepEqual(edges(relations), edges(original.relations));
+    assert.equal(definitions.size, graph.symbols.length);
+    assert.deepEqual(new Set(definitions.values()), new Set(graph.symbols));
+});
+
+test('compact graph preserves duplicate definitions and disambiguates root paths and detached endpoints', (t) => {
+    const graph = fixture();
+    const first = graph.symbols[0]!;
+    const duplicate = structuredClone(first);
+    const root = { name: 'root', file: 'main.ts', line: 1 };
+    graph.symbols.push(duplicate, root);
+    const edge = graph.relations[0]!;
+    graph.relations = [{ ...edge, source: duplicate, target: { ...root } }, edge];
+    const { parts } = generate(t, graph, { graphFormat: 'compact' });
+    const body = parts.join('');
+    assert.match(body, /"source":"S5 Pedido\.processar emissão\/Pedido.ts L12"/);
+    assert.match(body, /"target":"S6 root \.\/main.ts L1"/);
+    assert.match(body, /"source":"S3 main.ts src\/main.ts"/);
+    assert(body.includes('Símbolo S1 ' + JSON.stringify(first)));
+    for (const source of [{ ...first }, { ...first, line: 88 }]) {
+        graph.relations = [{ ...edge, source }];
+        assert.throws(() => generate(t, graph, { graphFormat: 'compact' }), /definição ausente ou ambígua/);
+    }
+});
