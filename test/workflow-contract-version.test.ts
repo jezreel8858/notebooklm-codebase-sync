@@ -11,6 +11,8 @@ test('migration policy fails closed on a different target, missing or malformed 
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade(previous, current), true);
     assert.equal(reviewedUpgrade('fecb7d5bdb23d6e07537e0e5a69f63a0ea69bbd98496f47121f03aaa39a79881', current), true);
+    assert.equal(reviewedUpgrade('5cc539ae24845f8074a9b6eda8d89135cfba1b1adefd468cdad52209ae9184d0', current), true);
+    assert.equal(reviewedUpgrade('f'.repeat(64), current), false);
     assert.equal(reviewedUpgrade(previous, 'f'.repeat(64)), false);
     const read = fs.readFileSync;
     let manifest = JSON.stringify({ to: current, from: previous });

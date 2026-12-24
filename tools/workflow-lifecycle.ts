@@ -318,7 +318,14 @@ function start(root: string, db: DatabaseSync, args: Fields, check: Check) {
     );
     return reserve(db, workflowId, entry, entry.task, args.payload, [], check);
 }
-function next(root: string, db: DatabaseSync, workflowId: string, args: Fields, check: Check) {
+function next(
+    root: string,
+    db: DatabaseSync,
+    workflowId: string,
+    args: Fields,
+    check: Check,
+    localChoice: ReturnType<typeof checkLocalRead>,
+) {
     keys(args, ['operation', 'workflow_id', 'revision', 'payload', 'task', 'input_refs', 'resolution', 'validation']);
     sameContract(db, workflowId);
     const state = currentRevision(db, workflowId, args.revision);
@@ -350,7 +357,7 @@ function next(root: string, db: DatabaseSync, workflowId: string, args: Fields, 
     ensure(Object.hasOwn(tasks, agent), 'WORKFLOW_WAITING');
     const stage = pinnedStages(db, workflowId)[state.accepted_stages.length]!;
     ensure(stage.executor === agent, 'WORKFLOW_HANDOFF');
-    const { task, payload, resumedConsultation } = prepareInput(db, state, stage, args);
+    const { task, payload, resumedConsultation } = prepareInput(db, state, stage, args, localChoice);
     const implementing = state.provider === 'local' && state.route_id === 'IMPLEMENTATION';
     const continuation =
         state.provider === 'local' && (state.route_id === 'LT_REVIEW' || implementing) && task === 'VALIDATE_CODE';
@@ -637,8 +644,9 @@ function perform(root: string, name: string, args: Fields, check: Check, verifie
                     const workflowId = args.workflow_id;
                     run(db, workflowId);
                     if (localTools.some((t) => t.name === name)) return localAction(root, db, name, workflowId, args);
+                    let localChoice: ReturnType<typeof checkLocalRead>;
                     if (name !== 'resume_workflow' && (name !== 'prepare_workflow' || args.operation === 'next')) {
-                        checkLocalRead(root, db, workflowId, args);
+                        localChoice = checkLocalRead(root, db, workflowId, args);
                         // A correlated late result is an observation, never a dispatch or acceptance.
                         // Preserve it for reconciliation even if policy now denies inspection.
                         if (
@@ -660,7 +668,7 @@ function perform(root: string, name: string, args: Fields, check: Check, verifie
                     switch (name) {
                         case 'prepare_workflow':
                             if (args.operation === 'upgrade') return upgrade(db, workflowId, args);
-                            if (args.operation === 'next') return next(root, db, workflowId, args, check);
+                            if (args.operation === 'next') return next(root, db, workflowId, args, check, localChoice);
                             if (args.operation === 'reconcile') return reconcile(db, workflowId, args);
                             throw new LifecycleError('WORKFLOW_OPERATION');
                         case 'read_workflow_context':

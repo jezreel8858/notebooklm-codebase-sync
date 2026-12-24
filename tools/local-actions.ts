@@ -36,7 +36,13 @@ import {
     storedPacket,
     text,
 } from './workflow-packet.ts';
-import { finalizeReport, recoverReport, type Preparation, readPreparation } from './local-report.ts';
+import {
+    effectiveSelectionGaps,
+    finalizeReport,
+    recoverReport,
+    type Preparation,
+    readPreparation,
+} from './local-report.ts';
 
 const str = { type: 'string', minLength: 1 };
 const strings = { type: 'array', items: str };
@@ -190,7 +196,7 @@ function requireAccess(db: DatabaseSync, workflow: string, scopes: string[]) {
 }
 export function checkLocalRead(root: string, db: DatabaseSync, workflow: string, args: Fields) {
     if (providerOf(db, workflow) !== 'local' || args.review_decision === 'CLOSE') return;
-    requireAccess(db, workflow, policy(root).scopes);
+    const bound = requireAccess(db, workflow, policy(root).scopes);
     const report = db.prepare('SELECT request_id,handoff_id FROM local_reports WHERE workflow_id=?').get(workflow);
     if (report)
         recoverReport(root, db, {
@@ -199,6 +205,7 @@ export function checkLocalRead(root: string, db: DatabaseSync, workflow: string,
             request_id: String(report.request_id),
             lineage: readPreparation(db, workflow).body.lineage,
         });
+    return bound?.choice;
 }
 function receipt(h: Fields, result: Fields) {
     return {
@@ -468,7 +475,7 @@ function resolve(
         ...result,
         method,
         ...(choice && { page: choice.page, catalog_sha256: choice.catalog_sha256 }),
-        gaps: choice?.gaps ?? ['LOCAL_SELECTION_LEGACY'],
+        gaps: effectiveSelectionGaps(choice),
         partial: catalog.partial,
         environment: catalog.environment,
         ...(h.task === 'SELECT_LOCAL_CONTEXT' && { receipt: receipt(h, result) }),
@@ -511,14 +518,12 @@ function prepare(
         );
         const output = isRecord(h.payload.output_requirements) ? h.payload.output_requirements : {};
         const scope = isRecord(h.payload.scope) ? h.payload.scope : {};
-        const selection = bound.choice?.gaps ?? ['LOCAL_SELECTION_LEGACY'];
-        ensure(Array.isArray(selection) && selection.every(text), 'LOCAL_SELECTION');
         // Old sealed preparations must replay with exactly their original fields.
         const recorded =
             existing && existing.body.selection_gaps === undefined
                 ? {}
                 : {
-                      selection_gaps: [...new Set(selection)].sort(),
+                      selection_gaps: effectiveSelectionGaps(bound.choice),
                       ...(args.mode === 'method' &&
                           projects.length === 1 &&
                           scope.discover_integrations === false &&

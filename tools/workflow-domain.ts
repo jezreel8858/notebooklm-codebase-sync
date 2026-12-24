@@ -14,7 +14,7 @@ import {
 import { parseJournalResult, retryable } from './consultation-journal.ts';
 import { workflowPreparationProjection, type PreparedReference } from './consultation-preparation.ts';
 import { preparationInScope } from './workflow-binding.ts';
-import { readPreparation } from './local-report.ts';
+import { effectiveSelectionGaps, readPreparation } from './local-report.ts';
 import { CONSULTATION_MAX_RESULT_BYTES } from './consultation-output.ts';
 
 import { isDeepStrictEqual } from 'node:util';
@@ -331,7 +331,13 @@ function stagePayload(contract: string, base: Fields, routed: Fields, supplied: 
     return payload;
 }
 
-export function prepareInput(db: DatabaseSync, state: State, stage: Stage, args: Fields) {
+export function prepareInput(
+    db: DatabaseSync,
+    state: State,
+    stage: Stage,
+    args: Fields,
+    localChoice: Fields | null | undefined,
+) {
     const workflowId = state.workflow_id;
     const contract = taskContracts[stage.contract]!;
 
@@ -412,9 +418,10 @@ export function prepareInput(db: DatabaseSync, state: State, stage: Stage, args:
         ensure(isRecord(state.prepared_ref), 'WORKFLOW_PREPARATION_REQUIRED');
         const prepared = readPreparation(db, workflowId);
         ensure(isDeepStrictEqual(prepared.ref, state.prepared_ref), 'LOCAL_PREPARATION_INTEGRITY');
+        const gaps = effectiveSelectionGaps(localChoice, prepared.body.selection_gaps);
         payload = {
             prepared_ref: state.prepared_ref,
-            ...(prepared.body.selection_gaps && { selection_gaps: prepared.body.selection_gaps }),
+            ...((prepared.body.selection_gaps !== undefined || gaps.length) && { selection_gaps: gaps }),
         };
     }
     if (state.provider === 'local' && task === 'VALIDATE_CODE' && state.checkpoint) {

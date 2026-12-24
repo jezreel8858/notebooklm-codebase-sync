@@ -11,8 +11,10 @@ import { loadPipelineConfig } from '../src/infrastructure/config/config.ts';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import type { Fields } from '../tools/workflow-history.ts';
+import { canonical, hash } from '../tools/workflow-packet.ts';
+import { migrateWorkflowDb } from '../tools/workflow-storage.ts';
 import { integrationFixture } from './helpers/integration-fixture.ts';
-import { flow, obj, workspace } from './helpers/workflow-local.ts';
+import { flow, obj, ref, workspace } from './helpers/workflow-local.ts';
 
 async function fixture(t: TestContext) {
     const ws = workspace(t);
@@ -91,7 +93,7 @@ async function fixture(t: TestContext) {
     assert.equal(catalog.relations[0]?.source, front.id);
     assert.deepEqual(catalog.relations[0]?.targets, [back.id]);
     ws.configure('local', catalog.scope);
-    function prepareRound(scope: Fields, mode: string, parent?: Fields) {
+    function preparePrompt(scope: Fields, mode: string, parent?: Fields) {
         const question =
             mode === 'method'
                 ? 'Explique o método approve de front.'
@@ -122,6 +124,10 @@ async function fixture(t: TestContext) {
         const prepare = { question, mode, requirements: [question], diagram_required: false };
         const prepared = ws.run('prepare_local_consultation', prompt, prepare);
         assert(prepared.receipt, JSON.stringify(prepared));
+        return { selected, prepared, prompt };
+    }
+    function prepareRound(scope: Fields, mode: string, parent?: Fields) {
+        const { selected, prepared, prompt } = preparePrompt(scope, mode, parent);
         const consultant = ws.next(ws.complete(prompt, prepared.receipt));
         ws.restart();
         const recovered = ws.run('prepare_local_consultation', consultant);
@@ -129,8 +135,7 @@ async function fixture(t: TestContext) {
         assert.deepEqual(recovered.preparation, prepared.preparation);
         return { selected, prepared, recovered, consultant, prompt };
     }
-    function begin(scope: Fields, mode: string, parent?: Fields) {
-        const { selected, prepared, recovered, consultant } = prepareRound(scope, mode, parent);
+    function evidence(consultant: Fields) {
         const search = ws.run('search_local_evidence', consultant, { terms: ['client.ts'] });
         assert(Array.isArray(search.hits), JSON.stringify(search));
         const evidence_ref = obj(search.hits.find((h) => obj(h).kind === 'code')).evidence_ref;
@@ -146,7 +151,11 @@ async function fixture(t: TestContext) {
         const finalize = (changes: Fields = {}) =>
             ws.run('finalize_local_report', consultant, { result: { ...answer, ...changes } });
         const recover = () => ws.run('recover_local_report', consultant);
-        return { selected, prepared, recovered, consultant, search, read, finalize, recover };
+        return { search, read, finalize, recover };
+    }
+    function begin(scope: Fields, mode: string, parent?: Fields) {
+        const round = prepareRound(scope, mode, parent);
+        return { ...round, ...evidence(round.consultant) };
     }
     function deliver(consultant: Fields, saved: Fields) {
         const gate = ws.complete(consultant, saved.receipt);
@@ -159,7 +168,7 @@ async function fixture(t: TestContext) {
         assert.equal(obj(done.history).status, 'END', JSON.stringify(done));
         return done;
     }
-    return { ...ws, begin, prepareRound, deliver, front, back };
+    return { ...ws, begin, preparePrompt, prepareRound, evidence, deliver, front, back };
 }
 
 test('a real HTTP projection carries the selected gap through preparation, recovery and G11', async (t) => {
@@ -231,12 +240,15 @@ test('an interruption belongs to the child attempt and still permits an honest s
     const parent = f.begin({}, 'integration');
     assert.deepEqual(parent.selected.projects, [f.front.id, f.back.id]);
     assert.deepEqual(parent.selected.gaps, []);
+    assert.deepEqual(obj(parent.prepared.preparation).selection_gaps, []);
     const saved = parent.finalize();
     assert(saved.receipt, JSON.stringify(saved));
     const delivered = f.deliver(parent.consultant, saved);
     const original = parent.recover();
     const completed = obj(obj(original.receipt).result);
     assert.equal(completed.status, 'OK');
+    assert.equal(obj(completed.coverage).selection_known, true);
+    assert.equal(obj(completed.coverage).partial, false);
     assert.equal(obj(completed.coverage).budget_exhausted, false);
     const child = f.prepareRound({}, 'integration', delivered);
     const fresh = f.prepareRound({}, 'integration');
@@ -265,4 +277,312 @@ test('an interruption belongs to the child attempt and still permits an honest s
     assert.equal(result.abstention, true);
     assert.equal(obj(result.verification).references, 'NOT_APPLICABLE');
     assert.deepEqual(parent.recover(), original);
+});
+
+type Fixture = Awaited<ReturnType<typeof fixture>>;
+const previous = 'fecb7d5bdb23d6e07537e0e5a69f63a0ea69bbd98496f47121f03aaa39a79881';
+
+// Model the sealed v5 body before accepting the preparation receipt. Keep the original choice and digest.
+function historical(f: Fixture, scope: Fields, mode = 'integration') {
+    const { prompt, prepared } = f.preparePrompt(scope, mode);
+    const { selection_gaps: _, local_method: _method, ...body } = obj(prepared.preparation);
+    withWorkflowDb(f.root, (db) =>
+        db
+            .prepare('UPDATE local_preparations SET body=?,digest=? WHERE workflow_id=?')
+            .run(canonical(body), hash(body), String(flow(prompt).workflow_id)),
+    );
+    const original = f.run('prepare_local_consultation', prompt);
+    assert.deepEqual(original.preparation, body);
+    const ready = f.complete(prompt, original.receipt);
+    return { original, ready };
+}
+
+function migrate(f: Fixture, step: Fields) {
+    const { workflow_id } = flow(step);
+    withWorkflowDb(f.root, (db) => {
+        db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run(previous, String(workflow_id));
+        db.exec('DROP TABLE local_interruptions; PRAGMA user_version=5');
+    });
+    const upgraded = migrateWorkflowDb(f.root);
+    assert('backup' in upgraded && upgraded.previous_schema === 5 && upgraded.schema === 6);
+    assert.deepEqual(migrateWorkflowDb(f.root), { storage: 'sqlite', upgraded: false, schema: 6 });
+    f.restart();
+    const resumed = f.call('resume_workflow', { workflow_id });
+    assert.equal(resumed.can_dispatch, false);
+    const offer = obj(resumed.contract_upgrade);
+    assert.equal(offer.from_sha256, previous);
+    const updated = f.call('prepare_workflow', offer);
+    assert.equal(updated.decision, 'UPGRADED', JSON.stringify(updated));
+    assert.equal(updated.can_dispatch, false);
+    assert.deepEqual(flow(updated), flow(step));
+    return updated;
+}
+
+function payload(f: Fixture, consultant: Fields) {
+    const packet = f.call('read_workflow_context', obj(obj(consultant.dispatch).context_ref));
+    return obj(obj(obj(packet.context).handoff).payload);
+}
+function frozen(f: Fixture) {
+    return withWorkflowDb(f.root, (db) => ({
+        preparation: db.prepare('SELECT * FROM local_preparations').get(),
+        selection: db.prepare('SELECT * FROM local_selection').get(),
+        pins: db.prepare('SELECT * FROM local_pins').all(),
+        history: db
+            .prepare(
+                "SELECT handoff,receipt,projection_sha256 FROM workflow_attempts WHERE task<>'CONSULT_ARTIFACTS' ORDER BY rowid",
+            )
+            .all(),
+    }));
+}
+const partial = { status: 'PARCIAL', limitations: ['Sem confirmação do comportamento no destino.'] };
+
+test('T03 T08 T09 a new consultation projects the verified restriction without rewriting the v5 preparation', async (t) => {
+    const f = await fixture(t);
+    const { original, ready } = historical(f, { revision: f.front.commit });
+    const before = frozen(f);
+    const consultant = f.next(migrate(f, ready));
+    const recovered = f.run('prepare_local_consultation', consultant);
+    assert.deepEqual(recovered.prepared_ref, original.prepared_ref);
+    assert.deepEqual(recovered.preparation, original.preparation);
+    assert.deepEqual(payload(f, consultant), {
+        prepared_ref: original.prepared_ref,
+        selection_gaps: ['expansion_restricted'],
+    });
+    assert.deepEqual(frozen(f), before);
+});
+
+test('T06 a sealed current preparation that contradicts the verified choice cannot authorize a consultation', async (t) => {
+    const f = await fixture(t);
+    const { prompt, prepared } = f.preparePrompt({ revision: f.front.commit }, 'integration');
+    assert.deepEqual(obj(prepared.preparation).selection_gaps, ['expansion_restricted']);
+    const body = { ...obj(prepared.preparation), selection_gaps: [] };
+    withWorkflowDb(f.root, (db) =>
+        db.prepare('UPDATE local_preparations SET body=?,digest=?').run(canonical(body), hash(body)),
+    );
+    const recovered = f.run('prepare_local_consultation', prompt);
+    const ready = f.complete(prompt, recovered.receipt);
+    const rejected = f.next(ready);
+    assert.equal(rejected.workflow_error, 'LOCAL_SELECTION');
+    assert.equal(rejected.can_dispatch, false);
+    assert.equal(rejected.dispatch, undefined);
+});
+
+test('T09 T12 T13 a rejected OK leaves the same reservation available for a recoverable partial report', async (t) => {
+    const f = await fixture(t);
+    const { ready } = historical(f, { revision: f.front.commit });
+    const consultant = f.next(migrate(f, ready));
+    const round = f.evidence(consultant);
+    const before = frozen(f);
+    const rejected = round.finalize();
+    assert.equal(rejected.workflow_error, 'LOCAL_INCOMPLETE_COVERAGE');
+    assert.equal(rejected.receipt, undefined);
+    assert.equal(
+        withWorkflowDb(f.root, (db) => db.prepare('SELECT count(*) n FROM local_reports').get()?.n),
+        0,
+    );
+    const { workflow_id, handoff_id } = ref(consultant);
+    const pending = obj(f.call('resume_workflow', { workflow_id }).history);
+    assert.equal(obj(pending.pending_attempt).handoff_id, handoff_id);
+    assert.equal(obj(pending.pending_attempt).status, 'RESERVED');
+    assert(!pending.checkpoint);
+    assert.deepEqual(flow(consultant), flow({ history: pending }));
+    const saved = round.finalize(partial);
+    assert.equal(obj(saved.receipt).id, handoff_id);
+    const result = obj(obj(saved.receipt).result);
+    assert.deepEqual(result.coverage, {
+        catalog_partial: false,
+        unavailable: 0,
+        selection_known: true,
+        partial: true,
+        gaps: ['expansion_restricted'],
+        budget_exhausted: false,
+        interruptions: [],
+    });
+    assert.match(JSON.stringify(result.limitations), /expansion_restricted/);
+    const gate = f.complete(consultant, saved.receipt);
+    assert.equal(obj(gate.history).status, 'AWAITING_USER_DECISION');
+    assert.equal(gate.next_action, 'PRESENT_REPORT');
+    f.restart();
+    const report = round.recover();
+    assert.deepEqual(report.receipt, saved.receipt);
+    assert.match(String(report.markdown), /expansion_restricted/);
+    assert.equal(obj(result.review).checkpoint, obj(gate.history).checkpoint);
+    assert.deepEqual(frozen(f), before);
+});
+
+test('T10 upgrade requires reconciliation before a new attempt inherits the restriction', async (t) => {
+    const f = await fixture(t);
+    const { ready } = historical(f, { revision: f.front.commit });
+    const reserved = f.next(ready);
+    const prior = ref(reserved);
+    const history = () =>
+        withWorkflowDb(f.root, (db) =>
+            db
+                .prepare('SELECT handoff,projection_sha256,receipt FROM workflow_attempts WHERE handoff_id=?')
+                .get(String(prior.handoff_id)),
+        );
+    const before = history();
+    const updated = migrate(f, reserved);
+    assert.equal(obj(obj(updated.history).pending_attempt).status, 'UNCERTAIN');
+    assert.equal(f.next(updated).workflow_error, 'WORKFLOW_ATTEMPT_ACTIVE');
+    const args = { operation: 'reconcile', ...flow(updated), ...prior, disposition: 'not_run' };
+    assert.equal(f.call('prepare_workflow', args).workflow_error, 'WORKFLOW_EVIDENCE_REQUIRED');
+    assert.equal(
+        withWorkflowDb(f.root, (db) => db.prepare('SELECT count(*) n FROM local_operations').get()?.n),
+        0,
+    );
+    const reconciled = f.call('prepare_workflow', {
+        ...args,
+        evidence: 'Cenário sintético interrompido na reserva, sem despacho ao consultor.',
+    });
+    assert.equal(reconciled.decision, 'RECONCILED');
+    assert.equal(reconciled.can_dispatch, false);
+    assert.equal(
+        withWorkflowDb(
+            f.root,
+            (db) =>
+                db.prepare('SELECT status FROM workflow_attempts WHERE handoff_id=?').get(String(prior.handoff_id))
+                    ?.status,
+        ),
+        'NOT_RUN',
+    );
+    const consultant = f.next(reconciled);
+    assert.notEqual(ref(consultant).handoff_id, prior.handoff_id);
+    assert.deepEqual(history(), before);
+    assert.deepEqual(payload(f, consultant).selection_gaps, ['expansion_restricted']);
+    assert.equal(f.evidence(consultant).finalize().workflow_error, 'LOCAL_INCOMPLETE_COVERAGE');
+});
+
+test('T04 an empty original choice is known and retains the historical payload shape', async (t) => {
+    const f = await fixture(t);
+    const { original, ready } = historical(f, {});
+    const consultant = f.next(migrate(f, ready));
+    assert.deepEqual(payload(f, consultant), { prepared_ref: original.prepared_ref });
+    const result = obj(obj(f.evidence(consultant).finalize().receipt).result);
+    assert.equal(result.status, 'OK');
+    assert.equal(obj(result.coverage).selection_known, true);
+    assert.deepEqual(obj(result.coverage).gaps, []);
+    assert.equal(obj(result.coverage).partial, false);
+});
+
+test('T05 an unrecorded legacy choice cannot attest complete coverage', async (t) => {
+    const f = await fixture(t);
+    const { ready } = historical(f, {});
+    withWorkflowDb(f.root, (db) => db.exec('UPDATE local_selection SET choice=NULL'));
+    const consultant = f.next(migrate(f, ready));
+    const round = f.evidence(consultant);
+    assert.equal(round.finalize().workflow_error, 'LOCAL_INCOMPLETE_COVERAGE');
+    assert.deepEqual(payload(f, consultant).selection_gaps, ['LOCAL_SELECTION_LEGACY']);
+    const result = obj(obj(round.finalize(partial).receipt).result);
+    assert.equal(obj(result.coverage).selection_known, false);
+    assert.equal(obj(result.coverage).partial, true);
+    assert.deepEqual(obj(result.coverage).gaps, ['LOCAL_SELECTION_LEGACY']);
+    assert.match(String(round.recover().markdown), /LOCAL_SELECTION_LEGACY/);
+});
+
+for (const denied of ['LOCAL_SELECTION', 'LOCAL_SCOPE_DENIED']) {
+    test('T06 T07 historical access fails closed on ' + denied, async (t) => {
+        const f = await fixture(t);
+        const { ready } = historical(f, { revision: f.front.commit });
+        const updated = migrate(f, ready);
+        const consultant = f.next(updated);
+        const round = f.evidence(consultant);
+        if (denied === 'LOCAL_SELECTION') {
+            withWorkflowDb(f.root, (db) =>
+                db.exec("UPDATE local_selection SET choice=json_set(choice,'$.gaps',json('[]'))"),
+            );
+        } else f.configure('local', 'revoked');
+        f.restart();
+        const before = frozen(f);
+        for (const reply of [
+            f.call('read_workflow_context', obj(obj(consultant.dispatch).context_ref)),
+            f.run('prepare_local_consultation', consultant),
+            f.run('search_local_evidence', consultant, { terms: ['client.ts'] }),
+            round.finalize(partial),
+        ]) {
+            assert.equal(reply.workflow_error, denied);
+            assert.equal(reply.can_dispatch, false);
+            assert.doesNotMatch(
+                JSON.stringify(reply),
+                /expansion_restricted|client\.ts|approve|prepared_ref|handoff_id|evidence_ref/,
+            );
+            assert(!JSON.stringify(reply).includes(f.front.id));
+        }
+        assert.deepEqual(frozen(f), before);
+    });
+}
+
+test('T11 T16 T17 a historical method cannot waive a restriction or accumulated time interruptions', async (t) => {
+    const f = await fixture(t);
+    const { ready } = historical(f, { repositories: ['front'], discover_integrations: false }, 'method');
+    const consultant = f.next(migrate(f, ready));
+    const round = f.evidence(consultant);
+    const waiver = { scope_justification: 'A comparação é local.' };
+    assert.equal(round.finalize(waiver).workflow_error, 'LOCAL_SCOPE_JUSTIFICATION');
+    let now = 0;
+    t.mock.method(performance, 'now', () => (now += activeTimeLimitMs));
+    assert.equal(
+        f.run('search_local_evidence', consultant, { terms: ['approve'] }).workflow_error,
+        'LOCAL_TIME_BUDGET',
+    );
+    assert.equal(
+        f.run('read_local_evidence', consultant, { evidence_ref: 'a'.repeat(64) }).workflow_error,
+        'LOCAL_TIME_BUDGET',
+    );
+    assert.equal(round.finalize().workflow_error, 'LOCAL_INCOMPLETE_COVERAGE');
+    const saved = round.finalize(partial);
+    const coverage = obj(obj(obj(saved.receipt).result).coverage);
+    assert.deepEqual(coverage.gaps, ['LOCAL_TIME_BUDGET', 'expansion_restricted']);
+    assert.deepEqual(
+        coverage.interruptions,
+        ['read', 'search'].map((operation) => ({ operation, reason: 'LOCAL_TIME_BUDGET' })),
+    );
+    assert.equal(coverage.budget_exhausted, true);
+    assert.equal(coverage.selection_known, true);
+    assert.equal(coverage.partial, true);
+    assert.match(String(round.recover().markdown), /LOCAL_TIME_BUDGET, expansion_restricted/);
+});
+
+test('T17 a justified current local method still cannot waive a budget interruption', async (t) => {
+    const f = await fixture(t);
+    const round = f.begin({ repositories: ['front'], discover_integrations: false }, 'method');
+    let now = 0;
+    t.mock.method(performance, 'now', () => (now += activeTimeLimitMs));
+    assert.equal(
+        f.run('search_local_evidence', round.consultant, { terms: ['approve'] }).workflow_error,
+        'LOCAL_TIME_BUDGET',
+    );
+    assert.equal(
+        round.finalize({ scope_justification: 'A comparação é local.' }).workflow_error,
+        'LOCAL_INCOMPLETE_COVERAGE',
+    );
+});
+
+test('T14 T15 a sealed report awaiting acceptance survives migration, replay and G11', async (t) => {
+    const f = await fixture(t);
+    const { ready } = historical(f, {});
+    const consultant = f.next(ready);
+    const round = f.evidence(consultant);
+    const saved = round.finalize();
+    const original = round.recover();
+    const stored = f.run('submit_workflow_result', consultant, { receipt: saved.receipt });
+    assert.equal(stored.decision, 'RESULT_STORED');
+    const report = () => withWorkflowDb(f.root, (db) => db.prepare('SELECT * FROM local_reports').get());
+    const before = report();
+    const updated = migrate(f, consultant);
+    assert.equal(updated.next_action, 'RECORD');
+    assert.deepEqual(obj(updated.history).result_ref, stored.result_ref);
+    const replay = f.run('submit_workflow_result', consultant, { receipt: original.receipt });
+    assert.equal(replay.replayed, true);
+    assert.deepEqual(replay.result_ref, stored.result_ref);
+    const gate = f.call('record_workflow', {
+        ...flow(updated),
+        selected_agent: obj(consultant.dispatch).agent,
+        result_ref: stored.result_ref,
+    });
+    assert.equal(obj(gate.history).checkpoint, before?.checkpoint);
+    assert.equal(gate.next_action, 'PRESENT_REPORT');
+    f.restart();
+    assert.deepEqual(round.recover(), original);
+    assert.deepEqual(report(), before);
 });

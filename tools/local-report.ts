@@ -1,6 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
 import { citation, usage, type Attempt, type Context } from '../src/application/local/retrieval.ts';
 import { sha256 } from '../src/shared/identity.ts';
 import { isRecord } from '../src/shared/validation.ts';
@@ -69,15 +70,18 @@ function strings(value: unknown): value is string[] {
     return Array.isArray(value) && value.every(text);
 }
 
-const gapMessages: Record<string, string> = {
-    partial_catalog: 'O catálogo não inclui todos os projetos.',
-    LOCAL_SELECTION_LEGACY: 'O registro histórico não comprova a escolha original.',
+const selectionMessages = {
     expansion_restricted: 'A expansão encontrou uma dependência fora do recorte autorizado.',
     expansion_limit: 'A expansão atingiu o limite de projetos.',
     relation_unavailable: 'Uma relação depende de material indisponível.',
     relation_unresolved: 'Uma relação não pôde ser resolvida.',
     relation_ambiguous: 'Uma relação tem mais de um destino possível.',
     relation_unsupported: 'O analisador não oferece suporte a uma relação.',
+};
+const gapMessages: Record<string, string> = {
+    ...selectionMessages,
+    partial_catalog: 'O catálogo não inclui todos os projetos.',
+    LOCAL_SELECTION_LEGACY: 'O registro histórico não comprova a escolha original.',
     lexical_scan_limit: 'A busca lexical atingiu o limite de trechos examinados.',
     search_page_limit: 'A busca excedeu o limite de páginas disponíveis.',
     LOCAL_TIME_BUDGET: 'O limite de tempo ativo interrompeu a recuperação local.',
@@ -86,8 +90,24 @@ const gapMessages: Record<string, string> = {
     LOCAL_READ_BUDGET: 'O limite de leituras ou bytes interrompeu a recuperação local.',
 };
 
+// Only a NULL choice on an authorized selection is legacy. Never amend a sealed preparation.
+export function effectiveSelectionGaps(choice: Fields | null | undefined, recorded?: string[]) {
+    ensure(choice !== undefined, 'LOCAL_SELECTION');
+    const original = choice === null ? ['LOCAL_SELECTION_LEGACY'] : choice.gaps;
+    ensure(
+        strings(original) && (choice === null || original.every((code) => Object.hasOwn(selectionMessages, code))),
+        'LOCAL_SELECTION',
+    );
+    const gaps = [...new Set(original)].sort();
+    if (recorded !== undefined)
+        ensure(strings(recorded) && isDeepStrictEqual([...new Set(recorded)].sort(), gaps), 'LOCAL_SELECTION');
+    return gaps;
+}
+
+type ReportContext = Context & { choice: Fields | null };
+
 /** Freeze the attempt's observed gaps, never infer them from the later lineage balance. */
-function mechanicalCoverage(db: DatabaseSync, ctx: Context, prep: Preparation, value: Fields) {
+function mechanicalCoverage(db: DatabaseSync, ctx: ReportContext, prep: Preparation, value: Fields) {
     const { workflow_id, handoff_id, request_id, lineage } = ctx.attempt;
     const identity = [workflow_id, handoff_id, request_id, lineage];
     const interruptions = db
@@ -97,7 +117,7 @@ function mechanicalCoverage(db: DatabaseSync, ctx: Context, prep: Preparation, v
         ORDER BY operation,reason`,
         )
         .all(...identity);
-    const selection = prep.body.selection_gaps;
+    const selection = effectiveSelectionGaps(ctx.choice, prep.body.selection_gaps);
     const gaps = new Set(selection);
     if (ctx.catalog.partial) gaps.add('partial_catalog');
     for (const { reason, operation } of interruptions) {
@@ -125,7 +145,7 @@ function mechanicalCoverage(db: DatabaseSync, ctx: Context, prep: Preparation, v
             text(justification) &&
                 justification.length <= 1000 &&
                 prep.body.local_method === true &&
-                selection?.includes('expansion_restricted') &&
+                selection.includes('expansion_restricted') &&
                 !value.abstention &&
                 !value.diagram &&
                 !['relationships', 'impacts', 'data_lineage'].some((key) => value[key] !== undefined),
@@ -134,7 +154,7 @@ function mechanicalCoverage(db: DatabaseSync, ctx: Context, prep: Preparation, v
     return {
         catalog_partial: ctx.catalog.partial,
         unavailable: ctx.catalog.unavailable.length,
-        selection_known: selection !== undefined && !gaps.has('LOCAL_SELECTION_LEGACY'),
+        selection_known: !selection.includes('LOCAL_SELECTION_LEGACY'),
         partial: codes.some((code) => code !== 'expansion_restricted' || !justification),
         gaps: codes,
         budget_exhausted: interruptions.length > 0,
@@ -142,7 +162,13 @@ function mechanicalCoverage(db: DatabaseSync, ctx: Context, prep: Preparation, v
     };
 }
 
-function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unknown, sanitize: (s: string) => string) {
+function validate(
+    db: DatabaseSync,
+    ctx: ReportContext,
+    prep: Preparation,
+    value: unknown,
+    sanitize: (s: string) => string,
+) {
     ensure(isRecord(value), 'LOCAL_RESULT');
     keys(value, [
         'status',
@@ -461,7 +487,7 @@ export function recoverReport(root: string, db: DatabaseSync, a: Attempt) {
 export function finalizeReport(
     root: string,
     db: DatabaseSync,
-    ctx: Context,
+    ctx: ReportContext,
     prep: Preparation,
     input: unknown,
     sanitize: (s: string) => string,

@@ -64,6 +64,10 @@ Se a migração falhar, confira a versão antes de reiniciar. Para reverter uma 
 
 A versão 6 acrescenta `local_interruptions` ao mesmo banco. Cada evento identifica investigação, tentativa, linhagem, operação e motivo. A resolução pode ocorrer antes do preparo, por isso a referência à solicitação só existe quando já foi emitida. O evento não contém termos ou trechos. O registro após o rollback da operação recusada preserva o débito e evita duplicar o mesmo evento. Os registros anteriores conservam o saldo medido e seus relatórios originais. A migração não infere interrupções passadas. Aplique os mesmos cuidados de backup, exclusão de processos concorrentes e rollback das versões anteriores.
 
+A recuperação de lacunas históricas ocorre na leitura e mantém o schema 6. Uma base já nessa versão dispensa nova migração física. Para uma investigação ativa vinculada ao contrato anterior, use `resume_workflow` e aplique explicitamente a oferta `contract_upgrade` em `prepare_workflow`. Uma reserva antiga passa a `UNCERTAIN`. Só reserve novamente após comprovar a ausência de execução e reconciliar como `not_run`. Para `RESULT_READY`, registre o resultado salvo pela referência original.
+
+Após conferir o escopo e o digest da escolha, o controlador usa [as lacunas da seleção original](local-artifact-intelligence.md) nas novas reservas e nos novos pareceres. A preparação mantém corpo, digest e referência originais. Handoffs já emitidos permanecem intactos. A recuperação preserva os bytes, o hash, o recibo e o checkpoint de cada parecer finalizado, sem reclassificá-lo.
+
 ## Schema 5 e continuidade
 
 A mesma transação de migração adiciona a escolha original em `local_selection.choice`, um índice dos filhos por pai e rota, autorizações em `local_validations`, consumo em `local_time_budget` e projeções limitadas em `local_search_pages`. A instalação preserva as linhas antigas e não concede autorização retroativa. Na versão 4 só havia duração registrada das operações. O saldo inicial desconta a soma dessas durações por linhagem. Não é possível atribuir uma duração às resoluções antigas sem medição.
