@@ -31,6 +31,7 @@ export default defineConfig<ExampleProfile>({
         notebookId: '${NOTEBOOK_ID}',
         profile: 'springboot',
         enableCodegraph: true,
+        graphFormat: 'expanded', // Use 'compact' para reduzir o texto do grafo por grupo ou repositório.
         enableRepomix: true,
         enableUpload: true,
         gitAuthFromEnv: true,

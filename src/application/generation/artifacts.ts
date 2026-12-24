@@ -12,6 +12,7 @@ import type { Snapshot } from '../../domain/snapshot.ts';
 import type { GraphSnapshot, GraphSymbol } from '../../domain/graph.ts';
 import type { IntegrationProjection } from '../../domain/integration.ts';
 import { renderIntegrationRecords } from '../integration/render.ts';
+import { compactGraphLegend, compactGraphRecords, type GraphDefinition } from './compact-graph.ts';
 import type {
     ManifestDocument,
     ArtifactSection,
@@ -28,7 +29,10 @@ import type {
 export { decodeFile } from '../../infrastructure/filesystem/source-file.ts';
 
 type CodeBlock = Omit<Evidence, 'artifactKey'> & { text: string };
-type ArtifactRecord = { section: ArtifactSection; text: string } & (Omit<Evidence, 'artifactKey'> | { id?: never });
+type ArtifactRecord = { section: ArtifactSection; text: string; definitions?: GraphDefinition[] } & (
+    | Omit<Evidence, 'artifactKey'>
+    | { id?: never }
+);
 type FitsSection = (section: ArtifactSection, text: string) => boolean;
 interface PartSize {
     bytes: number;
@@ -40,6 +44,7 @@ interface OpenPart {
     fd: number;
     hash: Hash;
     sections: Set<ArtifactSection>;
+    graphIds: Set<string>;
     artifactKey: string;
     size: PartSize;
 }
@@ -161,6 +166,7 @@ export function generationMetadata(
         coverage_mode: task.enableRepomix ? (task.enableCodegraph ? 'code_and_graph' : 'code_only') : 'graph_only',
         packaging: {
             policy: task.packaging ?? 'consolidated',
+            ...(task.enableCodegraph && task.graphFormat === 'compact' && { graphFormat: 'compact-v1' }),
             ...effectiveLimits(task),
             ...(task.enableRepomix ? { moduleRoots: task.moduleRoots } : {}),
         },
@@ -350,13 +356,24 @@ function packProject(
     }
 
     try {
-        for (const { section, text: body, ...block } of records(fits)) {
-            const sectionHeading = sectionHeadings[section];
-            let text = part?.sections.has(section) ? body : sectionHeading + body;
+        for (const { section, text: body, definitions, ...block } of records(fits)) {
+            // A relation and the definitions missing from this part must fit as a single unit.
+            const render = () => {
+                let text = '';
+                if (!part?.sections.has(section)) {
+                    text = sectionHeadings[section];
+                    if (section === 'grafo' && meta.packaging.graphFormat === 'compact-v1') text += compactGraphLegend;
+                }
+                for (const definition of definitions ?? []) {
+                    if (!part?.graphIds.has(definition.id)) text += definition.text;
+                }
+                return text + body;
+            };
+            let text = render();
             let size = append(part?.size ?? envelope, text);
             if (!size && part) {
                 closePart();
-                text = sectionHeading + body;
+                text = render();
                 size = append(envelope, text);
             }
             if (!size) throw new Error(`Registro de ${section} excede os limites efetivos em ${meta.source}.`);
@@ -370,6 +387,7 @@ function packProject(
                     fd,
                     hash: createHash('sha256').update(header),
                     sections: new Set(),
+                    graphIds: new Set(),
                     size,
                     artifactKey: hashIdentity([category ?? 'projeto', parts.length]),
                 };
@@ -379,6 +397,7 @@ function packProject(
             part.hash.update(text);
             part.size = size;
             part.sections.add(section);
+            for (const definition of definitions ?? []) part.graphIds.add(definition.id);
             if (block.id) recordEvidence({ ...block, artifactKey: part.artifactKey });
         }
         if (part) closePart();
@@ -490,8 +509,13 @@ export function generateArtifacts({
             }
         }
         if (category === 'code') return;
-        for (const symbol of symbols) yield { section: 'grafo', text: `Símbolo ${JSON.stringify(symbol)}\n\n` };
-        for (const relation of relations) yield { section: 'grafo', text: `Relação ${JSON.stringify(relation)}\n\n` };
+        if (graph && meta.packaging.graphFormat === 'compact-v1') {
+            yield* compactGraphRecords(graph);
+        } else {
+            for (const symbol of symbols) yield { section: 'grafo', text: `Símbolo ${JSON.stringify(symbol)}\n\n` };
+            for (const relation of relations)
+                yield { section: 'grafo', text: `Relação ${JSON.stringify(relation)}\n\n` };
+        }
         if (graph && !symbols.length && !relations.length) {
             yield { section: 'grafo', text: 'Nenhum símbolo ou relação na cobertura publicável do analisador.\n\n' };
         }
@@ -525,12 +549,25 @@ export function generateArtifacts({
     }
 
     // Collect evidence while writing code, then render its coordinates in the structural index.
-    const artifacts =
-        meta.packaging.policy === 'hybrid'
-            ? (['code', 'context'] as const).flatMap((category) =>
-                  packProject(directory, meta, header, (fits) => records(fits, category), recordEvidence, category),
-              )
-            : packProject(directory, meta, header, records, recordEvidence);
+    const artifacts: GeneratedArtifact[] = [];
+    const categories = meta.packaging.policy === 'hybrid' ? (['code', 'context'] as const) : [undefined];
+    try {
+        for (const category of categories) {
+            const parts = packProject(
+                directory,
+                meta,
+                header,
+                (fits) => records(fits, category),
+                recordEvidence,
+                category,
+            );
+            for (const part of parts) artifacts.push(part);
+        }
+    } catch (error) {
+        // Hybrid code parts have already been named when the context cannot fit.
+        for (const part of artifacts) fs.rmSync(path.join(directory, part.localPath), { force: true });
+        throw error;
+    }
     const manifest = {
         ...meta,
         coverage,
