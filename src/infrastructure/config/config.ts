@@ -10,7 +10,13 @@ import { validNotebookTarget } from '../../domain/publication.ts';
 import { relativePath } from '../../domain/paths.ts';
 import { hashIdentity } from '../../shared/identity.ts';
 import { isRecord } from '../../shared/validation.ts';
-import type { CliOptions, LoadedPipelineConfig, ResolvedLimits, ResolvedTask } from '../../domain/config.ts';
+import type {
+    CliOptions,
+    GraphFormat,
+    LoadedPipelineConfig,
+    ResolvedLimits,
+    ResolvedTask,
+} from '../../domain/config.ts';
 import type { ProfileConfig } from '../../../pipeline.types.ts';
 import { integrationSettings } from './integrations.ts';
 import { nlmReadPolicy } from './nlm.ts';
@@ -21,6 +27,7 @@ interface RawScope extends Record<string, unknown> {
     branch?: string | null;
     notebookId?: string | null;
     profile?: string | null;
+    graphFormat?: GraphFormat;
     limits?: Record<string, unknown> | null;
 }
 interface RawGroup extends RawScope {
@@ -56,6 +63,9 @@ function assertOptionalStrings(record: Record<string, unknown>, fields: readonly
 function assertScope(value: unknown, location: string): asserts value is RawScope {
     if (!isRecord(value)) throw new Error(`${location} deve ser um objeto.`);
     assertOptionalStrings(value, ['branch', 'notebookId', 'profile'], location);
+    if ('graphFormat' in value && value.graphFormat !== 'expanded' && value.graphFormat !== 'compact') {
+        throw new Error(`${location}.graphFormat deve ser "expanded" ou "compact".`);
+    }
     if (value.limits !== undefined && value.limits !== null && !isRecord(value.limits)) {
         throw new Error(`${location}.limits deve ser um objeto.`);
     }
@@ -320,6 +330,7 @@ export async function loadPipelineConfig(
         notebookId: (cfg.defaults?.notebookId || '').trim(),
         profile: (cfg.defaults?.profile || 'springboot').trim(),
         enableCodegraph: parseBool(cfg.defaults?.enableCodegraph, true),
+        graphFormat: cfg.defaults?.graphFormat ?? 'expanded',
         enableRepomix: parseBool(cfg.defaults?.enableRepomix, true),
         enableUpload: parseBool(cfg.defaults?.enableUpload, true),
         gitAuthFromEnv: parseBool(cfg.defaults?.gitAuthFromEnv, true),
@@ -466,6 +477,7 @@ export async function loadPipelineConfig(
                     parseIntSafe(entry.uploadRetryDelayMs ?? group.uploadRetryDelayMs, defaults.uploadRetryDelayMs),
                 ),
                 limits: normalizeLimits(entry.limits, groupLimits),
+                graphFormat: entry.graphFormat ?? group.graphFormat ?? defaults.graphFormat,
                 notebookSourceLimit: cli.skipUpload
                     ? 50
                     : sourceLimit(

@@ -1,7 +1,7 @@
 import type { GeneratedManifest, Evidence } from '../../domain/artifact.ts';
-import type { GraphRelation, GraphSymbol } from '../../domain/graph.ts';
 import { relativePath } from '../../domain/paths.ts';
 import { hashIdentity, sha256 } from '../../shared/identity.ts';
+import { isRecord } from '../../shared/validation.ts';
 import { lineLabel } from '../generation/artifacts.ts';
 import { ensure } from './verified-file.ts';
 
@@ -34,6 +34,67 @@ const secret =
     /-----BEGIN [\w ]*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-)[\w-]{20,}|AKIA[A-Z0-9]{16}|:\/\/[^/\s]+:[^/\s]+@|(?:password|passwd|client[_-]?secret|api[_-]?key|access[_-]?token|secret|token)["']?\s*[:=]\s*["']?[\w+/_.-]{4,}|bearer\s+[\w.-]{12,}/i;
 export function privatePath(file: string) {
     return forbidden.test(relativePath(file));
+}
+
+function graphObject(json: string) {
+    let value: unknown;
+    try {
+        value = JSON.parse(json);
+    } catch {
+        throw Error('LOCAL_ARTIFACT_INTEGRITY');
+    }
+    ensure(isRecord(value));
+    return value;
+}
+
+function graphSymbol(value: unknown) {
+    ensure(isRecord(value));
+    const { file, name, line, end_line, qualified_name, parent } = value;
+    ensure(typeof file === 'string' && file.length && typeof name === 'string' && name.length);
+    ensure(line === null || (typeof line === 'number' && Number.isSafeInteger(line) && line > 0));
+    ensure(
+        end_line == null ||
+            (line !== null && typeof end_line === 'number' && Number.isSafeInteger(end_line) && end_line >= line),
+    );
+    ensure(qualified_name == null || typeof qualified_name === 'string');
+    ensure(parent == null || (isRecord(parent) && typeof parent.name === 'string'));
+    return { file, name, line, end_line, qualified_name, parentName: parent?.name };
+}
+
+// The ID is stable across the generation, but only definitions in this part may resolve an edge.
+function graphPart(digests: Map<string, string> | undefined) {
+    const definitions = new Map<string, ReturnType<typeof graphSymbol>>();
+    function endpoint(value: unknown) {
+        if (!digests) return graphSymbol(value);
+        ensure(typeof value === 'string');
+        const id = value.split(' ', 1)[0]!;
+        const node = definitions.get(id);
+        ensure(node);
+        const prefix = `${id} ${node.parentName ? node.parentName + '.' : ''}${node.name} `;
+        const line = node.line === null ? '' : ` L${node.line}`;
+        ensure(value.startsWith(prefix) && value.endsWith(line));
+        const suffix = value.slice(prefix.length, value.length - line.length);
+        ensure(suffix && (suffix === './' + node.file || ('/' + node.file).endsWith('/' + suffix)));
+        return node;
+    }
+    return (record: string) => {
+        if (record.startsWith('Relação ')) {
+            const { source, target, kind } = graphObject(record.slice(8));
+            ensure(typeof kind === 'string' && kind.length);
+            return { node: endpoint(source), target: target === null ? null : endpoint(target), kind };
+        }
+        const body = record.slice(8);
+        if (!digests) return { node: graphSymbol(graphObject(body)) };
+        const id = body.split(' ', 1)[0]!;
+        ensure(/^S[1-9]\d*$/.test(id) && !definitions.has(id));
+        const json = body.slice(id.length + 1);
+        const node = graphSymbol(graphObject(json));
+        const digest = sha256(json);
+        ensure(!digests.has(id) || digests.get(id) === digest);
+        digests.set(id, digest);
+        definitions.set(id, node);
+        return { node };
+    };
 }
 
 // One parser for new and adopted schema-2 generations. Numbered source lines cannot
@@ -134,6 +195,9 @@ function code(
 
 /** Only physical coordinates, digests and structural descriptors survive in SQLite. */
 export function blockIndex(project: string, manifest: GeneratedManifest) {
+    const { graphFormat } = manifest.packaging;
+    ensure(graphFormat === undefined || graphFormat === 'compact-v1');
+    const graphDigests = graphFormat === 'compact-v1' ? new Map<string, string>() : undefined;
     const inventory = new Map(manifest.inventory.map((item) => [item.path, item]));
     const excluded = new Set(manifest.inventory.filter((item) => privatePath(item.path)).map((item) => item.path));
     const facts = new Map(manifest.integrations?.facts.map((item) => [item.id, item]));
@@ -161,6 +225,7 @@ export function blockIndex(project: string, manifest: GeneratedManifest) {
         evidence.get(e.artifactKey)!.push(e);
     }
     function index(artifact: string, bytes: Buffer) {
+        const graph = graphPart(graphDigests);
         const add = (where: Location, offset: number, size: number) => {
             if (
                 where.path &&
@@ -201,16 +266,15 @@ export function blockIndex(project: string, manifest: GeneratedManifest) {
                 const path = JSON.parse(record.slice(9, record.lastIndexOf(' · '))) as string;
                 if (inventory.get(path)?.inclusion === 'included') save({ kind: 'inventory', path, first: 0, last: 0 });
             } else if (record.startsWith('Símbolo ') || record.startsWith('Relação ')) {
-                const relation = record.startsWith('Relação ') ? (JSON.parse(record.slice(8)) as GraphRelation) : null;
-                const node = relation ? relation.source : (JSON.parse(record.slice(8)) as GraphSymbol);
+                const { node, target, kind } = graph(record);
                 const symbol = node.qualified_name ?? node.name;
-                if (relation?.target && privatePath(relation.target.file)) continue;
+                if (target && privatePath(target.file)) continue;
                 save({
-                    kind: relation ? 'graph' : 'symbol',
+                    kind: kind ? 'graph' : 'symbol',
                     path: node.file,
                     first: node.line ?? 0,
                     last: node.end_line ?? node.line ?? 0,
-                    symbol: relation ? `${symbol} ${relation.kind} ${relation.target?.name ?? ''}` : symbol,
+                    symbol: kind ? `${symbol} ${kind} ${target?.name ?? ''}` : symbol,
                 });
             } else if (
                 heading.startsWith('### Fato de integração ') &&

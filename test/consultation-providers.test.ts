@@ -16,7 +16,7 @@ import cases from '../eval/notebook-cases.json' with { type: 'json' };
 const read = (name: string) => fs.readFileSync(path.join(projectRoot, 'eval/fixtures/revision-a', name), 'utf8');
 const territory = 'a'.repeat(16);
 
-function generate(root: string, packaging: 'hybrid' | 'consolidated', different = false) {
+function generate(root: string, packaging: 'hybrid' | 'consolidated', different = false, compact = false) {
     const input = integrationFixture({
         'orders.js': read('orders.js'),
         'payments.js': read('payments.js'),
@@ -28,16 +28,24 @@ function generate(root: string, packaging: 'hybrid' | 'consolidated', different 
         sourceName: 'sample',
         profile: 'fixture',
         enableRepomix: true,
-        enableCodegraph: false,
+        enableCodegraph: compact,
+        ...(compact && { graphFormat: 'compact' as const }),
         moduleRoots: [],
-        limits: { rmMaxBytes: 20000, rmMaxWords: 10000 },
+        limits: { rmMaxBytes: 20000, rmMaxWords: 10000, dbMaxBytes: 20000, dbMaxWords: 10000 },
         packaging,
     };
     const meta = generationMetadata(snapshot, task, {}, {}, 'fixture');
     const generation = meta.generation_id;
     const dir = path.join(root, 'repos', '.artifacts', territory, generation);
     fs.mkdirSync(dir, { recursive: true });
-    const manifest = generateArtifacts({ task, snapshot, selected, directory: dir, meta, graph: null });
+    const graph = compact
+        ? {
+              symbols: [{ name: 'orders.js', file: 'orders.js', line: null }],
+              relations: [],
+              coverage: { enabled: true },
+          }
+        : null;
+    const manifest = generateArtifacts({ task, snapshot, selected, directory: dir, meta, graph });
     const project = hashIdentity([territory, generation]);
     const source = { territory, generation, project, manifest: hashIdentity(manifest), selected: true };
     const index = blockIndex(project, manifest);
@@ -139,11 +147,11 @@ function observation(
     };
 }
 
-function fixture(t: TestContext) {
+function fixture(t: TestContext, compact = false) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-comparison-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const consolidated = generate(root, 'consolidated'),
-        hybrid = generate(root, 'hybrid');
+    const consolidated = generate(root, 'consolidated', false, compact),
+        hybrid = generate(root, 'hybrid', false, compact);
     function scenario(id: string) {
         const question = cases.find((c) => c.id === id)!.question;
         const conditions = {
@@ -176,6 +184,19 @@ function fixture(t: TestContext) {
         compare: () => compareProviders(input, root),
     };
 }
+
+test('provider audit indexes generated compact graphs in both packaging modes', (t) => {
+    const { consolidated, hybrid, compare } = fixture(t, true);
+    for (const { manifest, dir } of [consolidated, hybrid]) {
+        assert.equal(manifest.packaging.graphFormat, 'compact-v1');
+        assert(
+            manifest.artifacts.some((a) =>
+                fs.readFileSync(path.join(dir, a.localPath), 'utf8').includes('Símbolo S1 '),
+            ),
+        );
+    }
+    assert.equal(compare().comparable, true);
+});
 
 test('paired D/E/F/G audit uses real generated fixtures and disjoint synthetic attempts without inference', (t) => {
     const { root, input, compare } = fixture(t);

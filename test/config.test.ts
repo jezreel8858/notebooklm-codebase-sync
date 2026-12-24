@@ -61,6 +61,7 @@ test('configuration formats preserve the same resolved task under an ESM package
         fs.writeFileSync(file, source);
         const result = await loadPipelineConfig(file);
         assert.equal(result.tasks.length, 1);
+        assert.equal(result.tasks[0]?.graphFormat, 'expanded');
         tasks.push(result.tasks);
     }
     for (const task of tasks) assert.deepEqual(task, tasks[0]);
@@ -219,6 +220,58 @@ test('configuration validation rejects malformed external values before expansio
         ['groups', [{ id: 'fixture', repos: 42 }], /repos deve ser uma lista/],
     ] as const) {
         fs.writeFileSync(file, JSON.stringify({ ...config(), [field]: value }));
+        await assert.rejects(loadPipelineConfig(file), diagnostic);
+    }
+});
+
+test('compact generation ignores upload capacity only for local runs', async (t) => {
+    const cfg = config();
+    const file = writeSource(
+        configurationDirectory(t),
+        'local.json',
+        JSON.stringify({
+            ...cfg,
+            defaults: { ...cfg.defaults, enableUpload: true, graphFormat: 'expanded' },
+            groups: [{ ...cfg.groups[0], graphFormat: 'compact', notebookSourceLimit: 0 }],
+        }),
+    );
+    const { tasks } = await loadPipelineConfig(file, { skipUpload: true });
+    assert.partialDeepStrictEqual(tasks[0], { graphFormat: 'compact', enableUpload: false, notebookSourceLimit: 50 });
+    await assert.rejects(loadPipelineConfig(file), /notebookSourceLimit/);
+});
+
+test('graphFormat inherits defaults and respects group and repository overrides', async (t) => {
+    const directory = configurationDirectory(t);
+    const source = {
+        ...config(),
+        defaults: { ...config().defaults, graphFormat: 'compact' },
+        groups: [
+            { id: 'inherited', repos: ['https://example.invalid/one.git'] },
+            {
+                id: 'override',
+                graphFormat: 'expanded',
+                repos: [
+                    'https://example.invalid/two.git',
+                    { url: 'https://example.invalid/three.git', graphFormat: 'compact' },
+                ],
+            },
+        ],
+    };
+    const { tasks } = await loadPipelineConfig(writeSource(directory, 'config.json', JSON.stringify(source)));
+    assert.deepEqual(
+        tasks.map(({ graphFormat }) => graphFormat),
+        ['compact', 'expanded', 'compact'],
+    );
+});
+
+test('graphFormat rejects invalid values at every scope before applying overrides', async (t) => {
+    const directory = configurationDirectory(t);
+    for (const [field, value, diagnostic] of [
+        ['defaults', { graphFormat: null }, /defaults\.graphFormat/],
+        ['groups', [{ graphFormat: 'bad', repos: [{ graphFormat: 'compact' }] }], /groups\[0\]\.graphFormat/],
+        ['groups', [{ repos: [{ graphFormat: false }] }], /groups\[0\]\.repos\.graphFormat/],
+    ] as const) {
+        const file = writeSource(directory, 'config.json', JSON.stringify({ ...config(), [field]: value }));
         await assert.rejects(loadPipelineConfig(file), diagnostic);
     }
 });

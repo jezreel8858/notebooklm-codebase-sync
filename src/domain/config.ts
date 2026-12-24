@@ -1,9 +1,10 @@
 import type { NotebookMode, Packaging } from './notebook.ts';
-import type { ProfileConfig } from '../../pipeline.types.ts';
+import type { GraphFormat, ProfileConfig } from '../../pipeline.types.ts';
 import type { IntegrationSettings } from './integration.ts';
 import type { NlmReadPolicy } from './nlm.ts';
 
 export type ToolName = 'git' | 'nlm' | 'codegraph' | 'repomix';
+export type { GraphFormat };
 
 export interface CliOptions {
     publicationTarget?: NotebookMode;
@@ -46,6 +47,7 @@ export interface ResolvedTask {
     profile: string;
     notebookId: string;
     enableCodegraph: boolean;
+    graphFormat?: GraphFormat;
     enableRepomix: boolean;
     enableUpload: boolean;
     includeBranchInSourceName: boolean;

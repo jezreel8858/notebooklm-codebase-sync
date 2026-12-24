@@ -573,6 +573,12 @@ O código cita repositório, snapshot, caminho e linhas físicas como `L000003`.
 
 O grafo identifica definições e relações com as limitações do analisador. A linha de definição localiza o símbolo. A linha exata de chamada fica indisponível no grafo e a confiança permanece um escore do analisador. Um destino sintético de chamada dinâmica registra uma lacuna de resolução. O índice interno associa caminhos, símbolos e linhas a IDs de evidência e registra exclusões conhecidas. Quando o Repomix apenas omite um arquivo, o índice registra `not_exported_by_repomix`.
 
+Para reduzir a repetição em grafos com muitas relações, defina `graphFormat: 'compact'` em `defaults`, no grupo ou em um repositório de `pipeline.config.ts`. O valor mais específico prevalece. Essa opção funciona tanto em fontes consolidadas quanto no contexto do modo híbrido. Sem CodeGraph a opção não tem efeito.
+
+Cada parte que contém relações traz as definições completas dos símbolos que usa. Por exemplo, `S8 Pedido.salvar vendas/Pedido.ts L42` remete ao símbolo `S8` da mesma parte. A definição registra o caminho completo. As relações ficam agrupadas pela origem e mantêm os atributos do analisador, inclusive `target: null` quando o destino é desconhecido. Símbolos isolados, código, integrações e índice continuam disponíveis. A relação e as definições necessárias precisam caber juntas. Se excederem o limite de uma parte vazia, a geração falha sem cortar o registro.
+
+Para comparar os formatos, gere a mesma revisão com `--skip-upload` e confira a contagem de documentos, palavras e bytes no log. O manifesto compacto identifica `packaging.graphFormat` como `compact-v1`. Alterar o formato com o grafo habilitado cria uma nova geração. A economia depende de quantas relações reutilizam cada símbolo. Antes de expandir o uso, compare citações e respostas com o [roteiro de avaliação](eval/README.md).
+
 Arquivos selecionados precisam ser UTF-8. Divergência de conteúdo ou falha de decodificação bloqueia o lote e preserva as fontes anteriores. Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
 
 Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O log informa os caminhos, a quantidade de documentos, os limites efetivos e o tamanho de cada parte com o envelope de transporte. Use `npm start -- --skip-upload` para inspecionar a geração no disco sem acessar o NotebookLM. Os `.md` de execuções antigas que ainda estiverem dentro dos clones são arquivos legados. O manifesto fica no disco e associa as evidências e os hashes aos Markdown enviados.
@@ -583,6 +589,7 @@ Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<
 | :--- | :--- | :--- |
 | `limits` | Margens seguras da configuração | Código usa `rmMaxBytes` e `rmMaxWords`, grafo usa `dbMaxBytes` e `dbMaxWords`, e o modo combinado usa o menor teto de cada unidade. Os tetos cobrem o documento inteiro e o envelope de transporte. |
 | `moduleRoots` | `[]` | Define títulos internos de código. Se várias raízes corresponderem ao arquivo, vale a mais específica. |
+| `graphFormat` | `'expanded'` | `'expanded'` repete os símbolos nas relações. `'compact'` reutiliza definições dentro de cada parte. |
 | `targetSourceWords` | Campo legado | Configurações antigas são aceitas com um aviso por execução. A divisão usa os tetos de `limits`. |
 | `notebookSourceLimit` | `50` | Capacidade de planejamento. Ajuste ao limite real da conta e use o mesmo valor para todas as tarefas daquele notebook. |
 

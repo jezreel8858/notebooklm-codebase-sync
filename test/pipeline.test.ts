@@ -68,6 +68,7 @@ interface RemoteFixture {
 interface FixtureSettings {
     integrations?: PipelineIntegrationConfig;
     enableCodegraph?: boolean;
+    graphFormat?: 'expanded' | 'compact';
     notebookId?: string;
     uploadRetries?: number;
     notebookSourceLimit?: number | string;
@@ -1851,6 +1852,16 @@ test('integrates generators from a private snapshot and publishes local code, gr
     assert.match(fs.readFileSync(path.join(directory, 'sample.md'), 'utf8'), /L000003 \| const fixture = true;/);
     assert.match(result.stdout, /1 documento\(s\) publicável\(is\) \| limites efetivos/);
     assert.match(result.stdout, /sample\.md \| \d+ palavras, \d+ bytes com transporte/);
+    f.config.defaults.graphFormat = 'compact';
+    writeJson(f.configPath, f.config);
+    expectExit(f.pipeline('--skip-upload'), 0);
+    const compact = required(fs.readdirSync(output).find((name) => name !== path.basename(directory)));
+    const compactDir = path.join(output, compact);
+    const compactManifest = readManifest(compactDir);
+    assert.partialDeepStrictEqual(compactManifest.packaging, { graphFormat: 'compact-v1' });
+    const markdown = fs.readFileSync(path.join(compactDir, 'sample.md'), 'utf8');
+    assert.match(markdown, /Símbolo S1 \{"name":"fixture"/);
+    assert.match(markdown, /L000003 \| const fixture = true;/);
     assert.deepEqual(f.readRemote().events, []);
 });
 
@@ -1884,14 +1895,22 @@ test('integrates generators installed locally and scores the controlled Notebook
         expectExit(f.pipeline('--skip-upload'), 0);
         const commit = git(f.gitRepo, 'rev-parse', 'HEAD');
         const manifests = fs.readdirSync(output).map((directory) => path.join(output, directory, 'manifest.json'));
+        const format = f.config.defaults.graphFormat === 'compact' ? 'compact-v1' : undefined;
         return required(
-            manifests.find(
-                (file) => (JSON.parse(fs.readFileSync(file, 'utf8')) as { commit: string }).commit === commit,
-            ),
+            manifests.find((file) => {
+                const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as ArtifactManifest;
+                return manifest.commit === commit && manifest.packaging.graphFormat === format;
+            }),
         );
     };
+    const expanded = JSON.parse(fs.readFileSync(generate(), 'utf8')) as ArtifactManifest;
+    f.config.defaults.graphFormat = 'compact';
+    writeJson(f.configPath, f.config);
     const fileA = generate();
     const manifestA = JSON.parse(fs.readFileSync(fileA, 'utf8')) as ArtifactManifest;
+    assert.notEqual(manifestA.generation_id, expanded.generation_id);
+    assert.deepEqual(manifestA.coverage, expanded.coverage);
+    assert.deepEqual(manifestA.evidence, expanded.evidence);
     assert(required(manifestA.coverage.graph.symbols) > 0);
     assert.equal(
         required(manifestA.inventory.find(({ path: file }) => file === 'excluded/reconcile.js')).inclusion,
@@ -1902,7 +1921,8 @@ test('integrates generators installed locally and scores the controlled Notebook
         'not_exported',
     );
     fs.cpSync(openFixture('b'), f.gitRepo, { recursive: true });
-    git(f.gitRepo, 'add', 'orders.js');
+    // The two fixtures have equal byte lengths and can share Git's timestamp granularity on Windows.
+    git(f.gitRepo, 'add', '--renormalize', 'orders.js');
     git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'revision B');
     const fileB = generate();
     const answers = path.join(f.dir, 'answers.jsonl');

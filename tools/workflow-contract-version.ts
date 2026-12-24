@@ -30,6 +30,7 @@ const files = [
     'src/application/local/blocks.ts',
     'src/application/local/verified-file.ts',
     'src/application/generation/artifacts.ts',
+    'src/application/generation/compact-graph.ts',
     'src/application/pipeline/pipeline.ts',
     'src/application/pipeline/project.ts',
     'src/infrastructure/persistence/state-repository.ts',

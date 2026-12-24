@@ -294,6 +294,30 @@ for (const packaging of ['consolidated', 'hybrid'] as const) {
     });
 }
 
+test('adoption indexes a verified compact generation and registration reuses the same physical evidence', (t) => {
+    const { db, root } = storage(t);
+    const input = project(root, 'back', 'hybrid');
+    input.task.graphFormat = 'compact';
+    const { projections } = reconcileIntegrations([input.facts], []);
+    const { material, manifest, task } = input.generate(projections.get(input.task.stateKey));
+    assert.equal(manifest.packaging.graphFormat, 'compact-v1');
+    const adopted = { ...material, adoptedSnapshot: manifest.snapshot_id };
+    assert.throws(() =>
+        registerLocalCatalog(db, root, [task], [{ ...adopted, manifestSha256: sha256('other') }], false),
+    );
+    const [id] = registerLocalCatalog(db, root, [task], [adopted], false);
+    assert(id);
+    const projectId = localCatalog(db, id).projects[0]!.id;
+    const blocks = localBlocks(db, [projectId]);
+    const symbol = blocks.find((block) => block.kind === 'symbol')!;
+    const edge = blocks.find((block) => block.kind === 'graph')!;
+    assert.equal(symbol.symbol, 'finance.Pagamento');
+    assert.match(readLocalBlock(db, root, symbol), /^Símbolo S1 \{/);
+    assert.match(readLocalBlock(db, root, edge), /^Relação \{.*"source":"S1 .*"target":null/);
+    assert.deepEqual(registerLocalCatalog(db, root, [task], [material], false), [id]);
+    assert.deepEqual(localBlocks(db, [projectId]), blocks);
+});
+
 test('graph-only structure does not become code evidence or authorize a source path', (t) => {
     const { db, root } = storage(t);
     const input = project(root, 'graph');
