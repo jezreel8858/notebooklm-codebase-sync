@@ -1902,14 +1902,22 @@ test('integrates generators installed locally and scores the controlled Notebook
         expectExit(f.pipeline('--skip-upload'), 0);
         const commit = git(f.gitRepo, 'rev-parse', 'HEAD');
         const manifests = fs.readdirSync(output).map((directory) => path.join(output, directory, 'manifest.json'));
+        const format = f.config.defaults.graphFormat === 'compact' ? 'compact-v1' : undefined;
         return required(
-            manifests.find(
-                (file) => (JSON.parse(fs.readFileSync(file, 'utf8')) as { commit: string }).commit === commit,
-            ),
+            manifests.find((file) => {
+                const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as ArtifactManifest;
+                return manifest.commit === commit && manifest.packaging.graphFormat === format;
+            }),
         );
     };
+    const expanded = JSON.parse(fs.readFileSync(generate(), 'utf8')) as ArtifactManifest;
+    f.config.defaults.graphFormat = 'compact';
+    writeJson(f.configPath, f.config);
     const fileA = generate();
     const manifestA = JSON.parse(fs.readFileSync(fileA, 'utf8')) as ArtifactManifest;
+    assert.notEqual(manifestA.generation_id, expanded.generation_id);
+    assert.deepEqual(manifestA.coverage, expanded.coverage);
+    assert.deepEqual(manifestA.evidence, expanded.evidence);
     assert(required(manifestA.coverage.graph.symbols) > 0);
     assert.equal(
         required(manifestA.inventory.find(({ path: file }) => file === 'excluded/reconcile.js')).inclusion,
@@ -1920,7 +1928,8 @@ test('integrates generators installed locally and scores the controlled Notebook
         'not_exported',
     );
     fs.cpSync(openFixture('b'), f.gitRepo, { recursive: true });
-    git(f.gitRepo, 'add', 'orders.js');
+    // The two fixtures have equal byte lengths and can share Git's timestamp granularity on Windows.
+    git(f.gitRepo, 'add', '--renormalize', 'orders.js');
     git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'revision B');
     const fileB = generate();
     const answers = path.join(f.dir, 'answers.jsonl');
