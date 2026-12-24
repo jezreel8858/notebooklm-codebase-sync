@@ -13,7 +13,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-18, 53-70, 97-108 · início / `Identidade e limites` / `Contexto e retorno do especialista` / `Vínculo nos helpers de consulta` · `791abc7338ec66a2d011778692c297dfc73a47cbadf22e0953a7519796889e1c`
+- `docs/workflow-lifecycle.md` · 1-18, 53-70, 101-112 · início / `Identidade e limites` / `Contexto e retorno do especialista` / `Vínculo nos helpers de consulta` · `791abc7338ec66a2d011778692c297dfc73a47cbadf22e0953a7519796889e1c`
 
 ## PFcomum
 

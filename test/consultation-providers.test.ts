@@ -96,6 +96,7 @@ function observation(
         evidence_ref,
     };
     const empty = suffix === 'sem-evidencia';
+    const abstention = local && empty;
     return {
         ...attempt,
         ...(local
@@ -110,7 +111,8 @@ function observation(
         question,
         question_sha256: sha256(question),
         controls_sha256: controls,
-        status: empty ? 'BLOQUEADO' : 'OK',
+        status: abstention ? 'PARCIAL' : empty ? 'BLOQUEADO' : 'OK',
+        ...(abstention && { abstention: true, findings: [], evidence: [] }),
         gaps: empty ? ['Sem evidência'] : [],
         citation_count: empty ? 0 : 1,
         verified_citations: empty ? 0 : 1,
@@ -128,7 +130,7 @@ function observation(
             preparation_ms: null,
             inference_ms: null,
             model_calls: 0,
-            searches: null,
+            searches: abstention ? 1 : null,
             reads: local ? (empty ? 0 : 1) : null,
             expansions: null,
             bytes_retrieved: local ? (empty ? 0 : b.size) : null,
@@ -137,7 +139,7 @@ function observation(
             budget_exhausted: false,
             tokens: null,
             credits: null,
-            model_observed: null,
+            model_observed: null as string | null,
             billing: null,
             cost_unit: null,
             preparation_cost: null,
@@ -203,6 +205,7 @@ test('paired D/E/F/G audit uses real generated fixtures and disjoint synthetic a
     const result = compare();
     assert.equal(result.comparable, true);
     assert.equal(result.synthetic, true);
+    assert.equal(result.models_verified, false);
     assert.equal(result.cases.length, 3);
     for (const item of result.cases) {
         assert.equal(item.review_pending, true);
@@ -212,10 +215,13 @@ test('paired D/E/F/G audit uses real generated fixtures and disjoint synthetic a
         );
         for (const pair of item.comparisons) {
             assert.equal(pair.comparison, 'controlled_inputs');
+            assert.equal(pair.models_verified, false);
             assert.equal(pair.delta.credits, null);
             assert.equal(pair.delta.total_cost, null);
         }
         for (const row of item.observations) {
+            assert.equal(row.model_status, 'unknown');
+            assert.equal(row.metrics.model_observed, null);
             assert.equal(row.metrics.values.model_calls, 0);
             assert.equal(row.metrics.values.tokens, null);
             assert.equal(row.reference_rate, item.id === 'sem-evidencia' ? null : 1);
@@ -240,6 +246,130 @@ test('paired D/E/F/G audit uses real generated fixtures and disjoint synthetic a
             artifacts_bytes_by_arm: result.cases[0]!.observations.map((o) => o.metrics.values.disk_bytes),
         }),
     );
+});
+
+test('a searched local abstention is distinct from a block, a verified partial result and a human judgment', (t) => {
+    const { input, compare } = fixture(t);
+    const { F, G } = input.cases[2]!.runs;
+    Object.assign(G.metrics, { searches: null, expansions: 1 });
+    const result = compare().cases[2]!;
+    for (const row of result.observations.slice(2)) {
+        assert.equal(row.status, 'PARCIAL');
+        assert.equal(row.abstention, true);
+        assert.equal(row.review.abstention, null);
+        assert.equal(row.citation_count, 0);
+        assert.equal(row.verified_citations, 0);
+        assert.equal(row.reference_rate, null);
+    }
+    // Historical blocked trials have neither a declared abstention nor a known search count.
+    delete F.abstention;
+    delete F.findings;
+    delete F.evidence;
+    F.status = 'BLOQUEADO';
+    F.metrics.searches = null;
+    const blocked = compare().cases[2]!.observations[2]!;
+    assert.equal(blocked.status, 'BLOQUEADO');
+    assert.equal(blocked.abstention, false);
+    assert.equal(blocked.reference_rate, null);
+    const partial = input.cases[0]!.runs.F;
+    Object.assign(partial, { status: 'PARCIAL', gaps: ['Escopo incompleto'] });
+    assert.equal(compare().cases[0]!.observations[2]!.verified_citations, 1);
+});
+
+test('empty local answers require explicit abstention, gaps, this attempt’s search and no claims or citations', (t) => {
+    const { input, root } = fixture(t);
+    const { F } = input.cases[2]!.runs;
+    const unknown = { ...F.metrics, searches: null, expansions: null };
+    for (const [name, change] of Object.entries({
+        unknown: { metrics: unknown },
+        zero: { metrics: { ...unknown, searches: 0, expansions: 0, reads: 1 } },
+        citation: { citations: [sha256('foreign')], citation_count: 1, verified_citations: 1 },
+        unsupported: { findings: [{ text: 'afirmação' }] },
+        conclusion: { conclusion: 'resolvido' },
+        evidence: { evidence: ['other'] },
+        hypothesis: { hypotheses: ['hipótese'] },
+        claims: { claims: ['afirmação'] },
+        unreported: { findings: undefined },
+        gaps: { gaps: [] },
+        partial: { abstention: undefined },
+        ok: { abstention: undefined, status: 'OK', gaps: [] },
+        contradictory: { status: 'OK' },
+        blocked: { status: 'BLOQUEADO' },
+        counts: { verified_citations: 1 },
+    })) {
+        const altered = structuredClone(input);
+        Object.assign(altered.cases[2]!.runs.F, change);
+        assert.throws(() => compareProviders(altered, root), /Ensaio inválido/, name);
+    }
+    // Even a verified local citation cannot be reclassified as an abstention.
+    const cited = input.cases[0]!.runs.F;
+    Object.assign(cited, { status: 'PARCIAL', gaps: ['Incompleto'], abstention: true, findings: [] });
+    cited.metrics.searches = 1;
+    assert.throws(() => compareProviders(input, root), /local abstention/);
+});
+
+test('observed models are audited per provider, independently of input compatibility and synthetic execution', (t) => {
+    const { runs, input, compare } = fixture(t);
+    input.cases.length = 1;
+    const { D, E, F, G } = runs;
+    for (const run of [D, E, F, G]) run.metrics.model_observed = run.model;
+    assert.notEqual(D.model, F.model);
+    const synthetic = compare();
+    assert.equal(synthetic.comparable, true);
+    assert.equal(synthetic.models_verified, false);
+    assert(synthetic.cases[0]!.comparisons.every((pair) => !pair.models_verified));
+    // Simulate the real-trial schema in memory. No model or external service is contacted.
+    input.synthetic = false;
+    for (const run of [D, E, F, G]) run.metrics.model_calls = 1;
+    const matched = compare();
+    assert.equal(matched.models_verified, true);
+    assert(matched.cases[0]!.observations.every((obs) => obs.model_status === 'matched'));
+    assert(matched.cases[0]!.comparisons.every((pair) => pair.models_verified));
+    G.metrics.model_observed = null;
+    const missing = compare();
+    assert.equal(missing.comparable, true);
+    assert.equal(missing.models_verified, false);
+    assert.deepEqual(
+        missing.cases[0]!.comparisons.map((pair) => pair.models_verified),
+        [true, false, false],
+    );
+    assert.equal(missing.cases[0]!.observations[3]!.model_status, 'unknown');
+    F.metrics.model_observed = null;
+    const unknown = compare().cases[0]!;
+    assert.deepEqual(unknown.differences, []);
+    assert(unknown.comparisons.every((pair) => !pair.models_verified));
+    assert(unknown.observations.slice(2).every((obs) => obs.metrics.model_observed === null));
+});
+
+test('a proven model mismatch suppresses controlled deltas and the CLI reports the same audit with exit 1', (t) => {
+    const { runs, root, input, compare } = fixture(t);
+    const { D, E, F, G } = runs;
+    F.metrics.model_observed = F.model;
+    G.metrics.model_observed = 'MAI Code 2 Flash';
+    const mismatch = compare();
+    const failed = mismatch.cases[0]!;
+    assert.equal(mismatch.comparable, false);
+    assert.deepEqual(failed.differences, ['G:model_mismatch', 'F/G:observed_model']);
+    assert.deepEqual(failed.comparisons, []);
+    assert.equal(failed.observations[3]!.model, 'MAI Code 2');
+    assert.equal(failed.observations[3]!.metrics.model_observed, 'MAI Code 2 Flash');
+    assert.equal(failed.observations[3]!.model_status, 'mismatch');
+    const file = path.join(root, 'trial.json');
+    fs.writeFileSync(file, JSON.stringify(input));
+    const cmd = spawnSync(process.execPath, ['tools/compare-consultation-providers.ts', file], {
+        encoding: 'utf8',
+        cwd: projectRoot,
+    });
+    assert.equal(cmd.status, 1, cmd.stderr);
+    assert.deepEqual(JSON.parse(cmd.stdout), mismatch);
+    F.metrics.model_observed = G.metrics.model_observed;
+    assert.deepEqual(compare().cases[0]!.differences, ['F:model_mismatch', 'G:model_mismatch']);
+    F.metrics.model_observed = G.metrics.model_observed = null;
+    D.metrics.model_observed = D.model;
+    E.metrics.model_observed = 'other';
+    const remote = compare().cases[0]!;
+    assert.deepEqual(remote.differences, ['E:model_mismatch', 'D/E:observed_model']);
+    assert.deepEqual(remote.comparisons, []);
 });
 
 test('different preparations are end-to-end and different billing units suppress cost deltas', (t) => {

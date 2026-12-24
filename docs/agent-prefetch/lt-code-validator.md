@@ -27,7 +27,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 ## PFinspecao
 
 - `.github/skills/notebook-grounding/references/evidence-policy.md` · 1-26, 27-32 · integral · `5986b753b6252510b916c22f7e0bf517619c607677be03dac0e0a3be61b7e8ee`
-- `.github/skills/lt-code-validation/references/local-inspection.md` · 1-50, 51-62 · integral · `4033bfb9f1a8b2386bca9cf29ef1f8210a88f55c2f5fba9a4cda517ca814d572`
+- `.github/skills/lt-code-validation/references/local-inspection.md` · 1-50, 51-62 · integral · `aba6fcdaa2f87b68ae0dbd661552a1b15f58362ea15eea0f732b6b8f7f07f154`
 - `.github/skills/lt-code-validation/references/validation-ledger.md` · 1-50, 51-53 · integral · `1368756c4aed47d538b2f26e74b6d2acb2095a311c4400950792f103a85804af`
 
 ## PFprojecao

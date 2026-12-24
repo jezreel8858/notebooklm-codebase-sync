@@ -70,6 +70,10 @@ Em repetição da mesma gravação, preserve os mesmos vínculos e conteúdo. Re
 
 ## Retomada e reconciliação
 
+Ao continuar uma consulta encerrada, informe `parent_workflow_id` no novo `start`. A mesma chave e entrada recuperam o estado sem repetir despacho. A primeira reserva após o router em uma rota consultiva vincula o sucessor sob a transação de escrita do SQLite. Outra chave pode passar pelo router, mas recebe `ROUND_ALREADY_LINKED` ao tentar reservar essa etapa. Use o `history.workflow_id` devolvido para retomar o sucessor. Conserve o resultado salvo ou reconcilie o efeito incerto. Um novo aprofundamento parte dele. Vários sucessores históricos bloqueiam a escolha automática com `ROUND_LINK_AMBIGUOUS`. Rotas de validação e implementação têm mandatos próprios.
+
+Para validar posteriormente uma resposta local de suporte, siga o [contrato de LT_REVIEW](local-artifact-intelligence.md#validação-implantação-e-retorno).
+
 Na perda de contexto, a raiz chama `resume_workflow` com o `workflow_id` exato. A projeção contém a etapa, a revisão, a tentativa pendente, referências, resumo e `attention` quando há pergunta, diagnóstico ou revisão humana. Com retorno salvo ainda não aceito, registre o `result_ref`; não repita o especialista. Sem ID confiável, solicite a referência da demanda. Não selecione o fluxo mais recente por suposição.
 
 Ao pedir nova tentativa após atualização, use `resume_workflow` antes de delegar. Se vier `contract_upgrade`, passe esse objeto intacto a `prepare_workflow` (operação `upgrade`). O serviço confere revisão e os dois hashes autorizados. `UPGRADED` preserva etapa, revisão, resultados e decisões. Não despache nessa resposta. Confira `pending_attempt` antes de usar `next`. Registre `RESULT_READY` pela referência já salva. Uma reserva aberta passa a `UNCERTAIN` e requer reconciliação. Se a resposta se perder, confira `resume_workflow` novamente. Se o conflito persistir sem oferta, preserve o fluxo e solicite uma versão compatível.
@@ -108,7 +112,7 @@ Acrescente `--retry-not-sent` somente quando o handoff reservado de CONSULT cont
 
 ## Ativação e compatibilidade
 
-Consulte a [decisão arquitetural](agent-architecture.md) e a [migração do schema 4](workflow-storage.md).
+Consulte a [decisão arquitetural](agent-architecture.md) e a [migração do schema 5](workflow-storage.md).
 
 Na manutenção, confira as mudanças de regras, armazenamento, vínculos e efeitos antes de declarar compatibilidade em `tools/workflow-upgrades.json`. O campo `to` é o hash exato devolvido por `workflowContractHash()` no checkout de destino. Inclua em `from` apenas versões revisadas que preservam a interpretação dos dados existentes. Para uma versão incompatível, remova a origem da lista. A transição registra os dois hashes e a revisão em `workflow_upgrades` na mesma transação.
 

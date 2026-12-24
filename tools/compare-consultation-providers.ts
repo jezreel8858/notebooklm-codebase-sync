@@ -149,9 +149,48 @@ function sources(run: Fields, load: ReturnType<typeof archive>, hybrid: boolean,
     return { blocks, corpus };
 }
 
-function evidence(run: Fields, local: boolean, blocks: ReturnType<typeof sources>['blocks']) {
+function localAbstention(run: Fields, metrics: ReturnType<typeof measures>) {
+    if (run.abstention !== true) return false;
+    const empty = (value: unknown) => Array.isArray(value) && value.length === 0;
+    check(
+        run.status === 'PARCIAL' &&
+            empty(run.citations) &&
+            empty(run.findings) &&
+            run.conclusion === undefined &&
+            run.flow === undefined &&
+            run.diagram === undefined,
+        'local abstention',
+    );
+    for (const field of [
+        'claims',
+        'refs',
+        'evidence',
+        'relationships',
+        'hypotheses',
+        'impacts',
+        'business_rules',
+        'data_lineage',
+        'alternatives',
+        'validation',
+        'recommended_actions',
+    ]) {
+        check(run[field] === undefined || empty(run[field]), 'abstention claims');
+    }
+    // These counters belong to this workflow/handoff/request, never to the whole lineage.
+    const { searches, expansions } = metrics.values;
+    check((searches ?? 0) > 0 || (expansions ?? 0) > 0, 'abstention search');
+    return true;
+}
+
+function evidence(
+    run: Fields,
+    local: boolean,
+    blocks: ReturnType<typeof sources>['blocks'],
+    metrics: ReturnType<typeof measures>,
+) {
     const { workflow_id, handoff_id, request_id, catalog_id, citations, delivered } = run;
     check(Array.isArray(citations), 'citations');
+    const abstention = local && localAbstention(run, metrics);
     let verified = 0;
     if (local) {
         check(
@@ -194,7 +233,7 @@ function evidence(run: Fields, local: boolean, blocks: ReturnType<typeof sources
             'undelivered citation',
         );
         verified = citations.length;
-        if (run.status === 'OK' || run.status === 'PARCIAL') check(verified > 0, 'missing evidence');
+        if (run.status === 'OK' || (run.status === 'PARCIAL' && !abstention)) check(verified > 0, 'missing evidence');
     } else {
         // Do not manufacture a local delivery ledger for NotebookLM. Incomplete transcriptions remain unverified.
         check(delivered === undefined && citations.every(isRecord), 'remote citations');
@@ -219,7 +258,9 @@ function evidence(run: Fields, local: boolean, blocks: ReturnType<typeof sources
     }
     check(run.verified_citations === verified && run.citation_count === citations.length, 'citation counts');
     return {
+        ...(local && { abstention }),
         citations: citations.length,
+        citation_count: citations.length,
         verified_citations: verified,
         reference_rate: citations.length ? verified / citations.length : null,
     };
@@ -289,12 +330,14 @@ export function compareProviders(input: unknown, root: string) {
                     (status === 'OK' ? !metrics.budget_exhausted : gaps.length > 0),
                 'classification',
             );
-            const citations = evidence(run, local, blocks);
+            const citations = evidence(run, local, blocks, metrics);
+            const observed = metrics.model_observed;
             return {
                 arm,
                 corpus,
                 question_sha256: run.question_sha256,
                 model: run.model,
+                model_status: observed === null ? 'unknown' : observed === run.model ? 'matched' : 'mismatch',
                 notebook: run.notebook_id,
                 status,
                 gaps: gaps.length,
@@ -307,6 +350,22 @@ export function compareProviders(input: unknown, root: string) {
         const differences: string[] = [];
         if (d!.notebook !== e!.notebook || d!.model !== e!.model || d!.question_sha256 !== e!.question_sha256)
             differences.push('D/E:conditions');
+        for (const row of observations) {
+            if (row.model_status === 'mismatch') differences.push(row.arm + ':model_mismatch');
+        }
+        for (const [left, right] of [
+            [0, 1],
+            [2, 3],
+        ] as const) {
+            const x = observations[left]!,
+                y = observations[right]!;
+            if (
+                x.model_status !== 'unknown' &&
+                y.model_status !== 'unknown' &&
+                x.metrics.model_observed !== y.metrics.model_observed
+            )
+                differences.push(x.arm + '/' + y.arm + ':observed_model');
+        }
         for (const row of observations.slice(1)) {
             if (row.corpus.corpus !== d!.corpus.corpus) differences.push(row.arm + ':snapshot_or_coverage');
             if (row.corpus.projects !== d!.corpus.projects) differences.push(row.arm + ':selection');
@@ -335,6 +394,7 @@ export function compareProviders(input: unknown, root: string) {
                   return {
                       pair: x.arm + '/' + y.arm,
                       comparison: x.question_sha256 === y.question_sha256 ? 'controlled_inputs' : 'end_to_end',
+                      models_verified: !input.synthetic && x.model_status === 'matched' && y.model_status === 'matched',
                       delta,
                   };
               });
@@ -346,7 +406,13 @@ export function compareProviders(input: unknown, root: string) {
             observations: observations.map(({ corpus, notebook, ...row }) => row),
         };
     });
-    return { synthetic: input.synthetic, comparable: cases.every((item) => item.differences.length === 0), cases };
+    return {
+        synthetic: input.synthetic,
+        comparable: cases.every((item) => item.differences.length === 0),
+        models_verified:
+            !input.synthetic && cases.every((item) => item.observations.every((row) => row.model_status === 'matched')),
+        cases,
+    };
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

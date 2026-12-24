@@ -10,7 +10,7 @@ O helper de leitura reaproveita a configuração local do projeto (incluindo bas
 npm run --silent lt:evidence -- inventory
 ```
 
-Para relatório local use `inventory <checkpoint>` e inclua `checkpoint` no pedido verify, sem notebookId. Para NotebookLM, `inventory <UUID>` se explícito ou NOTEBOOK_ID padrão. Confira tarefas habilitadas, identidade, source_name, branch configurada, caminho, HEAD/branch real e gerações quando disponíveis. Estado local não comprova publicação.
+Para relatório local use `inventory <checkpoint>` e inclua `checkpoint` no pedido verify, sem notebookId. Em LT_REVIEW posterior a suporte local, limite-se ao `focus` e aos projetos da reserva. Acrescente `--validation-workflow <workflow_id da validação>` a inventory, resolve e verify. Para NotebookLM, `inventory <UUID>` se explícito ou NOTEBOOK_ID padrão. Confira tarefas habilitadas, identidade, source_name, branch configurada, caminho, HEAD/branch real e gerações quando disponíveis. Estado local não comprova publicação.
 
 ## Conferência mecânica em lote
 

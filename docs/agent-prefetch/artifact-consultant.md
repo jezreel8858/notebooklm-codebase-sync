@@ -26,7 +26,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFconsulta
 
-- `.github/skills/artifact-grounding/SKILL.md` · 21-33 · `Investigação focal` · `e64e350822d3996388d3c27f2942a5ec5ed878234087476ab03acd24ea4ee810`
+- `.github/skills/artifact-grounding/SKILL.md` · 21-33 · `Investigação focal` · `35e7be8f7957e243137e3728902ee7288f24775d732e2865a3061036174c7740`
 - `.github/skills/notebook-grounding/references/evidence-policy.md` · 1-26, 27-32 · integral · `5986b753b6252510b916c22f7e0bf517619c607677be03dac0e0a3be61b7e8ee`
 
 ## PFretorno

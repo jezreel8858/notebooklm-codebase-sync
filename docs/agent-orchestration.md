@@ -70,7 +70,7 @@ No [provedor local](local-artifact-intelligence.md), a raiz usa `recover_local_r
 
 Cada rodada tem seus próprios denominadores. Um esclarecimento em texto livre sem registros V1 fica com a estrutura não verificada. Sem IDs E citados, o relatório omite o percentual. O índice `project-prepared` mantém os detalhes e a verificação de sintaxe Mermaid separada. O helper fixa `reportVersion: 2` na preparação publicada. Preparações anteriores mantêm o Markdown e os hashes originais, inclusive quando usadas como origem de novas rodadas.
 
-Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação explícita de uma solução apresentada segue [IMPLEMENTATION](implementation.md). A manutenção da própria pipeline permanece separada.
+Uma escolha explícita pela etapa pendente retoma a mesma sessão. Para validar uma resposta anterior de suporte, a nova triagem seleciona LT_REVIEW e reaproveita a referência vinculada. Para artefatos locais, vincule a decisão à [reserva de validação](local-artifact-intelligence.md#validação-implantação-e-retorno). “Valide somente A03” restringe o parecer àquele achado. Uma pergunta nova recebe outra preparação e uma nova pausa. Encerrar descarta as etapas pendentes. A implementação explícita de uma solução apresentada segue [IMPLEMENTATION](implementation.md). A manutenção da própria pipeline permanece separada.
 
 ## Perguntas complementares
 

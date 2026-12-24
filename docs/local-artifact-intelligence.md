@@ -5,7 +5,7 @@
 O provedor padrão continua sendo NotebookLM. O provedor local lê os Markdown da pipeline no próprio disco. O especialista solicita **MAI Code 2** ao host Copilot. Trechos autorizados podem sair da máquina para inferência. A configuração do perfil não confirma qual modelo o host executou.
 
 1. Use o checkout do projeto como raiz e `baseDir`. Pare a pipeline, os helpers e o MCP. Preserve a base, marcador, WAL, SHM, relatórios e artefatos conforme [armazenamento](workflow-storage.md). Em instalações novas prepare Node e os perfis com `npm ci` e `npm run setup -- --local-only`.
-2. Execute `node tools/workflow-storage.ts migrate` e `node tools/workflow-storage.ts status`. Confira SQLite schema 4. Guarde o backup e reinicie o MCP após atualizar o código.
+2. Execute `node tools/workflow-storage.ts migrate` e `node tools/workflow-storage.ts status`. Confira SQLite schema 5. Guarde o backup e reinicie o MCP após atualizar o código.
 3. Configure no arquivo privado de pipeline os repositórios autorizados, seus perfis, grupos com IDs estáveis e ambiente de integração. Use a configuração de exemplo. Grupos sem notebook ficam separados pelo ID de grupo e pelo ambiente. Para grupos com destino, a fronteira é destino e ambiente. Não use um UUID fictício. Selecione apenas o material permitido inclusive em perfis e exclusões de arquivos.
 4. Escolha **uma** das gerações abaixo e consulte o status. Os limites físicos do empacotamento continuam os da pipeline.
 
@@ -54,9 +54,13 @@ Na fixture descartável de `node --test test/workflow-local.test.ts` a pergunta 
 
 ## Evidências, limites e recuperação
 
-A geração verifica todos os arquivos e o manifesto antes da promoção. O índice derivado no mesmo SQLite guarda metadados e posições físicas UTF-8. O leitor verifica território, descritor, identidade e SHA-256 dos bytes do bloco. Uma leitura focal não recalcula a integridade de todo o Markdown. Linhas e fragmentos UTF-16 descrevem a fonte projetada e podem diferir dos bytes originais, inclusive por BOM e CRLF. Em hybrid use context para estrutura e code para afirmações sobre implementação. Inventário, grafo e relações estáticas não comprovam execução. Para relações verifique as duas pontas.
+A geração verifica todos os arquivos e o manifesto antes da promoção. O manifesto identifica o grafo compacto por `packaging.graphFormat = compact-v1`. Sem o campo, o leitor espera o formato expandido. Na geração, adoção e comparação, cada parte resolve seus próprios IDs pelas definições completas. Uma relação continua apontando para os bytes compactos. Versões desconhecidas ou referências inconsistentes bloqueiam a indexação. O índice derivado no mesmo SQLite guarda metadados e posições físicas UTF-8. O leitor verifica território, descritor, identidade e SHA-256 dos bytes do bloco. Uma leitura focal não recalcula a integridade de todo o Markdown. Linhas e fragmentos UTF-16 descrevem a fonte projetada e podem diferir dos bytes originais, inclusive por BOM e CRLF. Em hybrid use context para estrutura e code para afirmações sobre implementação. Inventário, grafo e relações estáticas não comprovam execução. Para relações verifique as duas pontas.
 
-Os termos passam pelo resolvedor comum. A seleção expande um salto sobre relações resolvidas. Projeto e repositório orientam o escopo e os desempates. Caminhos, símbolos e texto pertinente precedem blocos associados apenas ao projeto. A busca examina lexicalmente até 96 blocos por operação, incluindo correspondências estruturais em consultas com vários termos. Havendo mais, confira `more`, `next_page`, `incomplete` e `gaps`. Um resultado vazio não demonstra ausência. Limites de engenharia por linhagem incluem 24 termos por busca, oito projetos, até 20 candidatos por página, oito buscas incluindo até duas expansões justificadas com `expand_from` e `justification`, 12 leituras e 64 KiB de texto. As respostas de evidências têm teto de 8 KiB com o envelope. Use IDs JSON-RPC de até 128 bytes serializados e leia `structuredContent` no cliente MCP. Em respostas maiores o campo textual contém apenas a decisão para evitar duplicação. Resultados repetidos da mesma operação não duplicam consumo. Busca e leitura registram auditoria local. Ausência de cobertura material exige resultado parcial com lacunas ou bloqueio. Ampliação material exige decisão humana.
+Os termos passam pelo resolvedor comum. Ambiente, repositórios e revisão limitam candidatos, recomendações e expansão de um salto sobre relações resolvidas. Uma dependência incompatível produz lacuna sem expor sua identidade. A seleção registra a resposta original separada do conjunto expandido. Para recuperar, repita os argumentos da confirmação ou informe somente os termos. Uma escolha divergente é recusada. Permissões vigentes também valem na retomada. Projeto e repositório orientam o escopo e os desempates. Caminhos, símbolos e texto pertinente precedem blocos associados apenas ao projeto. A busca examina lexicalmente até 96 blocos por operação, incluindo correspondências estruturais em consultas com vários termos. Havendo mais, confira `more`, `next_page`, `incomplete` e `gaps`. Um resultado vazio não demonstra ausência. Limites de engenharia por linhagem incluem 24 termos por busca, oito projetos, até 20 candidatos por página, oito buscas incluindo até duas expansões justificadas com `expand_from` e `justification`, 12 leituras e 64 KiB de texto. As respostas de evidências têm teto de 8 KiB com o envelope. Use IDs JSON-RPC de até 128 bytes serializados e leia `structuredContent` no cliente MCP. Em respostas maiores o campo textual contém apenas a decisão para evitar duplicação. Resultados repetidos da mesma operação não duplicam consumo. Busca e leitura registram auditoria local. Ausência de cobertura material exige resultado parcial com lacunas ou bloqueio. Ampliação material exige decisão humana.
+
+O limite inicial de engenharia é de **30.000 ms de processamento local ativo por linhagem**, sujeito a calibração com medições reais. Inclui resolução antes da preparação, busca, expansão e leitura. `usage.active_ms` acumula as durações monotônicas em SQLite. Espera humana, inatividade, inferência e replay de resultado pronto ficam fora da cobrança lógica. A verificação ocorre antes da operação e entre lotes. Uma chamada síncrona indivisível pode ultrapassar o limite. Em `LOCAL_TIME_BUDGET`, preserve a lacuna e indique cobertura incompleta. Ainda é possível recuperar um relatório ou finalizar um parcial fundamentado quando houver suporte. Sem evidência suficiente, bloqueie.
+
+Na primeira página solicitada, a busca percorre metadados em lotes e guarda por tentativa apenas páginas ordenadas de referências, motivos de correspondência e indicadores de cobertura, com digest. O limite é de oito páginas de até 20 itens por consulta. Outras páginas revalidam os itens correspondentes e preservam as lacunas originais. Cada nova página consome uma busca. O acesso ao texto continua exigindo leitura verificada.
 
 O ledger liga cada trecho entregue à tentativa, preparo, catálogo, projeto, geração, snapshot, artefato, posição e digest. A validação confere referências, afirmações estruturadas, suporte, relações e diagrama solicitado. Ela não determina correção semântica. O Markdown imutável fica em `.pipeline-runtime/local-reports/`. Relatório e checkpoint são vinculados ao hash da preparação e ao digest dos bytes entregues.
 
@@ -66,7 +70,25 @@ A seleção e os pins são atômicos com a verificação de disponibilidade. O e
 
 ## Validação, implantação e retorno
 
-Após G11 VALIDATE, use `npm run lt:evidence -- resolve <checkpoint>`, `inventory <checkpoint>` e `verify <pedido>` com `checkpoint` e `checks`. O ID de projeto local identifica o alvo de plano. A evidência independente vem do clone autorizado e da revisão conferida. Um snapshot sem commit comprovado não autoriza implementação. G12 mantém autorização explícita, plano, arquivos, checkout separado, testes, revisão independente e mandato próprio para publicar.
+Após SUPPORT_NOTEBOOK ou SUPPORT_EXTERNAL_NOTEBOOK encerrado, um pedido explícito de validação exige nova triagem com `parent_workflow_id` do relatório. Se a rota for LT_REVIEW, registre a decisão no nível superior de `prepare_workflow`, sem repassar os dados em `payload`. Exemplo com marcadores a substituir pelos valores observados.
+
+```json
+{
+    "operation": "next",
+    "workflow_id": "<UUID da nova investigação>",
+    "revision": 2,
+    "validation": {
+        "decision": "VALIDATE",
+        "checkpoint": "<checkpoint original>",
+        "focus": "Conferir apenas A03",
+        "projects": ["<ID de projeto da seleção original>"]
+    }
+}
+```
+
+Use a revisão devolvida pela triagem. A reserva vincula o recorte ao checkpoint, catálogo e gerações da preparação original e protege as gerações escolhidas. `LOCAL_GENERATION_UNAVAILABLE` requer recuperar o material exato ou comunicar a lacuna. Durante a tentativa, acrescente `--validation-workflow <UUID da nova investigação>` a `resolve`, `inventory` ou `verify`. Essa autorização serve somente para validar. DELIVER e CLOSE permanecem intactos. Planejamento de alteração, escrita e publicação seguem G12.
+
+Em LT_NOTEBOOK e LT_EXTERNAL_NOTEBOOK, após G11 VALIDATE, use `npm run lt:evidence -- resolve <checkpoint>`, `inventory <checkpoint>` e `verify <pedido>` com `checkpoint` e `checks`. O ID de projeto local identifica o alvo de plano. A evidência independente vem do clone autorizado e da revisão conferida. Um snapshot sem commit comprovado não autoriza implementação. G12 mantém autorização explícita, plano, arquivos, checkout separado, testes, revisão independente e mandato próprio para publicar.
 
 Para comparar os dois formatos mantenha pergunta, escopo, perfil, cobertura, commits e ambiente e faça investigações independentes conforme [benchmark](../eval/providers/README.md). Homologação no IntelliJ e avaliação de mérito, custos, tokens e créditos dependem de execução real autorizada.
 
