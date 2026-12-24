@@ -2,9 +2,15 @@ import type { DatabaseSync } from 'node:sqlite';
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { isRecord } from '../src/shared/validation.ts';
-import { listLocalCatalogs, localCatalog, pinLocalCatalog } from '../src/application/local/catalog.ts';
+import {
+    listLocalCatalogs,
+    localCatalog,
+    pinLocalCatalog,
+    type LocalProject,
+} from '../src/application/local/catalog.ts';
 import {
     candidates,
+    timedRetrieval,
     oneHop,
     limits,
     usage,
@@ -164,6 +170,9 @@ export function localStart(root: string, db: DatabaseSync, parent: unknown) {
 function selection(db: DatabaseSync, workflow: string) {
     return db.prepare('SELECT * FROM local_selection WHERE workflow_id=?').get(workflow);
 }
+function selectionDigest(workflow: string, catalog: string, projects: string[], method: string, choice: Fields) {
+    return hash({ workflow, catalog, projects, method, choice });
+}
 function requireAccess(db: DatabaseSync, workflow: string, scopes: string[]) {
     const row = selection(db, workflow);
     if (!row) return;
@@ -172,7 +181,11 @@ function requireAccess(db: DatabaseSync, workflow: string, scopes: string[]) {
     const ids = JSON.parse(String(row.projects)) as string[];
     const projects = ids.map((id) => catalog.projects.find((p) => p.id === id)!);
     ensure(catalog.scope === row.scope && projects.length && projects.every(Boolean), 'LOCAL_SELECTION');
-    return { catalog, projects };
+    const method = String(row.method);
+    if (row.choice === null) return { catalog, projects, method, choice: null };
+    const { digest, ...choice } = object(row.choice);
+    ensure(digest === selectionDigest(workflow, catalog.id, ids, method, choice), 'LOCAL_SELECTION');
+    return { catalog, projects, method, choice };
 }
 export function checkLocalRead(root: string, db: DatabaseSync, workflow: string, args: Fields) {
     if (providerOf(db, workflow) !== 'local' || args.review_decision === 'CLOSE') return;
@@ -240,13 +253,18 @@ function projectOptions(
     };
 }
 
-function confirmProjects(payload: Fields, args: Fields, options: ReturnType<typeof projectOptions>, single: boolean) {
+function recordedSelection(payload: Fields) {
     const history = Array.isArray(payload.clarification_history) ? payload.clarification_history : [];
     const recorded = history.filter(
         (item: unknown) => isRecord(item) && text(item.question) && item.question.startsWith(selectionPrompt),
     );
     ensure(recorded.length <= 1, 'LOCAL_SELECTION_REQUIRED');
     const observed: unknown = recorded[0];
+    return observed;
+}
+
+function confirmProjects(payload: Fields, args: Fields, options: ReturnType<typeof projectOptions>, single: boolean) {
+    const observed = recordedSelection(payload);
     if (args.method === 'single') {
         ensure(
             single && !observed && args.user_answer === undefined && args.catalog_sha256 === undefined,
@@ -282,6 +300,36 @@ function confirmProjects(payload: Fields, args: Fields, options: ReturnType<type
     );
 }
 
+// Only the digest of the confirmation is retained, never a second copy of the human answer.
+function confirmation(workflow: string, payload: Fields, args: Fields, page: number) {
+    const { terms, method, projects, catalog_sha256, user_answer } = args;
+    return hash({
+        workflow,
+        terms,
+        method,
+        projects,
+        page,
+        catalog_sha256,
+        user_answer,
+        recorded: recordedSelection(payload),
+    });
+}
+
+function projectFilter(scope: Fields) {
+    const { repositories = [], revision, environment } = scope;
+    ensure(Array.isArray(repositories) && repositories.every(text), 'LOCAL_PROJECT');
+    ensure(revision == null || text(revision), 'LOCAL_REVISION');
+    ensure(environment == null || text(environment), 'LOCAL_SCOPE_DENIED');
+    const allowed = new Set(repositories);
+    return {
+        restricted: allowed.size > 0 || !!revision,
+        matches(p: LocalProject) {
+            if (allowed.size && !allowed.has(p.repo) && !allowed.has(p.name) && !allowed.has(p.id)) return false;
+            return !revision || p.snapshot === revision || p.branch === revision || !!p.commit?.startsWith(revision);
+        },
+    };
+}
+
 function resolve(
     db: DatabaseSync,
     workflow: string,
@@ -289,6 +337,8 @@ function resolve(
     args: Fields,
     scopes: string[],
     parent: unknown,
+    current: ReturnType<typeof requireAccess>,
+    check?: () => void,
 ) {
     ensure(
         !h.payload.notebook_id &&
@@ -298,15 +348,26 @@ function resolve(
     );
     const input = terms(args.terms);
     const scope = isRecord(h.payload.scope) ? h.payload.scope : {};
-    const options = listLocalCatalogs(db).filter(
-        (c) => scopes.includes(c.scope) && (!text(scope.environment) || scope.environment === c.environment),
-    );
-    const page = Number(args.page ?? 0);
-    ensure(Number.isSafeInteger(page) && page >= 0, 'LOCAL_PAGE');
-    const current = selection(db, workflow);
-    const prior = typeof parent === 'string' ? selection(db, parent) : undefined;
-    const fixed = current ?? prior;
-    const chosen = args.catalog_id ?? fixed?.catalog_id ?? (options.length === 1 ? options[0]!.id : undefined);
+    const filter = projectFilter(scope);
+    const page = args.page ?? 0;
+    ensure(typeof page === 'number' && Number.isSafeInteger(page) && page >= 0, 'LOCAL_PAGE');
+    const fixed = current ?? (typeof parent === 'string' ? requireAccess(db, parent, scopes) : undefined);
+    ensure(typeof parent !== 'string' || fixed, 'LOCAL_PARENT');
+    const authorized = (p: LocalProject) => {
+        check?.();
+        return filter.matches(p);
+    };
+    const options = fixed
+        ? []
+        : listLocalCatalogs(db).flatMap((header) => {
+              check?.();
+              if (!scopes.includes(header.scope) || (scope.environment && scope.environment !== header.environment))
+                  return [];
+              if (!filter.restricted) return [header];
+              const projects = localCatalog(db, header.id).projects.filter(authorized).length;
+              return projects ? [{ ...header, projects }] : [];
+          });
+    const chosen = args.catalog_id ?? fixed?.catalog.id ?? (options.length === 1 ? options[0]!.id : undefined);
     if (!chosen) {
         ensure(options.length, 'LOCAL_SCOPE_DENIED');
         return {
@@ -316,21 +377,38 @@ function resolve(
         };
     }
     ensure(
-        typeof chosen === 'string' && (fixed ? fixed.catalog_id === chosen : options.some((c) => c.id === chosen)),
+        typeof chosen === 'string' && (fixed ? fixed.catalog.id === chosen : options.some((c) => c.id === chosen)),
         'LOCAL_CATALOG',
     );
-    const catalog = localCatalog(db, chosen);
+    const catalog = fixed?.catalog ?? localCatalog(db, chosen);
     ensure(
-        scopes.includes(catalog.scope) && (!text(scope.environment) || scope.environment === catalog.environment),
+        scopes.includes(catalog.scope) && (!scope.environment || scope.environment === catalog.environment),
         'LOCAL_SCOPE_DENIED',
     );
-    const ids: unknown = args.projects ?? (fixed && JSON.parse(String(fixed.projects)));
-    const method = fixed?.method ?? args.method;
-    // Recovery without a new choice keeps the exact pinned set, including one-hop expansion.
-    if (!fixed || args.method !== undefined || args.catalog_sha256 !== undefined || args.user_answer !== undefined) {
-        const { entries, seeds } = candidates(db, catalog, input);
+    let ids: string[];
+    let choice: Fields | null;
+    let method: string;
+    if (fixed) {
+        // A replay must never recompute candidates, expand a second hop or acquire another pin.
+        ensure(fixed.projects.every(authorized), 'LOCAL_PROJECT');
+        ids = fixed.projects.map((p) => p.id);
+        ({ method, choice } = fixed);
+        if (['projects', 'method', 'catalog_sha256', 'user_answer'].some((field) => field in args)) {
+            ensure(choice, 'LOCAL_SELECTION_LEGACY');
+            ensure(
+                args.method === method &&
+                    isDeepStrictEqual(args.projects, choice.projects) &&
+                    confirmation(workflow, h.payload, args, page) === choice.confirmation_sha256,
+                'LOCAL_SELECTION',
+            );
+        }
+        ensure(args.page === undefined || page === choice?.page, 'LOCAL_SELECTION');
+    } else {
+        const projects = catalog.projects.filter(authorized);
+        const allowed = new Set(projects.map((p) => p.id));
+        const { entries, seeds } = candidates(db, { ...catalog, projects }, input, check);
         const choices = projectOptions(workflow, chosen, catalog.environment, page, entries);
-        if (ids === undefined)
+        if (args.projects === undefined)
             return {
                 status: 'NEEDS_SELECTION',
                 catalog_id: chosen,
@@ -341,61 +419,61 @@ function resolve(
                 ...choices,
                 recommended: seeds.length === 1 ? [seeds[0]!.id] : [],
             };
-        ensure(method === args.method, 'LOCAL_SELECTION');
+        const original = args.projects;
+        ensure(
+            Array.isArray(original) &&
+                original.length &&
+                original.length <= limits.projects &&
+                new Set(original).size === original.length &&
+                original.every((id) => allowed.has(id)),
+            'LOCAL_PROJECT',
+        );
         confirmProjects(
             h.payload,
             args,
             choices,
-            options.length === 1 && seeds.length === 1 && isDeepStrictEqual(ids, [seeds[0]!.id]),
+            options.length === 1 &&
+                seeds.length === 1 &&
+                isDeepStrictEqual(original, [seeds[0]!.id]) &&
+                choices.projects.some((p) => p.id === seeds[0]!.id),
         );
+        const expanded = oneHop(catalog, original, allowed, check);
+        ids = expanded.ids;
+        method = String(args.method);
+        choice = {
+            projects: original,
+            page,
+            catalog_sha256: choices.catalog_sha256,
+            confirmation_sha256: confirmation(workflow, h.payload, args, page),
+            gaps: expanded.gaps,
+        };
     }
-    ensure(
-        Array.isArray(ids) &&
-            ids.length &&
-            ids.length <= limits.projects &&
-            new Set(ids).size === ids.length &&
-            ids.every((id) => catalog.projects.some((p) => p.id === id)),
-        'LOCAL_PROJECT',
-    );
-    const selected =
-        fixed || (Array.isArray(scope.repositories) && scope.repositories.length)
-            ? { ids: ids as string[], gaps: [] }
-            : oneHop(catalog, ids as string[]);
-    ensure(!fixed || JSON.stringify(selected.ids) === fixed.projects, 'LOCAL_SELECTION');
-    const projects = selected.ids.map((id) => catalog.projects.find((p) => p.id === id)!);
-    if (Array.isArray(scope.repositories) && scope.repositories.length) {
-        const allowed = scope.repositories;
-        ensure(
-            projects.every((p) => allowed.includes(p.repo) || allowed.includes(p.name) || allowed.includes(p.id)),
-            'LOCAL_PROJECT',
-        );
-    }
-    if (text(scope.revision)) {
-        const revision = scope.revision;
-        ensure(
-            projects.every((p) => p.commit?.startsWith(revision) || p.branch === revision || p.snapshot === revision),
-            'LOCAL_REVISION',
-        );
-    }
-    pinLocalCatalog(db, workflow, chosen, selected.ids);
-    if (!current)
-        db.prepare('INSERT INTO local_selection VALUES (?,?,?,?,?,?)').run(
+    if (!current) {
+        pinLocalCatalog(db, workflow, chosen, ids);
+        db.prepare(
+            'INSERT INTO local_selection(workflow_id,catalog_id,scope,projects,method,handoff_id,choice) VALUES (?,?,?,?,?,?,?)',
+        ).run(
             workflow,
             chosen,
             catalog.scope,
-            JSON.stringify(selected.ids),
-            String(method),
+            JSON.stringify(ids),
+            method,
             h.id,
+            choice && canonical({ ...choice, digest: selectionDigest(workflow, chosen, ids, method, choice) }),
         );
-    const result = selectionResult(chosen, selected.ids);
+    }
+    const result = selectionResult(chosen, ids);
     return {
         ...result,
-        gaps: selected.gaps,
+        method,
+        ...(choice && { page: choice.page, catalog_sha256: choice.catalog_sha256 }),
+        gaps: choice?.gaps ?? ['LOCAL_SELECTION_LEGACY'],
         partial: catalog.partial,
         environment: catalog.environment,
         ...(h.task === 'SELECT_LOCAL_CONTEXT' && { receipt: receipt(h, result) }),
     };
 }
+
 function prepare(
     db: DatabaseSync,
     workflow: string,
@@ -568,7 +646,11 @@ export function localAction(root: string, db: DatabaseSync, name: string, workfl
                 row.status === 'RESERVED' && ['SELECT_LOCAL_CONTEXT', 'REFINE_LOCAL_PROMPT'].includes(String(h.task)),
                 'LOCAL_PHASE',
             );
-            return reply(resolve(db, workflow, h, args, scopes, state.parent_workflow_id));
+            const parent = state.parent_workflow_id;
+            const run = (check?: () => void) => resolve(db, workflow, h, args, scopes, parent, bound, check);
+            if (bound) return reply(run());
+            const lineage = typeof parent === 'string' ? readPreparation(db, parent).body.lineage : workflow;
+            return reply(timedRetrieval(db, lineage, run));
         }
         ensure(bound, 'LOCAL_SELECTION');
         if (name === 'prepare_local_consultation') {

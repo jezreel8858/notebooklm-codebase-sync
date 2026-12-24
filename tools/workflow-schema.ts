@@ -81,4 +81,27 @@ CREATE TABLE local_reports (
  result TEXT NOT NULL, digest TEXT NOT NULL, input_hash TEXT NOT NULL, checkpoint TEXT UNIQUE NOT NULL,
  FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
 ) STRICT;`;
-export const historySchema = historyV1 + historyMigration + compositionMigration + localMigration;
+// The original human choice and a new validation mandate cannot be inferred from v4.
+export const stabilizationMigration = `
+ALTER TABLE local_selection ADD COLUMN choice TEXT;
+CREATE INDEX investigation_children ON investigations(parent_id, route_id);
+CREATE TABLE local_validations (
+ workflow_id TEXT NOT NULL, handoff_id TEXT NOT NULL,
+ origin TEXT NOT NULL REFERENCES local_reports(workflow_id),
+ checkpoint TEXT NOT NULL REFERENCES local_reports(checkpoint),
+ focus TEXT NOT NULL, binding TEXT NOT NULL,
+ PRIMARY KEY(workflow_id,handoff_id),
+ FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
+) STRICT;
+CREATE TABLE local_time_budget (
+ lineage TEXT PRIMARY KEY REFERENCES investigations(id), active_ms REAL NOT NULL CHECK(active_ms>=0)
+) STRICT;
+INSERT INTO local_time_budget SELECT lineage,sum(max(duration_ms,0)) FROM local_operations GROUP BY lineage;
+CREATE TABLE local_search_pages (
+ workflow_id TEXT NOT NULL, handoff_id TEXT NOT NULL, request_id TEXT NOT NULL REFERENCES local_preparations(request_id),
+ fingerprint TEXT NOT NULL, projection TEXT NOT NULL,
+ PRIMARY KEY(workflow_id,handoff_id,request_id,fingerprint),
+ FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
+) STRICT;`;
+export const historySchema =
+    historyV1 + historyMigration + compositionMigration + localMigration + stabilizationMigration;

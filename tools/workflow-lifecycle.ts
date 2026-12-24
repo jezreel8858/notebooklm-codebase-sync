@@ -6,6 +6,8 @@ import {
     checkLocalRead,
     preventLostWork,
 } from './local-actions.ts';
+import { checkLocalValidation, prepareLocalValidation } from './local-review.ts';
+import { workflow } from './workflow-rules.ts';
 import { registry, type Stage } from './agent-registry.ts';
 import { pinnedStages, composition, stageMatches } from './workflow-composition.ts';
 import {
@@ -75,6 +77,17 @@ export const lifecycleTools = [
             to_sha256: { type: 'string', pattern: digestPattern.source },
             start_key: identifier,
             parent_workflow_id: identifier,
+            validation: schema(['decision', 'checkpoint', 'focus', 'projects'], {
+                decision: { const: 'VALIDATE' },
+                checkpoint: { type: 'string' },
+                focus: { type: 'string', minLength: 1, maxLength: 1600 },
+                projects: {
+                    type: 'array',
+                    minItems: 1,
+                    uniqueItems: true,
+                    items: { type: 'string', pattern: digestPattern.source },
+                },
+            }),
             ...refProperties,
             revision: { type: 'integer', minimum: 0 },
             payload: {
@@ -291,11 +304,32 @@ function start(root: string, db: DatabaseSync, args: Fields, check: Check) {
     );
     return reserve(db, workflowId, entry, entry.task, args.payload, [], check);
 }
-function next(db: DatabaseSync, workflowId: string, args: Fields, check: Check) {
-    keys(args, ['operation', 'workflow_id', 'revision', 'payload', 'task', 'input_refs', 'resolution']);
+function next(root: string, db: DatabaseSync, workflowId: string, args: Fields, check: Check) {
+    keys(args, ['operation', 'workflow_id', 'revision', 'payload', 'task', 'input_refs', 'resolution', 'validation']);
     sameContract(db, workflowId);
     const state = currentRevision(db, workflowId, args.revision);
     ensure(!['END', 'AWAITING_USER_DECISION'].includes(String(state.status)), 'WORKFLOW_WAITING');
+    // Router First may create several candidate intents. Only the first post-router
+    // reservation on a consultative route links the round. BEGIN IMMEDIATE covers
+    // this lookup through reserve(), even across independent controller processes.
+    if (state.parent_workflow_id && workflow(state.route_id, state.delivery_mode)?.requires_review) {
+        const linked = db
+            .prepare(
+                `SELECT i.id FROM investigations i WHERE i.parent_id=?
+            AND EXISTS (SELECT 1 FROM json_each(i.composition) s WHERE s.value->>'id'='consultation')
+            AND EXISTS (SELECT 1 FROM workflow_attempts a WHERE a.workflow_id=i.id AND a.task<>'CLASSIFY_INTENT')
+            LIMIT 2`,
+            )
+            .all(String(state.parent_workflow_id));
+        ensure(linked.length < 2, 'ROUND_LINK_AMBIGUOUS');
+        if (linked.length && linked[0]!.id !== workflowId)
+            return {
+                decision: 'ROUND_ALREADY_LINKED',
+                workflow_error: 'ROUND_ALREADY_LINKED',
+                history: compact(db, String(linked[0]!.id)),
+                can_dispatch: false,
+            };
+    }
     const agent = state.route_id
         ? check({ operation: 'evaluate_transition', ...context(state) }).decision
         : registry.stages[registry.entry_stage]!.executor;
@@ -303,10 +337,17 @@ function next(db: DatabaseSync, workflowId: string, args: Fields, check: Check) 
     const stage = pinnedStages(db, workflowId)[state.accepted_stages.length]!;
     ensure(stage.executor === agent, 'WORKFLOW_HANDOFF');
     const { task, payload, resumedConsultation } = prepareInput(db, state, stage, args);
+    const continuation = state.provider === 'local' && state.route_id === 'LT_REVIEW' && task === 'VALIDATE_CODE';
+    ensure(continuation || args.validation === undefined, 'WORKFLOW_INPUT');
+    if (continuation) keys((args.payload ?? {}) as Fields, []);
+    const authorize = continuation
+        ? prepareLocalValidation(root, db, workflowId, state.parent_workflow_id, args.validation, payload)
+        : undefined;
     const refs = selectInputs(db, workflowId, stage, args.input_refs);
     // The new reservation records a proven continuation; the original recovery stays immutable.
     if (resumedConsultation) db.prepare('UPDATE investigations SET status=? WHERE id=?').run(agent, workflowId);
     const result = reserve(db, workflowId, stage, task, payload, refs, check, resumedConsultation ? undefined : state);
+    authorize?.(String(result.dispatch.context_ref.handoff_id));
     if (args.resolution)
         db.prepare('UPDATE workflow_attempts SET resolution=? WHERE workflow_id=? AND handoff_id=?').run(
             String(args.resolution),
@@ -576,12 +617,14 @@ function perform(root: string, name: string, args: Fields, check: Check, verifie
                     const workflowId = args.workflow_id;
                     run(db, workflowId);
                     if (localTools.some((t) => t.name === name)) return localAction(root, db, name, workflowId, args);
-                    if (name !== 'resume_workflow' && (name !== 'prepare_workflow' || args.operation === 'next'))
+                    if (name !== 'resume_workflow' && (name !== 'prepare_workflow' || args.operation === 'next')) {
                         checkLocalRead(root, db, workflowId, args);
+                        checkLocalValidation(root, db, workflowId);
+                    }
                     switch (name) {
                         case 'prepare_workflow':
                             if (args.operation === 'upgrade') return upgrade(db, workflowId, args);
-                            if (args.operation === 'next') return next(db, workflowId, args, check);
+                            if (args.operation === 'next') return next(root, db, workflowId, args, check);
                             if (args.operation === 'reconcile') return reconcile(db, workflowId, args);
                             throw new LifecycleError('WORKFLOW_OPERATION');
                         case 'read_workflow_context':

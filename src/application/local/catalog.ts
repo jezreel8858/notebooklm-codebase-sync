@@ -133,9 +133,24 @@ function decode(row: Record<string, unknown>): LocalBlock {
 
 const blocks = `SELECT b.* FROM local_blocks b JOIN local_generations g ON g.id=b.project AND g.status='ready'`;
 
+/** Keyset scans use local_blocks_project. Never materialize a whole project in a SQLite call. */
+export function* localBlockBatches(db: DatabaseSync, projectIds: string[], check?: () => void) {
+    const query = db.prepare(blocks + ' WHERE b.project=? AND b.ref>? ORDER BY b.ref LIMIT 64');
+    for (const id of [...new Set(projectIds)].sort()) {
+        let cursor = '';
+        for (;;) {
+            check?.();
+            const batch = query.all(id, cursor).map(decode);
+            if (!batch.length) break;
+            check?.();
+            yield batch;
+            cursor = batch.at(-1)!.ref;
+        }
+    }
+}
+
 export function localBlocks(db: DatabaseSync, projectIds: string[]) {
-    const query = db.prepare(blocks + ' WHERE b.project=? ORDER BY b.ref');
-    return [...new Set(projectIds)].sort().flatMap((id) => query.all(id).map(decode));
+    return [...localBlockBatches(db, projectIds)].flat();
 }
 
 export function localBlock(db: DatabaseSync, ref: string) {
@@ -147,14 +162,18 @@ export function localBlock(db: DatabaseSync, ref: string) {
 /** Internal primitive. The workflow checks authorization, membership and budgets
  * before supplying descriptors. Group seeks only during this operation, with no
  * persistent file handles, cached authorization or client-controlled ranges. */
-export function readLocalBlocks(db: DatabaseSync, root: string, requested: LocalBlock[]): string[] {
+function verifiedRanges(db: DatabaseSync, root: string, requested: LocalBlock[] | string[], check?: () => void) {
     ensure(requested.length <= 96);
     const query = db.prepare(blocks + ' WHERE b.ref=?');
     const groups = new Map<string, Array<{ block: LocalBlock; position: number }>>();
-    for (const [position, block] of requested.entries()) {
-        const row = query.get(block.ref);
+    const descriptors: LocalBlock[] = [];
+    for (const [position, entry] of requested.entries()) {
+        if (position % 16 === 0) check?.();
+        const row = query.get(typeof entry === 'string' ? entry : entry.ref);
         if (!row) throw Error('LOCAL_BLOCK_UNAVAILABLE');
-        ensure(isDeepStrictEqual(block, decode(row)));
+        const block = decode(row);
+        if (typeof entry !== 'string') ensure(isDeepStrictEqual(entry, block));
+        descriptors.push(block);
         const key = block.project + ':' + block.artifact;
         if (!groups.has(key)) groups.set(key, []);
         groups.get(key)!.push({ block, position });
@@ -165,6 +184,7 @@ export function readLocalBlocks(db: DatabaseSync, root: string, requested: Local
     const manifests = new Set<string>();
     const result: string[] = [];
     for (const group of groups.values()) {
+        check?.();
         const { project, artifact } = group[0]!.block;
         const record = files.get(project, artifact);
         ensure(record);
@@ -174,21 +194,33 @@ export function readLocalBlocks(db: DatabaseSync, root: string, requested: Local
             verifiedFile(root, territory, generation, 'manifest.json', String(record.manifest_identity));
             manifests.add(project);
         }
-        const { chunks } = verifiedFile(
-            root,
-            territory,
-            generation,
-            String(record.filename),
-            String(record.identity),
-            group.map((r) => r.block),
-        );
-        for (const [i, bytes] of chunks.entries()) {
-            const { block, position } = group[i]!;
-            ensure(sha256(bytes) === block.digest);
-            result[position] = bytes.toString();
+        for (let start = 0; start < group.length; start += 32) {
+            check?.();
+            const batch = group.slice(start, start + 32);
+            const { chunks } = verifiedFile(
+                root,
+                territory,
+                generation,
+                String(record.filename),
+                String(record.identity),
+                batch.map((r) => r.block),
+            );
+            for (const [i, bytes] of chunks.entries()) {
+                const { block, position } = batch[i]!;
+                ensure(sha256(bytes) === block.digest);
+                result[position] = bytes.toString();
+            }
         }
     }
-    return result;
+    return { descriptors, texts: result };
+}
+
+export function readLocalExcerpts(db: DatabaseSync, root: string, refs: string[], check: () => void) {
+    return verifiedRanges(db, root, refs, check);
+}
+
+export function readLocalBlocks(db: DatabaseSync, root: string, requested: LocalBlock[]): string[] {
+    return verifiedRanges(db, root, requested).texts;
 }
 
 export function readLocalBlock(db: DatabaseSync, root: string, block: LocalBlock) {

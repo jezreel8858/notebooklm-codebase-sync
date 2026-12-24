@@ -1,91 +1,19 @@
 import childProcess from 'node:child_process';
-import test, { type TestContext } from 'node:test';
+import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { workflowServer } from '../tools/workflow-mcp.ts';
-import { initializeWorkflowDb } from '../tools/workflow-storage.ts';
 import { generateLocalFixture } from './helpers/local-pipeline.ts';
 import { verifyLocalReview } from '../tools/local-review.ts';
-import { isRecord } from '../src/shared/validation.ts';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { isPreparedId } from '../tools/consultation-paths.ts';
 import type { Fields } from '../tools/workflow-history.ts';
+import { flow, obj, ref, request, workspace } from './helpers/workflow-local.ts';
 
-function obj(value: unknown) {
-    assert(isRecord(value), JSON.stringify(value));
-    return value;
-}
-const request = 'Explique o fluxo de aprovação de pedidos e o erro MINIMUM_ORDER.';
-function workspace(t: TestContext) {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'local-e2e-'));
-    t.after(() => fs.rmSync(root, { force: true, recursive: true }));
-    initializeWorkflowDb(root);
-    function configure(value: string, scope = '') {
-        fs.writeFileSync(
-            path.join(root, '.env'),
-            'CONSULTATION_PROVIDER=' +
-                value +
-                '\nCONSULT_LOCAL_ALLOWED_SCOPES=' +
-                scope +
-                '\nNOTEBOOK_ID=\nNOTEBOOK_INTELLIGENT_ID=\n',
-        );
-    }
-    const handle = workflowServer(root);
-    function call(name: string, args: Fields) {
-        const raw = handle(
-            JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name, arguments: args } }),
-        );
-        const reply = obj(obj(obj(JSON.parse(JSON.stringify(raw))).result).structuredContent);
-        if (['read_local_evidence', 'search_local_evidence'].includes(name))
-            assert(Buffer.byteLength(JSON.stringify(raw)) <= 8192);
-        return reply;
-    }
-    function start(options: Fields = {}) {
-        return call('prepare_workflow', {
-            operation: 'start',
-            start_key: randomUUID(),
-            payload: { request },
-            ...options,
-        });
-    }
-    function run(name: string, s: Fields, data: Fields = {}) {
-        return call(name, { ...ref(s), ...data });
-    }
-    const next = (s: Fields, extra: Fields = {}) =>
-        call('prepare_workflow', { operation: 'next', ...flow(s), ...extra });
-    function complete(s: Fields, receipt: unknown) {
-        const saved = run('submit_workflow_result', s, { receipt });
-        assert.equal(saved.decision, 'RESULT_STORED', JSON.stringify(saved));
-        const args = { ...flow(s), selected_agent: obj(s.dispatch).agent, result_ref: saved.result_ref };
-        const done = call('record_workflow', args);
-        assert(done.history, JSON.stringify(done));
-        return done;
-    }
-    function make(s: Fields, result: Fields, outcome = 'completed') {
-        return {
-            id: ref(s).handoff_id,
-            agent: obj(s.dispatch).agent,
-            task: obj(s.dispatch).task,
-            return_to: 'agent-root',
-            outcome,
-            result,
-        };
-    }
-    return { root, call, start, configure, run, next, complete, make };
-}
-function ref(step: Fields) {
-    assert(step.can_dispatch, JSON.stringify(step));
-    const { workflow_id, handoff_id } = obj(obj(step.dispatch).context_ref);
-    return { workflow_id, handoff_id };
-}
-function flow(step: Fields) {
-    const { workflow_id, revision } = obj(step.history);
-    return { workflow_id, revision };
-}
 test('provider is fixed after replay, invalid values fail and independent routes require no catalog', (t) => {
     const { call, start, configure, root } = workspace(t);
     const oversized = obj(
@@ -282,14 +210,20 @@ test('local selection binds human answers to this workflow, catalog and numbered
     assert.equal(resolve(ask).workflow_error, 'LOCAL_SCOPE_DENIED');
 });
 
-for (const packaging of ['consolidated', 'hybrid'] as const)
+for (const [packaging, external] of [
+    ['consolidated', false],
+    ['hybrid', false],
+    ['consolidated', true],
+    ['hybrid', true],
+] as const)
     test(
         'local ' +
+            (external ? 'external ' : '') +
             packaging +
             ' real generation, sealed delivery, recovery, G11 and independent scope without NotebookLM',
         async (t) => {
             const { root, call, start, configure, run, next, make, complete } = workspace(t);
-            const { scope, commit } = await generateLocalFixture(
+            const { scope, commit, directory } = await generateLocalFixture(
                 root,
                 packaging,
                 packaging === 'hybrid' ? '"'.repeat(1220) : '',
@@ -318,8 +252,51 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
                 scope: { sources: [] },
                 output_requirements: { format: 'markdown', diagram_type: 'flowchart' },
             };
-            const routed = complete(router, make(router, route));
+            const key = 'DEMO-42';
+            const workflow = lt ? 'TECHNICAL_LEAD' : 'SUPPORT';
+            const origin_ref = key + ':description';
+            const reporting = { status: 'COMPLETE_FOR_SCOPE', items_read: [key], calls: 1, missing_or_omitted: [] };
+            const work_item = { key, type: 'BUG', source: 'JIRA', title: 'Exemplo sintético' };
+            const routed = complete(
+                router,
+                make(
+                    router,
+                    external
+                        ? {
+                              ...route,
+                              route_id: lt ? 'LT_EXTERNAL_NOTEBOOK' : 'SUPPORT_EXTERNAL_NOTEBOOK',
+                              scope: { sources: ['Jira: ' + key] },
+                          }
+                        : route,
+                ),
+            );
             let prompt = next(routed);
+            if (external) {
+                const facts = {
+                    workflow,
+                    status: 'COMPLETE_FOR_SCOPE',
+                    objective: request,
+                    sources: [{ type: 'JIRA', reference: key }],
+                    limitations: [],
+                    attachments: { discovered: 0, analyzed: 0, omitted: 0, items: [] },
+                    findings: [{ id: 'F01', kind: 'REPORTED', statement: 'Limite do pedido.', origin_ref }],
+                    ...(lt
+                        ? {
+                              intake: {
+                                  workflow,
+                                  work_item,
+                                  objective: request,
+                                  jira_retrieval: reporting,
+                                  requirements: [
+                                      { id: 'R01', description: 'Regra relatada.', origin: 'JIRA', origin_ref },
+                                  ],
+                                  acceptance: [],
+                              },
+                          }
+                        : { coverage: [{ type: 'JIRA', ...reporting }] }),
+                };
+                prompt = next(complete(prompt, make(prompt, facts)));
+            }
             assert.equal(obj(prompt.dispatch).task, 'REFINE_LOCAL_PROMPT');
             const terms = ['orders'];
             configure('notebooklm');
@@ -484,6 +461,22 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
             const resume = call('resume_workflow', { workflow_id: ref(consultant).workflow_id });
             assert.equal(resume.next_action, 'RECORD');
             assert.deepEqual(obj(resume.history).result_ref, savedReceipt.result_ref);
+            if (!external && !lt) {
+                const previous = '7da7327e9d9e084677238ee5a1b20dde00b751d13882f09be9d86c7a5b52eea4';
+                const workflow_id = String(ref(consultant).workflow_id);
+                withWorkflowDb(root, (db) =>
+                    db.prepare('UPDATE investigations SET contract_sha256=? WHERE id=?').run(previous, workflow_id),
+                );
+                const upgrade = obj(call('resume_workflow', { workflow_id }).contract_upgrade);
+                assert.equal(upgrade.from_sha256, previous);
+                const migrated = call('prepare_workflow', upgrade);
+                assert.equal(migrated.decision, 'UPGRADED', JSON.stringify(migrated));
+                assert.equal(migrated.can_dispatch, false);
+                assert.deepEqual(obj(migrated.history).result_ref, savedReceipt.result_ref);
+                assert.deepEqual(obj(migrated.history).prepared_ref, prepared.prepared_ref);
+                assert.equal(obj(migrated.history).review_decision, undefined);
+                assert.deepEqual(run('recover_local_report', consultant).receipt, saved.receipt);
+            }
             const gate = complete(consultant, recovery.receipt);
             assert.equal(obj(gate.history).status, 'AWAITING_USER_DECISION');
             assert.equal(gate.next_action, 'PRESENT_REPORT');
@@ -526,12 +519,144 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
             } else {
                 const delivery = complete(
                     release,
-                    make(release, { status: 'FILE_VERIFIED', delivery_mode: 'MARKDOWN_FILE', path: 'docs/pedidos.md' }),
+                    make(release, {
+                        status: 'FILE_VERIFIED',
+                        delivery_mode: 'MARKDOWN_FILE',
+                        path: 'docs/pedidos.md',
+                    }),
                 );
                 assert.equal(obj(delivery.history).status, 'END');
                 configure('notebooklm', scope);
+                await t.test(
+                    'a new LT_REVIEW requires a fresh, narrow human decision and preserves the original report',
+                    () => {
+                        const parent_workflow_id = flow(delivery).workflow_id;
+                        const review = (scope: Fields = { sources: [] }) => {
+                            const triage = start({ parent_workflow_id });
+                            return complete(
+                                triage,
+                                make(triage, { ...route, route_id: 'LT_REVIEW', delivery_mode: 'CHAT', scope }),
+                            );
+                        };
+                        const validation = {
+                            decision: 'VALIDATE',
+                            checkpoint,
+                            projects: selected.projects,
+                            focus: 'Verificar somente o limite mínimo',
+                        };
+                        const child = review({ sources: [], repositories: ['orders'], revision: commit });
+                        const childId = String(flow(child).workflow_id);
+                        assert.throws(() => verifyLocalReview(root, checkpoint), /LOCAL_REVIEW_REQUIRED/);
+                        assert.equal(next(child).workflow_error, 'LOCAL_REVIEW_REQUIRED');
+                        assert.equal(next(child, { payload: { validation } }).workflow_error, 'WORKFLOW_INPUT');
+                        for (const patch of [
+                            { decision: 'DELIVER' },
+                            { decision: 'CLOSE' },
+                            { checkpoint: checkpoint + '0' },
+                            { projects: ['b'.repeat(64)] },
+                            { focus: '' },
+                        ]) {
+                            assert.equal(next(child, { validation: { ...validation, ...patch } }).can_dispatch, false);
+                        }
+                        for (const restriction of [
+                            { environment: 'other' },
+                            { revision: 'unknown' },
+                            { repositories: ['outside'] },
+                        ]) {
+                            assert.equal(
+                                next(review({ sources: [], ...restriction }), { validation }).workflow_error,
+                                'LOCAL_REVIEW_SCOPE',
+                            );
+                        }
+                        const update = (status: string) =>
+                            withWorkflowDb(root, (db) =>
+                                db.prepare('UPDATE local_generations SET status=?').run(status),
+                            );
+                        update('retired');
+                        assert.equal(next(child, { validation }).workflow_error, 'LOCAL_GENERATION_UNAVAILABLE');
+                        update('ready');
+                        const hidden = directory + '-unavailable';
+                        fs.renameSync(directory, hidden);
+                        try {
+                            assert.equal(next(child, { validation }).workflow_error, 'LOCAL_GENERATION_UNAVAILABLE');
+                        } finally {
+                            fs.renameSync(hidden, directory);
+                        }
+                        const granted = next(child, { validation });
+                        assert.equal(granted.can_dispatch, true, JSON.stringify(granted));
+                        assert.equal(obj(granted.dispatch).task, 'VALIDATE_CODE');
+                        const ctx = call('read_workflow_context', obj(obj(granted.dispatch).context_ref));
+                        const payload = obj(obj(obj(ctx.context).handoff).payload);
+                        assert.equal(payload.focus, validation.focus);
+                        assert.equal(payload.checkpoint, checkpoint);
+                        assert.deepEqual(payload.prepared_ref, result.prepared_ref);
+                        assert.deepEqual(payload.review, result.review);
+                        assert.equal(verifyLocalReview(root, checkpoint, childId).projects[0]!.commit, commit);
+                        assert.throws(() => verifyLocalReview(root, checkpoint), /LOCAL_REVIEW_REQUIRED/);
+                        assert.throws(() => verifyLocalReview(root, checkpoint, randomUUID()), /LOCAL_REVIEW_REQUIRED/);
+                        assert.throws(
+                            () => verifyLocalReview(root, checkpoint + '0', childId),
+                            /LOCAL_REVIEW_REQUIRED/,
+                        );
+                        configure('local');
+                        assert.throws(() => verifyLocalReview(root, checkpoint, childId), /LOCAL_SCOPE_DENIED/);
+                        assert.equal(
+                            call('read_workflow_context', obj(obj(granted.dispatch).context_ref)).workflow_error,
+                            'LOCAL_SCOPE_DENIED',
+                        );
+                        configure('notebooklm', scope);
+                        fs.writeFileSync(filename, String(recovery.markdown).replace('10', '11'));
+                        assert.throws(() => verifyLocalReview(root, checkpoint, childId), /LOCAL_REPORT_INTEGRITY/);
+                        fs.writeFileSync(filename, String(recovery.markdown));
+                        withWorkflowDb(root, (db) => {
+                            assert.equal(
+                                db
+                                    .prepare('SELECT decision FROM user_decisions WHERE workflow_id=?')
+                                    .get(String(parent_workflow_id))?.decision,
+                                'DELIVER',
+                            );
+                            assert.equal(
+                                db.prepare('SELECT count(*) n FROM local_pins WHERE workflow=?').get(childId)?.n,
+                                1,
+                            );
+                            db.prepare("UPDATE local_validations SET focus='ampliado' WHERE workflow_id=?").run(
+                                childId,
+                            );
+                        });
+                        assert.throws(() => verifyLocalReview(root, checkpoint, childId), /LOCAL_REVIEW_INTEGRITY/);
+                        withWorkflowDb(root, (db) =>
+                            db
+                                .prepare('UPDATE local_validations SET focus=? WHERE workflow_id=?')
+                                .run(validation.focus, childId),
+                        );
+                        assert.equal(verifyLocalReview(root, checkpoint, childId).scope, scope);
+                        const checked = complete(
+                            granted,
+                            make(granted, {
+                                request_id: result.request_id,
+                                validation_status: 'COMPLETE',
+                                readiness: 'READY_FOR_LT_REVIEW',
+                                baseline: commit,
+                                findings: ['Limite mínimo confirmado no clone sintético.'],
+                                local_evidence: ['orders.ts:3'],
+                                limitations: [],
+                            }),
+                        );
+                        assert.equal(obj(checked.history).status, 'END', JSON.stringify(checked));
+                        assert.throws(() => verifyLocalReview(root, checkpoint, childId), /LOCAL_REVIEW_REQUIRED/);
+                        assert.equal(
+                            withWorkflowDb(
+                                root,
+                                (db) =>
+                                    db.prepare('SELECT count(*) n FROM local_pins WHERE workflow=?').get(childId)?.n,
+                            ),
+                            0,
+                        );
+                    },
+                );
+                let last = delivery;
                 const followConsultant = () => {
-                    const follow = start({ parent_workflow_id: flow(delivery).workflow_id });
+                    const follow = start({ parent_workflow_id: flow(last).workflow_id });
                     assert.equal(obj(follow.history).provider, 'local');
                     const refine = next(complete(follow, make(follow, route)));
                     assert.equal(run('resolve_local_context', refine, { terms }).status, 'CATALOG_READY');
@@ -584,6 +709,20 @@ for (const packaging of ['consolidated', 'hybrid'] as const)
                     const author = next(approved);
                     const packet = call('read_workflow_context', obj(obj(author.dispatch).context_ref));
                     assert(JSON.stringify(packet).includes('"abstention":true'));
+                    last = complete(
+                        author,
+                        make(author, {
+                            status: 'FILE_VERIFIED',
+                            delivery_mode: 'MARKDOWN_FILE',
+                            path: 'docs/pedidos.md',
+                        }),
+                    );
+                    const duplicate = start({ parent_workflow_id: flow(delivery).workflow_id });
+                    const linked = next(complete(duplicate, make(duplicate, route)));
+                    assert.equal(linked.workflow_error, 'ROUND_ALREADY_LINKED');
+                    assert.equal(linked.can_dispatch, false);
+                    assert.equal(flow(linked).workflow_id, flow(last).workflow_id);
+                    assert.deepEqual(obj(linked.history).result_ref, obj(last.history).result_ref);
                 });
                 await t.test('an operational block stops without a report or release', () => {
                     const attempt = followConsultant();

@@ -46,9 +46,12 @@ function output(value: unknown, success = true, sanitize = (text: string) => tex
 
 async function main(): Promise<void> {
     const [operation, argument, ...extra] = process.argv.slice(2);
+    const validation = extra[0] === '--validation-workflow' && extra.length === 2 ? extra[1] : undefined;
+    if (validation && uuid.test(validation) && ['inventory', 'resolve', 'verify'].includes(String(operation)))
+        extra.splice(0);
     if (operation === '--help' && argument === undefined) {
         console.log(
-            'lt:evidence -- inventory [notebookId|checkpoint] | verify <pedido> | resolve <checkpoint> | plan <pedido> | isolate <pedido> <sha256> --approved | resume|inspect <pedido> <sha256>',
+            'lt:evidence -- inventory [notebookId|checkpoint] [--validation-workflow <uuid>] | verify <pedido> | resolve <checkpoint> | plan <pedido> | isolate <pedido> <sha256> --approved | resume|inspect <pedido> <sha256>',
         );
         return;
     }
@@ -79,7 +82,10 @@ async function main(): Promise<void> {
         (!local || Object.keys(request).length !== 2)
     )
         throw new Error('INVALID_LOCAL_CHECK');
-    const review = local ? (await import('./local-review.ts')).verifyLocalReview(projectRoot, checkpoint) : undefined;
+    if (validation && !local) throw Error('INVALID_LOCAL_CHECK');
+    const review = local
+        ? (await import('./local-review.ts')).verifyLocalReview(projectRoot, checkpoint, validation)
+        : undefined;
     const remote =
         !review && implementation
             ? reviewSources(consultationsDirectory(projectRoot, false), scope?.checkpoint ?? argument!, sanitize)
@@ -199,7 +205,17 @@ main().catch((error: unknown) => {
     output(
         {
             status: 'BLOQUEADO',
-            ...(error instanceof CheckoutError ? { code: error.message } : {}),
+            ...(error instanceof CheckoutError ||
+            (error instanceof Error &&
+                [
+                    'LOCAL_REVIEW_REQUIRED',
+                    'LOCAL_SCOPE_DENIED',
+                    'LOCAL_GENERATION_UNAVAILABLE',
+                    'LOCAL_REPORT_INTEGRITY',
+                    'LOCAL_REVIEW_INTEGRITY',
+                ].includes(error.message))
+                ? { code: error.message }
+                : {}),
             message: 'Não foi possível conferir o escopo ou pedido. Consulte o guia LT.',
         },
         false,

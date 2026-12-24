@@ -12,7 +12,7 @@ import { isProcessAlive } from '../src/shared/time.ts';
 import { consultationSchema } from '../tools/consultation-storage.ts';
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 import { evidenceSchema } from '../tools/evidence-storage.ts';
-import { historyMigration, compositionMigration } from '../tools/workflow-schema.ts';
+import { historyMigration, compositionMigration, localMigration } from '../tools/workflow-schema.ts';
 import { initializeWorkflowDb, migrateWorkflowDb, storageStatus } from '../tools/workflow-storage.ts';
 
 // Frozen v1 history fixture: do not derive it from the migration under test.
@@ -131,9 +131,9 @@ function frozenRows(db: DatabaseSync) {
         });
 }
 
-test('fresh activation creates v4 with one live attempt and one owner per preparation', (t) => {
+test('fresh activation creates v5 with one live attempt and one owner per preparation', (t) => {
     const root = rootFolder(t);
-    assert.equal(initializeWorkflowDb(root).schema, 4);
+    assert.equal(initializeWorkflowDb(root).schema, 5);
     withWorkflowDb(root, (db) => {
         for (const id of ['a', 'b'])
             db.prepare(
@@ -173,7 +173,7 @@ test('v1 upgrade preserves all existing rows, pending consultation and identity,
     assert.equal(fs.existsSync(path.join(runtime, 'backups')), false);
     const upgraded = migrateWorkflowDb(root);
     assert.ok('upgraded' in upgraded && upgraded.upgraded && 'backup' in upgraded);
-    assert.equal(upgraded.schema, 4);
+    assert.equal(upgraded.schema, 5);
     assert.equal(upgraded.previous_schema, 1);
     assert.equal(upgraded.verified, true);
     assert.equal(fs.readFileSync(marker, 'utf8'), identity);
@@ -192,7 +192,7 @@ test('v1 upgrade preserves all existing rows, pending consultation and identity,
     }
     const result = await runConsultationOnce(directory, 'reserved', async () => assert.fail('must not resend'));
     assert.equal(result.status, 'PENDENTE');
-    assert.deepEqual(migrateWorkflowDb(root), { storage: 'sqlite', upgraded: false, schema: 4 });
+    assert.deepEqual(migrateWorkflowDb(root), { storage: 'sqlite', upgraded: false, schema: 5 });
     assert.equal(fs.readdirSync(path.join(runtime, 'backups')).length, 1);
 });
 
@@ -222,7 +222,7 @@ test('a failed upgrade rolls back DDL, data and version, retaining its backup an
     }
     assert.equal(fs.existsSync(path.join(root, 'pipeline.lock')), false);
     assert.equal(fs.existsSync(path.join(runtime, 'workflow.migrating')), false);
-    assert.equal(migrateWorkflowDb(root).schema, 4);
+    assert.equal(migrateWorkflowDb(root).schema, 5);
 });
 
 test('future versions and mismatched or missing markers block migration without a fallback or backup', async (t) => {
@@ -281,7 +281,7 @@ test('v2 upgrade keeps old attempts unbound, receipts, decisions and evidence in
     const before = frozenRows(db);
     assert.throws(() => withWorkflowDb(root, () => true), /v2/);
     const upgrade = migrateWorkflowDb(root);
-    assert('backup' in upgrade && upgrade.previous_schema === 2 && upgrade.schema === 4);
+    assert('backup' in upgrade && upgrade.previous_schema === 2 && upgrade.schema === 5);
     const archived = new DatabaseSync(path.join(root, upgrade.backup), { readOnly: true });
     try {
         assert.equal(archived.prepare('PRAGMA user_version').get()?.user_version, 2);
@@ -299,7 +299,7 @@ test('schema 3 preserves exact prior rows, backup and nullable historical provid
     const before = frozenRows(db);
     assert.throws(() => withWorkflowDb(root, () => true), /v3/);
     const upgrade = migrateWorkflowDb(root);
-    assert('backup' in upgrade && upgrade.previous_schema === 3 && upgrade.schema === 4);
+    assert('backup' in upgrade && upgrade.previous_schema === 3 && upgrade.schema === 5);
     const old = new DatabaseSync(path.join(root, upgrade.backup), { readOnly: true });
     try {
         assert.equal(old.prepare('PRAGMA user_version').get()?.user_version, 3);
@@ -311,5 +311,64 @@ test('schema 3 preserves exact prior rows, backup and nullable historical provid
         old.close();
     }
     assert.equal(db.prepare('SELECT provider FROM investigations LIMIT 1').get()?.provider, null);
+    assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
+});
+
+test('v4 is backed up before adding explicit grants, original choices and measured budgets', (t) => {
+    const { root, db } = legacy(t);
+    db.exec(historyMigration + compositionMigration + localMigration + 'PRAGMA user_version=4');
+    const origin = String(db.prepare('SELECT id FROM investigations LIMIT 1').get()!.id);
+    db.prepare("UPDATE investigations SET provider='local' WHERE id=?").run(origin);
+    db.prepare(
+        `INSERT INTO workflow_attempts
+        (workflow_id,handoff_id,revision,agent,task,handoff,handoff_sha256,status,created_at,updated_at)
+        VALUES(?,'T1-1-1',1,'artifact-consultant','CONSULT_ARTIFACTS','{}',?,'UNCERTAIN',0,0)`,
+    ).run(origin, 'b'.repeat(64));
+    db.prepare("INSERT INTO local_selection VALUES (?,'catalog','scope','[]','single','T1-1-1')").run(origin);
+    db.prepare("INSERT INTO local_preparations VALUES (?,'T1-1-1','request','{}','hash',?)").run(origin, origin);
+    for (const duration of [123.5, 40]) {
+        db.prepare("INSERT INTO local_operations VALUES (?,'T1-1-1','request',?,'search',?,'{}',0,?)").run(
+            origin,
+            origin,
+            String(duration),
+            duration,
+        );
+    }
+    for (const id of ['legacy-A', 'legacy-B']) {
+        db.prepare(
+            `INSERT INTO investigations(id,parent_id,provider,revision,route_id,delivery_mode,status,updated_at)
+            VALUES(?,?,'local',1,'SUPPORT_NOTEBOOK','CHAT','END',0)`,
+        ).run(id, origin);
+    }
+    assert.throws(() => withWorkflowDb(root, () => true), /v4/);
+    const upgrade = migrateWorkflowDb(root);
+    assert('backup' in upgrade && upgrade.previous_schema === 4 && upgrade.schema === 5);
+    const old = new DatabaseSync(path.join(root, upgrade.backup), { readOnly: true });
+    try {
+        assert.equal(old.prepare('PRAGMA user_version').get()?.user_version, 4);
+        assert.deepEqual(
+            old.prepare('SELECT * FROM investigations').all(),
+            db.prepare('SELECT * FROM investigations').all(),
+        );
+        assert.deepEqual(
+            old.prepare('SELECT * FROM workflow_attempts').all(),
+            db.prepare('SELECT * FROM workflow_attempts').all(),
+        );
+        assert.deepEqual(
+            old.prepare('SELECT * FROM user_decisions').all(),
+            db.prepare('SELECT * FROM user_decisions').all(),
+        );
+        assert.deepEqual(
+            old.prepare('SELECT * FROM local_operations').all(),
+            db.prepare('SELECT * FROM local_operations').all(),
+        );
+    } finally {
+        old.close();
+    }
+    assert.equal(db.prepare('SELECT choice FROM local_selection').get()?.choice, null);
+    assert.equal(db.prepare('SELECT count(*) n FROM local_validations').get()?.n, 0);
+    assert.equal(db.prepare('SELECT active_ms FROM local_time_budget WHERE lineage=?').get(origin)?.active_ms, 163.5);
+    assert.equal(db.prepare('SELECT count(*) n FROM local_search_pages').get()?.n, 0);
+    assert.deepEqual(migrateWorkflowDb(root), { storage: 'sqlite', upgraded: false, schema: 5 });
     assert.deepEqual(db.prepare('PRAGMA foreign_key_check').all(), []);
 });
