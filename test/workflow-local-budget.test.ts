@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
 import { StatementSync } from 'node:sqlite';
 import test from 'node:test';
 import { activeTimeLimitMs, usage } from '../src/application/local/retrieval.ts';
@@ -7,7 +9,7 @@ import { generateLocalFixture } from './helpers/local-pipeline.ts';
 import { flow, obj, request, workspace } from './helpers/workflow-local.ts';
 
 test('local time covers resolution and preserves grounded finalization, recovery and closure after exhaustion', async (t) => {
-    const { root, call, start, configure, run, next, make, complete } = workspace(t);
+    const { root, call, start, configure, run, next, make, complete, restart } = workspace(t);
     const { scope } = await generateLocalFixture(root);
     configure('local', scope);
     const router = start();
@@ -88,7 +90,36 @@ test('local time covers resolution and preserves grounded finalization, recovery
     const exhausted = used();
     assert(exhausted.active_ms >= activeTimeLimitMs);
     assert.equal(exhausted.searches, 1);
+    const events = () => withWorkflowDb(root, (db) => db.prepare('SELECT * FROM local_interruptions').all());
+    const recorded = events();
+    assert.equal(recorded?.length, 1);
+    assert.deepEqual(
+        { ...recorded![0] },
+        {
+            workflow_id: lineage,
+            handoff_id: obj(obj(consultant.dispatch).context_ref).handoff_id,
+            request_id: obj(prepared.prepared_ref).request_id,
+            lineage,
+            operation: 'search',
+            reason: 'LOCAL_TIME_BUDGET',
+        },
+    );
+    restart();
     assert.equal(lookup('orders.ts').workflow_error, 'LOCAL_TIME_BUDGET');
+    assert.deepEqual(events(), recorded);
+    assert.deepEqual(used(), exhausted);
+    assert.equal(
+        run('search_local_evidence', consultant, {
+            terms,
+            expand_from: evidence_ref,
+            justification: 'Conferir outro método.',
+        }).workflow_error,
+        'LOCAL_TIME_BUDGET',
+    );
+    assert.equal(
+        run('read_local_evidence', consultant, { evidence_ref: 'a'.repeat(64) }).workflow_error,
+        'LOCAL_TIME_BUDGET',
+    );
     assert.deepEqual(lookup('MINIMUM_ORDER').hits, matches.hits);
     assert.deepEqual(run('prepare_local_consultation', consultant).prepared_ref, prepared.prepared_ref);
     const result = {
@@ -96,14 +127,56 @@ test('local time covers resolution and preserves grounded finalization, recovery
         conclusion: 'O pedido exige total mínimo de 10.',
         flow: 'O método approve verifica o total.',
         evidence: [evidence_ref],
-        limitations: ['Busca interrompida pelo limite de tempo. A cobertura ficou incompleta.'],
+        limitations: ['O método não foi executado em produção.'],
         findings: [{ text: 'O método rejeita totais abaixo de 10.', support: 'supported', refs: [evidence_ref] }],
     };
+    const rejected = run('finalize_local_report', consultant, {
+        result: { ...result, status: 'OK', limitations: [] },
+    });
+    assert.equal(
+        rejected.workflow_error,
+        'LOCAL_INCOMPLETE_COVERAGE',
+        JSON.stringify(
+            rejected.receipt && {
+                accepted: obj(obj(rejected.receipt).result).status,
+                coverage: obj(obj(rejected.receipt).result).coverage,
+                active_ms: exhausted.active_ms,
+            },
+        ),
+    );
+    assert.equal(rejected.receipt, undefined);
+    assert.equal(
+        run('finalize_local_report', consultant, { result: { ...result, budget_exhausted: false } }).decision,
+        'INVALID_WORKFLOW',
+    );
+    assert(
+        !fs.existsSync(
+            path.join(
+                root,
+                '.pipeline-runtime',
+                'local-reports',
+                String(obj(prepared.prepared_ref).request_id) + '.md',
+            ),
+        ),
+    );
+    assert.equal(
+        withWorkflowDb(root, (db) => db.prepare('SELECT count(*) n FROM local_reports').get()?.n),
+        0,
+    );
     const saved = run('finalize_local_report', consultant, { result });
     assert(saved.receipt, JSON.stringify(saved));
     const recovered = run('recover_local_report', consultant);
     assert.deepEqual(recovered.receipt, saved.receipt);
-    assert.match(String(recovered.markdown), /cobertura ficou incompleta/);
+    const answer = obj(obj(saved.receipt).result);
+    assert.equal(obj(answer.coverage).budget_exhausted, true);
+    assert.equal(obj(answer.coverage).partial, true);
+    assert.deepEqual(obj(answer.coverage).gaps, ['LOCAL_TIME_BUDGET']);
+    assert.deepEqual(
+        obj(answer.coverage).interruptions,
+        ['expand', 'read', 'search'].map((operation) => ({ operation, reason: 'LOCAL_TIME_BUDGET' })),
+    );
+    assert.match(JSON.stringify(answer.limitations), /LOCAL_TIME_BUDGET/);
+    assert.match(String(recovered.markdown), /LOCAL_TIME_BUDGET/);
     const gate = complete(consultant, recovered.receipt);
     assert.equal(obj(gate.history).status, 'AWAITING_USER_DECISION');
     const closed = call('record_workflow', {

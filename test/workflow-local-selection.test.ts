@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test, { type TestContext } from 'node:test';
 import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
-import { limits } from '../src/application/local/retrieval.ts';
+import { activeTimeLimitMs, limits } from '../src/application/local/retrieval.ts';
+import { canonical, hash } from '../tools/workflow-packet.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import type { Fields } from '../tools/workflow-history.ts';
-import { obj, request, workspace } from './helpers/workflow-local.ts';
+import { obj, ref, request, workspace } from './helpers/workflow-local.ts';
 
 function project(name: string) {
     return {
@@ -22,7 +23,7 @@ const back = project('back');
 const storage = project('storage');
 const pick = { projects: [front.id], method: 'single' };
 
-function scenario(t: TestContext, scope: Fields = {}, extra = 0, environments = ['dev']) {
+function scenario(t: TestContext, scope: Fields = {}, extra = 0, environments = ['dev'], unresolved = false) {
     const ws = workspace(t);
     const grant = sha256('project-grant');
     ws.configure('local', grant);
@@ -31,6 +32,9 @@ function scenario(t: TestContext, scope: Fields = {}, extra = 0, environments = 
     const relations = [
         { source: front.id, targets: [back.id], resolution: 'resolved' },
         { source: back.id, targets: [storage.id], resolution: 'resolved' },
+        ...(unresolved
+            ? Array.from({ length: 2 }, () => ({ source: front.id, targets: [], resolution: 'unresolved' }))
+            : []),
         ...additions.map((p) => ({ source: front.id, targets: [p.id], resolution: 'resolved' })),
     ];
     withWorkflowDb(ws.root, (db) => {
@@ -143,13 +147,20 @@ test('T39 the origin commit is applicable before the automatic dependency is con
 });
 
 test('T40 a revision mismatch omits the dependency and preserves the gap on replay', (t) => {
-    const { resolve } = scenario(t, { revision: front.commit.slice(0, 12) });
+    const { resolve, run, prompt } = scenario(t, { revision: front.commit.slice(0, 12) });
     const selected = resolve(pick);
     assert.deepEqual(selected.projects, [front.id]);
     assert.deepEqual(selected.gaps, ['expansion_restricted']);
     noLeak(selected);
     assert.deepEqual(resolve(pick), selected);
     assert.deepEqual(resolve(), selected);
+    const prepared = run('prepare_local_consultation', prompt, {
+        question: request,
+        mode: 'integration',
+        requirements: ['Conferir a integração'],
+        diagram_required: false,
+    });
+    assert.deepEqual(obj(prepared.preparation).selection_gaps, selected.gaps);
 });
 
 test('T41 an explicit out-of-scope project is refused before pinning', (t) => {
@@ -246,4 +257,65 @@ test('T45 revoked scope blocks both replay and recovery', (t) => {
     assert.equal(resolve(pick).status, 'CATALOG_READY');
     configure('local');
     for (const input of [pick, {}]) assert.equal(resolve(input).workflow_error, 'LOCAL_SCOPE_DENIED');
+});
+
+test('a resolution deadline uses the actual handoff before a preparation exists', (t) => {
+    const w = scenario(t);
+    let now = 0;
+    t.mock.method(performance, 'now', () => (now += activeTimeLimitMs));
+    assert.equal(w.resolve(pick).workflow_error, 'LOCAL_TIME_BUDGET');
+    w.restart();
+    assert.equal(w.resolve(pick).workflow_error, 'LOCAL_TIME_BUDGET');
+    withWorkflowDb(w.root, (db) => {
+        const events = db.prepare('SELECT * FROM local_interruptions').all();
+        assert.equal(events.length, 1);
+        assert.deepEqual(
+            { ...events[0] },
+            {
+                ...ref(w.prompt),
+                lineage: ref(w.prompt).workflow_id,
+                request_id: null,
+                operation: 'resolve',
+                reason: 'LOCAL_TIME_BUDGET',
+            },
+        );
+        assert.equal(db.prepare('SELECT count(*) n FROM local_preparations').get()?.n, 0);
+        assert.equal(db.prepare('SELECT count(*) n FROM local_operations').get()?.n, 0);
+    });
+});
+
+test('selection limits and unresolved relations are unique, ordered and sealed for the consultant', (t) => {
+    const w = scenario(t, {}, limits.projects, ['dev'], true);
+    const selected = w.resolve(pick);
+    assert.deepEqual(selected.gaps, ['expansion_limit', 'relation_unresolved']);
+    const prepared = w.run('prepare_local_consultation', w.prompt, {
+        question: request,
+        mode: 'integration',
+        requirements: [],
+        diagram_required: false,
+    });
+    assert.deepEqual(obj(prepared.preparation).selection_gaps, selected.gaps);
+    const consultant = w.next(w.complete(w.prompt, prepared.receipt));
+    const packet = w.call('read_workflow_context', obj(obj(consultant.dispatch).context_ref));
+    assert.deepEqual(obj(obj(obj(packet.context).handoff).payload).selection_gaps, selected.gaps);
+});
+
+test('historical preparations without gaps replay their sealed body and keep their old reference', (t) => {
+    const w = scenario(t);
+    assert.equal(w.resolve(pick).status, 'CATALOG_READY');
+    const args = { question: request, mode: 'business', requirements: [], diagram_required: false };
+    const prepared = w.run('prepare_local_consultation', w.prompt, args);
+    const legacy = obj(prepared.preparation);
+    delete legacy.selection_gaps;
+    withWorkflowDb(w.root, (db) =>
+        db.prepare('UPDATE local_preparations SET body=?,digest=?').run(canonical(legacy), hash(legacy)),
+    );
+    w.restart();
+    const replay = w.run('prepare_local_consultation', w.prompt, args);
+    assert.deepEqual(replay.preparation, legacy);
+    assert.equal(obj(replay.prepared_ref).sha256, hash(legacy));
+    const consultant = w.next(w.complete(w.prompt, replay.receipt));
+    assert.deepEqual(w.run('prepare_local_consultation', consultant).preparation, legacy);
+    const packet = w.call('read_workflow_context', obj(obj(consultant.dispatch).context_ref));
+    assert.deepEqual(obj(obj(packet.context).handoff).payload, { prepared_ref: replay.prepared_ref });
 });

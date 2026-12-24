@@ -112,7 +112,7 @@ Acrescente `--retry-not-sent` somente quando o handoff reservado de CONSULT cont
 
 ## Ativação e compatibilidade
 
-Consulte a [decisão arquitetural](agent-architecture.md) e a [migração do schema 5](workflow-storage.md).
+Consulte a [decisão arquitetural](agent-architecture.md) e a [migração do schema 6](workflow-storage.md).
 
 Na manutenção, confira as mudanças de regras, armazenamento, vínculos e efeitos antes de declarar compatibilidade em `tools/workflow-upgrades.json`. O campo `to` é o hash exato devolvido por `workflowContractHash()` no checkout de destino. Inclua em `from` apenas versões revisadas que preservam a interpretação dos dados existentes. Para uma versão incompatível, remova a origem da lista. A transição registra os dois hashes e a revisão em `workflow_upgrades` na mesma transação.
 

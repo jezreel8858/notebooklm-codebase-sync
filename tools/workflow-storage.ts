@@ -12,6 +12,7 @@ import {
 } from '../src/infrastructure/persistence/workflow-db.ts';
 import { stateSchema, importPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
 import {
+    interruptionMigration,
     stabilizationMigration,
     localMigration,
     compositionMigration,
@@ -81,7 +82,8 @@ export function migrateWorkflowDb(root: string) {
         if (previous === 1) db.exec(historyMigration);
         if (previous < 3) db.exec(compositionMigration);
         if (previous < 4) db.exec(localMigration);
-        db.exec(stabilizationMigration);
+        if (previous < 5) db.exec(stabilizationMigration);
+        db.exec(interruptionMigration);
         return overview(db);
     });
     if (!upgraded) return initializeWorkflowDb(root);

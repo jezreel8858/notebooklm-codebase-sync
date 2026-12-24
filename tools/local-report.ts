@@ -28,6 +28,8 @@ export type Preparation = {
         mode: string;
         question: string;
         requirements: string[];
+        selection_gaps?: string[];
+        local_method?: boolean;
         diagram_required: boolean;
         output: Fields;
         external_facts: Fields[];
@@ -66,6 +68,80 @@ type Claim = { text: string; support: string; refs: string[]; source?: string; t
 function strings(value: unknown): value is string[] {
     return Array.isArray(value) && value.every(text);
 }
+
+const gapMessages: Record<string, string> = {
+    partial_catalog: 'O catálogo não inclui todos os projetos.',
+    LOCAL_SELECTION_LEGACY: 'O registro histórico não comprova a escolha original.',
+    expansion_restricted: 'A expansão encontrou uma dependência fora do recorte autorizado.',
+    expansion_limit: 'A expansão atingiu o limite de projetos.',
+    relation_unavailable: 'Uma relação depende de material indisponível.',
+    relation_unresolved: 'Uma relação não pôde ser resolvida.',
+    relation_ambiguous: 'Uma relação tem mais de um destino possível.',
+    relation_unsupported: 'O analisador não oferece suporte a uma relação.',
+    lexical_scan_limit: 'A busca lexical atingiu o limite de trechos examinados.',
+    search_page_limit: 'A busca excedeu o limite de páginas disponíveis.',
+    LOCAL_TIME_BUDGET: 'O limite de tempo ativo interrompeu a recuperação local.',
+    LOCAL_SEARCH_BUDGET: 'O limite de buscas interrompeu a recuperação local.',
+    LOCAL_EXPANSION_BUDGET: 'O limite de expansões interrompeu a recuperação local.',
+    LOCAL_READ_BUDGET: 'O limite de leituras ou bytes interrompeu a recuperação local.',
+};
+
+/** Freeze the attempt's observed gaps, never infer them from the later lineage balance. */
+function mechanicalCoverage(db: DatabaseSync, ctx: Context, prep: Preparation, value: Fields) {
+    const { workflow_id, handoff_id, request_id, lineage } = ctx.attempt;
+    const identity = [workflow_id, handoff_id, request_id, lineage];
+    const interruptions = db
+        .prepare(
+            `SELECT operation,reason FROM local_interruptions
+        WHERE workflow_id=? AND handoff_id=? AND request_id=? AND lineage=?
+        ORDER BY operation,reason`,
+        )
+        .all(...identity);
+    const selection = prep.body.selection_gaps;
+    const gaps = new Set(selection);
+    if (ctx.catalog.partial) gaps.add('partial_catalog');
+    for (const { reason, operation } of interruptions) {
+        ensure(['search', 'expand', 'read'].includes(String(operation)), 'LOCAL_EVIDENCE_INTEGRITY');
+        gaps.add(String(reason));
+    }
+    for (const row of db
+        .prepare(
+            `SELECT metadata FROM local_operations
+        WHERE workflow_id=? AND handoff_id=? AND request_id=? AND lineage=? AND operation IN ('search','expand')`,
+        )
+        .all(...identity)) {
+        const flags = object(row.metadata).gaps ?? [];
+        ensure(strings(flags), 'LOCAL_EVIDENCE_INTEGRITY');
+        for (const flag of flags) gaps.add(flag);
+    }
+    const codes = [...gaps].sort();
+    ensure(
+        codes.every((code) => Object.hasOwn(gapMessages, code)),
+        'LOCAL_EVIDENCE_INTEGRITY',
+    );
+    const justification = value.scope_justification;
+    if (justification !== undefined)
+        ensure(
+            text(justification) &&
+                justification.length <= 1000 &&
+                prep.body.local_method === true &&
+                selection?.includes('expansion_restricted') &&
+                !value.abstention &&
+                !value.diagram &&
+                !['relationships', 'impacts', 'data_lineage'].some((key) => value[key] !== undefined),
+            'LOCAL_SCOPE_JUSTIFICATION',
+        );
+    return {
+        catalog_partial: ctx.catalog.partial,
+        unavailable: ctx.catalog.unavailable.length,
+        selection_known: selection !== undefined && !gaps.has('LOCAL_SELECTION_LEGACY'),
+        partial: codes.some((code) => code !== 'expansion_restricted' || !justification),
+        gaps: codes,
+        budget_exhausted: interruptions.length > 0,
+        interruptions,
+    };
+}
+
 function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unknown, sanitize: (s: string) => string) {
     ensure(isRecord(value), 'LOCAL_RESULT');
     keys(value, [
@@ -76,6 +152,7 @@ function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unkn
         'flow',
         'diagram',
         'diagram_unavailable',
+        'scope_justification',
         'abstention',
         ...Object.keys(sections),
     ]);
@@ -90,7 +167,9 @@ function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unkn
             new Set(evidence).size === evidence.length,
         'LOCAL_RESULT',
     );
-    ensure(status === 'PARCIAL' ? limitations.length : !ctx.catalog.partial, 'LOCAL_LIMITATIONS');
+    const coverage = mechanicalCoverage(db, ctx, prep, value);
+    ensure(status !== 'OK' || !coverage.partial, 'LOCAL_INCOMPLETE_COVERAGE');
+    ensure(status !== 'PARCIAL' || limitations.length, 'LOCAL_LIMITATIONS');
     if (abstention !== undefined) {
         ensure(
             abstention === true &&
@@ -142,6 +221,7 @@ function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unkn
         }
     };
     aliases(conclusion, evidence);
+    if (text(value.scope_justification)) aliases(value.scope_justification, evidence);
     const gaps = missingDiagram
         ? [...limitations, 'Diagrama solicitado indisponível. ' + String(diagram_unavailable)]
         : limitations;
@@ -198,7 +278,19 @@ function validate(db: DatabaseSync, ctx: Context, prep: Preparation, value: unkn
     }
     ensure(used.size === evidence.length, 'LOCAL_UNUSED_REFERENCE');
     ensure(status !== 'OK' || claims.findings!.some((c) => c.support !== 'hypothesis'), 'LOCAL_LIMITATIONS');
-    return { status, conclusion, limitations: gaps, claims, verified, flow, diagram, abstention };
+    const mechanical = coverage.gaps.map((code) => code + ' · ' + gapMessages[code]);
+    return {
+        status,
+        conclusion,
+        limitations: [...new Set([...gaps, ...mechanical])],
+        claims,
+        verified,
+        flow,
+        diagram,
+        abstention,
+        coverage,
+        justification: value.scope_justification,
+    };
 }
 
 function render(
@@ -224,7 +316,22 @@ function render(
         'Investigação ' + ctx.attempt.workflow_id + ' · tentativa ' + ctx.attempt.handoff_id,
         'Preparo ' + ref.request_id + ' · SHA-256 ' + ref.sha256,
         'Ambiente ' + ctx.catalog.environment + ' · escopo ' + body.scope,
-        'Catálogo ' + ctx.catalog.id + ' · ' + (ctx.catalog.partial ? 'parcial' : 'completo') + ' · modo ' + body.mode,
+        'Catálogo ' +
+            ctx.catalog.id +
+            ' · ' +
+            (analysis.coverage.catalog_partial ? 'parcial' : 'completo') +
+            ' · modo ' +
+            body.mode,
+        'Cobertura da investigação · ' +
+            (analysis.coverage.partial
+                ? 'incompleta'
+                : analysis.coverage.selection_known
+                  ? 'sem impedimento material registrado'
+                  : 'seleção histórica não comprovada'),
+        ...(analysis.coverage.gaps.length ? ['Lacunas registradas · ' + analysis.coverage.gaps.join(', ')] : []),
+        ...(analysis.justification
+            ? ['Justificativa do consultor para o recorte local · ' + String(analysis.justification)]
+            : []),
         ...ctx.projects.map(
             (p) =>
                 '- ' +
@@ -412,7 +519,7 @@ export function finalizeReport(
             environment: ctx.catalog.environment,
             projects: ctx.projects,
         },
-        coverage: { partial: ctx.catalog.partial, unavailable: ctx.catalog.unavailable.length },
+        coverage: answer.coverage,
         evidence: answer.verified,
         verification: {
             references: answer.abstention ? 'NOT_APPLICABLE' : 'verified',

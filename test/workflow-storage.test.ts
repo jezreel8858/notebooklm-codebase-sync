@@ -61,10 +61,10 @@ test('storage CLI reports activation, snapshot and GC only for the explicit work
     assert.equal(fs.existsSync(file), false);
     fs.unlinkSync(reply);
     fs.unlinkSync(marker);
-    assert.equal(run('migrate').schema, 5);
+    assert.equal(run('migrate').schema, 6);
     const status = run('status');
     assert.equal(status.storage, 'sqlite');
-    assert.equal(status.schema, 5);
+    assert.equal(status.schema, 6);
     assert.deepEqual(status.metrics, []);
     const snapshot = run('backup');
     assert.equal(snapshot.verified, true);
@@ -97,7 +97,7 @@ test('a failed SQLite setup closes the connection and releases both migration lo
     assert.equal(fs.existsSync(file), false);
     assert.equal(fs.existsSync(path.join(root, 'pipeline.lock')), false);
     assert.equal(fs.existsSync(path.join(runtime, 'workflow.migrating')), false);
-    assert.equal(initializeWorkflowDb(root).schema, 5);
+    assert.equal(initializeWorkflowDb(root).schema, 6);
 });
 
 test('an automatic SQLite rollback preserves the cause and the session stays usable', async (t) => {

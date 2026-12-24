@@ -35,9 +35,25 @@ function activeTime(db: DatabaseSync, lineage: string) {
 
 /** The MCP caller translates budget errors into a result inside its transaction.
  * Roll back the refused work, then record the elapsed time outside its savepoint. */
-export function timedRetrieval<T>(db: DatabaseSync, lineage: string, action: (check: () => void) => T): T {
+export function timedRetrieval<T>(
+    db: DatabaseSync,
+    attempt: Omit<Attempt, 'request_id'> & { request_id?: string },
+    operation: 'resolve' | 'search' | 'expand' | 'read',
+    action: (check: () => void) => T,
+): T {
+    const { workflow_id, handoff_id, request_id, lineage } = attempt;
+    const interrupt = (reason: string) =>
+        db
+            .prepare(
+                `INSERT INTO local_interruptions(workflow_id,handoff_id,request_id,lineage,operation,reason)
+         VALUES(?,?,?,?,?,?) ON CONFLICT(workflow_id,handoff_id,operation,reason) DO NOTHING`,
+            )
+            .run(workflow_id, handoff_id, request_id ?? null, lineage, operation, reason).changes;
     const available = activeTimeLimitMs - activeTime(db, lineage);
-    requireThat(available > 0, 'LOCAL_TIME_BUDGET');
+    if (available <= 0) {
+        interrupt('LOCAL_TIME_BUDGET');
+        throw new RetrievalError('LOCAL_TIME_BUDGET');
+    }
     const debit = db.prepare(
         `INSERT INTO local_time_budget(lineage,active_ms) VALUES(?,?)
         ON CONFLICT(lineage) DO UPDATE SET active_ms=active_ms+excluded.active_ms`,
@@ -57,9 +73,12 @@ export function timedRetrieval<T>(db: DatabaseSync, lineage: string, action: (ch
     } catch (error) {
         db.exec('ROLLBACK TO local_retrieval');
         const elapsed = performance.now() - start;
-        debit.run(lineage, elapsed);
-        requireThat(elapsed < available, 'LOCAL_TIME_BUDGET');
-        throw error;
+        // Only a budget refusal may survive the savepoint. It is neither a
+        // completed operation nor proof of a search or delivered evidence.
+        const failure = elapsed >= available ? new RetrievalError('LOCAL_TIME_BUDGET') : error;
+        if (!(failure instanceof RetrievalError && failure.message.endsWith('_BUDGET')) || interrupt(failure.message))
+            debit.run(lineage, elapsed);
+        throw failure;
     } finally {
         db.exec('RELEASE local_retrieval');
     }
@@ -434,7 +453,7 @@ export function search(
         } = JSON.parse(String(prior.metadata)) as Page & { expand_from?: unknown; justification?: unknown };
         return saved;
     }
-    return timedRetrieval(db, a.lineage, (check) => {
+    return timedRetrieval(db, a, expand === undefined ? 'search' : 'expand', (check) => {
         const start = performance.now();
         const used = usage(db, a.lineage);
         requireThat(used.searches < limits.searches, 'LOCAL_SEARCH_BUDGET');
@@ -538,5 +557,5 @@ export function readEvidence(
         if (!replay) log(db, ctx, 'read', ref, evidence, b.size, start);
         return result;
     };
-    return replay ? deliver() : timedRetrieval(db, a.lineage, deliver);
+    return replay ? deliver() : timedRetrieval(db, a, 'read', deliver);
 }

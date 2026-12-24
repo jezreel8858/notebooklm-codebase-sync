@@ -54,6 +54,7 @@ const resultSchema = {
         conclusion: str,
         abstention: { type: 'boolean', const: true },
         diagram_unavailable: str,
+        scope_justification: str,
         status: { enum: ['OK', 'PARCIAL'] },
         flow: str,
         diagram: str,
@@ -445,7 +446,7 @@ function resolve(
             page,
             catalog_sha256: choices.catalog_sha256,
             confirmation_sha256: confirmation(workflow, h.payload, args, page),
-            gaps: expanded.gaps,
+            gaps: expanded.gaps.sort(),
         };
     }
     if (!current) {
@@ -485,7 +486,9 @@ function prepare(
 ) {
     const { catalog, projects } = bound;
     const prior = typeof parent === 'string' ? readPreparation(db, parent) : undefined;
-    const existing = db.prepare('SELECT 1 FROM local_preparations WHERE workflow_id=?').get(workflow);
+    const existing =
+        db.prepare('SELECT 1 FROM local_preparations WHERE workflow_id=?').get(workflow) &&
+        readPreparation(db, workflow);
     if (!existing || Object.keys(args).length > 2) {
         ensure(
             h.task === 'REFINE_LOCAL_PROMPT' &&
@@ -507,6 +510,24 @@ function prepare(
             'LOCAL_FACTS',
         );
         const output = isRecord(h.payload.output_requirements) ? h.payload.output_requirements : {};
+        const scope = isRecord(h.payload.scope) ? h.payload.scope : {};
+        const selection = bound.choice?.gaps ?? ['LOCAL_SELECTION_LEGACY'];
+        ensure(Array.isArray(selection) && selection.every(text), 'LOCAL_SELECTION');
+        // Old sealed preparations must replay with exactly their original fields.
+        const recorded =
+            existing && existing.body.selection_gaps === undefined
+                ? {}
+                : {
+                      selection_gaps: [...new Set(selection)].sort(),
+                      ...(args.mode === 'method' &&
+                          projects.length === 1 &&
+                          scope.discover_integrations === false &&
+                          Array.isArray(scope.repositories) &&
+                          scope.repositories.length === 1 &&
+                          !args.diagram_required &&
+                          !output.diagram_type &&
+                          !external.length && { local_method: true }),
+                  };
         const body = {
             provider: 'local',
             workflow_id: workflow,
@@ -526,6 +547,7 @@ function prepare(
             environment: catalog.environment,
             partial: catalog.partial,
             unavailable: catalog.unavailable.length,
+            ...recorded,
             projects,
             budget: limits,
             lineage: prior?.body.lineage ?? workflow,
@@ -533,7 +555,7 @@ function prepare(
         };
         const encoded = canonical(body);
         ensure(Buffer.byteLength(encoded) <= 32768 && sanitized(body, sanitize), 'LOCAL_SENSITIVE');
-        if (existing) ensure(readPreparation(db, workflow).ref.sha256 === hash(body), 'LOCAL_PREPARATION_CONFLICT');
+        if (existing) ensure(existing.ref.sha256 === hash(body), 'LOCAL_PREPARATION_CONFLICT');
         else
             db.prepare('INSERT INTO local_preparations VALUES(?,?,?,?,?,?)').run(
                 workflow,
@@ -544,7 +566,7 @@ function prepare(
                 body.lineage,
             );
     }
-    const prep = readPreparation(db, workflow);
+    const prep = existing ?? readPreparation(db, workflow);
     ensure(
         (h.task === 'REFINE_LOCAL_PROMPT' && prep.ref.source_receipt_id === h.id) ||
             (h.task === 'CONSULT_ARTIFACTS' && isDeepStrictEqual(h.payload.prepared_ref, prep.ref)),
@@ -650,7 +672,7 @@ export function localAction(root: string, db: DatabaseSync, name: string, workfl
             const run = (check?: () => void) => resolve(db, workflow, h, args, scopes, parent, bound, check);
             if (bound) return reply(run());
             const lineage = typeof parent === 'string' ? readPreparation(db, parent).body.lineage : workflow;
-            return reply(timedRetrieval(db, lineage, run));
+            return reply(timedRetrieval(db, { workflow_id: workflow, handoff_id: h.id, lineage }, 'resolve', run));
         }
         ensure(bound, 'LOCAL_SELECTION');
         if (name === 'prepare_local_consultation') {

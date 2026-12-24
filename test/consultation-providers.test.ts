@@ -272,8 +272,13 @@ test('a searched local abstention is distinct from a block, a verified partial r
     assert.equal(blocked.abstention, false);
     assert.equal(blocked.reference_rate, null);
     const partial = input.cases[0]!.runs.F;
-    Object.assign(partial, { status: 'PARCIAL', gaps: ['Escopo incompleto'] });
-    assert.equal(compare().cases[0]!.observations[2]!.verified_citations, 1);
+    Object.assign(partial, { status: 'PARCIAL', gaps: ['LOCAL_TIME_BUDGET'] });
+    partial.metrics.budget_exhausted = true;
+    const interrupted = compare().cases[0]!.observations[2]!;
+    assert.equal(interrupted.verified_citations, 1);
+    assert.equal(interrupted.metrics.budget_exhausted, true);
+    Object.assign(partial, { status: 'OK' });
+    assert.throws(compare, /Ensaio inválido/);
 });
 
 test('empty local answers require explicit abstention, gaps, this attempt’s search and no claims or citations', (t) => {

@@ -818,7 +818,7 @@ A [decisão arquitetural](docs/agent-architecture.md) descreve os contratos, as 
 
 Para manter as instruções, edite os gatilhos no perfil e os recortes em [prefetch.yaml](.github/agents/prefetch.yaml). Rode `npm run agent:prefetch:generate` e `npm run agent:prefetch:check` e versione os [mapas derivados](docs/agent-registry.md#mapas-derivados). A [leitura alternativa](docs/context-mode.md#leitura-alternativa) é restrita a indisponibilidade técnica comprovada.
 
-Antes de retomar uma base SQLite anterior ao schema 5, siga a [migração local](docs/workflow-storage.md).
+Antes de retomar uma base SQLite anterior ao schema 6, siga a [migração local](docs/workflow-storage.md).
 
 O workspace oferece `agent-root` como entrada consultiva padrão, `agent-router` para triagem sem discovery, `source-discovery` para coleta focal de fontes externas (Jira atualmente), `prompt-engineer` para refinamento e publicação local validada antes de nova consulta e `notebooklm-consultant` para submissão/recuperação por referência (ID, SHA-256 e recibo de origem). O [catálogo](.github/agents/catalog.yaml) define as rotas; a raiz executa delegações planas e recebe recibos compactos. As regras globais ficam em [AGENTS.md](AGENTS.md); cada perfil define Pre-fetch essencial e condicional, com referências carregadas por papel/fase. A descoberta externa só integra a rota quando necessária. Consulte [papéis e roteamento](docs/agent-orchestration.md). O helper aguarda a resposta do NotebookLM com prazo limitado e reserva local. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Drafts, preparações, reservas e resultados ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
 

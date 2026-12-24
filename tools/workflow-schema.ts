@@ -103,5 +103,17 @@ CREATE TABLE local_search_pages (
  PRIMARY KEY(workflow_id,handoff_id,request_id,fingerprint),
  FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
 ) STRICT;`;
+export const interruptionMigration = `
+CREATE TABLE local_interruptions (
+ workflow_id TEXT NOT NULL, handoff_id TEXT NOT NULL, request_id TEXT REFERENCES local_preparations(request_id),
+ lineage TEXT NOT NULL REFERENCES investigations(id), operation TEXT NOT NULL, reason TEXT NOT NULL,
+ PRIMARY KEY(workflow_id,handoff_id,operation,reason),
+ FOREIGN KEY(workflow_id,handoff_id) REFERENCES workflow_attempts(workflow_id,handoff_id)
+) STRICT;`;
 export const historySchema =
-    historyV1 + historyMigration + compositionMigration + localMigration + stabilizationMigration;
+    historyV1 +
+    historyMigration +
+    compositionMigration +
+    localMigration +
+    stabilizationMigration +
+    interruptionMigration;

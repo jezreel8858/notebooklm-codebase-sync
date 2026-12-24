@@ -14,6 +14,7 @@ import {
 import { parseJournalResult, retryable } from './consultation-journal.ts';
 import { workflowPreparationProjection, type PreparedReference } from './consultation-preparation.ts';
 import { preparationInScope } from './workflow-binding.ts';
+import { readPreparation } from './local-report.ts';
 import { CONSULTATION_MAX_RESULT_BYTES } from './consultation-output.ts';
 
 import { isDeepStrictEqual } from 'node:util';
@@ -409,7 +410,12 @@ export function prepareInput(db: DatabaseSync, state: State, stage: Stage, args:
     if (stage.contract === 'CONSULT_ARTIFACTS') {
         keys(supplied, []);
         ensure(isRecord(state.prepared_ref), 'WORKFLOW_PREPARATION_REQUIRED');
-        payload = { prepared_ref: state.prepared_ref };
+        const prepared = readPreparation(db, workflowId);
+        ensure(isDeepStrictEqual(prepared.ref, state.prepared_ref), 'LOCAL_PREPARATION_INTEGRITY');
+        payload = {
+            prepared_ref: state.prepared_ref,
+            ...(prepared.body.selection_gaps && { selection_gaps: prepared.body.selection_gaps }),
+        };
     }
     if (state.provider === 'local' && task === 'VALIDATE_CODE' && state.checkpoint) {
         ensure(!('checkpoint' in supplied) || supplied.checkpoint === state.checkpoint, 'WORKFLOW_SCOPE');
