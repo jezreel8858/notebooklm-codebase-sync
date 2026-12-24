@@ -1,18 +1,47 @@
 {
-  "name": "notebooklm-codebase-sync",
-  "version": "2.1.0",
-  "description": "Pipeline para sincronizacao de repositorios Git, Codegraph, Repomix e upload no Gemini NotebookLM",
-  "main": "pipeline.js",
-  "engines": {
-    "node": ">=22.18.0"
-  },
-  "scripts": {
-    "start": "node pipeline.js",
-    "dry-run": "node pipeline.js --dry-run",
-    "force": "node pipeline.js --force",
-    "validate": "node pipeline.js --validate-only",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test",
-    "help": "node pipeline.js --help"
-  }
+    "name": "notebooklm-codebase-sync",
+    "version": "2.1.0",
+    "description": "Pipeline para sincronizacao de repositorios Git, Codegraph, Repomix e upload no Gemini NotebookLM",
+    "main": "pipeline.ts",
+    "engines": {
+        "node": ">=22.18.0"
+    },
+    "scripts": {
+        "setup": "node setup.ts install",
+        "update": "node update.ts",
+        "doctor": "node setup.ts doctor",
+        "nlm": "node nlm.ts",
+        "consult": "node tools/consult-notebook.ts",
+        "agent:prefetch:generate": "node tools/agent-prefetch.ts generate",
+        "agent:prefetch:check": "node tools/agent-prefetch.ts check",
+        "agent:export": "node tools/export-agent.ts",
+        "lt:evidence": "node tools/lt-evidence.ts",
+        "nlm:login": "node nlm.ts login",
+        "start": "node pipeline.ts",
+        "dry-run": "node pipeline.ts --dry-run",
+        "force": "node pipeline.ts --force",
+        "validate": "node pipeline.ts --validate-only",
+        "typecheck": "tsc --noEmit",
+        "evidence": "node tools/evidence.ts",
+        "test": "node --test \"test/*.test.ts\"",
+        "test:workflow-coverage": "node test/coverage-workflow.ts",
+        "help": "node pipeline.ts --help",
+        "lint": "eslint .",
+        "format": "prettier --write \"**/*.ts\" \"*.json\" \"*.mjs\"",
+        "format:check": "prettier --check \"**/*.ts\" \"*.json\" \"*.mjs\""
+    },
+    "type": "module",
+    "dependencies": {
+        "@xmldom/xmldom": "0.9.12",
+        "java-parser": "3.0.1",
+        "typescript": "5.9.3",
+        "yaml": "2.9.1"
+    },
+    "devDependencies": {
+        "@eslint/js": "10.0.1",
+        "@types/node": "22.18.12",
+        "eslint": "10.16.0",
+        "prettier": "3.7.4",
+        "typescript-eslint": "8.75.0"
+    }
 }

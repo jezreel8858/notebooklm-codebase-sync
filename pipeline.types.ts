@@ -2,12 +2,26 @@ export type EnvPlaceholder = `\${${string}}`;
 export type ConfigurableNumber = number | EnvPlaceholder;
 export type ConfigurableBoolean = boolean | EnvPlaceholder;
 export type ConfigurableString<T extends string = string> = T | EnvPlaceholder;
+export type GraphFormat = 'expanded' | 'compact';
 
 export interface PipelineBinaryConfig {
     git?: string;
     nlm?: string;
     codegraph?: string;
     repomix?: string;
+}
+
+export interface PipelineNlmRuntimeConfig {
+    /** Limite de cada tentativa de leitura source list/get, em milissegundos. */
+    readTimeoutMs?: ConfigurableNumber;
+    /** Total de tentativas de leitura, incluindo a primeira. */
+    readMaxAttempts?: ConfigurableNumber;
+    /** Atraso inicial entre tentativas de leitura, em milissegundos. */
+    readRetryDelayMs?: ConfigurableNumber;
+    /** Teto do atraso entre tentativas de leitura, em milissegundos. */
+    readRetryMaxDelayMs?: ConfigurableNumber;
+    /** Prazo total de uma leitura, incluindo tentativas e esperas, em milissegundos. */
+    readTotalTimeoutMs?: ConfigurableNumber;
 }
 
 export interface PipelineRuntimeConfig {
@@ -21,16 +35,18 @@ export interface PipelineRuntimeConfig {
     stateFile?: string;
     /** Caminhos ou nomes dos executaveis externos. */
     binaries?: PipelineBinaryConfig;
+    /** Política de leitura do NotebookLM; operações de escrita não são repetidas por esta política. */
+    nlm?: PipelineNlmRuntimeConfig;
 }
 
 export interface PipelineLimitsConfig {
-    /** Tamanho maximo em bytes para cada arquivo de dump do Codegraph (teto: 200.000.000). */
+    /** Teto em bytes por fonte com grafo, incluindo transporte. */
     dbMaxBytes?: ConfigurableNumber;
-    /** Maximo de palavras para cada arquivo de dump do Codegraph (teto: 500.000). */
+    /** Teto em palavras por fonte com grafo, incluindo transporte. */
     dbMaxWords?: ConfigurableNumber;
-    /** Tamanho maximo em bytes para cada parte do Repomix (teto: 200.000.000). */
+    /** Teto em bytes por fonte com código, incluindo transporte. */
     rmMaxBytes?: ConfigurableNumber;
-    /** Maximo de palavras para cada parte do Repomix (teto: 500.000). */
+    /** Teto em palavras por fonte com código, incluindo transporte. */
     rmMaxWords?: ConfigurableNumber;
 }
 
@@ -41,11 +57,26 @@ export interface ProfileConfig {
     repomix?: string;
 }
 
+export interface PipelineIntegrationConfig {
+    /** Extrai fatos somente dos arquivos selecionados pelo Repomix. Ativo por padrão. */
+    enabled?: ConfigurableBoolean;
+    /** Perfil da aplicação analisada; não usa o ambiente do processo da pipeline. */
+    environment?: string;
+    serviceId?: string;
+    /** Bases públicas cujo prefixo é removido antes de comparar com as rotas dos endpoints. */
+    httpBaseUrls?: string[];
+    /** Valores explícitos não secretos, incluídos na identidade da análise. */
+    properties?: Record<string, string>;
+    rabbitmq?: { broker?: string | null; virtualHost?: string | null };
+}
+
 export interface PipelineDefaultsConfig<TProfile extends string = string> {
     branch?: string;
     notebookId?: string;
     profile?: ConfigurableString<TProfile>;
     enableCodegraph?: ConfigurableBoolean;
+    /** Formato do grafo no Markdown. O padrão é expanded. */
+    graphFormat?: ConfigurableString<GraphFormat>;
     enableRepomix?: ConfigurableBoolean;
     enableUpload?: ConfigurableBoolean;
     gitAuthFromEnv?: ConfigurableBoolean;
@@ -55,62 +86,35 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;
+    /** @deprecated Campo legado ignorado. Use limits para controlar a divisão. */
+    targetSourceWords?: ConfigurableNumber;
+    notebookSourceLimit?: ConfigurableNumber;
+    /** Raízes para títulos internos de código na fonte consolidada. */
+    moduleRoots?: string[];
+    integrations?: PipelineIntegrationConfig;
     limits?: PipelineLimitsConfig;
 }
 
-export interface RepoObjectConfig<TProfile extends string = string> {
+/** Repository overrides inherit the same settings accepted by defaults and groups. */
+export interface RepoObjectConfig<TProfile extends string = string> extends PipelineDefaultsConfig<TProfile> {
     /** URL completa ou caminho relativo a baseUrl do grupo. */
     url: string;
     /** Nome logico customizado para o repositorio (padrao: extraido da URL). */
     name?: string;
     enabled?: ConfigurableBoolean;
-    /** Sobrescreve a branch definida no grupo. */
-    branch?: string;
-    /** Sobrescreve o perfil definido no grupo. */
-    profile?: ConfigurableString<TProfile>;
-    /** Sobrescreve o NotebookLM de destino. */
-    notebookId?: string;
-    enableCodegraph?: ConfigurableBoolean;
-    enableRepomix?: ConfigurableBoolean;
-    enableUpload?: ConfigurableBoolean;
-    includeBranchInSourceName?: ConfigurableBoolean;
-    sourcePrefix?: string;
-    gitAuthFromEnv?: ConfigurableBoolean;
-    gitShallowClone?: ConfigurableBoolean;
-    repomixMaxOldSpaceMb?: ConfigurableNumber;
-    uploadRetries?: ConfigurableNumber;
-    uploadRetryDelayMs?: ConfigurableNumber;
-    limits?: PipelineLimitsConfig;
 }
 
 export type RepoEntry<TProfile extends string = string> = string | RepoObjectConfig<TProfile>;
 
-export interface RepoGroupConfig<TProfile extends string = string> {
+export interface RepoGroupConfig<TProfile extends string = string> extends PipelineDefaultsConfig<TProfile> {
     /** Identificador unico do grupo (usado em logs e no filtro --group). */
     id: string;
     description?: string;
     enabled?: ConfigurableBoolean;
-    /** Branch padrao para todos os repositorios deste grupo. */
-    branch?: string;
-    /** NotebookLM padrao para este grupo. */
-    notebookId?: string;
     /** URL base concatenada automaticamente aos repositorios relativos do grupo. */
     baseUrl?: string;
     /** Perfil padrao aplicado aos repositorios deste grupo. */
     defaultProfile?: ConfigurableString<TProfile>;
-    /** Alias alternativo para defaultProfile. */
-    profile?: ConfigurableString<TProfile>;
-    enableCodegraph?: ConfigurableBoolean;
-    enableRepomix?: ConfigurableBoolean;
-    enableUpload?: ConfigurableBoolean;
-    includeBranchInSourceName?: ConfigurableBoolean;
-    sourcePrefix?: string;
-    gitAuthFromEnv?: ConfigurableBoolean;
-    gitShallowClone?: ConfigurableBoolean;
-    repomixMaxOldSpaceMb?: ConfigurableNumber;
-    uploadRetries?: ConfigurableNumber;
-    uploadRetryDelayMs?: ConfigurableNumber;
-    limits?: PipelineLimitsConfig;
     repos: RepoEntry<TProfile>[];
 }
 
@@ -123,8 +127,6 @@ export interface PipelineConfig<TProfile extends string = string> {
     groups: RepoGroupConfig<NoInfer<TProfile>>[];
 }
 
-export function defineConfig<TProfile extends string>(
-    config: PipelineConfig<TProfile>
-): PipelineConfig<TProfile> {
+export function defineConfig<TProfile extends string>(config: PipelineConfig<TProfile>): PipelineConfig<TProfile> {
     return config;
 }

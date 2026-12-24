@@ -1,6 +1,6 @@
 # NotebookLM Codebase RAG Pipeline
 
-Pipeline automatizada, multiplataforma e **zero-dependency** (Node.js nativo) para sincronizar repositórios Git, extrair grafos de dependências (`codegraph`), empacotar código-fonte (`repomix`), segmentar artefatos respeitando os limites do **Gemini NotebookLM** e publicar as fontes atualizadas de forma incremental e paralela.
+Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios Git, extrair grafos de dependências com Codegraph, empacotar código-fonte com Repomix e publicar os artefatos de forma incremental no Gemini NotebookLM.
 
 ---
 
@@ -11,67 +11,74 @@ Pipeline automatizada, multiplataforma e **zero-dependency** (Node.js nativo) pa
 - [Pré-requisitos](#pré-requisitos)
 - [Estrutura do Projeto](#estrutura-do-projeto)
 - [Instalação e Configuração Inicial](#instalação-e-configuração-inicial)
+- [Integração com o NotebookLM](#integração-com-o-notebooklm)
+- [Suporte ao ecossistema com Copilot](docs/copilot-notebook-support.md)
+- [Escolher notebooks e fontes pelo chat](docs/notebook-selection.md)
+- [Investigação com anexos do chat e Jira](docs/investigation-evidence.md)
+- [Consulta web experimental e avaliação de paridade](docs/notebooklm-web-parity.md)
+- [Liderança técnica — soluções Jira verificadas no código](docs/technical-lead-workflow.md)
+- [Entregáveis técnicos — Markdown e publicação Jira](docs/technical-deliverables.md)
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)
 - [Configuração Tipada (`pipeline.config.ts`)](#configuração-tipada-pipelineconfigts)
 - [Uso e Opções de Linha de Comando (CLI)](#uso-e-opções-de-linha-de-comando-cli)
+- [Logs no Terminal](#logs-no-terminal)
 - [Execução no Windows e Agendamento](#execução-no-windows-e-agendamento)
 - [Artefatos Gerados e Convenção de Nomes](#artefatos-gerados-e-convenção-de-nomes)
+- [Integrações entre Projetos](#integrações-entre-projetos)
 - [Boas Práticas](#boas-práticas)
+- [Desenvolvimento e Validação](#desenvolvimento-e-validação)
 - [Troubleshooting](#troubleshooting)
 
 ---
 
 ## Visão Geral e Arquitetura
 
-A pipeline executa **6 etapas** por repositório habilitado. Os repositórios são processados em paralelo, com uma publicação por vez em cada `notebookId` e um limite global de uploads simultâneos.
+A pipeline processa repositórios em paralelo e serializa a publicação por `notebookId`. Um limite global controla os envios simultâneos.
 
-```text
-┌───────────────────┐     ┌────────────────────┐     ┌────────────────────┐
-│  .env + Config TS │────▶│  1. Git Sync       │────▶│  2. Perfis & Clean │
-│  (Tipagem Forte e │     │  (Clone/Fetch e    │     │  (.codegraphrc e   │
-│   Validação)      │     │   Check de Commit) │     │   repomix.config)  │
-└───────────────────┘     └────────────────────┘     └─────────┬──────────┘
-                                                               │
-┌───────────────────┐     ┌────────────────────┐     ┌─────────▼──────────┐
-│  6. NotebookLM    │◀────│  5. Repomix +      │◀────│  3-4. Codegraph +  │
-│  (Validar, enviar │     │     Split Markdown │     │       Dump SQLite  │
-│   e limpar)       │     │     (Bytes/Words)  │     │       (graph.db)   │
-│   Upload)         │     └────────────────────┘     └────────────────────┘
-└───────────────────┘
-```
+1. **Repositórios.** A pipeline conclui a clonagem ou atualização de todos os projetos selecionados, confere o `origin` e fixa as referências Git que serão analisadas. Com `--skip-git`, verifica as cópias locais. Essa fase termina antes da extração de fatos de qualquer projeto.
+2. **Fatos locais.** Em cada execução, materializa snapshots privados e usa o JSON do Repomix para autorizar os arquivos de código. Extratores coletam novamente fatos HTTP/SOAP/AMQP e configuração de cada snapshot. Aguarda todas as preparações antes de cruzar as referências.
+3. **Reconciliação global.** Relaciona os fatos do conjunto preparado, separando os projetos por notebook e ambiente. As projeções finais registram evidências de cada ponta e os projetos indisponíveis.
+4. **Artefatos e publicação.** O CodeGraph fornece símbolos e relações internas. A pipeline consolida integrações, código, grafo e índice em um Markdown por projeto e branch enquanto o conteúdo couber. Depois verifica capacidade, persiste cada ID retornado e confirma o lote do projeto antes de retirar seus IDs antigos gerenciados. A reconciliação remota de gerações em cache também ocorre nesta fase.
 
-1. **Git Sync**. Clona ou atualiza a branch configurada após conferir o `origin` de clones existentes. O commit e a configuração efetiva determinam se a publicação anterior pode ser reutilizada.
-2. **Perfis e Limpeza**: Aplica as regras de inclusão/exclusão do perfil técnico (`springboot`, `angular`, `ejb` ou customizado) e remove artefatos antigos.
-3. **Codegraph Build**: Gera o índice estrutural do código (`.codegraph/graph.db`).
-4. **DB Dump**: Exporta as tabelas do `graph.db` em arquivos `.txt` compactos e paginados.
-5. **Repomix + Split**: Gera o dump Markdown do repositório e divide em partes menores caso ultrapasse o limite seguro de bytes ou palavras, preservando blocos de código (` ``` `).
-6. **Publicação**. Valida o lote inteiro, envia as partes em paralelo até o teto de `uploadConcurrency` e confirma as novas fontes antes de excluir as anteriores por ID. Pendências de upload ou limpeza ficam no estado para a próxima execução.
+Configuração intermediária, banco e saídas ficam fora da árvore exportável. Configuração, ferramentas, produtor e revisões externas referenciadas participam da invalidação incremental.
+
+O código usa ESM e TypeScript estrito, executado diretamente pelo Node.js 22.18 ou superior. O Node remove os tipos na execução; a verificação estática é feita por `npm run typecheck`. Não há etapa de transpilação nem cópia gerada em `dist/`.
+
+| Camada | Responsabilidade |
+| :--- | :--- |
+| `domain` | Contratos de configuração, snapshots, artefatos, publicação e persistência; regras puras de caminhos e limites. |
+| `application` | Processamento dos projetos, geração consolidada, recuperação de pendências, publicação e avaliação de citações. |
+| `infrastructure` | Adaptadores de Git, Repomix/configuração, CodeGraph/SQLite, NotebookLM, sistema de arquivos e processos. |
+| `presentation` e `bootstrap` | Argumentos de linha de comando e entrada da aplicação. |
+| `shared` | Identidade, validação de dados desconhecidos, tempo e primitivas de concorrência. |
+
+As dependências de publicação são recebidas por interfaces: `NotebookClient`, `StateRepository`, executor de comandos e controle de concorrência. A composição ocorre na inicialização do pipeline. O repositório de estado faz a gravação atômica; o publicador controla as fases persistidas de cada intenção. Essas separações permitem testar falhas e retomadas sem uma conta real do NotebookLM.
 
 ---
 
 ## Principais Recursos
 
-- **Zero dependências externas**: Utiliza apenas módulos nativos do Node.js (`fs`, `path`, `child_process`, `node:sqlite`) e suporte nativo do Node.js a TypeScript.
+- **Orquestração em Node.js nativo**. A pipeline usa módulos nativos, incluindo `node:sqlite`, e invoca os executáveis externos listados nos pré-requisitos.
 - **Configuração fortemente tipada (`pipeline.config.ts`)**: Implementa `PipelineConfig<TProfile>` com autocomplete na IDE e validação de tipos em tempo de edição, mantendo o arquivo local ignorado pelo Git.
 - **Agrupamento flexível de repositórios**: Organize repositórios por squad, domínio ou stack, compartilhando `branch`, `baseUrl`, `notebookId` e `profile`, com suporte a *override* individual.
 - **Suporte multi-branch sem colisão**: Permite indexar o mesmo repositório em branches diferentes simultaneamente (ex.: `develop` e `release/2.1`), isolando diretórios locais e nomes de fontes no NotebookLM.
 - **Configuração orientada a `.env`**: Interpolação nativa de `${VAR}` e `${VAR:-padrao}` (além de acesso direto a `process.env`), com mascaramento automático de tokens e senhas nos logs.
 - **Proteção contra rejeição no NotebookLM**: Garante que nenhum arquivo ultrapasse os limites rígidos de **200 MB** e **500.000 palavras** (usando margem segura padrão de 190 MB / 490.000 palavras).
-- **Concorrência em dois níveis**. O pool processa até `concurrency` repositórios em paralelo, enquanto `uploadConcurrency` limita os envios simultâneos. As etapas remotas de cada publicação são serializadas por notebook.
+- **Concorrência em dois níveis**. Cada fase usa um pool de até `concurrency` repositórios e espera sua conclusão antes de avançar. `uploadConcurrency` limita os envios simultâneos; as etapas remotas de cada publicação são serializadas por notebook.
+- **Mapa de integrações com evidências**. Relaciona padrões suportados de Angular/Spring HTTP, SOAP/Spring-WS/JAX-WS, contratos WSDL e Spring AMQP, com contexto de configuração, linhas originais e revisões de cada ponta. Registra relações ambíguas, desconhecidas e não suportadas, além das resolvidas estaticamente.
 
 ---
 
 ## Pré-requisitos
 
-Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no `PATH` do sistema:
-
-| Ferramenta | Versão / Observação | Finalidade |
+| Ferramenta | Disponibilidade | Finalidade |
 | :--- | :--- | :--- |
-| **Node.js** | `>= 22.18.0` (testado até v26) | Execução nativa de `.ts`, pipeline e dump do `graph.db` (`node:sqlite`) |
-| **Git** | `>= 2.30` | Clone e sincronização das branches |
-| **Codegraph CLI** | `codegraph` | Geração do grafo de dependências |
-| **Repomix CLI** | `repomix` | Empacotamento do código-fonte em Markdown |
-| **NotebookLM CLI** | `nlm` (autenticado previamente) | Listagem, remoção e upload de fontes no Gemini NotebookLM |
+| [Node.js](https://nodejs.org/) e npm | Node.js `>= 22.18.0`. O CI roda nas versões 22.18.0 e 24 em Windows e Linux. | Executam a pipeline e o instalador. |
+| [Git](https://git-scm.com/downloads) | Disponível no `PATH` ou configurado em `runtime.binaries.git`. | Sincroniza os repositórios. |
+| [uv](https://docs.astral.sh/uv/getting-started/installation/) | Necessário quando o setup precisa instalar o `nlm`. O pacote requer Python `>= 3.11`, que o uv pode providenciar. | Instala o `notebooklm-mcp-cli` em um ambiente isolado. |
+| [`@optave/codegraph`](https://github.com/optave/ops-codegraph-tool) | O setup instala a versão 3.17.0 quando a etapa está habilitada e precisa do executável. | Gera o banco SQLite analisado pela pipeline. |
+| [`repomix`](https://repomix.com/guide/installation) | O setup instala a versão 1.19.0 quando a etapa está habilitada e precisa do executável. | Seleciona arquivos e verifica seu conteúdo antes da geração de evidências. |
+| [`notebooklm-mcp-cli`](https://pypi.org/project/notebooklm-mcp-cli/) | O setup instala a versão 0.16.9 quando o upload está habilitado e precisa do executável. | Fornece o comando `nlm`. A publicação exige uma sessão Google com acesso ao notebook. |
 
 ---
 
@@ -81,19 +88,25 @@ Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no 
 .
 ├── .env.example                           # Modelo de variáveis de ambiente
 ├── .gitignore                             # Ignora .env, pipeline.config.ts, repos/, logs/, lock e state
-├── package.json                           # Metadados e atalhos npm
-├── tsconfig.json                          # Configuração TypeScript para IntelliSense e typecheck
+├── package.json / package-lock.json       # Comandos e versões fixadas das ferramentas de desenvolvimento
+├── tsconfig.json                          # TypeScript strict, NodeNext e sintaxe nativa do Node
+├── eslint.config.mjs / .prettierrc.json    # Análise estática e formatação
 ├── pipeline.types.ts                      # Interfaces fortemente tipadas da configuração (versionado)
 ├── pipeline.config.example.ts             # Modelo tipado de configuração (versionado)
 ├── pipeline.config.ts                     # Configuração local do ambiente (ignorado no Git)
-├── pipeline.js                            # Orquestrador principal da pipeline
+├── pipeline.ts / setup.ts / update.ts    # Entradas TypeScript da pipeline, instalador e atualização
+├── nlm.ts                                # Wrapper estável da CLI NLM
+├── pipeline.js / setup.js                 # Entradas de compatibilidade para comandos existentes
 ├── run-pipeline.bat                       # Wrapper para execução manual ou agendada no Windows
-├── src/                                   # Módulos internos e scripts auxiliares
-│   ├── _lib_env.js                        # Parser de .env, interpolação ${VAR} e mascaramento de segredos
-│   ├── _lib_config.js                     # Loader dinâmico (.ts/.js/.json), validador e expansor de tasks
-│   ├── _lib_limits.js                     # Contagem de palavras/bytes e gatekeeper pré-upload
-│   ├── _dump_codegraph_db.js              # Exportador paginado do SQLite (.codegraph/graph.db)
-│   └── _split_repomix_md.js               # Divisor inteligente de Markdown por bytes e palavras
+├── src/
+│   ├── bootstrap.ts                      # Entrada da aplicação
+│   ├── domain/                           # Contratos e regras sem I/O
+│   ├── application/                      # Casos de uso de geração, publicação e execução
+│   ├── infrastructure/                   # Adaptadores e persistência
+│   ├── presentation/cli/                 # Leitura dos argumentos
+│   └── shared/                           # Identidade, concorrência e validação
+├── test/                                  # Testes TypeScript com node:test
+├── tools/score-notebook-answers.ts         # Avaliação de citações
 └── configs/                               # Perfis de extração por stack tecnológica
     ├── .codegraphrc-backend-ejb.json
     ├── .codegraphrc-backend-springboot.json
@@ -107,24 +120,154 @@ Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no 
 
 ## Instalação e Configuração Inicial
 
-1. **Crie o `.env` e o `pipeline.config.ts` a partir dos modelos versionados:**
-   ```bash
-   cp .env.example .env
-   cp pipeline.config.example.ts pipeline.config.ts
-   ```
-2. **Preencha as variáveis essenciais no `.env`:**
-   - `NOTEBOOK_ID`: ID do notebook de destino no Gemini NotebookLM.
-   - `GIT_BASE_URL`: URL base da sua organização/projeto Git.
-   - `GIT_USERNAME` e `GIT_TOKEN`: *(Opcional)* Credenciais para repositórios privados via HTTPS.
-3. **Configure seus grupos, perfis e repositórios em `pipeline.config.ts`** (com autocomplete completo pela interface `PipelineConfig`).
-4. **Valide toda a configuração sem alterar arquivos ou fazer chamadas remotas:**
-   ```bash
-   node pipeline.js --validate-only
-   ```
-5. **Execute uma simulação (`--dry-run`) antes do primeiro envio real:**
-   ```bash
-   node pipeline.js --dry-run
-   ```
+Na raiz do repositório, prepare as ferramentas e autentique a conta Google.
+
+```bash
+npm ci
+npm run setup -- --login
+```
+
+Use `npm run setup` para instalar sem abrir o navegador. O setup copia `.env.example` e `pipeline.config.example.ts` quando os arquivos locais ainda não existem. Ele reaproveita executáveis compatíveis e instala em `.pipeline-tools/` os que estiverem faltando ou forem incompatíveis. A pipeline usa caminhos personalizados de `runtime.binaries` e, para os nomes padrão, procura primeiro na instalação local e depois no `PATH`.
+
+1. Em `.env`, substitua `NOTEBOOK_ID` pelo ID que aparece na URL do notebook de destino e preencha `GIT_BASE_URL` se a configuração usar URLs relativas. Para Git privado via HTTPS, você pode definir `GIT_USERNAME` e `GIT_TOKEN`.
+2. Edite `pipeline.config.ts` e substitua os grupos e repositórios de exemplo pelos seus.
+3. Verifique os executáveis e valide a configuração. Depois, use o modo de simulação, que ainda sincroniza o Git e gera artefatos localmente.
+
+```bash
+npm run doctor
+npm run validate
+npm run dry-run
+```
+
+O `doctor` verifica as versões e a interface dos comandos usados pela pipeline. `validate` verifica a configuração e os arquivos de perfil. A sessão Google e o acesso ao notebook podem ser confirmados conforme a seção abaixo. Depois de revisar o resultado da simulação, use `npm start` para publicar.
+
+Para trabalhar com os artefatos locais, use `npm run setup -- --local-only`, `npm run doctor -- --local-only` e `npm run dry-run`. Use `npm start -- --skip-upload` para gerar e manter os artefatos no disco sem acessar o NotebookLM.
+
+### Atualizar a CLI NLM
+
+Com `uv` disponível no `PATH`, execute na raiz do projeto:
+
+```bash
+npm run update
+```
+
+O comando busca a versão estável mais recente de `notebooklm-mcp-cli` disponível no índice Python configurado. O projeto usa o executável `nlm` desse pacote para publicar e verificar fontes. A atualização não exige login, um notebook acessível ou repositórios habilitados. O comando também pode ser usado antes do setup, sem criar `.env` ou `pipeline.config.ts`.
+
+Para selecionar uma versão específica ou ampliar os tempos de espera:
+
+```bash
+npm run update -- --version 0.16.9
+npm run update -- --probe-timeout-ms 120000 --install-timeout-ms 1800000
+npm run update -- --help
+```
+
+`--probe-timeout-ms` limita cada verificação a 60 segundos por padrão, com máximo de 600 segundos. `--install-timeout-ms` limita a instalação a 15 minutos por padrão, com máximo de uma hora. `--version` aceita uma versão estável do pacote; omiti-lo seleciona a versão estável mais recente. Se o índice oferecer uma versão inferior à instalação gerenciada ativa, o update sem `--version` recusa a troca e mantém a versão atual. Para escolher deliberadamente uma versão anterior, informe-a com `--version`.
+
+Cada tentativa usa uma nova instalação em `.pipeline-tools/nlm-releases/`. Depois de conferir a versão e as opções da CLI utilizadas pela pipeline, o projeto ativa a instalação por meio de `.pipeline-tools/nlm-active.json`. Se a instalação ou uma verificação falhar, a versão anterior continua selecionada. As instalações anteriores permanecem no disco, permitindo que processos já iniciados terminem normalmente. Duas atualizações simultâneas são impedidas por um lock próprio.
+
+Se a versão resolvida já estiver ativa e passar pelas verificações, o comando preserva o ponteiro e os caminhos existentes. Ele informa que a instalação já está atualizada e descarta apenas o candidato temporário dessa tentativa.
+
+As próximas execuções da pipeline e de `npm run nlm` usam a instalação ativada. Os processos em execução usam a versão com a qual foram iniciados. O comando preserva `.env`, `pipeline.config.ts`, os perfis e credenciais do NLM, `.pipeline-state.json`, os artefatos e as dependências npm do projeto. CodeGraph e Repomix continuam sendo preparados pelo setup. Caches, temporários e instalações de Python utilizados pelo atualizador ficam em `.pipeline-tools`, seguindo a organização para máquinas corporativas.
+
+O atualizador gerencia somente as ferramentas locais deste projeto. Se `NLM_BIN` ou `runtime.binaries.nlm` selecionar um executável personalizado, ele interrompe a operação antes da instalação. Para usar as versões gerenciadas, mantenha `NLM_BIN=nlm` e `runtime.binaries.nlm: 'nlm'` — o modelo de configuração já usa esse padrão. Executáveis instalados globalmente ou selecionados diretamente por outros programas permanecem sob o controle desses programas.
+
+### Git Credential Manager via navegador
+
+Para HTTPS com Git Credential Manager (GCM), mantenha o executável Git já configurado,
+o helper e as permissões do sistema. Não é necessário informar PAT ou usar SSH.
+Em `pipeline.config.ts`, configure `gitAuthFromEnv: false` nos repositórios/grupos
+que devem usar exclusivamente o helper nativo (ou em `defaults` se for o caso).
+A opção impede a injeção de `GIT_TOKEN`, mesmo que exista no ambiente.
+
+Para selecionar explicitamente OAuth via navegador do GCM para GitHub, acrescente ao
+`.env`:
+
+```dotenv
+GCM_GITHUB_AUTHMODES=browser
+GCM_INTERACTIVE=true
+GCM_GUI_PROMPT=true
+GIT_TIMEOUT_MS=300000
+```
+
+A pipeline repassa as configurações não secretas do GCM ao Git, sem modificar o
+`.gitconfig` global nem remover credenciais. Quando o modo browser é selecionado,
+a fase Git de repositórios HTTPS que não usam o cabeçalho Basic da pipeline é
+serializada para evitar prompts concorrentes; as fases seguintes e os demais modos
+mantêm a concorrência configurada. O GCM reutiliza credenciais válidas e abre
+o navegador quando precisa autenticar. O login, acesso ao repositório e eventuais
+políticas SSO continuam sob responsabilidade do Git/GCM e do provedor.
+
+Cada comando Git iniciado pelo executor da pipeline tem prazo de cinco minutos
+por padrão, configurável em milissegundos por `GIT_TIMEOUT_MS` (1 a 1800000).
+Esse prazo inclui a espera pela autenticação. Clone e fetch registram progresso
+a cada 30 segundos e falhas exibem diagnóstico limitado e mascarado. Em caso de
+timeout/interrupção, o executor tenta encerrar a árvore de processos e registra
+a falha da tarefa; não repete autenticação nem apaga credenciais automaticamente.
+Um clone incompleto deve ser inspecionado antes de reutilizar a pasta.
+As operações Git locais executadas diretamente fora do executor (como cat-file
+da captura de snapshot) não são abrangidas por esse prazo.
+
+Teste com `npm run dry-run -- --repo nome-do-repositorio --concurrency 1 --verbose`
+antes de publicar. Se o Git direto também falhar, confira o acesso e o GCM com o
+mesmo executável configurado na pipeline. Não desative a validação TLS nem altere
+as políticas corporativas para contornar falhas de autenticação.
+
+## Integração com o NotebookLM
+
+A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
+
+Execute estes comandos na pasta do projeto. Eles funcionam em Bash, Git Bash, CMD e PowerShell, inclusive quando `.pipeline-tools/bin` não está no `PATH`:
+
+```bash
+npm run nlm -- --version
+npm run nlm -- login
+npm run nlm -- source list ID_DO_NOTEBOOK --json
+```
+
+`npm run nlm:login` é um atalho para o login. `npm run setup -- --login` continua disponível para instalar e autenticar em uma única execução. O comando `nlm` nativo também funciona quando a instalação está no `PATH`. [Guia de autenticação](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/docs/AUTHENTICATION.md)
+
+O wrapper carrega o `.env` do projeto e respeita `runtime.binaries.nlm` e `baseDir` de `pipeline.config.ts`. Quando a configuração ainda não existe, usa `NLM_BIN` ou o nome padrão `nlm`. Para o nome padrão, procura primeiro a instalação gerenciada pelo projeto e depois o `PATH`, assim como a pipeline. Os argumentos depois de `--` são encaminhados à CLI, com entrada e saída interativas e o código de término preservado. Para consumir JSON sem os cabeçalhos do npm, use `npm run --silent nlm -- source list ID_DO_NOTEBOOK --json` ou `node nlm.ts source list ID_DO_NOTEBOOK --json`.
+
+Os executáveis nativos são iniciados diretamente pelo Node. Launchers `.cmd` e `.bat` usam o CMD com argumentos delimitados; caracteres que não podem ser encaminhados com segurança são recusados com diagnóstico. O ambiente do NLM recebe `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8` e `PYTHONUNBUFFERED=1`. Credenciais Git continuam restritas às operações Git.
+
+### Armazenamento portátil e máquinas corporativas
+
+Por padrão, os dados do NLM ficam em `.pipeline-runtime/notebooklm` dentro da raiz deste projeto. Se o checkout estiver em `D:/workspace/notebooklm-codebase-sync`, os perfis, dados de autenticação, cache e temporários gerenciados também ficam nessa unidade. Setup, doctor, login e publicação usam o mesmo resolvedor de diretório em Windows, Linux e macOS.
+
+O caminho é independente do terminal e pode ser configurado com uma única linha no `.env`:
+
+```dotenv
+NLM_DATA_DIR=.pipeline-runtime/notebooklm
+```
+
+Um caminho relativo é sempre resolvido a partir da raiz do projeto, mesmo quando o comando é chamado de outro diretório ou `PIPELINE_BASE_DIR` aponta para outro local. Para outro volume, informe um caminho literal gravável, por exemplo `NLM_DATA_DIR=D:/dados/notebooklm` no Windows ou `NLM_DATA_DIR=/dados/notebooklm` no Linux. Os diretórios são criados e verificados antes de iniciar o NLM; uma falha de escrita identifica o destino e orienta a configuração.
+
+A precedência é `NLM_DATA_DIR`, depois um `NOTEBOOKLM_MCP_CLI_PATH` legado válido, depois o diretório local padrão. Expressões de shell legadas como `$(cygpath ...)` são reconhecidas como configuração inválida: o projeto avisa e usa o padrão local. Uma configuração explícita inválida em `NLM_DATA_DIR` interrompe a operação com diagnóstico. Valores do `.env` não são executados como Bash, CMD ou PowerShell.
+
+O NLM recebe seu diretório de dados pelo parâmetro de ambiente suportado pela CLI, `NOTEBOOKLM_MCP_CLI_PATH`. Os temporários e o cache do processo são direcionados para subdiretórios locais, sem mudar `HOME`, `USERPROFILE`, `APPDATA` ou `LOCALAPPDATA`. As instalações gerenciadas pelo setup também usam caches, temporários e instalação de Python sob `.pipeline-tools`, evitando os destinos padrão do perfil do sistema.
+
+Novos perfis usam o modo `file` padrão da CLI. Se o perfil já existe, seu modo é preservado; um `NLM_AUTH_STORAGE=file` ou `NLM_AUTH_STORAGE=protected` explícito continua sendo respeitado. O modo `protected` depende das proteções do sistema operacional. Esta correção não reescreve `storage-mode.json`, não apaga credenciais nem remove operações pendentes. A pasta `.pipeline-runtime/` é ignorada pelo Git; mantenha qualquer diretório personalizado de autenticação fora do versionamento e dos artefatos publicados.
+
+Depois de atualizar o projeto, use os mesmos comandos em qualquer terminal:
+
+```bash
+npm run doctor
+npm run nlm -- auth storage status
+npm run nlm -- login
+```
+
+Ao começar a usar um diretório de dados novo, faça o login uma vez nesse diretório. Perfis que estavam em outro local permanecem preservados. Use os comandos npm acima para receber a configuração portátil do projeto; chamar um `nlm` global diretamente segue o ambiente próprio desse executável. Os modos `--validate-only`, `--dry-run` e `--skip-upload` não precisam preparar armazenamento NLM.
+
+A seleção do navegador continua sendo responsabilidade da CLI. Se a empresa fornece um navegador fora dos locais padrão, `NLM_BROWSER_PATH` pode indicar seu executável. Navegadores distribuídos por Snap no Linux continuam sujeitos ao diretório permitido pelo confinamento do próprio Snap; o modo `protected` também usa mecanismos específicos do sistema. A portabilidade aqui cobre os diretórios de dados, cache e temporários gerenciados pelo projeto. [Contrato de armazenamento da CLI 0.16.9](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.16.9/src/notebooklm_tools/utils/config.py)
+
+| Comando da integração | Uso na pipeline |
+| :--- | :--- |
+| `nlm source list <notebook-id> --json` | Lê IDs e títulos das fontes para confirmar a publicação e identificar as versões anteriores. |
+| `nlm source get <source-id> --json` | Lê o conteúdo remoto para verificar os marcadores e a integridade da fonte. |
+| `nlm source add <notebook-id> --file <arquivo> --json` | Envia cada parte e obtém seu ID. A confirmação do conteúdo acontece nas leituras posteriores. |
+| `nlm source delete <source-id> --confirm` | Remove fontes anteriores após confirmar o lote novo. |
+
+O pacote usa interfaces internas do NotebookLM. Ao atualizar o `nlm`, rode `npm run doctor` e confirme a listagem no notebook de destino antes de publicar. [Referência de comandos](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/main/src/notebooklm_tools/data/references/command_reference.md)
 
 ---
 
@@ -134,21 +277,25 @@ Certifique-se de que as ferramentas abaixo estejam instaladas e disponíveis no 
 | :--- | :--- | :--- |
 | `PROJECT_NAME` | `generic-rag-pipeline` | Nome exibido nos cabeçalhos de log e relatórios. |
 | `PIPELINE_BASE_DIR` | `.` | Diretório raiz onde serão criados `repos/`, `logs/` e `.pipeline-state.json`. |
-| `NOTEBOOK_ID` | *(obrigatório)* | UUID do NotebookLM padrão. |
+| `NOTEBOOK_ID` | *(vazio)* | ID padrão do notebook. Cada tarefa com upload precisa de um ID, que também pode vir do grupo ou repositório. |
 | `GIT_BASE_URL` | `""` | Prefixo de URL usado quando o repositório na configuração é informado de forma relativa. |
 | `GIT_USERNAME` | `oauth2` | Usuário usado na autenticação HTTP Basic do Git (quando `GIT_TOKEN` está definido). |
 | `GIT_TOKEN` | `""` | Token de acesso pessoal/CI para repositórios Git privados. |
 | `DEFAULT_BRANCH` | `develop` | Branch padrão aplicada aos grupos que não especificarem uma própria. |
 | `SAFE_MAX_BYTES` | `190000000` | Tamanho máximo por arquivo gerado em bytes (teto máximo: `200000000`). |
 | `SAFE_MAX_WORDS` | `490000` | Quantidade máxima de palavras por arquivo gerado (teto máximo: `500000`). |
-| `PIPELINE_CONCURRENCY` | `1` | Quantidade de repositórios processados simultaneamente. |
-| `UPLOAD_CONCURRENCY` | `3` | Quantidade máxima global de uploads simultâneos no NotebookLM. |
+| `PIPELINE_CONCURRENCY` | `2` no modelo | Quantidade de repositórios processados simultaneamente. |
+| `UPLOAD_CONCURRENCY` | `4` em `.env.example`, `3` sem a variável | Quantidade máxima global de uploads simultâneos no NotebookLM. |
 | `PIPELINE_MAX_LOGS` | `30` | Número máximo de arquivos `.log` mantidos em `logs/` (rotação automática). |
-| `UPLOAD_RETRIES` | `2` | Número de retentativas em caso de falha no upload via `nlm`. |
+| `UPLOAD_RETRIES` | `2` | Retentativas quando a pipeline confirma que o processo de upload nem chegou a iniciar. |
 | `UPLOAD_RETRY_DELAY_MS` | `3000` | Tempo de espera (ms) entre tentativas de upload. |
+| `NLM_READ_*` | Política descrita abaixo | Timeout, número de tentativas e orçamento das [leituras do NotebookLM](#leituras-do-notebooklm). Independentes das retentativas de upload. |
 | `REPOMIX_MAX_OLD_SPACE_MB` | `4096` | Limite de memória heap (`--max-old-space-size`) alocado para o Repomix. |
-| `FORCE_BUILD` | `0` | Se `1`, força reconstrução e upload mesmo sem novos commits. |
+| `FORCE_BUILD` | `0` | Se `1`, força reconstrução mesmo sem novos commits; a publicação reconcilia e reutiliza documentos idênticos. |
 | `GIT_BIN` / `NLM_BIN` / `CODEGRAPH_BIN` / `REPOMIX_BIN` | nomes padrão | Caminho customizado para os executáveis caso não estejam no `PATH`. |
+| `NLM_DATA_DIR` | `.pipeline-runtime/notebooklm` | Diretório de dados NLM; caminhos relativos usam a raiz deste projeto. Tem prioridade sobre a variável legada abaixo. |
+| `NOTEBOOKLM_MCP_CLI_PATH` | Diretório local resolvido pelo projeto | Override legado da CLI, aceito quando contém um caminho literal válido e `NLM_DATA_DIR` está ausente. |
+| `NLM_AUTH_STORAGE` | Modo existente do perfil; `file` para novos perfis | Override explícito da CLI: `file` ou `protected`. O projeto preserva os marcadores de modo e as credenciais existentes. |
 
 ---
 
@@ -236,8 +383,46 @@ export default config;
 | `concurrency` | `1` | Número de repositórios processados simultaneamente no worker pool. |
 | `uploadConcurrency` | `3` | Limite global de uploads paralelos (`nlm source add`) em toda a execução. |
 | `maxLogFiles` | `30` | Quantidade máxima de arquivos de log preservados na pasta `logs/`. |
-| `stateFile` | `.pipeline-state.json` | Arquivo de controle de estado incremental por grupo/repositório. |
+| `stateFile` | `.pipeline-state.json` | Estado incremental por grupo/repositório. O nome padrão também identifica a base no [modo SQLite](docs/workflow-storage.md). |
 | `binaries` | `git`, `nlm`, `codegraph`, `repomix` | Mapa de caminhos/comandos dos binários externos utilizados. |
+| `nlm` | Política descrita abaixo | Configura as [leituras do NotebookLM](#leituras-do-notebooklm) executadas pela pipeline. |
+
+### Leituras do NotebookLM
+
+O `.env` é carregado antes de `pipeline.config.ts`; `${NOTEBOOK_ID}` é interpolado na configuração e o `notebookId` efetivo segue a precedência repositório → grupo → defaults. Cada listagem usa esse destino explícito, sem recorrer ao notebook global dentro da CLI. IDs/aliases vazios, opções de CLI ou placeholders não resolvidos são rejeitados antes da publicação. O log local registra `nlm source list "ID_DO_NOTEBOOK" --json`, mesmo em modo quiet, mantendo o mascaramento de credenciais e sem gravar os corpos das fontes. Os demais argumentos de comandos quiet continuam omitidos. Não compartilhe logs com identificadores corporativos sem sanitização.
+
+A pipeline aplica a política abaixo a cada chamada de `nlm source list` e `nlm source get`. Por padrão, cada tentativa tem até **120 segundos**, com **até três tentativas** e um orçamento de **360 segundos por chamada**, incluindo as esperas. O limite da última tentativa é reduzido ao tempo restante. O encerramento e a limpeza de um processo interrompido podem acrescentar um breve período de finalização a esse orçamento; uma tentativa nova só começa depois que a anterior terminou.
+
+| Propriedade em `runtime.nlm` | Variável de ambiente | Padrão | Faixa aceita |
+| :--- | :--- | :--- | :--- |
+| `readTimeoutMs` | `NLM_READ_TIMEOUT_MS` | `120000` ms | `1` a `600000` ms |
+| `readMaxAttempts` | `NLM_READ_MAX_ATTEMPTS` | `3`, incluindo a primeira tentativa | `1` a `5` |
+| `readRetryDelayMs` | `NLM_READ_RETRY_DELAY_MS` | `1000` ms | `0` a `60000` ms |
+| `readRetryMaxDelayMs` | `NLM_READ_RETRY_MAX_DELAY_MS` | `10000` ms | `0` a `60000` ms |
+| `readTotalTimeoutMs` | `NLM_READ_TOTAL_TIMEOUT_MS` | `360000` ms | `1` a `1800000` ms |
+
+Os valores devem ser inteiros. O orçamento total precisa ser maior ou igual ao timeout por tentativa, e o atraso máximo precisa ser maior ou igual ao atraso inicial. As esperas crescem exponencialmente, com variação aleatória dentro do limite configurado para reduzir retentativas simultâneas.
+
+A precedência, para cada propriedade, é **valor explícito em `runtime.nlm` → variável de ambiente → padrão**. Configurações existentes recebem os novos padrões e aceitam as variáveis de ambiente mesmo sem incluir `runtime.nlm` ou placeholders. Valores explícitos inválidos causam erro de configuração.
+
+Para permitir até três minutos por tentativa e dez minutos por chamada, adicione ao seu `.env`:
+
+```dotenv
+NLM_READ_TIMEOUT_MS=180000
+NLM_READ_TOTAL_TIMEOUT_MS=600000
+```
+
+Esses valores funcionam em Bash, CMD e PowerShell, pois são lidos pelo projeto como configuração. Se essas propriedades já estiverem definidas explicitamente em `runtime.nlm`, ajuste-as ali ou remova os valores explícitos para usar o `.env`. O projeto não reescreve o arquivo do usuário.
+
+As retentativas tratam somente falhas transitórias reconhecidas: timeout, interrupções de rede, limite de requisições, indisponibilidade temporária do serviço e resposta de conteúdo vazio da CLI (`content: ""`, `char_count: 0`) em `source get`. Erros de autenticação, permissão, configuração, JSON inválido ou cancelamento encerram a leitura sem novas tentativas. O log informa a tentativa, o motivo, a espera e o orçamento restante. `readMaxAttempts=1` desativa as retentativas.
+
+Essa política não repete `source add`, `source rename` ou `source delete`. `UPLOAD_RETRIES` continua limitado aos uploads cujo processo comprovadamente não chegou a iniciar. Durante a indexação, o progresso distingue fontes processando (1), preparando (5), ausentes da listagem e com status desconhecido. O timeout identifica o título, ID e status das fontes pendentes. Essa informação não implica que o notebook esteja incorreto nem comprova a causa da demora remota. Uma listagem que falhou nunca é interpretada como um notebook vazio: a publicação preserva o journal e não usa a falta de resposta como autorização para criar ou remover fontes.
+
+**Há dois limites de tempo distintos.** `readTimeoutMs` controla o processo da CLI iniciado pela pipeline. Nas versões verificadas, **0.16.9 e 0.18.2**, o cliente HTTP interno do NLM usa **30 segundos** para as operações de conexão, leitura, escrita e obtenção de conexão do pool; esse valor não é um orçamento total da chamada HTTP. Aumentar `readTimeoutMs` não altera esse timeout interno. Consulte a [configuração HTTP da CLI 0.18.2](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/core/base.py#L656-L677), a [implementação na 0.16.9](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.16.9/src/notebooklm_tools/core/base.py#L654-L675) e os [tipos de timeout do HTTPX](https://www.python-httpx.org/advanced/timeouts/).
+
+`source list` não oferece `--timeout` nessas versões: veja suas opções na [0.16.9](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.16.9/src/notebooklm_tools/cli/commands/source.py#L20-L56) e na [0.18.2](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/cli/commands/source.py#L20-L56). A opção [`source add --wait-timeout`](https://github.com/jacob-bd/gemini-notebook-mcp-cli/blob/v0.18.2/src/notebooklm_tools/cli/commands/source.py#L59-L81), usada na espera pelo processamento de uma fonte, não altera o tempo de `source list`.
+
+A política de leitura pertence à pipeline. O comando manual `npm run nlm -- ...` continua encaminhando os argumentos à CLI, e o timeout dos probes de `npm run doctor` continua sendo configurado por `--probe-timeout-ms`.
 
 ### Propriedades Suportadas em Grupos e Repositórios
 
@@ -254,23 +439,33 @@ export default config;
 | `includeBranchInSourceName` | Grupo / Repo | Inclui o nome da branch no arquivo/fonte (ativado automaticamente se o mesmo repo aparecer mais de uma vez). |
 | `gitShallowClone` | Grupo / Repo | Executa `git clone --depth 1` para acelerar o clone inicial de repositórios grandes. |
 | `enableCodegraph` / `enableRepomix` / `enableUpload` | Grupo / Repo | Habilita ou desabilita etapas específicas granularmente. |
+| `integrations` | Defaults / Grupo / Repo | Ambiente, identidade do serviço, bases HTTP e configuração não secreta para o mapa de integrações. Consulte a seção abaixo. |
 
 ---
 
 ## Uso e Opções de Linha de Comando (CLI)
 
+O [guia de contexto inteligente](docs/intelligent-context.md) explica como preparar um segundo notebook, publicar os mesmos projetos e comparar a seleção manual e a descoberta local. `NOTEBOOK_QUERY_MODE=baseline` mantém o fluxo habitual. A publicação experimental depende de uma opção explícita.
+
 ### Atalhos via `npm`
 
 ```bash
 npm start          # Executa a pipeline completa
+npm run setup      # Prepara a configuração local e instala as ferramentas
+npm run doctor     # Diagnostica os executáveis das etapas habilitadas
+npm run nlm -- --version # Executa a CLI NLM selecionada pela pipeline
+npm run nlm:login   # Autentica a conta Google com a CLI selecionada
 npm run validate   # Valida .env, pipeline.config.ts e arquivos de perfil sem alterar nada
 npm run dry-run    # Executa extração local e simula ações no NotebookLM
 npm run force      # Ignora cache de commits e reprocessa tudo
-npm run typecheck  # Executa checagem estática TypeScript (caso tsc esteja instalado)
-npm test           # Executa testes locais com Git e uma CLI NotebookLM simulada
+npm run typecheck  # Verifica tipos em código, testes e configuração de exemplo
+npm run lint       # Analisa o código TypeScript com ESLint
+npm run format:check # Confere formatação sem alterar arquivos
 ```
 
-### Flags da CLI (`node pipeline.js [opcoes]`)
+### Flags da CLI (`node pipeline.ts [opcoes]`)
+
+Os comandos antigos `node pipeline.js`, `node setup.js` e `node tools/score-notebook-answers.js` continuam disponíveis por entradas de compatibilidade que carregam a implementação TypeScript. O wrapper Windows continua aceitando os mesmos argumentos.
 
 | Flag | Descrição |
 | :--- | :--- |
@@ -281,11 +476,13 @@ npm test           # Executa testes locais com Git e uma CLI NotebookLM simulada
 | `-b, --branch <branch>` | Sobrescreve temporariamente a branch de todos os repositórios filtrados. |
 | `--concurrency <n>` | Define quantos repositórios serão processados em paralelo. |
 | `--upload-concurrency <n>` | Define o limite máximo global de uploads simultâneos no NotebookLM. |
-| `--force` | Força o rebuild e upload mesmo sem novos commits. |
+| `--publication-target baseline` ou `--publication-target intelligent` | Restringe o plano aos projetos de NOTEBOOK_ID e escolhe o destino. Sem a opção, valem todos os destinos configurados. |
+| `--force` | Força o rebuild mesmo sem novos commits. Documentos remotos comprovadamente idênticos são reutilizados. |
+| `--recover-missing <ids>` | Autoriza a substituição dos IDs pendentes especificamente indicados, separados por vírgula, após conferência remota. Exige filtro `--repo` ou `--group` e publicação real. |
 | `--dry-run` | Gera e valida os arquivos localmente e descreve a publicação, sem acessar o NotebookLM nem gravar o estado incremental. |
 | `--validate-only` | Verifica o plano e o JSON dos perfis habilitados sem executar as ferramentas externas. Retorna código de erro se um perfil for inválido ou se a seleção estiver vazia. |
 | `--include-disabled` | Inclui grupos e repositórios marcados com `"enabled": false`. |
-| `--skip-git` | Não executa `git fetch/reset`; processa o código já presente em `repos/`. |
+| `--skip-git` | Pula `clone`, `fetch` e `reset`. Exige que a cópia local do projeto já exista em `repos/`. |
 | `--skip-codegraph` | Pula a geração e exportação do grafo de dependências. |
 | `--skip-repomix` | Pula a geração e divisão do arquivo Markdown do código-fonte. |
 | `--skip-upload` | Gera os artefatos localmente sem enviá-los ao NotebookLM. |
@@ -294,7 +491,46 @@ npm test           # Executa testes locais com Git e uma CLI NotebookLM simulada
 
 ---
 
+## Logs no Terminal
+
+Os logs usam cores automaticamente quando o destino é um terminal compatível. Data e hora ficam em tom discreto; os identificadores de projeto, as etapas e os cabeçalhos recebem destaque. Os rótulos continuam presentes para leitura sem cores.
+
+| Informação | Destaque |
+| :--- | :--- |
+| `INFO`, projeto e etapa | Ciano |
+| `AVISO`, `PARCIAL` e `SEM_ARQUIVOS` | Amarelo |
+| `ERRO` e estados `ERRO_*` | Vermelho |
+| `OK` e `LOCAL_OK` | Verde |
+| `PULADO` | Cinza |
+| `SIMULADO` | Ciano |
+
+Cada projeto emite uma linha `[RESULTADO]` ao terminar, com status, fontes, uploads, remoções, erros e duração. O resumo final mantém os detalhes por projeto e acrescenta totais por status. Se houver interrupção, informa separadamente os projetos que ficaram sem iniciar. Erros de configuração ou Git também aparecem com uma contagem de erros maior que zero.
+
+Informações e o resumo continuam em `stdout`; avisos e erros continuam em `stderr`. As cores são avaliadas por destino, de modo que redirecionar `stdout` não desativa o destaque de erros que ainda chegam ao terminal. Os arquivos `logs/pipeline_*.log` recebem as linhas sem os estilos adicionados pela pipeline, mantendo o mascaramento de segredos.
+
+O comportamento segue o [`styleText` nativo do Node](https://nodejs.org/download/release/v22.18.0/docs/api/util.html#utilstyletextformat-text-options): `NO_COLOR=1` ou `FORCE_COLOR=0` desativam as cores; `FORCE_COLOR=1` solicita cores também em consoles de IDE ou saídas redirecionadas. Use apenas uma dessas opções por execução para evitar configurações conflitantes. Não é necessário alterar `pipeline.config.ts`.
+
+Exemplo no PowerShell, caso a IDE não seja reconhecida como terminal:
+
+```powershell
+$env:FORCE_COLOR = '1'
+npm start
+Remove-Item Env:FORCE_COLOR
+```
+
+---
+
 ## Execução no Windows e Agendamento
+
+Para o NLM, prefira `npm run nlm -- login` no Git Bash, CMD ou PowerShell. Não é necessário editar o `PATH`. Se precisar chamar a instalação gerenciada diretamente, a sintaxe depende do terminal:
+
+| Terminal | Comando na pasta do projeto |
+| :--- | :--- |
+| Git Bash | `./.pipeline-tools/bin/nlm.exe login` |
+| CMD | `".\.pipeline-tools\bin\nlm.exe" login` |
+| PowerShell | `& ".\.pipeline-tools\bin\nlm.exe" login` |
+
+No Bash, um caminho Windows com barras invertidas sem aspas perde essas barras durante a interpretação do comando. Use barras `/`, como `"D:/Meu Projeto/.pipeline-tools/bin/nlm.exe" login`. No `.env`, prefira `NLM_BIN=D:/Meu Projeto/.pipeline-tools/bin/nlm.exe`; o wrapper trata o valor inteiro como o caminho do executável. Caminhos de unidade do Git Bash, como `/d/Meu Projeto/nlm.exe`, também são aceitos pela resolução de executáveis quando o Node está rodando no Windows.
 
 O script `run-pipeline.bat` detecta automaticamente seu próprio diretório (`%~dp0`), configura UTF-8 (`chcp 65001`) e repassa todos os argumentos para o `pipeline.js`:
 
@@ -310,22 +546,198 @@ run-pipeline.bat --no-pause
 
 ## Artefatos Gerados e Convenção de Nomes
 
-Para cada repositório processado, os seguintes arquivos são gerados dentro de `repos/<diretorio-local>/` e enviados ao NotebookLM:
+### Estado incremental e histórico em SQLite
 
-- **Código-fonte (Repomix)**:
-  - `<sourceName>.md` (quando cabe em uma única parte)
-  - `<sourceName>.1.md`, `<sourceName>.2.md`, ... (quando dividido pelo limite de bytes/palavras)
-- **Grafo de Dependências (Codegraph)**:
-  - `<sourceName>-graph.txt` (quando cabe em uma única parte)
-  - `<sourceName>-graph-1.txt`, `<sourceName>-graph-2.txt`, ... (quando dividido)
+O [armazenamento local em SQLite](docs/workflow-storage.md) é opcional por diretório. Ele preserva as reservas de consulta e sustenta o [ciclo durável de agentes](docs/workflow-lifecycle.md): a demanda e a tentativa são salvas antes do despacho, especialistas usam contexto e resultados por referência, e o serviço valida a próxima etapa. A raiz recupera o andamento pelo workflow_id, com revisão, resumo e pendências. O modo legado por arquivos continua ativo até a migração; uma execução já durável não muda de modo após falha. Com os processos parados e uma cópia de segurança, execute na raiz do checkout atualizado
 
-> **Nota:** Quando o mesmo repositório é configurado em múltiplas branches, `<sourceName>` passa a incluir o sufixo da branch (ex.: `servico-pagamentos-release-2.0.md`), garantindo que as fontes não se sobrescrevam no NotebookLM.
+```sh
+node tools/workflow-storage.ts migrate
+node tools/workflow-storage.ts status
+```
 
-Os clones gerenciados usam uma pasta derivada da identidade do repositório e da branch. A primeira execução migra a pasta antiga se ela pertencer a uma única tarefa e tiver o `origin` esperado.
+Reinicie o servidor `workflow-contract` após a migração e habilite as ferramentas indicadas por perfil. A migração também atualiza o schema 1 para 2 com backup. Os guias cobrem retomada, vínculo dos helpers, bases externas, métricas e limpeza. Os arquivos de entrada, anexos e relatórios continuam necessários; G11 preserva a apresentação integral ao desenvolvedor.
 
-Os títulos publicados recebem um sufixo `--sync-…` para identificar cada envio e retomar falhas sem reenviar partes já confirmadas. No primeiro envio, as fontes com nomes legados que correspondam a uma única tarefa podem ser substituídas. O notebook precisa ter espaço para receber o novo lote enquanto as fontes anteriores ainda estão presentes.
+### Fontes publicadas
+
+Cada tarefa gera uma fonte `<sourceName>.md` com as seções de integrações, código, grafo e índice aplicáveis. Se o próximo registro ultrapassar o limite efetivo de palavras ou bytes, a pipeline abre outra parte. Nesse caso, os nomes passam a ser `<sourceName>-parte-a.md`, `<sourceName>-parte-b.md` e assim por diante, com `-parte-aa` depois de `-parte-z`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
+
+O código cita repositório, snapshot, caminho e linhas físicas como `L000003`. Snapshots Git incluem commit completo, árvore e links permanentes para repositórios do GitHub. Um snapshot local identifica os bytes congelados e omite a associação a commit. Linhas vazias e indentação são preservadas. O manifesto registra BOM, padrão de newline, quantidade de linhas e SHA-256 dos arquivos incluídos. Uma linha dividida mantém o número original e os offsets de continuação em unidades UTF-16.
+
+O grafo identifica definições e relações com as limitações do analisador. A linha de definição localiza o símbolo. A linha exata de chamada fica indisponível no grafo e a confiança permanece um escore do analisador. Um destino sintético de chamada dinâmica registra uma lacuna de resolução. O índice interno associa caminhos, símbolos e linhas a IDs de evidência e registra exclusões conhecidas. Quando o Repomix apenas omite um arquivo, o índice registra `not_exported_by_repomix`.
+
+Para reduzir a repetição em grafos com muitas relações, defina `graphFormat: 'compact'` em `defaults`, no grupo ou em um repositório de `pipeline.config.ts`. O valor mais específico prevalece. Essa opção funciona tanto em fontes consolidadas quanto no contexto do modo híbrido. Sem CodeGraph a opção não tem efeito.
+
+Cada parte que contém relações traz as definições completas dos símbolos que usa. Por exemplo, `S8 Pedido.salvar vendas/Pedido.ts L42` remete ao símbolo `S8` da mesma parte. A definição registra o caminho completo. As relações ficam agrupadas pela origem e mantêm os atributos do analisador, inclusive `target: null` quando o destino é desconhecido. Símbolos isolados, código, integrações e índice continuam disponíveis. A relação e as definições necessárias precisam caber juntas. Se excederem o limite de uma parte vazia, a geração falha sem cortar o registro.
+
+Para comparar os formatos, gere a mesma revisão com `--skip-upload` e confira a contagem de documentos, palavras e bytes no log. O manifesto compacto identifica `packaging.graphFormat` como `compact-v1`. Alterar o formato com o grafo habilitado cria uma nova geração. A economia depende de quantas relações reutilizam cada símbolo. Antes de expandir o uso, compare citações e respostas com o [roteiro de avaliação](eval/README.md).
+
+Arquivos selecionados precisam ser UTF-8. Divergência de conteúdo ou falha de decodificação bloqueia o lote e preserva as fontes anteriores. Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
+
+Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O log informa os caminhos, a quantidade de documentos, os limites efetivos e o tamanho de cada parte com o envelope de transporte. Use `npm start -- --skip-upload` para inspecionar a geração no disco sem acessar o NotebookLM. Os `.md` de execuções antigas que ainda estiverem dentro dos clones são arquivos legados. O manifesto fica no disco e associa as evidências e os hashes aos Markdown enviados.
+
+`EMPTY_CODE_COVERAGE` indica que o Repomix selecionou zero arquivos ou que o manifesto apresenta cobertura de código ausente ou inconsistente. A pipeline interrompe a publicação, preserva as fontes anteriores e mantém `.pipeline-state.json`. Ao ajustar a seleção, mantenha esse arquivo para que a próxima execução use o histórico incremental e reavalie o fingerprint.
+
+| Configuração herdável | Padrão | Efeito |
+| :--- | :--- | :--- |
+| `limits` | Margens seguras da configuração | Código usa `rmMaxBytes` e `rmMaxWords`, grafo usa `dbMaxBytes` e `dbMaxWords`, e o modo combinado usa o menor teto de cada unidade. Os tetos cobrem o documento inteiro e o envelope de transporte. |
+| `moduleRoots` | `[]` | Define títulos internos de código. Se várias raízes corresponderem ao arquivo, vale a mais específica. |
+| `graphFormat` | `'expanded'` | `'expanded'` repete os símbolos nas relações. `'compact'` reutiliza definições dentro de cada parte. |
+| `targetSourceWords` | Campo legado | Configurações antigas são aceitas com um aviso por execução. A divisão usa os tetos de `limits`. |
+| `notebookSourceLimit` | `50` | Capacidade de planejamento. Ajuste ao limite real da conta e use o mesmo valor para todas as tarefas daquele notebook. |
+
+Os limites são herdados por campo. A configuração do repositório prevalece sobre a do grupo, depois vêm `defaults` e os limites seguros. Continuam valendo os tetos físicos de 200 MB e 500.000 palavras.
+
+Perfis Repomix personalizados devem manter a verificação de segurança habilitada e omitir `input.processors` ou deixá-lo vazio. Desabilite compressão, remoção de comentários ou linhas vazias, numeração pelo Repomix e truncamento de Base64. A pipeline controla estilo JSON, caminho de saída e caminhos relativos ao alvo. Padrões `directoryStructureOnly` ficam sem corpo.
+
+### Publicação e migração
+
+A migração para TypeScript mantém o estado na versão 2 e a leitura de manifestos nas versões 1 e 2. Os nomes das fontes, a consolidação e os limites de divisão permanecem iguais. Como os módulos do gerador participam do fingerprint, a primeira execução após essa atualização produz uma nova identidade de geração e pode republicar projetos sem mudanças no repositório de origem. Preserve `.pipeline-state.json` e `repos/.artifacts/`: pendências anteriores são retomadas ou reconciliadas pelas mesmas regras de propriedade antes da nova publicação. Depois dessa atualização, o comportamento incremental volta a reutilizar gerações sem alterações.
+
+O estado separa `artifactKey`, `displayTitle`, `localPath` e o `sourceId` remoto. O arquivo de staging já tem o basename limpo. Um marcador textual no corpo registra a operação, a tarefa, o artefato, o snapshot, a geração e o digest. O digest canônico cobre o documento sem esse envelope de transporte. A pipeline localiza, renomeia e confirma o conteúdo de cada fonte pelo ID.
+
+Executar `npm start` novamente reconcilia as fontes remotas antes de criar novos uploads. Quando tarefa, artefato, snapshot, geração e digest correspondem ao marcador, a fonte existente é reutilizada. Isso também recupera fontes do projeto quando o registro local de publicação não está disponível. O título, sozinho, não comprova propriedade: uma fonte homônima sem identidade comprovada é preservada e bloqueia uma nova criação com o mesmo título quando não há uma fonte gerenciada reutilizável.
+
+Uma geração local já concluída continua usando o manifesto e os artefatos em cache, mas verifica as fontes no notebook antes de retornar `PULADO`. A verificação pode reparar duplicatas comprovadas sem executar novamente os geradores. Se o lote já estava pronto e não houve mutação ou nova espera, reutiliza a prova de identidade obtida na mesma tentativa, sem buscar o mesmo conteúdo remoto duas vezes. O parser do marcador aceita as quebras de linha e os blocos de texto devolvidos pela CLI, preservando a validação de todos os campos da identidade.
+
+As cópias redundantes e as gerações anteriores comprovadas são removidas depois que o lote alvo está pronto e verificado. Além da recuperação de uploads pendentes terminalmente falhos descrita abaixo, se faltar capacidade para a substituição, o pipeline só pode antecipar a remoção de cópias estritamente equivalentes: mesmo proprietário, artefato, snapshot, geração e digest, com uma cópia pronta preservada e reconferida antes de cada exclusão. Se essa redução ainda não permitir o novo lote, nenhuma exclusão antecipada é feita. Versões distintas não são tratadas como duplicatas apenas por compartilharem o nome. A publicação continua sem transação remota; uma atualização real pode mostrar a versão antiga e a nova temporariamente até a confirmação do lote.
+
+Um estado `PARCIAL` conserva intenções e IDs. Com ID conhecido, a próxima execução retoma indexação, título ou verificação. O orçamento de espera pela indexação é de 10 minutos por tentativa de confirmação do lote, medido pelo relógio monotônico. IDs não visíveis têm uma janela de 60 segundos a partir da primeira observação da ausência nesta tentativa; uma pendência que já registrou ausência é conferida novamente e interrompida sem esperar outro ciclo de 10 minutos. Não se inicia outra listagem se restarem menos de 10 segundos úteis. O estado `visibility_timeout` e `firstMissingAt` distinguem ausência de processamento, sem usar data de upload como prazo. O timestamp original do upload continua preservado no journal. A listagem durante a espera recebe o menor orçamento entre o prazo restante de indexação e a política de leitura. A espera começa em 5 segundos, dobra sem mudança até 30 segundos e volta a 5 quando houver progresso. O log informa quantidade pronta, prazo restante e títulos/IDs em falha terminal. O encerramento de subprocessos e operações fora da espera ainda podem acrescentar tempo. Para IDs pendentes conhecidos que ainda não estão prontos, a leitura do marcador é adiada até a prontidão; a confirmação do conteúdo continua obrigatória antes de remover versões anteriores. Se o retorno da criação foi perdido, a pipeline só adota um ID novo em relação ao baseline quando o marcador corresponde de forma inequívoca. Se várias fontes tiverem exatamente o mesmo marcador de operação, uma cópia pronta é escolhida de forma determinística e as redundantes só são limpas após confirmar o lote. Falha de leitura ou ausência de uma cópia pronta entre múltiplos resultados mantém a pendência sem repetir o upload. Uma criação indeterminada pode exigir inspeção do estado e das fontes remotas antes que o lote avance. A limpeza usa a lista durável de IDs e confirma a ausência dos antigos.
+
+**Recuperação de IDs ausentes:** uma listagem sem um ID não comprova exclusão. Primeiro a reconciliação procura fontes equivalentes com marcador válido. Se o ID continuar ausente, o lote permanece PARCIAL e o log informa os IDs e o procedimento. Confira a instância, o perfil NLM e a listagem local antes de autorizar a substituição. Não apague o journal, não use --force como recuperação e não exclua fontes manualmente.
+
+```sh
+npm run --silent nlm -- --version
+npm run --silent nlm -- source list "ID_DO_NOTEBOOK" --json
+npm start -- --repo nome-do-repositorio --recover-missing ID_PENDENTE_1,ID_PENDENTE_2
+```
+
+Use somente os IDs efetivamente ausentes identificados no journal/log e o filtro correspondente. A autorização é pontual: o pipeline recusa IDs desconhecidos, ambíguos, ativos ou fora do filtro. A recuperação confere recibo/identidade e digest local quando disponível, refaz a listagem, consulta o ID diretamente e exige resposta fulltext válida sem metadados/conteúdo, não um erro de leitura, e refaz a listagem antes de substituir. Títulos sem marcador não autorizam adoção. Uma resposta vazia continua inconclusiva; a opção explícita aceita o risco residual de reaparecimento posterior. Nenhuma exclusão é realizada por ausência. A intenção anterior fica em `unresolvedUploads` no estado v2, mesmo após confirmar a nova geração. Se a fonte reaparecer, somente prova atual do marcador permite reutilização/limpeza. Se a recuperação for registrada e a execução interrompida antes do upload, retome sem repetir a autorização já consumida. O status OK se refere à geração atual confirmada; o log informa recibos antigos ainda não observáveis. A espera continua exclusiva por notebook para proteger capacidade e limpeza, mas não repete o prazo integral para IDs ausentes.
+
+**Recuperação de status 3:** em uma nova tentativa, somente um upload pendente com recibo de criação válido, ID exclusivo que não pertence ao baseline, às fontes ativas ou às adotadas, identidade correspondente ao manifesto e status 3 confirmado em listagem atualizada pode ser descartado antes da substituição. O título também deve corresponder. O corpo de um documento terminal pode estar indisponível; nesse caso a autoridade para o descarte é o recibo durável de criação, não o título. Registra-se `retiring_failed` antes de excluir e confirma-se a ausência antes de liberar nova criação. Uma interrupção mantém o recibo para retomada. Fontes ativas, IDs indeterminados, erros de transporte, ausência sem intenção de descarte e status desconhecido não autorizam exclusão. A substituição de um upload com falha é limitada a uma por artefato por tentativa; se falhar novamente, permanece `PARCIAL` para investigação. A limpeza de fontes anteriores só ocorre após confirmação do lote novo.
+
+Se uma pendência antiga tiver um manifesto com cobertura de código vazia, a execução falha e registra o identificador da geração e o caminho do manifesto. As fontes remotas e o estado incremental, incluindo a geração ativa, a pendência, as intenções e seus IDs, ficam preservados para investigação.
+
+A migração de fontes fragmentadas usa os IDs gerenciados em `.pipeline-state.json`. Mantenha esse arquivo e os manifestos antigos para a retomada. Uma geração pendente válida que parou por capacidade antes do primeiro upload pode dar lugar à geração consolidada. Com o manifesto anterior disponível, uploads já iniciados normalmente são retomados antes da nova geração. Se a pendência anterior contém falha terminal registrada ou IDs ausentes explicitamente autorizados, todos os IDs são conhecidos, não há limpeza iniciada e a identidade do manifesto anterior é válida, a geração atual pode substituí-la após reconciliar os IDs restantes, evitando reenviar artefatos obsoletos.
+
+Se o diretório ou manifesto anterior desapareceu, uma nova geração válida pode substituir a pendência quando todos os uploads iniciados têm IDs conhecidos e ainda não existe registro de limpeza. A pipeline valida a identidade de cada intenção, lista o notebook e confere o marcador completo de cada ID ainda presente. IDs ausentes seguem a mesma política de recuperação explícita e preservação de recibos, mesmo sem manifesto anterior; uma correspondência exata de marcador permite reconciliação sem novo upload obsoleto. Falha de leitura ou marcador divergente interrompe a recuperação e preserva o estado anterior. Títulos iguais não comprovam propriedade.
+
+Após essa conferência, a pipeline grava atomicamente a nova pendência, mantém as fontes ativas e transfere os IDs comprovados para o campo `legacyOwnedIds`, que também conserva IDs gerenciados de gerações anteriores. O lote novo segue o mesmo controle de capacidade, prontidão e conteúdo; só depois da confirmação suas fontes anteriores são removidas. Esses IDs continuam registrados se faltar capacidade ou se a execução for interrompida, inclusive quando outra geração substituir uma pendência sem novos uploads. O log informa quantos IDs foram comprovados e quantos estavam ausentes.
+
+A pipeline também reconhece o namespace legado completo `--sync-<owner>-<UUID>` emitido para a tarefa. Fontes manuais, inclusive homônimas, são preservadas. O pico de capacidade soma todas as fontes já existentes no notebook e as partes novas ainda a enviar. Os IDs antigos são removidos depois da confirmação do lote novo.
+
+A fixture de 12 perguntas, o protocolo de comparação e o comando para pontuar citações de respostas JSON/JSONL estão no [guia de avaliação](eval/README.md).
 
 O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e o cabeçalho é restrito à origem configurada. Redirecionamentos HTTP são desabilitados quando esse token é usado. As credenciais do NotebookLM fornecidas em variáveis `NLM_*` ou `NOTEBOOKLM_*` são encaminhadas à CLI `nlm`.
+
+---
+
+## Integrações entre Projetos
+
+O mapa é habilitado por padrão quando há seleção de código (`enableRepomix`). Ele usa TypeScript Compiler API, CST Java, AST YAML/JSON e análise XML com namespaces para coletar fatos sem executar as aplicações. A reconciliação ocorre somente entre projetos do mesmo `notebookId` e `integrations.environment`. A relação publicada inclui regra de resolução, configuração utilizada e evidências literais das pontas: repositório, snapshot, commit quando disponível, arquivo, linhas físicas e hash original.
+
+### Ordem de execução e concorrência
+
+Para dez repositórios com `concurrency: 4`, a pipeline primeiro sincroniza os dez, usando até quatro operações Git simultâneas. Depois prepara os fatos locais dos dez com o mesmo limite de concorrência. A reconciliação global recebe todo o conjunto preparado antes de gerar os documentos finais e publicar. Assim, uma chamada encontrada no último repositório pode aparecer também no artefato do primeiro, com as evidências e revisões correspondentes.
+
+```bash
+npm start -- --concurrency 4
+```
+
+Os logs identificam as quatro fases e suas conclusões. A mensagem `[INTEGRAÇÕES LOCAIS] Descoberta executada no snapshot selecionado` registra a nova extração de cada projeto; o resumo de relações globais aparece após concluir a preparação do conjunto. O limite de concorrência controla quantos projetos trabalham ao mesmo tempo dentro de cada fase.
+
+As referências Git são fixadas individualmente na fase de sincronização e utilizadas na preparação posterior. Isso registra quais revisões foram analisadas; não representa uma transação Git simultânea entre origens independentes. Com `--skip-git`, os snapshots registram os arquivos locais capturados na preparação.
+
+Filtros como `--repo` e `--group` definem os participantes da execução. Projetos habilitados do mesmo notebook e ambiente que ficaram fora do filtro são registrados como indisponíveis nesse conjunto. Para analisar as integrações dos dez projetos juntos, selecione os dez numa única execução e use `--concurrency 4` para limitar o trabalho paralelo. Catálogos de notebooks ou ambientes inteiramente fora da seleção permanecem intactos.
+
+### Configuração
+
+O objeto `integrations` herda valores de `defaults`, grupo e repositório, nessa ordem. Propriedades e campos RabbitMQ são combinados por chave; `httpBaseUrls` é substituído pela lista mais específica.
+
+| Campo | Padrão | Uso |
+| :--- | :--- | :--- |
+| `enabled` | `true` | Desabilite com `false` para publicar somente código/grafo/índice. |
+| `environment` | `'default'` | Um perfil explícito por tarefa, por exemplo `'homolog'`. Separa conjuntos e seleciona configurações de ambiente suportadas. Não significa ambiente de produção descoberto. |
+| `serviceId` | Slug do repositório | Identidade lógica para clientes como Feign; informe o nome efetivamente usado pelo código. |
+| `httpBaseUrls` | `[]` | Origens/prefixos públicos atribuídos ao serviço, sem credenciais, query ou fragmento. Em HTTP, o prefixo é retirado antes de comparar a rota. Em SOAP, identifica o projeto provedor antes de comparar endereço e assinatura da operação. |
+| `properties` | `{}` | Overrides explícitos de propriedades não secretas usadas pelos extratores. Valores dinâmicos não resolvidos permanecem lacunas. |
+| `rabbitmq.broker` | `null` | Identidade comum do broker, quando não comprovada pela configuração selecionada. Não abre conexão com RabbitMQ. |
+| `rabbitmq.virtualHost` | `null` | Virtual host explícito. Ausência não é assumida como `'/'`. |
+
+Exemplo de fragmentos para integrar à configuração existente:
+
+```typescript
+// defaults ou grupo dos projetos que compartilham o ambiente:
+integrations: {
+    enabled: true,
+    environment: 'homolog',
+    rabbitmq: { broker: 'rabbit-soma-homolog', virtualHost: '/soma' },
+},
+
+// overrides do repositório que expõe a API:
+integrations: {
+    serviceId: 'orders-api',
+    httpBaseUrls: ['https://api.example.invalid/orders-service'],
+},
+```
+
+Nesse exemplo, `https://api.example.invalid/orders-service/orders` pode corresponder ao endpoint `/orders` daquele serviço se método e restrições forem compatíveis. Caminhos iguais em projetos distintos, sozinhos, não comprovam uma integração. Bases relativas, gateways com reescrita não declarada e identidades ambíguas ficam sem resolução afirmativa. Os aliases configurados manualmente aparecem como configuração explícita; não recebem linhas fictícias de um arquivo de aplicação.
+
+O extrator lê somente arquivos autorizados pelo Repomix. Para aproveitar contratos e configuração, inclua explicitamente os arquivos relevantes no perfil: `application*.yml`, `.properties`, `angular.json`, ambientes Angular e contratos OpenAPI/AsyncAPI/WSDL, conforme o projeto. Os perfis de backend Spring Boot e EJB fornecidos incluem `**/*.wsdl`; perfis personalizados precisam incluir seus próprios contratos. Mantenha as verificações de segurança e exclusões de segredos. O extrator não usa variáveis do computador para preencher silenciosamente placeholders da aplicação, não busca referências remotas e não executa SpEL. O `pipeline.config.ts` continua com sua interpolação de configuração já existente.
+
+### Cobertura e significado das relações
+
+| Entrada | Cobertura implementada | Limitações explícitas |
+| :--- | :--- | :--- |
+| Angular/TypeScript | `HttpClient` com importação/tipo comprovado, injeção por construtor ou `inject`, constantes e substituições de ambiente Angular selecionadas. | Wrappers sem tipo comprovado, valores reatribuídos e configurações ausentes não recebem destino confirmado. |
+| Spring HTTP | Mappings de classe/método, Feign e chamadas identificáveis de `RestTemplate`; método, rota e restrições declaradas. | WebClient, Kotlin, reflexão, mappings herdados e expressões não suportadas são lacunas; não há execução do contexto Spring. |
+| Spring AMQP | Publicações, filas, exchanges, bindings e listeners; reconciliação `direct`, `topic`, `fanout` e exchange padrão. | Exige broker/vhost conhecidos. `headers`, topologia dinâmica e factories customizadas não são tratados como rotas comprovadas. |
+| OpenAPI/AsyncAPI | Declarações de interfaces/operações, referências locais e configuração compatível. | A base permanece `contract`: contrato não comprova implementação, publicação de mensagem nem execução remota. |
+| Spring-WS | Endpoints com `@PayloadRoot`/`@SoapAction` e chamadas identificáveis de `WebServiceTemplate`/`WebServiceOperations`, com URL e callback de ação comprovados. | URI padrão, wrappers e callbacks dinâmicos exigem evidência adicional; expressões não resolvidas permanecem lacunas. |
+| JAX-WS legado e Jakarta | Metadados `javax`/`jakarta` de `@WebService`, `@WebMethod`, wrappers e bindings; interfaces são contratos e classes concretas são código. Chamadas tipadas à interface selecionada conservam a evidência da invocação. | O endereço do cliente exige configuração direta de `BindingProvider` imediatamente antes da chamada. A presença de um cliente gerado, de `wsdlLocation` ou de um nome de método não comprova uma chamada. |
+| Clientes SOAP legados dinâmicos | Chamadas SAAJ `SOAPConnection.call` conservam o endereço comprovado; Axis/CXF/JAX-RPC/Dispatch reconhecidos recebem diagnóstico explícito. | Payloads, callbacks, reflexão e contratos dinâmicos não são adivinhados. Esses casos ficam sem resolução afirmativa quando falta evidência da operação. |
+| SOAP sobre HTTP | Chamadas HTTP selecionadas com `SOAPAction` e `text/xml`, ou `application/soap+xml` com parâmetro `action`, preservando URL, headers e linhas originais. | XML genérico não é classificado como SOAP. Ações conflitantes, opções dinâmicas e métodos não suportados ficam sem resolução afirmativa. |
+| WSDL 1.1 | Bindings SOAP 1.1/1.2, endereço de porta, operação, ação, serviço, portType e QName de entrada `document/literal` com uma parte `element`. | Contratos têm base `contract`. Referências importadas, DTD, WSDL 2.0, RPC/encoded e payloads não suportados são lacunas explícitas; não há busca remota nem execução de entidades. |
+
+`resolved` significa correspondência estática dentro do escopo analisado. `ambiguous` indica candidatos conflitantes; `unresolved`, evidência insuficiente; `unsupported`, uma regra ou construção ainda não suportada. Uma rota RabbitMQ representa destino potencial. Consumidores da mesma fila podem competir; não se afirma que todos receberam uma mensagem. O código original e suas coordenadas continuam disponíveis para o modelo conferir cada conclusão.
+
+### SOAP e serviços legados
+
+Para atribuir um endpoint SOAP ao projeto provedor, configure sua base pública. Exemplo no repositório que oferece o serviço:
+
+```typescript
+integrations: {
+    serviceId: 'legacy-orders',
+    httpBaseUrls: ['https://legacy.example.invalid/services/orders'],
+},
+```
+
+A correspondência exige uma ação SOAP, um QName de payload ou a combinação de operação e QName de portType. QNames com o mesmo nome local e namespaces diferentes são identidades diferentes; prefixos XML não definem a identidade. Campos conhecidos que se contradizem, como ação, versão SOAP ou endereço, impedem uma resolução afirmativa. Nomes de métodos semelhantes não ligam projetos automaticamente.
+
+Um WSDL copiado em um cliente não transforma esse cliente no provedor. Quando endereço e assinatura correspondem a um provedor explicitamente configurado, a relação pode apontar a um contrato declarado, mantendo essa distinção. Se o contrato também corresponde a um handler selecionado, suas evidências corroboram o código — por exemplo, ligando `SOAPAction` ao `@PayloadRoot` por meio do QName do elemento de entrada.
+
+As regras seguem os conceitos de [binding, operação e endereço do WSDL 1.1](https://www.w3.org/TR/wsdl.html), dos [mappings de Spring-WS](https://docs.spring.io/spring-ws/docs/current/reference/html/) e dos [metadados Jakarta XML Web Services](https://jakarta.ee/specifications/xml-web-services/4.0/jakarta-xml-ws-spec-4.0). Tecnologias legadas fora dos padrões reconhecidos, como integrações JMS, EJB remoto, JNDI ou mainframe específicas da aplicação, continuam exigindo extratores próprios; a ausência de uma relação não comprova ausência de integração.
+
+### Atualizações, cache e publicação parcial
+
+Cada execução refaz a descoberta de integrações dos projetos habilitados e selecionados, mesmo quando os clones já existem e o commit não mudou. A pipeline captura o snapshot, aplica novamente a seleção e a verificação de segurança do Repomix, executa os extratores e reconcilia o conjunto antes de decidir se pode reutilizar a geração. `--skip-git` também refaz a análise, usando as cópias locais disponíveis; ele apenas dispensa a sincronização Git.
+
+O cache de fatos de versões anteriores, em `repos/.integration-cache/`, deixou de ser consultado. Clones, estado de publicação e artefatos canônicos continuam reaproveitáveis. Quando fatos, projeções e demais entradas permanecem iguais e as fontes remotas já estão reconciliadas, não há novo upload nem remoção de fontes. A verificação remota continua podendo reparar fontes ausentes ou duplicatas comprovadas. Mudar somente B pode atualizar o artefato de A quando a relação de A depende de B. A descoberta consome novamente processamento local de seleção e análise; `concurrency` continua limitando esse trabalho.
+
+O fingerprint do gerador conserva os módulos que podem alterar os artefatos, excluindo módulos exclusivos de publicação, persistência e logs. A versão NLM é diagnosticada separadamente e não participa da identidade dos artefatos. A mudança desta política pode invalidar uma vez gerações anteriores; preserve o journal. Configurações, versões das ferramentas geradoras e dependências continuam participando da identidade da geração. Ao atualizar um extrator, o próximo `npm start` usa suas regras atuais e pode gerar artefatos com novos achados mesmo com os mesmos commits dos repositórios. Não é necessário `--force` para reconhecer essa evolução. A identidade dos artefatos é determinística e não inclui o horário da execução.
+
+O catálogo fica em `repos/.integrations/<conjunto>/catalog.json` e o recibo local da publicação em `publication.json`. Esses JSON não são enviados ao notebook. As integrações entram no Markdown do próprio projeto e contam nos mesmos limites de palavras, bytes e transporte. Não há fonte adicional por protocolo, diretório ou integração.
+
+A confirmação e a recuperação continuam organizadas por projeto, com retomada de pendências e preservação das fontes antigas até confirmar as novas. As fontes podem ficar visíveis progressivamente durante o envio; não existe transação remota envolvendo todos os projetos. O recibo só marca `complete: true` quando todas as publicações participantes estão confirmadas e nenhum projeto do conjunto ficou indisponível. Execuções filtradas, projetos com análise desabilitada, falhas de preparação e `--skip-upload` mantêm esse recibo parcial ou local. Consulte o estado e os logs antes de concluir que todas as revisões referenciadas já chegaram ao notebook.
+
+Se a sincronização de um projeto falhar, a pipeline registra a falha e preserva as fontes anteriores desse projeto. Os demais podem concluir com cobertura explicitamente parcial. Uma cópia antiga do projeto que falhou não é usada para declarar que a sincronização foi concluída. Falhas e interrupções ficam visíveis nos resultados por projeto e no recibo do conjunto.
+
+Depois de atualizar, execute `npm ci` para instalar os parsers fixados. A nova identidade do gerador pode republicar uma vez as fontes existentes. Preserve `.pipeline-state.json` e `repos/.artifacts/` para retomada. Para inspecionar o resultado antes de publicar:
+
+```bash
+npm start -- --skip-upload
+```
+
+O [roteiro de avaliação de integrações](eval/integrations/README.md) separa testes determinísticos da extração/empacotamento das perguntas que precisam ser aplicadas ao Gemini. Este mapa melhora as evidências disponíveis; não garante acerto universal do LLM nem comprova comportamento observado em produção.
 
 ---
 
@@ -337,7 +749,35 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 4. **Ajuste as concorrências com equilíbrio**:
    - Use `PIPELINE_CONCURRENCY` entre `2` e `4` para não esgotar memória RAM durante execuções simultâneas do `repomix` e `codegraph`.
    - Use `UPLOAD_CONCURRENCY` entre `3` e `6` para acelerar envios de múltiplos arquivos sem provocar *rate limit* (`HTTP 429`) na API do NotebookLM.
-5. **Segmente domínios grandes em múltiplos Notebooks**: O NotebookLM possui limite de quantidade de fontes por notebook (50 no plano gratuito / 300 no Plus). Use `notebookId` por grupo no `pipeline.config.ts` para distribuir sistemas muito extensos.
+5. **Distribua repositórios grandes entre notebooks**. Use `notebookId` por grupo e ajuste `notebookSourceLimit` à capacidade da conta.
+
+---
+
+## Implementação de correções aprovadas
+
+Após a revisão humana da resposta, “Implemente A03” ativa validação, resolução das fontes, checkout independente, implementação, testes e revisão. Configure `IMPLEMENTATION_ROOT` conforme o [guia de implementação](docs/implementation.md). O PR exige autorização própria. Mantenha alterações de desenvolvimento fora de `repos/`, pois a sincronização pode redefinir os clones.
+
+## Desenvolvimento e Validação
+
+Instale as ferramentas de desenvolvimento com `npm ci`. O lockfile fixa as versões de TypeScript, tipos do Node, ESLint e Prettier. Os adaptadores de produção continuam usando módulos nativos do Node e as CLIs externas instaladas pelo setup.
+
+```bash
+npm run typecheck
+npm run lint
+npm run format:check
+npm run test:workflow-coverage
+
+# Exemplo de regressão focal de publicação e recuperação
+node --test test/publication.test.ts test/pending-recovery.test.ts
+```
+
+O job `workflow-contract (100%)` roda em cada push e pull request com Node 24.15.0. Use essa versão para reproduzir a medição do V8. Cada arquivo precisa atingir **100% de linhas, funções e ramificações**. O CI compara as contagens inteiras, sem arredondamento. Uma única linha, função ou ramificação sem cobertura já reprova o job, assim como um módulo ausente do relatório.
+
+O comando inclui automaticamente `tools/workflow-*.ts` e cobre também `src/infrastructure/persistence/workflow-db.ts`, `tools/agent-communication.ts`, `tools/compare-agent-evals.ts` e `tools/discovery-receipt.ts`. Ao extrair lógica do MCP para outro caminho, inclua o módulo em `sharedModules` em [test/coverage-workflow.ts](test/coverage-workflow.ts). O relatório mede execução de código com testes locais e integrações simuladas. A homologação no host continua separada.
+
+Escolha localmente os testes afetados pela mudança. A validação ampla roda no GitHub Actions: checagem de tipos, lint, formatação e a suíte completa em Windows e Linux com Node 22.18 e 24. A integração instala a versão real do Repomix 1.19.0 e usa uma CLI NotebookLM simulada; não publica fontes em uma conta real. Os testes de terminal executam Bash no Linux e Git Bash e CMD no Windows, incluindo caminhos com espaços e acentos, argumentos, ambiente UTF-8 e códigos de término. `npm test` é o comando da suíte utilizado pelo CI.
+
+Dados externos entram como `unknown` e são validados antes de se tornarem contratos internos. O compilador verifica também acessos possivelmente ausentes e propriedades opcionais. Novos módulos devem usar imports ESM com extensão `.ts` e somente sintaxe TypeScript apagável, compatível com o runtime nativo. Fixtures JavaScript em `eval/fixtures/` representam o código analisado e continuam nesse formato.
 
 ---
 
@@ -345,11 +785,38 @@ O `GIT_TOKEN` é disponibilizado apenas ao Git nas operações de rede HTTP(S) e
 
 - **Erro `Arquivo de configuracao nao encontrado: .../pipeline.config.ts`**:
   - Copie `pipeline.config.example.ts` para `pipeline.config.ts` (o arquivo é ignorado pelo Git para manter suas configurações locais isoladas).
-- **Erro `Comando 'nlm' nao encontrado no PATH`**:
-  - Certifique-se de que a CLI do NotebookLM está instalada globalmente e autenticada, ou informe o caminho absoluto na variável `NLM_BIN` do `.env`.
+- **Executável `nlm` ausente ou incompatível**. Execute `npm run setup` ou aponte `NLM_BIN` para um executável já instalado. Rode `npm run doctor` para conferir a interface selecionada.
+- **`command not found` no Git Bash ao colar um caminho Windows**. Use `npm run nlm -- login`. O `PATH` e a sintaxe manual do terminal não são necessários para a instalação gerenciada.
+- **`WinError 123` com `$(cygpath ...)` no caminho**. O valor é texto de shell que chegou literalmente à CLI. O projeto reconhece esse formato na variável legada e usa o diretório local com um aviso. Configure `NLM_DATA_DIR=.pipeline-runtime/notebooklm` no `.env` para tornar a escolha explícita e execute `npm run doctor`.
+- **Permissão de escrita negada no diretório NLM**. Configure `NLM_DATA_DIR` para um diretório gravável. O caminho relativo padrão acompanha o volume do projeto e não exige escrita no perfil de usuário do sistema. O doctor apresenta o diretório efetivo e identifica a falha antes de executar ou reinstalar a CLI.
+- **NLM localizado, mas `doctor` retorna timeout ou código de erro**. O diagnóstico informa o subcomando que falhou, o tipo da falha e o final da saída de erro com credenciais mascaradas. Cada probe do NLM tem 60 segundos por padrão; os demais executáveis têm 20 segundos. Para uma inicialização lenta, use `npm run doctor -- --probe-timeout-ms 120000`; o valor se aplica a cada probe. Para observar a execução interativa da versão, use `npm run nlm -- --version`. Um timeout ou `exit 1` depois de localizar o executável exige analisar essa saída; não equivale a ausência do comando no `PATH`.
+- **Timeout em `nlm source list` ou `source get` durante a pipeline**. As leituras têm 120 segundos por tentativa e retentativas transitórias com orçamento total de 360 segundos por chamada. Para ajustar esses valores, consulte [Leituras do NotebookLM](#leituras-do-notebooklm). Um erro de processo com `tempo limite excedido (30000 ms)` identifica o limite antigo da pipeline; uma mensagem `httpx.ReadTimeout` pode indicar o timeout HTTP interno da CLI, que é independente. Preserve o journal e confira o motivo no log antes de repetir a execução. `source list` não aceita a opção `--timeout` nas versões verificadas.
+- **Sessão expirada ou notebook inacessível**. Execute `npm run nlm -- login` e confira se a conta autenticada tem acesso ao ID configurado.
 - **Erro `Colisao de sourceName "..." no notebook "..."`**:
   - Ocorre quando o mesmo repositório aponta duas vezes para a mesma branch e o mesmo `notebookId`. Remova a duplicidade no `pipeline.config.ts` ou configure `sourcePrefix` / `branch` distintos.
-- **Falhas intermitentes no upload em paralelo (`exit 1` no `nlm`)**:
-  - Reduza `UPLOAD_CONCURRENCY` (ex.: de `6` para `2` ou `3`) e aumente `UPLOAD_RETRY_DELAY_MS` no `.env` para evitar estrangulamento de rede ou limite de requisições simultâneas.
-- **Arquivo bloqueado na Etapa 6 (`Excede limite de palavras` ou `tamanho`)**:
-  - Reduza `SAFE_MAX_BYTES` e `SAFE_MAX_WORDS` no `.env` (por exemplo, `150000000` bytes e `400000` palavras) e execute novamente com `--force` para redividir os arquivos em partes menores.
+- **Publicação parcial**. Consulte o log e preserve `.pipeline-state.json`. Sem intenções de upload nem registro de limpeza, uma nova geração válida pode substituir a pendência mantendo os IDs gerenciados já registrados. Com o manifesto anterior ausente, uploads com IDs conhecidos podem ser reconciliados pela identidade e pelo marcador remoto, conforme [Publicação e migração](#publicação-e-migração). Intenções sem ID, registro de limpeza anterior, manifesto inválido ou identidade não comprovada continuam exigindo recuperação do manifesto ou inspeção da pendência. A pipeline preserva o estado e as fontes nesses casos.
+- **Fontes duplicadas após repetir `npm start`**. Atualize o projeto e execute novamente preservando `.pipeline-state.json` e `repos/.artifacts/`. O pipeline reaproveita documentos idênticos e remove somente cópias cuja propriedade pode confirmar. Se uma fonte homônima não tiver marcador válido, a execução informa a colisão e preserva essa fonte. Confira o caminho do arquivo de estado registrado no início do log; mudar de configuração, diretório de estado ou identidade da tarefa não autoriza excluir fontes apenas pelo nome.
+- **`--skip-git ativo, mas pasta nao existe`**. A cópia local ainda não está disponível em `repos/`. Execute uma vez `npm start -- --repo <nome-do-repositorio>` sem `--skip-git` para clonar o projeto; depois retome o uso da opção se necessário.
+- **Capacidade insuficiente**. Compare o pico informado no log com a capacidade real da conta. O notebook precisa comportar temporariamente o lote novo junto das fontes existentes.
+
+
+## Suporte ao ecossistema com Copilot
+
+O desenvolvedor escolhe o [notebook e as fontes](docs/notebook-selection.md) por investigação. A consulta pode abranger todos os projetos ou apenas grupos selecionados. Perguntas complementares mantêm essa seleção até que o desenvolvedor peça uma mudança.
+
+Cada resposta do NotebookLM volta à raiz solicitante como [Markdown autocontido para avaliação](docs/copilot-notebook-support.md#ler-e-decidir). A raiz aguarda a decisão do desenvolvedor antes de seguir para validação ou entrega. Uma validação posterior pode reutilizar a consulta existente.
+
+A [decisão arquitetural](docs/agent-architecture.md) descreve os contratos, as etapas e os controles de compatibilidade. Consulte o [registro e Pre-fetch](docs/agent-registry.md) para alterar agentes ou skills e a [exportação seletiva](docs/agent-export.md) para instalar o revisor ou o redator em outro workspace.
+
+Para manter as instruções, edite os gatilhos no perfil e os recortes em [prefetch.yaml](.github/agents/prefetch.yaml). Rode `npm run agent:prefetch:generate` e `npm run agent:prefetch:check` e versione os [mapas derivados](docs/agent-registry.md#mapas-derivados). A [leitura alternativa](docs/context-mode.md#leitura-alternativa) é restrita a indisponibilidade técnica comprovada.
+
+Antes de retomar uma base SQLite anterior ao schema 3, siga a [migração local](docs/workflow-storage.md).
+
+O workspace oferece `agent-root` como entrada consultiva padrão, `agent-router` para triagem sem discovery, `source-discovery` para coleta focal de fontes externas (Jira atualmente), `prompt-engineer` para refinamento e publicação local validada antes de nova consulta e `notebooklm-consultant` para submissão/recuperação por referência (ID, SHA-256 e recibo de origem). O [catálogo](.github/agents/catalog.yaml) define as rotas; a raiz executa delegações planas e recebe recibos compactos. As regras globais ficam em [AGENTS.md](AGENTS.md); cada perfil define Pre-fetch essencial e condicional, com referências carregadas por papel/fase. A descoberta externa só integra a rota quando necessária. Consulte [papéis e roteamento](docs/agent-orchestration.md). O helper aguarda a resposta do NotebookLM com prazo limitado e reserva local. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Drafts, preparações, reservas e resultados ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
+
+As consultas usam Chrome com Playwright e perfil dedicado. A instalação e o login da consulta seguem o [guia de operação do navegador](docs/notebooklm-web-parity.md).
+
+
+## Liderança técnica com Copilot
+
+Use `agent-root` para soluções de demandas Jira com consulta única ao notebook e validação independente do código local pelo `lt-code-validator`. O router seleciona a rota TECHNICAL_LEAD conforme a intenção; a raiz não consulta Jira diretamente. O coletor e o consultor são compartilhados. Use o [guia LT](docs/technical-lead-workflow.md) para modelos, skills, evidências locais e homologação. A investigação é consultiva e não altera Jira, clones ou fontes. A modalidade de entrega pode delegar autoria Markdown ao `docs-engineer` e publicação textual ao `jira-publisher`, com alvo/payload autorizados e verificação. Consulte [entregáveis técnicos](docs/technical-deliverables.md) para configuração e limites.

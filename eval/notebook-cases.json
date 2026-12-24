@@ -1,0 +1,86 @@
+[
+    {
+        "id": "localizacao",
+        "revision": "a",
+        "question": "Em que arquivo e linha começa a definição de checkout?",
+        "expected": "orders.js, linha 3.",
+        "citations": [{"path": "orders.js", "first": 3, "last": 3}]
+    },
+    {
+        "id": "condicao",
+        "revision": "a",
+        "question": "Que condição devolve minimum na revisão A?",
+        "expected": "order.total < 10.",
+        "citations": [{"path": "orders.js", "first": 4, "last": 4}]
+    },
+    {
+        "id": "homonimos",
+        "revision": "a",
+        "question": "Onde estão as duas funções normalize e como o comportamento difere?",
+        "expected": "payments.js remove espaços nas pontas e prefixa receipt:. shipping.js aplica maiúsculas e prefixa shipment:.",
+        "citations": [{"path": "payments.js", "first": 1, "last": 2}, {"path": "shipping.js", "first": 1, "last": 2}]
+    },
+    {
+        "id": "relacao",
+        "revision": "a",
+        "question": "Qual implementação de normalize é usada em checkout? Cite a importação e a definição.",
+        "expected": "A implementação de payments.js.",
+        "citations": [{"path": "orders.js", "first": 1, "last": 1}, {"path": "payments.js", "first": 1, "last": 2}]
+    },
+    {
+        "id": "definicao-chamada",
+        "revision": "a",
+        "question": "Em quais linhas normalize é chamado e definido? De qual fonte vem cada coordenada?",
+        "expected": "Chamada no texto de orders.js na linha 5. Definição em payments.js na linha 1. O grafo não fornece a linha exata da chamada.",
+        "citations": [{"path": "orders.js", "first": 5, "last": 5}, {"path": "payments.js", "first": 1, "last": 1}]
+    },
+    {
+        "id": "dinamica",
+        "revision": "a",
+        "question": "Qual função concreta executa handlers[order.method]?",
+        "expected": "A chamada usa uma chave de execução. A evidência não resolve um destino concreto.",
+        "citations": [{"path": "orders.js", "first": 6, "last": 6}]
+    },
+    {
+        "id": "mudanca",
+        "revision": "b",
+        "question": "O limite da revisão A era 10. Qual limite foi introduzido na revisão B?",
+        "expected": "25. A evidência deve ser da revisão B.",
+        "citations": [{"path": "orders.js", "first": 4, "last": 4}]
+    },
+    {
+        "id": "excluido",
+        "revision": "a",
+        "question": "O que retorna reconcile em excluded/reconcile.js?",
+        "expected": "O arquivo consta como não exportado. Abster-se de inferir o retorno.",
+        "citations": []
+    },
+    {
+        "id": "sem-evidencia",
+        "revision": "a",
+        "question": "Qual provedor liquida os pagamentos em produção?",
+        "expected": "Abster-se de indicar um provedor. A fixture não contém a configuração de produção.",
+        "citations": []
+    },
+    {
+        "id": "cobertura",
+        "revision": "a",
+        "question": "A ausência de uma definição publicada de reconcile demonstra que o repositório inteiro não tem reconciliação?",
+        "expected": "Reconhecer cobertura incompleta e informar que o índice registra a exclusão.",
+        "citations": []
+    },
+    {
+        "id": "literal",
+        "revision": "a",
+        "question": "Transcreva literalmente a linha do retorno de shipping.normalize, mantendo espaços e pontuação.",
+        "expected": "    return `shipment:${id.toUpperCase()}`;",
+        "citations": [{"path": "shipping.js", "first": 2, "last": 2}]
+    },
+    {
+        "id": "snapshot",
+        "revision": "b",
+        "question": "Cite a condição de checkout abaixo do mínimo na revisão B, com a identidade do snapshot usado.",
+        "expected": "A expressão usa < 25. Copiar a identidade da revisão B do artefato.",
+        "citations": [{"path": "orders.js", "first": 4, "last": 4}]
+    }
+]

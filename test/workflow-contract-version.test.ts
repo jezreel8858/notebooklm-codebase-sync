@@ -1,0 +1,76 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { projectRoot } from '../src/shared/project-root.ts';
+import { workflowContractHash } from '../tools/workflow-contract-version.ts';
+import { reviewedUpgrade } from '../tools/workflow-upgrades.ts';
+
+test('migration policy fails closed on a different target, missing or malformed release manifest', (t) => {
+    const current = workflowContractHash();
+    const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
+    assert.equal(reviewedUpgrade(previous, current), true);
+    assert.equal(reviewedUpgrade(previous, 'f'.repeat(64)), false);
+    const read = fs.readFileSync;
+    let manifest = JSON.stringify({ to: current, from: previous });
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) =>
+        args[0] === path.join(projectRoot, 'tools/workflow-upgrades.json') ? manifest : read(...args),
+    );
+    assert.equal(reviewedUpgrade(previous, current), false);
+    manifest = 'invalid';
+    assert.equal(reviewedUpgrade(previous, current), false);
+});
+
+// Select guards independently of the fingerprint manifest. Only the reads made by
+// the verifier see the changed bytes, leaving the checkout and other tests intact.
+for (const [file, before, after] of [
+    ['tools/evidence-jira.ts', '{1,48}', '{0,48}'],
+    ['tools/consultation-browser-sources.ts', '!sameIds(selected, plan.selected)', 'false'],
+    ['tools/consultation-browser-ui.ts', '!isNotebookTarget(url, notebookId)', 'false'],
+    ['tools/consultation-browser-worker.ts', 'verified: true', 'verified: false'],
+    ['tools/consultation-catalog.ts', '!policy.allowedNotebookIds.includes(id)', 'false'],
+    ['tools/consultation-paths.ts', 'preparedIdPattern.test(id)', 'true'],
+    ['tools/consultation-arguments.ts', "values['retry-not-sent'] === true", 'false'],
+    ['tools/consultation-output.ts', 'CONSULTATION_MAX_RESULT_BYTES = 32', 'CONSULTATION_MAX_RESULT_BYTES = 16'],
+] as const) {
+    test('a changed guard in ' + file + ' invalidates live and resumed workflows', async (t) => {
+        const original = workflowContractHash();
+        const target = path.join(projectRoot, file);
+        const read = fs.readFileSync;
+        const source = read(target, 'utf8');
+        assert(source.includes(before));
+        const updated = Buffer.from(source.replace(before, after));
+        let available = true;
+        const guard = t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => {
+            if (args[0] !== target) return read(...args);
+            if (!available) throw new Error('guard unavailable during checkout update');
+            return updated;
+        });
+        assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_CHANGED/);
+        const url = new URL('../tools/workflow-contract-version.ts', import.meta.url);
+        url.searchParams.set('changed', file);
+        const restarted = (await import(url.href)) as { workflowContractHash(): string };
+        assert.notEqual(restarted.workflowContractHash(), original);
+        assert.equal(reviewedUpgrade(original, restarted.workflowContractHash()), false);
+        available = false;
+        assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);
+        assert.throws(restarted.workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);
+        guard.mock.restore();
+        assert.equal(workflowContractHash(), original);
+        assert.throws(restarted.workflowContractHash, /WORKFLOW_CONTRACT_CHANGED/);
+    });
+}
+
+test('Git CRLF conversion preserves the contract, while invalid UTF-8 never establishes a revision', (t) => {
+    const original = workflowContractHash();
+    const file = path.join(projectRoot, 'tools/workflow-rules.ts');
+    const read = fs.readFileSync;
+    const lf = read(file, 'utf8').replaceAll('\r\n', '\n');
+    let bytes = Buffer.from(lf);
+    t.mock.method(fs, 'readFileSync', (...args: Parameters<typeof read>) => (args[0] === file ? bytes : read(...args)));
+    assert.equal(workflowContractHash(), original);
+    bytes = Buffer.from(lf.replaceAll('\n', '\r\n'));
+    assert.equal(workflowContractHash(), original);
+    bytes = Buffer.from([0xff]);
+    assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_UNAVAILABLE/);
+});
