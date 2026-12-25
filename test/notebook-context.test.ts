@@ -20,9 +20,11 @@ test('baseline default, explicit targets and independent publication policy', ()
     assert.equal(queryMode({}), 'baseline');
     assert.throws(() => queryMode({ NOTEBOOK_QUERY_MODE: 'auto' }));
     assert.equal(publicationTarget('baseline', env).notebookId, baseline);
+    assert.equal(publicationTarget('baseline', env).packaging, 'hybrid');
+    assert.equal(publicationTarget('intelligent', { ...env, NOTEBOOK_QUERY_MODE: 'baseline' }).packaging, 'hybrid');
     assert.equal(
-        publicationTarget('intelligent', { ...env, NOTEBOOK_QUERY_MODE: 'baseline' }).packaging,
-        'consolidated',
+        publicationTarget('intelligent', { ...env, NOTEBOOK_INTELLIGENT_PACKAGING: 'hybrid' }).packaging,
+        'hybrid',
     );
     assert.throws(() => publicationTarget('intelligent', { ...env, NOTEBOOK_INTELLIGENT_PACKAGING: 'other' }));
     assert.throws(() => parseCliArgs(['--publication-target', 'other']));
@@ -154,13 +156,14 @@ test('discovery keeps homonyms, weak text and absent coverage open for manual se
 });
 
 const sha = 'a'.repeat(64);
+const contextKey = (arm: string) => (arm === 'E' ? 'e' : 'b').repeat(64);
 function matrix() {
     const runs = Object.fromEntries(
-        ['A', 'B', 'C', 'D', 'E'].map((arm, i) => [
+        ['A', 'B', 'C', 'E'].map((arm, i) => [
             arm,
             {
                 notebook_id: i < 2 ? baseline : experimental,
-                strategy: ['all', 'manual', 'manual', 'intelligent', 'intelligent'][i],
+                strategy: ['all', 'manual', 'manual', 'intelligent'][i],
                 history: 'fresh',
                 model: 'fixture',
                 question_sha256: sha,
@@ -178,9 +181,9 @@ function matrix() {
                     abstention: null,
                     implementation: null,
                 },
-                manifests: [{ file: arm, selected: arm === 'E' ? [sha, 'b'.repeat(64)] : [sha] }],
-                available: arm === 'E' ? 2 : 1,
-                selected: arm === 'E' ? 2 : 1,
+                manifests: [{ file: arm, selected: [sha, contextKey(arm)] }],
+                available: 2,
+                selected: 2,
             },
         ]),
     );
@@ -196,25 +199,26 @@ const manifest = (arm: string) => ({
     artifact_schema_version: 2,
     coverage_mode: 'code_only',
     coverage: { code: { enabled: true, included: 1, not_exported: 0 } },
-    packaging: { policy: arm === 'E' ? 'hybrid' : 'consolidated' },
+    packaging: { policy: 'hybrid' },
     artifacts: [
         {
             artifactKey: sha,
             digest: sha,
             kind: 'projeto',
             sections: ['codigo'],
-            ...(arm === 'E' && { category: 'code' }),
+            category: 'code',
         },
-        ...(arm === 'E'
-            ? [{ artifactKey: 'b'.repeat(64), digest: sha, kind: 'projeto', sections: ['indice'], category: 'context' }]
-            : []),
+        { artifactKey: contextKey(arm), digest: sha, kind: 'projeto', sections: ['indice'], category: 'context' },
     ],
     inventory: [{ path: 'x', inclusion: 'included', raw_sha256: sha }],
 });
-test('A–E comparison verifies logical content and conditions independently of physical IDs', () => {
+test('A/B/C/E comparison verifies logical content and conditions independently of physical IDs', () => {
     const equal = compareContext(matrix(), manifest);
     assert(equal.comparable);
-    assert.equal(equal.cases[0]!.comparisons.length, 4);
+    assert.deepEqual(
+        equal.cases[0]!.comparisons.map((row) => row.pair),
+        ['A/B', 'B/C', 'C/E'],
+    );
     assert(equal.cases[0]!.review_pending);
     for (const diff of [
         { snapshot_id: 'c'.repeat(64) },
@@ -231,4 +235,27 @@ test('A–E comparison verifies logical content and conditions independently of 
     assert(!compareContext(changed, manifest).comparable);
     changed.cases[0]!.runs.B!.history = 'old';
     assert.throws(() => compareContext(changed, manifest));
+});
+
+test('every context observation requires complete hybrid groups and compact graphs when enabled', () => {
+    const withGraph = (arm: string) => ({
+        ...manifest(arm),
+        coverage_mode: 'code_and_graph',
+        packaging: { policy: 'hybrid', graphFormat: 'compact-v1' },
+    });
+    assert(compareContext(matrix(), withGraph).comparable);
+    for (const change of [
+        { packaging: { policy: 'other' } },
+        { packaging: { policy: 'hybrid' } },
+        { packaging: { policy: 'hybrid', graphFormat: 'other' } },
+        { artifacts: manifest('A').artifacts.slice(0, 1) },
+    ]) {
+        assert.throws(
+            () => compareContext(matrix(), (arm) => (arm === 'A' ? { ...withGraph(arm), ...change } : withGraph(arm))),
+            /snapshot\/packaging|hybrid categories/,
+        );
+    }
+    const extra = matrix();
+    extra.cases[0]!.runs.D = extra.cases[0]!.runs.E!;
+    assert.throws(() => compareContext(extra, manifest), /arms/);
 });

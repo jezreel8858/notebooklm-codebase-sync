@@ -10,6 +10,7 @@ test('migration policy fails closed on a different target, missing or malformed 
     const current = workflowContractHash();
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade(previous, current), true);
+    assert.equal(reviewedUpgrade('5209a50d4cbf8ccba544ebd70d63324dbb238c4163f1b5b8a931a72fd8e12fe5', current), true);
     assert.equal(reviewedUpgrade('fecb7d5bdb23d6e07537e0e5a69f63a0ea69bbd98496f47121f03aaa39a79881', current), true);
     assert.equal(reviewedUpgrade('5cc539ae24845f8074a9b6eda8d89135cfba1b1adefd468cdad52209ae9184d0', current), true);
     assert.equal(reviewedUpgrade('f'.repeat(64), current), false);
@@ -31,6 +32,7 @@ for (const [file, before, after] of [
     ['tools/lt-evidence.ts', '--implementation-workflow', '--unbound'],
     ['tools/local-report.ts', 'LOCAL_UNUSED_REFERENCE', 'WEAK_REFERENCE'],
     ['src/application/generation/compact-graph.ts', 'if (!match)', 'if (false)'],
+    ['src/domain/artifact.ts', 'packaging.policy !== DEFAULT_PACKAGING', 'false'],
     ['src/application/local/retrieval.ts', 'LOCAL_READ_BUDGET', 'WEAK_BUDGET'],
     ['tools/local-contract.ts', 'CONSULT_LOCAL_ALLOWED_SCOPES', 'UNTRUSTED_OVERRIDE'],
     ['tools/evidence-jira.ts', '{1,48}', '{0,48}'],

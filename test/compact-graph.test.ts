@@ -97,23 +97,14 @@ function generate(
     return { manifest, parts };
 }
 
-test('expanded graph stays the default and compact has a separate deterministic generation', (t) => {
+test('hybrid and compact defaults produce the same generation as explicit settings', (t) => {
     const graph = fixture();
     const baseline = generate(t, graph);
-    assert.deepEqual(generate(t, graph, { graphFormat: 'expanded' }), baseline);
-    assert(!('graphFormat' in baseline.manifest.packaging));
-    assert(baseline.parts.some((part) => part.includes(`Relação ${JSON.stringify(graph.relations[0])}`)));
-    const compact = generate(t, graph, { graphFormat: 'compact' });
-    assert.equal(compact.manifest.packaging.graphFormat, 'compact-v1');
-    assert.notEqual(compact.manifest.generation_id, baseline.manifest.generation_id);
-    assert.deepEqual(generate(t, fixture(), { graphFormat: 'compact' }), compact);
-    assert.deepEqual(compact.manifest.coverage, baseline.manifest.coverage);
-    assert.deepEqual(compact.manifest.symbols, baseline.manifest.symbols);
-    assert(compact.parts.length > 1 && compact.parts.length < baseline.parts.length);
-    for (const field of ['uploadBytes', 'uploadWords'] as const) {
-        const total = ({ manifest }: typeof compact) => manifest.artifacts.reduce((sum, part) => sum + part[field], 0);
-        assert(total(compact) < total(baseline));
-    }
+    assert.equal(baseline.manifest.packaging.policy, 'hybrid');
+    assert.equal(baseline.manifest.packaging.graphFormat, 'compact-v1');
+    assert(baseline.parts.length > 1);
+    assert(baseline.parts.every((part) => !part.includes(`Relação ${JSON.stringify(graph.relations[0])}`)));
+    assert.deepEqual(generate(t, fixture(), { graphFormat: 'compact', packaging: 'hybrid' }), baseline);
 });
 
 test('each compact graph part resolves every endpoint locally and preserves the complete graph', (t) => {

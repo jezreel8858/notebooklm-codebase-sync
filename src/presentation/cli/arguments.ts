@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { CliOptions } from '../../domain/config.ts';
+import { DEFAULT_PACKAGING } from '../../domain/notebook.ts';
 import { validId } from '../../domain/publication.ts';
 import { projectRoot } from '../../shared/project-root.ts';
 
@@ -113,8 +114,8 @@ export function parseCliArgs(argv: string[]): CliOptions {
             }
             case '--local-packaging': {
                 const policy = next();
-                if (opts.localPackaging || (policy !== 'hybrid' && policy !== 'consolidated'))
-                    throw new Error('Use --local-packaging consolidated ou hybrid uma única vez.');
+                if (opts.localPackaging || policy !== DEFAULT_PACKAGING)
+                    throw new Error('Use --local-packaging hybrid uma única vez ou omita a opção.');
                 opts.localPackaging = policy;
                 break;
             }
@@ -171,7 +172,7 @@ Opcoes:
       --skip-codegraph          Pula build e dump do Codegraph
       --skip-repomix            Pula geracao e split do Repomix
       --publication-target modo Publica os projetos de NOTEBOOK_ID em baseline ou intelligent
-      --local-packaging formato Gera consolidated ou hybrid com --skip-upload e SQLite ativo
+      --local-packaging hybrid  Explicita o padrão hybrid com --skip-upload e SQLite ativo
       --adopt-local             Registra com --skip-upload uma geração verificável pelo estado SQLite
       --skip-upload             Gera apenas os arquivos locais sem enviar ao NotebookLM
       --verbose                 Exibe saida completa dos comandos externos no console

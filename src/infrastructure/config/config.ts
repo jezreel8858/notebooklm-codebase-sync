@@ -1,4 +1,5 @@
-import { publicationTarget } from '../../domain/notebook.ts';
+import { DEFAULT_PACKAGING, publicationTarget, type Packaging } from '../../domain/notebook.ts';
+import { DEFAULT_GRAPH_FORMAT } from '../../domain/artifact.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,6 +28,7 @@ interface RawScope extends Record<string, unknown> {
     branch?: string | null;
     notebookId?: string | null;
     profile?: string | null;
+    packaging?: Packaging;
     graphFormat?: GraphFormat;
     limits?: Record<string, unknown> | null;
 }
@@ -63,8 +65,11 @@ function assertOptionalStrings(record: Record<string, unknown>, fields: readonly
 function assertScope(value: unknown, location: string): asserts value is RawScope {
     if (!isRecord(value)) throw new Error(`${location} deve ser um objeto.`);
     assertOptionalStrings(value, ['branch', 'notebookId', 'profile'], location);
-    if ('graphFormat' in value && value.graphFormat !== 'expanded' && value.graphFormat !== 'compact') {
-        throw new Error(`${location}.graphFormat deve ser "expanded" ou "compact".`);
+    if ('packaging' in value && value.packaging !== DEFAULT_PACKAGING) {
+        throw new Error(`${location}.packaging deve ser "hybrid".`);
+    }
+    if ('graphFormat' in value && value.graphFormat !== DEFAULT_GRAPH_FORMAT) {
+        throw new Error(`${location}.graphFormat deve ser "compact".`);
     }
     if (value.limits !== undefined && value.limits !== null && !isRecord(value.limits)) {
         throw new Error(`${location}.limits deve ser um objeto.`);
@@ -318,6 +323,8 @@ export async function loadPipelineConfig(
     }
     const cfg = decodeConfig(interpolateDeep(rawConfig, process.env));
 
+    if (cli.localPackaging !== undefined && cli.localPackaging !== DEFAULT_PACKAGING)
+        throw new Error('--local-packaging deve ser hybrid.');
     if (cli.localPackaging && (!cli.skipUpload || cli.publicationTarget))
         throw new Error('--local-packaging exige --skip-upload sem --publication-target.');
     const target = cli.publicationTarget && publicationTarget(cli.publicationTarget, process.env);
@@ -330,7 +337,8 @@ export async function loadPipelineConfig(
         notebookId: (cfg.defaults?.notebookId || '').trim(),
         profile: (cfg.defaults?.profile || 'springboot').trim(),
         enableCodegraph: parseBool(cfg.defaults?.enableCodegraph, true),
-        graphFormat: cfg.defaults?.graphFormat ?? 'expanded',
+        packaging: cfg.defaults?.packaging ?? DEFAULT_PACKAGING,
+        graphFormat: cfg.defaults?.graphFormat ?? DEFAULT_GRAPH_FORMAT,
         enableRepomix: parseBool(cfg.defaults?.enableRepomix, true),
         enableUpload: parseBool(cfg.defaults?.enableUpload, true),
         gitAuthFromEnv: parseBool(cfg.defaults?.gitAuthFromEnv, true),
@@ -455,8 +463,8 @@ export async function loadPipelineConfig(
                 branch,
                 profile,
                 notebookId,
-                ...(target && { packaging: target.packaging }),
-                ...(cli.localPackaging && { packaging: cli.localPackaging }),
+                packaging:
+                    cli.localPackaging ?? target?.packaging ?? entry.packaging ?? group.packaging ?? defaults.packaging,
                 enableCodegraph,
                 enableRepomix,
                 enableUpload,

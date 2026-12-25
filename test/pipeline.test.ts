@@ -68,7 +68,7 @@ interface RemoteFixture {
 interface FixtureSettings {
     integrations?: PipelineIntegrationConfig;
     enableCodegraph?: boolean;
-    graphFormat?: 'expanded' | 'compact';
+    graphFormat?: 'compact';
     notebookId?: string;
     uploadRetries?: number;
     notebookSourceLimit?: number | string;
@@ -488,6 +488,29 @@ function fixture(t: TestContext, childEnvironment: NodeJS.ProcessEnv = {}) {
     return { dir, config, configPath, profile, gitRepo, stateFile, pipeline, readRemote, saveRemote, readState };
 }
 
+const sampleAdds = [
+    ['add', 'sample-code.md'],
+    ['add', 'sample-context.md'],
+];
+
+function samplePair(active: FixtureState['active']) {
+    const pair = Object.values(active);
+    assert.deepEqual(
+        pair.map(({ displayTitle }) => displayTitle),
+        ['sample-code.md', 'sample-context.md'],
+    );
+    assert(pair.every(({ sourceId }) => sourceId));
+    return pair;
+}
+
+function sampleEvents(pair: FixtureIntent[]) {
+    return [
+        ...sampleAdds,
+        ...pair.map(({ sourceId }) => ['rename', sourceId]),
+        ...pair.map(({ sourceId }) => ['get', sourceId]),
+    ];
+}
+
 function artifactTerritory(dir: string, task: Pick<ResolvedTask, 'stateKey'>): string {
     return path.join(dir, 'repos', '.artifacts', hashIdentity(task.stateKey).slice(0, 16));
 }
@@ -525,7 +548,7 @@ test('publication passes the notebook resolved from .env and records the list ta
         .join('\n');
     assert(log.includes(`source list "${notebookId}" --json`));
     assert.doesNotMatch(log, /PRIVATE_NOTEBOOK_SOURCE_BODY|nlm-fixture|git-fixture/);
-    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 1);
+    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 2);
 });
 
 test('SQLite activation keeps a published task reusable across CLI processes without new uploads', (t) => {
@@ -588,7 +611,7 @@ test('resumes a partial publication, preserves old sources until complete, and i
     } = await loadPipelineConfig(f.configPath);
     assert(task);
     const owner = hashIdentity(task.stateKey).slice(0, 16);
-    const failingPart = 'sample-parte-b.md';
+    const failingPart = 'sample-code-parte-b.md';
     f.saveRemote({
         failPart: failingPart,
         sources: [
@@ -602,9 +625,12 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert(!partial.events.some(([action]) => action === 'delete'));
     assert.equal(required(f.readState()[0]).status, 'PARCIAL');
     const uploaded = Object.values(required(required(f.readState()[0]).pending).intents);
-    assert.equal(required(uploaded.find(({ displayTitle }) => displayTitle === 'sample-parte-a.md')).sourceId, '1');
+    assert.equal(
+        required(uploaded.find(({ displayTitle }) => displayTitle === 'sample-code-parte-a.md')).sourceId,
+        '1',
+    );
     assert.equal(required(uploaded.find(({ displayTitle }) => displayTitle === failingPart)).sourceId, undefined);
-    assert(partial.sources.some(({ title }) => title === 'sample-parte-b'));
+    assert(partial.sources.some(({ title }) => title === 'sample-code-parte-b'));
 
     f.saveRemote({ failPart: false, failDelete: true });
     expectExit(f.pipeline(), 1);
@@ -641,7 +667,7 @@ test('resumes a partial publication, preserves old sources until complete, and i
             ...published.sources,
             {
                 id: 'new-manual',
-                title: 'sample-parte-a.md',
+                title: 'sample-code-parte-a.md',
                 status: 2,
                 content: 'Manual source without sync identity.',
             },
@@ -666,7 +692,7 @@ test('resumes a partial publication, preserves old sources until complete, and i
     assert(updated.sources.some(({ id }) => id === 'new-manual'));
     const previousIds = new Set(published.sources.map(({ id }) => id));
     const replacement = updated.sources.find(
-        ({ id, title }) => !previousIds.has(id) && title === 'sample-parte-a.md' && id !== 'new-manual',
+        ({ id, title }) => !previousIds.has(id) && title === 'sample-code-parte-a.md' && id !== 'new-manual',
     );
     assert(replacement);
     assert.match(required(replacement.content), /L000003 \| const fixture = true;/);
@@ -856,7 +882,7 @@ test('an unproven manual title blocks new uploads and remains intact on retries'
     const f = fixture(t);
     const manual: RemoteSource = {
         id: 'manual-current-title',
-        title: 'sample.md',
+        title: 'sample-code.md',
         status: 2,
         content: '# Fonte manual\nEste conteúdo não pertence ao sincronizador.',
     };
@@ -891,61 +917,66 @@ test('resumes a partial publication with a valid older manifest before starting 
     expectExit(f.pipeline(), 0);
     const [prior] = f.readState();
     assert(prior);
-    const [oldSource] = Object.values(prior.active);
-    assert(oldSource);
+    const oldSources = samplePair(prior.active);
 
     f.saveRemote({ failDelete: true });
     writeJson(f.profile, { output: { topFilesLength: 12 } });
     expectExit(f.pipeline(), 1);
     const pending = required(required(f.readState()[0]).pending);
-    const [pendingSource] = Object.values(pending.intents);
-    assert(pendingSource);
-    assert.deepEqual(pending.cleanupIds, [oldSource.sourceId]);
+    const pendingSources = samplePair(pending.intents);
+    assert.deepEqual(
+        pending.cleanupIds,
+        oldSources.map(({ sourceId }) => sourceId),
+    );
 
     f.saveRemote({ failDelete: false, events: [] });
     writeJson(f.profile, { output: { topFilesLength: 13 } });
     expectExit(f.pipeline(), 0);
     const [published] = f.readState();
     assert(published);
-    const [newSource] = Object.values(published.active);
-    assert(newSource);
+    const newSources = samplePair(published.active);
     assert.equal(published.status, 'OK');
     assert.equal(published.pending, undefined);
     const events = f.readRemote().events;
     assert.deepEqual(
         events.filter(([action]) => action !== 'get'),
         [
-            ['delete', oldSource.sourceId],
-            ['add', 'sample.md'],
-            ['rename', newSource.sourceId],
-            ['delete', pendingSource.sourceId],
+            ...oldSources.map(({ sourceId }) => ['delete', sourceId]),
+            ...sampleEvents(newSources).filter(([action]) => action !== 'get'),
+            ...pendingSources.map(({ sourceId }) => ['delete', sourceId]),
         ],
     );
-    const pendingConfirmed = events.findIndex(([action, id]) => action === 'get' && id === pendingSource.sourceId);
-    const newConfirmed = events.findIndex(([action, id]) => action === 'get' && id === newSource.sourceId);
-    assert(pendingConfirmed >= 0);
-    assert(newConfirmed >= 0);
-    assert(pendingConfirmed < events.findIndex(([action, id]) => action === 'delete' && id === oldSource.sourceId));
-    assert(newConfirmed < events.findIndex(([action, id]) => action === 'delete' && id === pendingSource.sourceId));
+    const assertConfirmedBeforeDeletion = (current: FixtureIntent[], previous: FixtureIntent[]) => {
+        const firstDeletion = events.findIndex(
+            ([action, id]) => action === 'delete' && previous.some(({ sourceId }) => sourceId === id),
+        );
+        for (const { sourceId } of current) {
+            const confirmed = events.findIndex(([action, id]) => action === 'get' && id === sourceId);
+            assert(confirmed >= 0 && confirmed < firstDeletion);
+        }
+    };
+    assertConfirmedBeforeDeletion(pendingSources, oldSources);
+    assertConfirmedBeforeDeletion(newSources, pendingSources);
 });
 
 test('a new generation supersedes an older terminal failure without replaying obsolete uploads', (t) => {
     const f = fixture(t);
     expectExit(f.pipeline(), 0);
-    const old = required(Object.values(required(f.readState()[0]).active)[0]);
-    f.saveRemote({ processingFailure: 'sample.md' });
+    const old = samplePair(required(f.readState()[0]).active);
+    f.saveRemote({ processingFailure: 'sample-code.md' });
     writeJson(f.profile, { output: { topFilesLength: 12 } });
     expectExit(f.pipeline(), 1);
     const partial = required(f.readState()[0]);
-    const failed = required(Object.values(required(partial.pending).intents)[0]);
+    const batch = samplePair(required(partial.pending).intents);
+    const failed = required(batch[0]);
     assert.equal(failed.phase, 'processing_failed');
-    assert(f.readRemote().sources.some(({ id }) => id === old.sourceId));
+    assert(old.every(({ sourceId }) => f.readRemote().sources.some(({ id }) => id === sourceId)));
 
     f.saveRemote({ processingFailure: false, events: [] });
     writeJson(f.profile, { output: { topFilesLength: 13 } });
     expectExit(f.pipeline(), 0);
     const published = required(f.readState()[0]);
-    const replacement = required(Object.values(published.active)[0]);
+    const replacement = samplePair(published.active);
     assert.notEqual(published.generationId, partial.generationId);
     assert.equal(published.pending, undefined);
     const events = f.readRemote().events;
@@ -953,21 +984,23 @@ test('a new generation supersedes an older terminal failure without replaying ob
         events.filter(([action]) => action !== 'get'),
         [
             ['delete', failed.sourceId],
-            ['add', 'sample.md'],
-            ['rename', replacement.sourceId],
-            ['delete', old.sourceId],
+            ...sampleEvents(replacement).filter(([action]) => action !== 'get'),
+            ...old.map(({ sourceId }) => ['delete', sourceId]),
+            ['delete', required(batch[1]).sourceId],
         ],
     );
-    const confirmed = events.findIndex(([action, id]) => action === 'get' && id === replacement.sourceId);
-    assert(confirmed >= 0);
-    assert(confirmed < events.findIndex(([action, id]) => action === 'delete' && id === old.sourceId));
+    const cleanup = events.findIndex(([action, id]) => action === 'delete' && id !== failed.sourceId);
+    for (const { sourceId } of replacement) {
+        const confirmed = events.findIndex(([action, id]) => action === 'get' && id === sourceId);
+        assert(confirmed >= 0 && confirmed < cleanup);
+    }
 });
 
 test('an absent upload in a valid old manifest can be superseded without uploading the obsolete generation', (t) => {
     const f = fixture(t);
     expectExit(f.pipeline(), 0);
     const active = required(Object.values(required(f.readState()[0]).active)[0]);
-    f.saveRemote({ processingFailure: 'sample.md' });
+    f.saveRemote({ processingFailure: 'sample-code.md' });
     writeJson(f.profile, { output: { topFilesLength: 12 } });
     expectExit(f.pipeline(), 1);
     const partial = required(f.readState()[0]);
@@ -993,7 +1026,7 @@ test('an absent upload in a valid old manifest can be superseded without uploadi
     const replacement = required(Object.values(state.active)[0]);
     assert.deepEqual(
         remote.events.filter(([action]) => action === 'add'),
-        [['add', 'sample.md']],
+        sampleAdds,
     );
     assert(!remote.events.some(([action, id]) => action === 'delete' && id === failedId));
     const verified = remote.events.findIndex(([action, id]) => action === 'get' && id === replacement.sourceId);
@@ -1128,16 +1161,10 @@ test('missing pending manifest without intents resumes publication', async (t) =
     assert.notEqual(published.generationId, f.pending.generationId);
     assert.match(result.stdout, /Pendência anterior sem uploads iniciados substituída pela nova geração\./);
     assert(result.stdout.includes(`Anterior=${f.pending.generationId}, nova=${published.generationId}`));
-    const [source] = Object.values(published.active);
-    assert(source);
-    assert.equal(source.displayTitle, 'sample.md');
-    assert.equal(source.phase, 'confirmed');
-    assert.deepEqual(remote.events, [
-        ['add', 'sample.md'],
-        ['rename', source.sourceId],
-        ['get', source.sourceId],
-        ...f.oldSources.map(({ id }) => ['delete', id]),
-    ]);
+    const pair = samplePair(published.active);
+    const source = required(pair[0]);
+    assert(pair.every(({ phase }) => phase === 'confirmed'));
+    assert.deepEqual(remote.events, [...sampleEvents(pair), ...f.oldSources.map(({ id }) => ['delete', id])]);
     assert.deepEqual(
         remote.sources.find(({ id }) => id === f.manual.id),
         f.manual,
@@ -1222,7 +1249,7 @@ test('missing pending manifest reconciles known IDs before publishing and deleti
     assert.equal(published.status, 'OK');
     assert.equal(published.state_version, 2);
     assert.equal(published.pending, undefined);
-    assert.equal(Object.keys(published.active).length, 1);
+    assert.equal(Object.keys(published.active).length, 2);
     assert.notEqual(published.generationId, f.pending.generationId);
     assert.deepEqual(
         after.events.filter(([action, id]) => action === 'get' && previousUploads.slice(0, 2).some((p) => p.id === id)),
@@ -1230,7 +1257,7 @@ test('missing pending manifest reconciles known IDs before publishing and deleti
     );
     assert.deepEqual(
         after.events.filter(([action]) => action === 'add'),
-        [['add', 'sample.md']],
+        sampleAdds,
     );
     const confirmation = after.events.findIndex(([action, id]) => action === 'get' && id === replacement.sourceId);
     const deletions = after.events.filter(([action]) => action === 'delete');
@@ -1277,7 +1304,7 @@ test('missing pending manifest with all known upload IDs absent publishes only t
     const remote = f.readRemote();
     assert.deepEqual(
         remote.events.filter(([action]) => action === 'add'),
-        [['add', 'sample.md']],
+        sampleAdds,
     );
     assert(!remote.events.some(([action, id]) => action === 'delete' && ids.has(id)));
     assert.deepEqual(
@@ -1365,7 +1392,7 @@ test('missing pending manifest keeps reconciled IDs across capacity failure and 
     assert.deepEqual(f.readRemote().sources, before);
     assert(!f.readRemote().events.some(([action]) => ['add', 'rename', 'delete'].includes(action)));
 
-    f.config.defaults.notebookSourceLimit++;
+    f.config.defaults.notebookSourceLimit += 2;
     writeJson(f.configPath, f.config);
     writeJson(f.profile, { output: { topFilesLength: 17 } });
     f.saveRemote({ events: [] });
@@ -1390,7 +1417,7 @@ test('missing pending manifest keeps reconciled IDs across capacity failure and 
 test('missing pending manifest recovery survives lost add response and interrupted cleanup without duplicate uploads', async (t) => {
     const f = await fixtureWithMissingPending(t);
     const uploads = addMissingPendingUploads(f, 2);
-    f.saveRemote({ failPart: 'sample.md' });
+    f.saveRemote({ failPart: 'sample-code.md' });
     f.saveState();
     const prior = f.readRemote().sources;
     expectExit(f.pipeline(), 1);
@@ -1417,7 +1444,7 @@ test('missing pending manifest recovery survives lost add response and interrupt
     const remote = f.readRemote();
     assert.deepEqual(
         remote.events.filter(([action]) => action === 'add'),
-        [['add', 'sample.md']],
+        sampleAdds,
     );
     assert(![...f.oldSources, ...uploads].some(({ id }) => remote.sources.some((source) => source.id === id)));
     assert.deepEqual(
@@ -1456,9 +1483,9 @@ test('empty pending generation is rejected without remote mutations', async (t) 
     const [partial] = f.readState();
     assert(partial);
     assert.equal(partial.status, 'PARCIAL');
-    assert.equal(Object.values(partial.active).filter(({ sourceId }) => sourceId).length, 1);
+    assert.equal(Object.values(partial.active).filter(({ sourceId }) => sourceId).length, 2);
     assert(Object.values(required(partial.pending).intents).some(({ sourceId }) => sourceId));
-    assert.equal(required(required(partial.pending).cleanupIds).length, 1);
+    assert.equal(required(required(partial.pending).cleanupIds).length, 2);
     const { generationId } = required(partial.pending);
     const directory = path.join(artifactTerritory(f.dir, task), generationId);
     const manifestFile = path.join(directory, 'manifest.json');
@@ -1493,7 +1520,7 @@ test('empty pending generation is rejected without remote mutations', async (t) 
     assertRejected();
 });
 
-test('consolidated configuration inherits limits and warns once about the legacy word target', async (t) => {
+test('hybrid configuration inherits limits and warns once about the legacy word target', async (t) => {
     const f = fixture(t);
     const safe = getSafeLimits();
     Object.assign(f.config.defaults, {
@@ -1541,7 +1568,7 @@ test('consolidated configuration inherits limits and warns once about the legacy
     await assert.rejects(loadPipelineConfig(f.configPath), /Capacidades notebookSourceLimit conflitantes/);
 });
 
-test('consolidated publishing replaces a valid schema 1 capacity pending and confirms before deleting old active IDs', async (t) => {
+test('hybrid publishing replaces a valid schema 1 capacity pending and confirms before deleting old active IDs', async (t) => {
     const f = fixture(t);
     const {
         tasks: [task],
@@ -1617,16 +1644,9 @@ test('consolidated publishing replaces a valid schema 1 capacity pending and con
     assert.equal(state.status, 'OK');
     assert.equal(state.pending, undefined);
     assert.notEqual(state.generationId, generationId);
-    assert.equal(Object.keys(state.active).length, 1);
-    const [source] = Object.values(state.active);
-    assert(source);
-    assert.equal(source.displayTitle, 'sample.md');
-    assert.deepEqual(remote.events, [
-        ['add', 'sample.md'],
-        ['rename', source.sourceId],
-        ['get', source.sourceId],
-        ...oldSources.map(({ id }) => ['delete', id]),
-    ]);
+    const pair = samplePair(state.active);
+    const source = required(pair[0]);
+    assert.deepEqual(remote.events, [...sampleEvents(pair), ...oldSources.map(({ id }) => ['delete', id])]);
     assert(remote.sources.some(({ id, title }) => id === manual.id && title === manual.title));
     assert(remote.sources.some(({ id, title }) => id === 'manual' && title === 'sample-codigo.md'));
     assert.match(
@@ -1640,7 +1660,7 @@ test('consolidated publishing replaces a valid schema 1 capacity pending and con
     expectReadOnlyRemote(remote, f.readRemote());
 });
 
-test('consolidated projects sharing a notebook preserve each other’s sources', async (t) => {
+test('hybrid projects sharing a notebook preserve each other’s sources', async (t) => {
     const f = fixture(t);
     f.config.groups[0].repos.push({
         name: 'second',
@@ -1656,12 +1676,12 @@ test('consolidated projects sharing a notebook preserve each other’s sources',
     assert(second);
     expectExit(f.pipeline(), 0);
     const before = JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>;
-    const [oldFirst] = Object.values(required(before[first.stateKey]).active);
-    assert(oldFirst);
-    const [oldSecond] = Object.values(required(before[second.stateKey]).active);
-    assert(oldSecond);
-    assert.equal(oldFirst.displayTitle, 'sample.md');
-    assert.equal(oldSecond.displayTitle, 'web-second-develop.md');
+    const oldFirst = samplePair(required(before[first.stateKey]).active);
+    const oldSecond = Object.values(required(before[second.stateKey]).active);
+    assert.deepEqual(
+        oldSecond.map(({ displayTitle }) => displayTitle),
+        ['web-second-develop-code.md', 'web-second-develop-context.md'],
+    );
 
     const remoteBefore = f.readRemote();
     expectExit(f.pipeline('--repo', 'sample', '--force'), 0);
@@ -1686,21 +1706,21 @@ test('consolidated projects sharing a notebook preserve each other’s sources',
     expectExit(f.pipeline('--repo', 'sample'), 0);
     const after = JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>;
     assert.deepEqual(after[second.stateKey], before[second.stateKey]);
-    const [newFirst] = Object.values(required(after[first.stateKey]).active);
-    assert(newFirst);
-    assert.notEqual(newFirst.sourceId, oldFirst.sourceId);
+    const newFirst = samplePair(required(after[first.stateKey]).active);
+    assert(newFirst.every(({ sourceId }) => !oldFirst.some((source) => source.sourceId === sourceId)));
     const remote = f.readRemote();
-    assert.deepEqual(
-        remote.sources.find(({ id }) => id === oldSecond.sourceId),
-        remoteBefore.sources.find(({ id }) => id === oldSecond.sourceId),
-    );
+    for (const { sourceId } of oldSecond)
+        assert.deepEqual(
+            remote.sources.find(({ id }) => id === sourceId),
+            remoteBefore.sources.find(({ id }) => id === sourceId),
+        );
     assert.deepEqual(
         remote.events.slice(beforeChange.events.length).filter(([action]) => action === 'delete'),
-        [['delete', oldFirst.sourceId]],
+        oldFirst.map(({ sourceId }) => ['delete', sourceId]),
     );
     assert.deepEqual(
         remote.events.slice(beforeChange.events.length).filter(([action]) => action === 'add'),
-        [['add', 'sample.md']],
+        sampleAdds,
     );
 });
 
@@ -1719,7 +1739,7 @@ test('pipeline applies environment read resilience and preserves source IDs when
     assert.match(first.stdout + first.stderr, /NLM source list: tentativa 1\/3 falhou \(limite de requisições\)/);
     assert((f.readRemote().listAttempts ?? 0) >= 2);
     const sources = f.readRemote().sources;
-    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 1);
+    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 2);
     const active = required(f.readState()[0]).active;
     f.saveRemote({ transientListFailures: 1 });
     const repeated = f.pipeline();
@@ -1728,7 +1748,7 @@ test('pipeline applies environment read resilience and preserves source IDs when
     assert.match(repeated.stdout, /PULADO/);
     assert.deepEqual(f.readRemote().sources, sources);
     assert.deepEqual(required(f.readState()[0]).active, active);
-    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 1);
+    assert.equal(f.readRemote().events.filter(([action]) => action === 'add').length, 2);
 });
 
 test('treats an invalid source list as pending and supports an offline dry run', (t) => {
@@ -1847,21 +1867,23 @@ test('integrates generators from a private snapshot and publishes local code, gr
     assert.equal(manifest.coverage.graph.symbols, 1);
     assert.deepEqual(
         manifest.artifacts.map(({ displayTitle, sections }) => [displayTitle, sections]),
-        [['sample.md', ['codigo', 'grafo', 'indice']]],
+        [
+            ['sample-code.md', ['codigo']],
+            ['sample-context.md', ['grafo', 'indice']],
+        ],
     );
-    assert.match(fs.readFileSync(path.join(directory, 'sample.md'), 'utf8'), /L000003 \| const fixture = true;/);
-    assert.match(result.stdout, /1 documento\(s\) publicável\(is\) \| limites efetivos/);
-    assert.match(result.stdout, /sample\.md \| \d+ palavras, \d+ bytes com transporte/);
+    assert.match(fs.readFileSync(path.join(directory, 'sample-code.md'), 'utf8'), /L000003 \| const fixture = true;/);
+    assert.match(result.stdout, /2 documento\(s\) publicável\(is\) \| limites efetivos/);
+    assert.match(result.stdout, /sample-code\.md \| \d+ palavras, \d+ bytes com transporte/);
     f.config.defaults.graphFormat = 'compact';
     writeJson(f.configPath, f.config);
     expectExit(f.pipeline('--skip-upload'), 0);
-    const compact = required(fs.readdirSync(output).find((name) => name !== path.basename(directory)));
-    const compactDir = path.join(output, compact);
-    const compactManifest = readManifest(compactDir);
-    assert.partialDeepStrictEqual(compactManifest.packaging, { graphFormat: 'compact-v1' });
-    const markdown = fs.readFileSync(path.join(compactDir, 'sample.md'), 'utf8');
+    assert.deepEqual(fs.readdirSync(output), [path.basename(directory)]);
+    assert.deepEqual(readManifest(directory), manifest);
+    assert.partialDeepStrictEqual(manifest.packaging, { policy: 'hybrid', graphFormat: 'compact-v1' });
+    const markdown = fs.readFileSync(path.join(directory, 'sample-context.md'), 'utf8');
     assert.match(markdown, /Símbolo S1 \{"name":"fixture"/);
-    assert.match(markdown, /L000003 \| const fixture = true;/);
+    assert.doesNotMatch(markdown, /L000003 \| const fixture = true;/);
     assert.deepEqual(f.readRemote().events, []);
 });
 
@@ -1895,22 +1917,20 @@ test('integrates generators installed locally and scores the controlled Notebook
         expectExit(f.pipeline('--skip-upload'), 0);
         const commit = git(f.gitRepo, 'rev-parse', 'HEAD');
         const manifests = fs.readdirSync(output).map((directory) => path.join(output, directory, 'manifest.json'));
-        const format = f.config.defaults.graphFormat === 'compact' ? 'compact-v1' : undefined;
         return required(
             manifests.find((file) => {
                 const manifest = JSON.parse(fs.readFileSync(file, 'utf8')) as ArtifactManifest;
-                return manifest.commit === commit && manifest.packaging.graphFormat === format;
+                return (
+                    manifest.commit === commit &&
+                    manifest.packaging.policy === 'hybrid' &&
+                    manifest.packaging.graphFormat === 'compact-v1'
+                );
             }),
         );
     };
-    const expanded = JSON.parse(fs.readFileSync(generate(), 'utf8')) as ArtifactManifest;
-    f.config.defaults.graphFormat = 'compact';
-    writeJson(f.configPath, f.config);
     const fileA = generate();
     const manifestA = JSON.parse(fs.readFileSync(fileA, 'utf8')) as ArtifactManifest;
-    assert.notEqual(manifestA.generation_id, expanded.generation_id);
-    assert.deepEqual(manifestA.coverage, expanded.coverage);
-    assert.deepEqual(manifestA.evidence, expanded.evidence);
+    assert.equal(manifestA.generation_id, path.basename(path.dirname(fileA)));
     assert(required(manifestA.coverage.graph.symbols) > 0);
     assert.equal(
         required(manifestA.inventory.find(({ path: file }) => file === 'excluded/reconcile.js')).inclusion,
@@ -2214,7 +2234,11 @@ test('ten projects reconcile the last HTTP and RabbitMQ caller with the first pr
         const projection = manifest.integrations as { relations: IntegrationCatalog['relations'] };
         assert.deepEqual(projection.relations.map(({ id }) => id).sort(), relations.map(({ id }) => id).sort());
         const body = fs.readFileSync(
-            path.join(artifactTerritory(f.dir, task), generation, required(manifest.artifacts[0]).localPath),
+            path.join(
+                artifactTerritory(f.dir, task),
+                generation,
+                required(manifest.artifacts.find(({ category }) => category === 'context')).localPath,
+            ),
             'utf8',
         );
         for (const relation of relations) assert(body.includes(relation.id));
@@ -2317,7 +2341,7 @@ test('a selected project with integration disabled invalidates coverage of its u
         (JSON.parse(fs.readFileSync(f.stateFile, 'utf8')) as Record<string, FixtureState>)[provider.stateKey],
         previousState,
     );
-    const previousProvider = required(remote.sources.find(({ title }) => title === 'orders.md'));
+    const previousProvider = required(remote.sources.find(({ title }) => title === 'orders-context.md'));
     assert.deepEqual(
         f.readRemote().sources.find(({ id }) => id === previousProvider.id),
         previousProvider,
@@ -2355,7 +2379,8 @@ test('integration pipeline reconciles all projects before upload and refreshes t
     assert(relation.evidence.some((item) => item.path === 'client.ts'));
     assert(relation.evidence.some((item) => item.path === 'OrdersController.java'));
     assert.equal(
-        f.readRemote().sources.filter((source) => ['sample.md', 'orders.md'].includes(source.title)).length,
+        f.readRemote().sources.filter((source) => ['sample-context.md', 'orders-context.md'].includes(source.title))
+            .length,
         2,
     );
     assert.equal(
@@ -2363,7 +2388,7 @@ test('integration pipeline reconciles all projects before upload and refreshes t
             .complete,
         true,
     );
-    const originalFrontend = required(f.readRemote().sources.find((source) => source.title === 'sample.md'));
+    const originalFrontend = required(f.readRemote().sources.find((source) => source.title === 'sample-context.md'));
     assert.match(required(originalFrontend.content), /## Integrações/);
     const beforeRepeat = f.readRemote();
     const repeated = f.pipeline();
@@ -2385,7 +2410,7 @@ test('integration pipeline reconciles all projects before upload and refreshes t
         'move endpoint',
     );
     expectExit(f.pipeline(), 0);
-    const updatedFrontend = required(f.readRemote().sources.find((source) => source.title === 'sample.md'));
+    const updatedFrontend = required(f.readRemote().sources.find((source) => source.title === 'sample-context.md'));
     assert.notEqual(updatedFrontend.id, originalFrontend.id);
     const updated = required(f.catalogs()[0]);
     assert.notEqual(updated.catalog.fingerprint, first.catalog.fingerprint);
@@ -2493,7 +2518,7 @@ test('SOAP pipeline joins HTTP headers, selected WSDL and a Java payload handler
         ),
     );
     const remote = f.readRemote();
-    const published = remote.sources.filter(({ title }) => ['sample.md', 'orders.md'].includes(title));
+    const published = remote.sources.filter(({ title }) => ['sample-context.md', 'orders-context.md'].includes(title));
     assert.equal(published.length, 2);
     for (const source of published) assert(required(source.content).includes(relation.id));
     const states = f.readState();
@@ -2525,7 +2550,8 @@ test('integration pipeline keeps remote completeness false after a partial uploa
         true,
     );
     assert.equal(
-        f.readRemote().sources.filter((source) => ['sample.md', 'orders.md'].includes(source.title)).length,
+        f.readRemote().sources.filter((source) => ['sample-context.md', 'orders-context.md'].includes(source.title))
+            .length,
         2,
     );
 });
@@ -2555,7 +2581,8 @@ test('integration pipeline marks a project with extraction disabled as outside t
     assert.equal(first.catalog.unavailableProjects[0]?.reason, 'integrations_disabled');
     assert.equal(first.catalog.relations[0]?.resolution, 'unresolved');
     assert.equal(
-        f.readRemote().sources.filter((source) => ['sample.md', 'orders.md'].includes(source.title)).length,
+        f.readRemote().sources.filter((source) => ['sample-context.md', 'orders-context.md'].includes(source.title))
+            .length,
         2,
     );
     assert.equal(
@@ -2583,7 +2610,7 @@ test('intelligent publication isolates ownership, resolves a live fixture HTTP p
     const original = f.readState();
     const remote = f.readRemote();
     assert.equal(original.length, 2);
-    assert(remote.sources.some((s) => s.title === 'sample.md'));
+    assert(remote.sources.some((s) => s.title === 'sample-context.md'));
     f.saveRemote({ sources: [], expectedNotebookId: experimental, events: [] });
     expectExit(f.pipeline('--publication-target', 'intelligent'), 0);
     assert.deepEqual(
@@ -2625,7 +2652,7 @@ test('local-only commands reject publication, ambiguous packaging or activation 
     for (const args of [
         ['--local-packaging', 'hybrid'],
         ['--skip-upload', '--local-packaging', 'hybrid', '--publication-target', 'baseline'],
-        ['--skip-upload', '--local-packaging', 'invalid'],
+        ['--skip-upload', '--local-packaging', 'consolidated'],
         ['--adopt-local'],
         ['--skip-upload', '--adopt-local', '--dry-run'],
     ])
@@ -2666,7 +2693,7 @@ test('local-only packaging requires SQLite, never promotes dry runs, and keeps p
     assert.deepEqual(prior, full);
     assert.deepEqual(partial.unavailable, ['orders']);
     assert.equal(partial.projects.length, 1);
-    assert.equal(partial.projects[0]?.packaging, 'consolidated');
+    assert.equal(partial.projects[0]?.packaging, 'hybrid');
     assert(!partial.relations.some((edge) => edge.resolution === 'resolved'));
     assert(!fs.existsSync(path.join(f.dir, 'repos', '.integrations')));
     assert.equal(

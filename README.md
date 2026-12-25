@@ -38,7 +38,7 @@ A pipeline processa repositórios em paralelo e serializa a publicação por `no
 1. **Repositórios.** A pipeline conclui a clonagem ou atualização de todos os projetos selecionados, confere o `origin` e fixa as referências Git que serão analisadas. Com `--skip-git`, verifica as cópias locais. Essa fase termina antes da extração de fatos de qualquer projeto.
 2. **Fatos locais.** Em cada execução, materializa snapshots privados e usa o JSON do Repomix para autorizar os arquivos de código. Extratores coletam novamente fatos HTTP/SOAP/AMQP e configuração de cada snapshot. Aguarda todas as preparações antes de cruzar as referências.
 3. **Reconciliação global.** Relaciona os fatos do conjunto preparado, separando os projetos por notebook e ambiente. As projeções finais registram evidências de cada ponta e os projetos indisponíveis.
-4. **Artefatos e publicação.** O CodeGraph fornece símbolos e relações internas. A pipeline consolida integrações, código, grafo e índice em um Markdown por projeto e branch enquanto o conteúdo couber. Depois verifica capacidade, persiste cada ID retornado e confirma o lote do projeto antes de retirar seus IDs antigos gerenciados. A reconciliação remota de gerações em cache também ocorre nesta fase.
+4. **Artefatos e publicação.** O CodeGraph fornece símbolos e relações internas. A pipeline separa o código do contexto de cada projeto e branch. O contexto reúne integrações, grafo compacto e índice. Depois verifica capacidade, persiste cada ID retornado e confirma o lote do projeto antes de retirar seus IDs antigos gerenciados. A reconciliação remota de gerações em cache também ocorre nesta fase.
 
 Configuração intermediária, banco e saídas ficam fora da árvore exportável. Configuração, ferramentas, produtor e revisões externas referenciadas participam da invalidação incremental.
 
@@ -47,7 +47,7 @@ O código usa ESM e TypeScript estrito, executado diretamente pelo Node.js 22.18
 | Camada | Responsabilidade |
 | :--- | :--- |
 | `domain` | Contratos de configuração, snapshots, artefatos, publicação e persistência; regras puras de caminhos e limites. |
-| `application` | Processamento dos projetos, geração consolidada, recuperação de pendências, publicação e avaliação de citações. |
+| `application` | Processamento dos projetos, geração de código e contexto, recuperação de pendências, publicação e avaliação de citações. |
 | `infrastructure` | Adaptadores de Git, Repomix/configuração, CodeGraph/SQLite, NotebookLM, sistema de arquivos e processos. |
 | `presentation` e `bootstrap` | Argumentos de linha de comando e entrada da aplicação. |
 | `shared` | Identidade, validação de dados desconhecidos, tempo e primitivas de concorrência. |
@@ -214,7 +214,7 @@ as políticas corporativas para contornar falhas de autenticação.
 
 ## Consulta de artefatos locais
 
-Com [SQLite ativo](docs/workflow-storage.md), execute `npm start -- --skip-upload --local-packaging consolidated` ou use `hybrid`. Confira os IDs de escopo com `node tools/workflow-storage.ts status`. Autorize explicitamente os escopos em `CONSULT_LOCAL_ALLOWED_SCOPES` e configure `CONSULTATION_PROVIDER=local` para novas investigações. Consulte o [guia do Artifact Consultant](docs/local-artifact-intelligence.md) para geração sem notebook, recuperação, validação e exemplo até G11.
+Com [SQLite ativo](docs/workflow-storage.md), execute `npm start -- --skip-upload`. Confira os IDs de escopo com `node tools/workflow-storage.ts status`. Autorize explicitamente os escopos em `CONSULT_LOCAL_ALLOWED_SCOPES` e configure `CONSULTATION_PROVIDER=local` para novas investigações. Consulte o [guia do Artifact Consultant](docs/local-artifact-intelligence.md) para geração sem notebook, recuperação, validação e exemplo até G11.
 
 NotebookLM continua padrão. A escolha do provedor consultivo não controla upload. O perfil local solicita MAI Code 2 ao Copilot. A inferência pode enviar os trechos autorizados ao host remoto. Consulte o [benchmark comparativo](eval/providers/README.md) antes de avaliar qualidade ou custos.
 
@@ -491,7 +491,7 @@ Os comandos antigos `node pipeline.js`, `node setup.js` e `node tools/score-note
 | `--skip-git` | Pula `clone`, `fetch` e `reset`. Exige que a cópia local do projeto já exista em `repos/`. |
 | `--skip-codegraph` | Pula a geração e exportação do grafo de dependências. |
 | `--skip-repomix` | Pula a geração e divisão do arquivo Markdown do código-fonte. |
-| `--local-packaging consolidated` ou `hybrid` | Seleciona o formato local com `--skip-upload` e SQLite ativo. |
+| `--local-packaging hybrid` | Explicita o empacotamento padrão. O uso da opção exige `--skip-upload` e SQLite ativo. |
 | `--adopt-local` | Registra uma geração já confirmada pelo estado confiável de uma única tarefa com `--skip-upload`. |
 | `--skip-upload` | Gera os artefatos localmente sem enviá-los ao NotebookLM. |
 | `--verbose` | Exibe em tempo real no terminal toda a saída dos comandos externos. |
@@ -567,17 +567,19 @@ Reinicie o servidor `workflow-contract` após a migração e habilite as ferrame
 
 ### Fontes publicadas
 
-Cada tarefa gera uma fonte `<sourceName>.md` com as seções de integrações, código, grafo e índice aplicáveis. Se o próximo registro ultrapassar o limite efetivo de palavras ou bytes, a pipeline abre outra parte. Nesse caso, os nomes passam a ser `<sourceName>-parte-a.md`, `<sourceName>-parte-b.md` e assim por diante, com `-parte-aa` depois de `-parte-z`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
+Cada tarefa usa `hybrid`. O código selecionado pelo Repomix vai para `<sourceName>-code.md`. O índice, as integrações disponíveis e o grafo do CodeGraph vão para `<sourceName>-context.md`. Uma execução apenas com grafo produz somente contexto. Sem grafo, o contexto continua trazendo o índice.
+
+Cada categoria é dividida separadamente pelos limites de palavras e bytes. Por exemplo, uma tarefa pode gerar `<sourceName>-code-parte-a.md`, `<sourceName>-code-parte-b.md` e `<sourceName>-context.md`. A sequência passa de `-parte-z` para `-parte-aa`. `sourcePrefix` e a distinção entre branches continuam compondo `sourceName`.
 
 O código cita repositório, snapshot, caminho e linhas físicas como `L000003`. Snapshots Git incluem commit completo, árvore e links permanentes para repositórios do GitHub. Um snapshot local identifica os bytes congelados e omite a associação a commit. Linhas vazias e indentação são preservadas. O manifesto registra BOM, padrão de newline, quantidade de linhas e SHA-256 dos arquivos incluídos. Uma linha dividida mantém o número original e os offsets de continuação em unidades UTF-16.
 
 O grafo identifica definições e relações com as limitações do analisador. A linha de definição localiza o símbolo. A linha exata de chamada fica indisponível no grafo e a confiança permanece um escore do analisador. Um destino sintético de chamada dinâmica registra uma lacuna de resolução. O índice interno associa caminhos, símbolos e linhas a IDs de evidência e registra exclusões conhecidas. Quando o Repomix apenas omite um arquivo, o índice registra `not_exported_by_repomix`.
 
-Para reduzir a repetição em grafos com muitas relações, defina `graphFormat: 'compact'` em `defaults`, no grupo ou em um repositório de `pipeline.config.ts`. O valor mais específico prevalece. Essa opção funciona tanto em fontes consolidadas quanto no contexto do modo híbrido. Sem CodeGraph a opção não tem efeito.
+Os parâmetros `packaging` e `graphFormat` são opcionais em `defaults`, no grupo ou no repositório de `pipeline.config.ts`. Os únicos valores aceitos são `hybrid` e `compact`, respectivamente. Omitir ambos produz o mesmo resultado. Tanto a geração local como as publicações nos destinos `baseline` e `intelligent` seguem esse padrão.
 
 Cada parte que contém relações traz as definições completas dos símbolos que usa. Por exemplo, `S8 Pedido.salvar vendas/Pedido.ts L42` remete ao símbolo `S8` da mesma parte. A definição registra o caminho completo. As relações ficam agrupadas pela origem e mantêm os atributos do analisador, inclusive `target: null` quando o destino é desconhecido. Símbolos isolados, código, integrações e índice continuam disponíveis. A relação e as definições necessárias precisam caber juntas. Se excederem o limite de uma parte vazia, a geração falha sem cortar o registro.
 
-Para comparar os formatos, gere a mesma revisão com `--skip-upload` e confira a contagem de documentos, palavras e bytes no log. O manifesto compacto identifica `packaging.graphFormat` como `compact-v1`. Alterar o formato com o grafo habilitado cria uma nova geração. A economia depende de quantas relações reutilizam cada símbolo. Antes de expandir o uso, compare citações e respostas com o [roteiro de avaliação](eval/README.md).
+Com o CodeGraph ativo, o manifesto registra `packaging.policy` como `hybrid` e `packaging.graphFormat` como `compact-v1`. O campo `graphFormat` fica ausente no manifesto sem grafo. Para conferir documentos, palavras e bytes antes de publicar, gere com `--skip-upload`. Consulte o [roteiro de avaliação](eval/README.md) para validar citações e respostas.
 
 Arquivos selecionados precisam ser UTF-8. Divergência de conteúdo ou falha de decodificação bloqueia o lote e preserva as fontes anteriores. Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
 
@@ -589,7 +591,8 @@ Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<
 | :--- | :--- | :--- |
 | `limits` | Margens seguras da configuração | Código usa `rmMaxBytes` e `rmMaxWords`, grafo usa `dbMaxBytes` e `dbMaxWords`, e o modo combinado usa o menor teto de cada unidade. Os tetos cobrem o documento inteiro e o envelope de transporte. |
 | `moduleRoots` | `[]` | Define títulos internos de código. Se várias raízes corresponderem ao arquivo, vale a mais específica. |
-| `graphFormat` | `'expanded'` | `'expanded'` repete os símbolos nas relações. `'compact'` reutiliza definições dentro de cada parte. |
+| `packaging` | `'hybrid'` | Separa código e contexto em fontes distintas. |
+| `graphFormat` | `'compact'` | Reutiliza definições de símbolos dentro de cada parte do grafo. |
 | `targetSourceWords` | Campo legado | Configurações antigas são aceitas com um aviso por execução. A divisão usa os tetos de `limits`. |
 | `notebookSourceLimit` | `50` | Capacidade de planejamento. Ajuste ao limite real da conta e use o mesmo valor para todas as tarefas daquele notebook. |
 
@@ -599,7 +602,9 @@ Perfis Repomix personalizados devem manter a verificação de segurança habilit
 
 ### Publicação e migração
 
-A migração para TypeScript mantém o estado na versão 2 e a leitura de manifestos nas versões 1 e 2. Os nomes das fontes, a consolidação e os limites de divisão permanecem iguais. Como os módulos do gerador participam do fingerprint, a primeira execução após essa atualização produz uma nova identidade de geração e pode republicar projetos sem mudanças no repositório de origem. Preserve `.pipeline-state.json` e `repos/.artifacts/`: pendências anteriores são retomadas ou reconciliadas pelas mesmas regras de propriedade antes da nova publicação. Depois dessa atualização, o comportamento incremental volta a reutilizar gerações sem alterações.
+Para migrar, remova valores antigos de `packaging` e `graphFormat` ou defina `hybrid` e `compact` em todos os níveis onde esses campos aparecem. Se usar o destino experimental, remova `NOTEBOOK_INTELLIGENT_PACKAGING` ou configure `NOTEBOOK_INTELLIGENT_PACKAGING=hybrid`. Nos scripts locais, omita `--local-packaging` ou use `--local-packaging hybrid`. Valores incompatíveis são recusados.
+
+A atualização do gerador muda a identidade da geração e pode republicar projetos sem mudança no código de origem. Confira a capacidade para as partes novas e as fontes antigas ainda ativas. Preserve `.pipeline-state.json` e `repos/.artifacts/` para reconciliar pendências. O estado permanece na versão 2 e a recuperação de publicação continua lendo manifestos nas versões 1 e 2. Para indexação local, gere novamente os artefatos que usavam formatos anteriores.
 
 O estado separa `artifactKey`, `displayTitle`, `localPath` e o `sourceId` remoto. O arquivo de staging já tem o basename limpo. Um marcador textual no corpo registra a operação, a tarefa, o artefato, o snapshot, a geração e o digest. O digest canônico cobre o documento sem esse envelope de transporte. A pipeline localiza, renomeia e confirma o conteúdo de cada fonte pelo ID.
 
@@ -625,7 +630,7 @@ Use somente os IDs efetivamente ausentes identificados no journal/log e o filtro
 
 Se uma pendência antiga tiver um manifesto com cobertura de código vazia, a execução falha e registra o identificador da geração e o caminho do manifesto. As fontes remotas e o estado incremental, incluindo a geração ativa, a pendência, as intenções e seus IDs, ficam preservados para investigação.
 
-A migração de fontes fragmentadas usa os IDs gerenciados em `.pipeline-state.json`. Mantenha esse arquivo e os manifestos antigos para a retomada. Uma geração pendente válida que parou por capacidade antes do primeiro upload pode dar lugar à geração consolidada. Com o manifesto anterior disponível, uploads já iniciados normalmente são retomados antes da nova geração. Se a pendência anterior contém falha terminal registrada ou IDs ausentes explicitamente autorizados, todos os IDs são conhecidos, não há limpeza iniciada e a identidade do manifesto anterior é válida, a geração atual pode substituí-la após reconciliar os IDs restantes, evitando reenviar artefatos obsoletos.
+A migração de fontes fragmentadas usa os IDs gerenciados em `.pipeline-state.json`. Mantenha esse arquivo e os manifestos antigos para a retomada. Uma geração pendente válida que parou por capacidade antes do primeiro upload pode dar lugar à nova geração híbrida. Com o manifesto anterior disponível, uploads já iniciados normalmente são retomados antes da nova geração. Se a pendência anterior contém falha terminal registrada ou IDs ausentes explicitamente autorizados, todos os IDs são conhecidos, não há limpeza iniciada e a identidade do manifesto anterior é válida, a geração atual pode substituí-la após reconciliar os IDs restantes, evitando reenviar artefatos obsoletos.
 
 Se o diretório ou manifesto anterior desapareceu, uma nova geração válida pode substituir a pendência quando todos os uploads iniciados têm IDs conhecidos e ainda não existe registro de limpeza. A pipeline valida a identidade de cada intenção, lista o notebook e confere o marcador completo de cada ID ainda presente. IDs ausentes seguem a mesma política de recuperação explícita e preservação de recibos, mesmo sem manifesto anterior; uma correspondência exata de marcador permite reconciliação sem novo upload obsoleto. Falha de leitura ou marcador divergente interrompe a recuperação e preserva o estado anterior. Títulos iguais não comprovam propriedade.
 

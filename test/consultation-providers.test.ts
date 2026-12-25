@@ -16,7 +16,7 @@ import cases from '../eval/notebook-cases.json' with { type: 'json' };
 const read = (name: string) => fs.readFileSync(path.join(projectRoot, 'eval/fixtures/revision-a', name), 'utf8');
 const territory = 'a'.repeat(16);
 
-function generate(root: string, packaging: 'hybrid' | 'consolidated', different = false, compact = false) {
+function generate(root: string, different = false, enableCodegraph = false) {
     const input = integrationFixture({
         'orders.js': read('orders.js'),
         'payments.js': read('payments.js'),
@@ -28,17 +28,15 @@ function generate(root: string, packaging: 'hybrid' | 'consolidated', different 
         sourceName: 'sample',
         profile: 'fixture',
         enableRepomix: true,
-        enableCodegraph: compact,
-        ...(compact && { graphFormat: 'compact' as const }),
+        enableCodegraph,
         moduleRoots: [],
         limits: { rmMaxBytes: 20000, rmMaxWords: 10000, dbMaxBytes: 20000, dbMaxWords: 10000 },
-        packaging,
     };
     const meta = generationMetadata(snapshot, task, {}, {}, 'fixture');
     const generation = meta.generation_id;
     const dir = path.join(root, 'repos', '.artifacts', territory, generation);
     fs.mkdirSync(dir, { recursive: true });
-    const graph = compact
+    const graph = enableCodegraph
         ? {
               symbols: [{ name: 'orders.js', file: 'orders.js', line: null }],
               relations: [],
@@ -61,13 +59,13 @@ function generate(root: string, packaging: 'hybrid' | 'consolidated', different 
 
 function observation(
     fixture: ReturnType<typeof generate>,
-    arm: string,
+    arm: 'E' | 'G',
     question: string,
     controls: string,
     suffix: string,
 ) {
     const { block: b, source, manifest, disk } = fixture;
-    const local = arm === 'F' || arm === 'G';
+    const local = arm === 'G';
     const attempt = {
         workflow_id: arm + '-workflow-' + suffix,
         handoff_id: 'T1-03-01',
@@ -149,11 +147,10 @@ function observation(
     };
 }
 
-function fixture(t: TestContext, compact = false) {
+function fixture(t: TestContext, enableCodegraph = false) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'provider-comparison-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    const consolidated = generate(root, 'consolidated', false, compact),
-        hybrid = generate(root, 'hybrid', false, compact);
+    const hybrid = generate(root, false, enableCodegraph);
     function scenario(id: string) {
         const question = cases.find((c) => c.id === id)!.question;
         const conditions = {
@@ -169,9 +166,7 @@ function fixture(t: TestContext, compact = false) {
         return {
             ...conditions,
             runs: {
-                D: observation(consolidated, 'D', question, controls, id),
                 E: observation(hybrid, 'E', question, controls, id),
-                F: observation(consolidated, 'F', question, controls, id),
                 G: observation(hybrid, 'G', question, controls, id),
             },
         };
@@ -182,25 +177,24 @@ function fixture(t: TestContext, compact = false) {
         input,
         runs: input.cases[0]!.runs,
         hybrid,
-        consolidated,
         compare: () => compareProviders(input, root),
     };
 }
 
-test('provider audit indexes generated compact graphs in both packaging modes', (t) => {
-    const { consolidated, hybrid, compare } = fixture(t, true);
-    for (const { manifest, dir } of [consolidated, hybrid]) {
-        assert.equal(manifest.packaging.graphFormat, 'compact-v1');
-        assert(
-            manifest.artifacts.some((a) =>
-                fs.readFileSync(path.join(dir, a.localPath), 'utf8').includes('Símbolo S1 '),
-            ),
-        );
-    }
+test('provider audit indexes the default hybrid output with compact graphs', (t) => {
+    const {
+        hybrid: { manifest, dir },
+        compare,
+    } = fixture(t, true);
+    assert.equal(manifest.packaging.policy, 'hybrid');
+    assert.equal(manifest.packaging.graphFormat, 'compact-v1');
+    assert(
+        manifest.artifacts.some((a) => fs.readFileSync(path.join(dir, a.localPath), 'utf8').includes('Símbolo S1 ')),
+    );
     assert.equal(compare().comparable, true);
 });
 
-test('paired D/E/F/G audit uses real generated fixtures and disjoint synthetic attempts without inference', (t) => {
+test('paired E/G audit uses real generated fixtures and disjoint synthetic attempts without inference', (t) => {
     const { root, input, compare } = fixture(t);
     const result = compare();
     assert.equal(result.comparable, true);
@@ -211,7 +205,7 @@ test('paired D/E/F/G audit uses real generated fixtures and disjoint synthetic a
         assert.equal(item.review_pending, true);
         assert.deepEqual(
             item.comparisons.map((c) => c.pair),
-            ['D/F', 'E/G', 'F/G'],
+            ['E/G'],
         );
         for (const pair of item.comparisons) {
             assert.equal(pair.comparison, 'controlled_inputs');
@@ -250,31 +244,30 @@ test('paired D/E/F/G audit uses real generated fixtures and disjoint synthetic a
 
 test('a searched local abstention is distinct from a block, a verified partial result and a human judgment', (t) => {
     const { input, compare } = fixture(t);
-    const { F, G } = input.cases[2]!.runs;
+    const { G } = input.cases[2]!.runs;
     Object.assign(G.metrics, { searches: null, expansions: 1 });
-    const result = compare().cases[2]!;
-    for (const row of result.observations.slice(2)) {
-        assert.equal(row.status, 'PARCIAL');
-        assert.equal(row.abstention, true);
-        assert.equal(row.review.abstention, null);
-        assert.equal(row.citation_count, 0);
-        assert.equal(row.verified_citations, 0);
-        assert.equal(row.reference_rate, null);
-    }
+    const row = compare().cases[2]!.observations[1]!;
+    assert.equal(row.status, 'PARCIAL');
+    assert.equal(row.abstention, true);
+    assert.equal(row.review.abstention, null);
+    assert.equal(row.citation_count, 0);
+    assert.equal(row.verified_citations, 0);
+    assert.equal(row.reference_rate, null);
     // Historical blocked trials have neither a declared abstention nor a known search count.
-    delete F.abstention;
-    delete F.findings;
-    delete F.evidence;
-    F.status = 'BLOQUEADO';
-    F.metrics.searches = null;
-    const blocked = compare().cases[2]!.observations[2]!;
+    delete G.abstention;
+    delete G.findings;
+    delete G.evidence;
+    G.status = 'BLOQUEADO';
+    G.metrics.searches = null;
+    G.metrics.expansions = null;
+    const blocked = compare().cases[2]!.observations[1]!;
     assert.equal(blocked.status, 'BLOQUEADO');
     assert.equal(blocked.abstention, false);
     assert.equal(blocked.reference_rate, null);
-    const partial = input.cases[0]!.runs.F;
+    const partial = input.cases[0]!.runs.G;
     Object.assign(partial, { status: 'PARCIAL', gaps: ['LOCAL_TIME_BUDGET'] });
     partial.metrics.budget_exhausted = true;
-    const interrupted = compare().cases[0]!.observations[2]!;
+    const interrupted = compare().cases[0]!.observations[1]!;
     assert.equal(interrupted.verified_citations, 1);
     assert.equal(interrupted.metrics.budget_exhausted, true);
     Object.assign(partial, { status: 'OK' });
@@ -283,8 +276,8 @@ test('a searched local abstention is distinct from a block, a verified partial r
 
 test('empty local answers require explicit abstention, gaps, this attempt’s search and no claims or citations', (t) => {
     const { input, root } = fixture(t);
-    const { F } = input.cases[2]!.runs;
-    const unknown = { ...F.metrics, searches: null, expansions: null };
+    const { G } = input.cases[2]!.runs;
+    const unknown = { ...G.metrics, searches: null, expansions: null };
     for (const [name, change] of Object.entries({
         unknown: { metrics: unknown },
         zero: { metrics: { ...unknown, searches: 0, expansions: 0, reads: 1 } },
@@ -303,11 +296,11 @@ test('empty local answers require explicit abstention, gaps, this attempt’s se
         counts: { verified_citations: 1 },
     })) {
         const altered = structuredClone(input);
-        Object.assign(altered.cases[2]!.runs.F, change);
+        Object.assign(altered.cases[2]!.runs.G, change);
         assert.throws(() => compareProviders(altered, root), /Ensaio inválido/, name);
     }
     // Even a verified local citation cannot be reclassified as an abstention.
-    const cited = input.cases[0]!.runs.F;
+    const cited = input.cases[0]!.runs.G;
     Object.assign(cited, { status: 'PARCIAL', gaps: ['Incompleto'], abstention: true, findings: [] });
     cited.metrics.searches = 1;
     assert.throws(() => compareProviders(input, root), /local abstention/);
@@ -316,16 +309,16 @@ test('empty local answers require explicit abstention, gaps, this attempt’s se
 test('observed models are audited per provider, independently of input compatibility and synthetic execution', (t) => {
     const { runs, input, compare } = fixture(t);
     input.cases.length = 1;
-    const { D, E, F, G } = runs;
-    for (const run of [D, E, F, G]) run.metrics.model_observed = run.model;
-    assert.notEqual(D.model, F.model);
+    const { E, G } = runs;
+    for (const run of [E, G]) run.metrics.model_observed = run.model;
+    assert.notEqual(E.model, G.model);
     const synthetic = compare();
     assert.equal(synthetic.comparable, true);
     assert.equal(synthetic.models_verified, false);
     assert(synthetic.cases[0]!.comparisons.every((pair) => !pair.models_verified));
     // Simulate the real-trial schema in memory. No model or external service is contacted.
     input.synthetic = false;
-    for (const run of [D, E, F, G]) run.metrics.model_calls = 1;
+    for (const run of [E, G]) run.metrics.model_calls = 1;
     const matched = compare();
     assert.equal(matched.models_verified, true);
     assert(matched.cases[0]!.observations.every((obs) => obs.model_status === 'matched'));
@@ -336,29 +329,29 @@ test('observed models are audited per provider, independently of input compatibi
     assert.equal(missing.models_verified, false);
     assert.deepEqual(
         missing.cases[0]!.comparisons.map((pair) => pair.models_verified),
-        [true, false, false],
+        [false],
     );
-    assert.equal(missing.cases[0]!.observations[3]!.model_status, 'unknown');
-    F.metrics.model_observed = null;
+    assert.equal(missing.cases[0]!.observations[1]!.model_status, 'unknown');
+    E.metrics.model_observed = null;
     const unknown = compare().cases[0]!;
     assert.deepEqual(unknown.differences, []);
     assert(unknown.comparisons.every((pair) => !pair.models_verified));
-    assert(unknown.observations.slice(2).every((obs) => obs.metrics.model_observed === null));
+    assert(unknown.observations.every((obs) => obs.metrics.model_observed === null));
 });
 
 test('a proven model mismatch suppresses controlled deltas and the CLI reports the same audit with exit 1', (t) => {
     const { runs, root, input, compare } = fixture(t);
-    const { D, E, F, G } = runs;
-    F.metrics.model_observed = F.model;
+    const { E, G } = runs;
+    E.metrics.model_observed = E.model;
     G.metrics.model_observed = 'MAI Code 2 Flash';
     const mismatch = compare();
     const failed = mismatch.cases[0]!;
     assert.equal(mismatch.comparable, false);
-    assert.deepEqual(failed.differences, ['G:model_mismatch', 'F/G:observed_model']);
+    assert.deepEqual(failed.differences, ['G:model_mismatch']);
     assert.deepEqual(failed.comparisons, []);
-    assert.equal(failed.observations[3]!.model, 'MAI Code 2');
-    assert.equal(failed.observations[3]!.metrics.model_observed, 'MAI Code 2 Flash');
-    assert.equal(failed.observations[3]!.model_status, 'mismatch');
+    assert.equal(failed.observations[1]!.model, 'MAI Code 2');
+    assert.equal(failed.observations[1]!.metrics.model_observed, 'MAI Code 2 Flash');
+    assert.equal(failed.observations[1]!.model_status, 'mismatch');
     const file = path.join(root, 'trial.json');
     fs.writeFileSync(file, JSON.stringify(input));
     const cmd = spawnSync(process.execPath, ['tools/compare-consultation-providers.ts', file], {
@@ -367,28 +360,26 @@ test('a proven model mismatch suppresses controlled deltas and the CLI reports t
     });
     assert.equal(cmd.status, 1, cmd.stderr);
     assert.deepEqual(JSON.parse(cmd.stdout), mismatch);
-    F.metrics.model_observed = G.metrics.model_observed;
-    assert.deepEqual(compare().cases[0]!.differences, ['F:model_mismatch', 'G:model_mismatch']);
-    F.metrics.model_observed = G.metrics.model_observed = null;
-    D.metrics.model_observed = D.model;
     E.metrics.model_observed = 'other';
+    assert.deepEqual(compare().cases[0]!.differences, ['E:model_mismatch', 'G:model_mismatch']);
+    G.metrics.model_observed = null;
     const remote = compare().cases[0]!;
-    assert.deepEqual(remote.differences, ['E:model_mismatch', 'D/E:observed_model']);
+    assert.deepEqual(remote.differences, ['E:model_mismatch']);
     assert.deepEqual(remote.comparisons, []);
 });
 
 test('different preparations are end-to-end and different billing units suppress cost deltas', (t) => {
     const { runs, compare } = fixture(t);
-    runs.F.question += ' Explique também a condição.';
-    runs.F.question_sha256 = sha256(runs.F.question);
-    Object.assign(runs.D.metrics, {
+    runs.G.question += ' Explique também a condição.';
+    runs.G.question_sha256 = sha256(runs.G.question);
+    Object.assign(runs.E.metrics, {
         latency_ms: 100,
         credits: 2,
         billing: 'unit1',
         cost_unit: 'points',
         total_cost: 25,
     });
-    Object.assign(runs.F.metrics, {
+    Object.assign(runs.G.metrics, {
         latency_ms: 105,
         credits: 0.25,
         billing: 'unit2',
@@ -400,16 +391,16 @@ test('different preparations are end-to-end and different billing units suppress
     assert.equal(pair.delta.latency_ms, 5);
     assert.equal(pair.delta.credits, null);
     assert.equal(pair.delta.total_cost, null);
-    runs.E.question = runs.F.question;
-    runs.E.question_sha256 = runs.F.question_sha256;
-    assert.deepEqual(compare().cases[0]!.differences, ['D/E:conditions']);
+    runs.E.question = runs.G.question;
+    runs.E.question_sha256 = runs.G.question_sha256;
+    assert.equal(compare().cases[0]!.comparisons[0]!.comparison, 'controlled_inputs');
 });
 
 test('changed revisions are not comparable and artifact or manifest tampering invalidates the trial', (t) => {
-    const { root, compare, runs, hybrid, consolidated } = fixture(t);
-    const other = generate(root, 'hybrid', true);
+    const { root, compare, runs, hybrid } = fixture(t);
+    const other = generate(root, true);
     runs.E.manifests = [other.source];
-    assert.deepEqual(compare().cases[0]!.differences, ['E:snapshot_or_coverage']);
+    assert.deepEqual(compare().cases[0]!.differences, ['G:snapshot_or_coverage']);
     assert.deepEqual(compare().cases[0]!.comparisons, []);
     runs.E.manifests = [hybrid.source];
     const file = path.join(hybrid.dir, 'manifest.json');
@@ -417,19 +408,19 @@ test('changed revisions are not comparable and artifact or manifest tampering in
     fs.writeFileSync(file, JSON.stringify({ ...hybrid.manifest, branch: 'other' }));
     assert.throws(compare, /manifest digest/);
     fs.writeFileSync(file, original);
-    fs.appendFileSync(path.join(consolidated.dir, consolidated.manifest.artifacts[0]!.localPath), 'x');
+    fs.appendFileSync(path.join(hybrid.dir, hybrid.manifest.artifacts[0]!.localPath), 'x');
     assert.throws(compare, /artifact digest/);
 });
 
 test('rejects reused attempts, fabricated citations, stale ledger entries and missing measurements', (t) => {
     const { root, input } = fixture(t);
-    const run = input.cases[0]!.runs.F;
+    const run = input.cases[0]!.runs.G;
     assert('delivered' in run);
     for (const [field, change] of Object.entries({
         attempts: { workflow_id: input.cases[1]!.runs.G.workflow_id },
-        request: { request_id: input.cases[0]!.runs.D.request_id },
+        request: { request_id: input.cases[0]!.runs.E.request_id },
         invented: { citations: ['f'.repeat(64)] },
-        duplicate: { citations: Array(2).fill(input.cases[0]!.runs.F.citations[0]) },
+        duplicate: { citations: Array(2).fill(input.cases[0]!.runs.G.citations[0]) },
         delivered: { delivered: [] },
         count: { verified_citations: 0 },
         other: { handoff_id: 'T1-03-02' },
@@ -437,14 +428,14 @@ test('rejects reused attempts, fabricated citations, stale ledger entries and mi
         controls: { controls_sha256: 'a'.repeat(64) },
         question: { question: 'Cópia diferente' },
         model: { model: 'other' },
-        budget: { metrics: { ...input.cases[0]!.runs.F.metrics, budget_exhausted: true } },
+        budget: { metrics: { ...input.cases[0]!.runs.G.metrics, budget_exhausted: true } },
         partial: { status: 'PARCIAL' },
         measurements: { metrics: {} },
         review: { review: {} },
         missing: { status: 'unknown' },
     })) {
         const altered = structuredClone(input);
-        Object.assign(altered.cases[0]!.runs.F, change);
+        Object.assign(altered.cases[0]!.runs.G, change);
         assert.throws(() => compareProviders(altered, root), /Ensaio inválido/, field);
     }
 });

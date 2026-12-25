@@ -7,6 +7,7 @@ import { pathToFileURL } from 'node:url';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { loadPipelineConfig } from '../src/infrastructure/config/config.ts';
+import { parseCliArgs } from '../src/presentation/cli/arguments.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
 
 function config() {
@@ -61,7 +62,7 @@ test('configuration formats preserve the same resolved task under an ESM package
         fs.writeFileSync(file, source);
         const result = await loadPipelineConfig(file);
         assert.equal(result.tasks.length, 1);
-        assert.equal(result.tasks[0]?.graphFormat, 'expanded');
+        assert.partialDeepStrictEqual(result.tasks[0], { packaging: 'hybrid', graphFormat: 'compact' });
         tasks.push(result.tasks);
     }
     for (const task of tasks) assert.deepEqual(task, tasks[0]);
@@ -231,7 +232,7 @@ test('compact generation ignores upload capacity only for local runs', async (t)
         'local.json',
         JSON.stringify({
             ...cfg,
-            defaults: { ...cfg.defaults, enableUpload: true, graphFormat: 'expanded' },
+            defaults: { ...cfg.defaults, enableUpload: true },
             groups: [{ ...cfg.groups[0], graphFormat: 'compact', notebookSourceLimit: 0 }],
         }),
     );
@@ -240,40 +241,51 @@ test('compact generation ignores upload capacity only for local runs', async (t)
     await assert.rejects(loadPipelineConfig(file), /notebookSourceLimit/);
 });
 
-test('graphFormat inherits defaults and respects group and repository overrides', async (t) => {
+test('explicit packaging and graphFormat at each scope match the defaults', async (t) => {
     const directory = configurationDirectory(t);
     const source = {
         ...config(),
-        defaults: { ...config().defaults, graphFormat: 'compact' },
+        defaults: { ...config().defaults, packaging: 'hybrid', graphFormat: 'compact' },
         groups: [
             { id: 'inherited', repos: ['https://example.invalid/one.git'] },
             {
                 id: 'override',
-                graphFormat: 'expanded',
+                packaging: 'hybrid',
+                graphFormat: 'compact',
                 repos: [
                     'https://example.invalid/two.git',
-                    { url: 'https://example.invalid/three.git', graphFormat: 'compact' },
+                    { url: 'https://example.invalid/three.git', packaging: 'hybrid', graphFormat: 'compact' },
                 ],
             },
         ],
     };
     const { tasks } = await loadPipelineConfig(writeSource(directory, 'config.json', JSON.stringify(source)));
-    assert.deepEqual(
-        tasks.map(({ graphFormat }) => graphFormat),
-        ['compact', 'expanded', 'compact'],
-    );
+    assert.equal(tasks.length, 3);
+    for (const task of tasks) assert.partialDeepStrictEqual(task, { packaging: 'hybrid', graphFormat: 'compact' });
 });
 
-test('graphFormat rejects invalid values at every scope before applying overrides', async (t) => {
+test('packaging and graphFormat reject invalid values at every scope before applying overrides', async (t) => {
     const directory = configurationDirectory(t);
     for (const [field, value, diagnostic] of [
         ['defaults', { graphFormat: null }, /defaults\.graphFormat/],
+        ['defaults', { graphFormat: 'expanded' }, /defaults\.graphFormat.*compact/],
+        ['defaults', { packaging: 'consolidated' }, /defaults\.packaging.*hybrid/],
+        ['groups', [{ packaging: 'bad', repos: [{ packaging: 'hybrid' }] }], /groups\[0\]\.packaging/],
+        ['groups', [{ repos: [{ packaging: false }] }], /groups\[0\]\.repos\.packaging/],
         ['groups', [{ graphFormat: 'bad', repos: [{ graphFormat: 'compact' }] }], /groups\[0\]\.graphFormat/],
         ['groups', [{ repos: [{ graphFormat: false }] }], /groups\[0\]\.repos\.graphFormat/],
     ] as const) {
         const file = writeSource(directory, 'config.json', JSON.stringify({ ...config(), [field]: value }));
         await assert.rejects(loadPipelineConfig(file), diagnostic);
     }
+});
+
+test('local packaging accepts only hybrid and still requires a local run', () => {
+    const args = ['--skip-upload', '--local-packaging'];
+    assert.equal(parseCliArgs([...args, 'hybrid']).localPackaging, 'hybrid');
+    assert.throws(() => parseCliArgs([...args, 'consolidated']), /--local-packaging hybrid/);
+    assert.throws(() => parseCliArgs([...args, 'hybrid', '--local-packaging', 'hybrid']), /uma única vez/);
+    assert.throws(() => parseCliArgs(['--local-packaging', 'hybrid']), /--skip-upload/);
 });
 
 test('notebook configuration interpolates the default and preserves group and repository overrides', async (t) => {
@@ -321,6 +333,7 @@ test('publication target scopes allTasks before identity, keeping filters indepe
         ...previous,
         NOTEBOOK_ID: baseline,
         NOTEBOOK_INTELLIGENT_ID: experimental,
+        NOTEBOOK_INTELLIGENT_PACKAGING: 'hybrid',
         CONSULT_ALLOWED_NOTEBOOK_IDS: experimental,
         NOTEBOOK_QUERY_MODE: 'intelligent',
     };
@@ -360,4 +373,9 @@ test('publication target scopes allTasks before identity, keeping filters indepe
     assert.equal(base.allTasks[0]?.stateKey, ordinary.allTasks[0]?.stateKey);
     assert.notEqual(base.allTasks[0]?.stateKey, experiment.tasks[0]?.stateKey);
     assert.equal(base.allTasks[0]?.localDirName, experiment.tasks[0]?.localDirName);
+    for (const run of [ordinary, base, experiment]) {
+        assert(run.allTasks.every((task) => task.packaging === 'hybrid' && task.graphFormat === 'compact'));
+    }
+    process.env.NOTEBOOK_INTELLIGENT_PACKAGING = 'consolidated';
+    await assert.rejects(loadPipelineConfig(file, { publicationTarget: 'intelligent' }), /PACKAGING.*hybrid/);
 });

@@ -573,7 +573,7 @@ test('local snapshots without verified commits do not grant G12 even if current 
                 manifest: hashIdentity(f.manifest),
                 profile: f.configured.profile,
                 profileFingerprint,
-                packaging: 'consolidated',
+                packaging: 'hybrid',
                 coverage: {
                     code: { enabled: true, included: 1, not_exported: 0 },
                     graph: { enabled: false as const },

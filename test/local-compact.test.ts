@@ -28,7 +28,7 @@ const isolated = { name: 'inativo', file: 'src/outro.ts', line: null };
 const hidden = { name: 'oculto', file: 'interno/credentials.json', line: 1 };
 const source = 'class A {\n  ler() {\n  }\n}';
 
-function generate(t: TestContext, packaging: 'consolidated' | 'hybrid', graphFormat: 'expanded' | 'compact') {
+function generate(t: TestContext, maxBytes = 5000) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'local-graph-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const { snapshot, selected } = integrationFixture({
@@ -43,9 +43,7 @@ function generate(t: TestContext, packaging: 'consolidated' | 'hybrid', graphFor
         moduleRoots: [],
         enableCodegraph: true,
         enableRepomix: true,
-        limits: { rmMaxBytes: 5000, rmMaxWords: 2000, dbMaxBytes: 5000, dbMaxWords: 2000 },
-        packaging,
-        graphFormat,
+        limits: { rmMaxBytes: maxBytes, rmMaxWords: 2000, dbMaxBytes: maxBytes, dbMaxWords: 2000 },
     };
     const call: GraphRelation = {
         source: first,
@@ -85,45 +83,39 @@ function generate(t: TestContext, packaging: 'consolidated' | 'hybrid', graphFor
     return { manifest, parts, index };
 }
 
-for (const packaging of ['consolidated', 'hybrid'] as const) {
-    for (const format of ['expanded', 'compact'] as const) {
-        test(`physical local graph and code references survive ${packaging} / ${format} across parts`, (t) => {
-            const { manifest, parts, index } = generate(t, packaging, format);
-            const compact = format === 'compact';
-            assert.equal(manifest.packaging.graphFormat, compact ? 'compact-v1' : undefined);
-            assert(parts.filter(({ artifact }) => artifact.sections.includes('grafo')).length > 1);
-            const { blocks, filtered } = index();
-            assert(filtered);
-            assert(!blocks.some((b) => b.path === hidden.file || b.symbol?.includes(hidden.name)));
-            const edges = blocks.filter((b) => b.kind === 'graph');
-            assert.equal(edges.length, 26);
-            assert.equal(edges.filter((e) => e.path === first.file && e.symbol === 'A.ler calls ler').length, 24);
-            assert(edges.some((e) => e.path === second.file && e.symbol === 'B.ler calls ler'));
-            assert(edges.some((e) => e.path === second.file && e.symbol?.trim() === 'B.ler calls'));
-            assert(
-                blocks.some((b) => b.kind === 'symbol' && b.symbol === isolated.name && b.first === 0 && b.last === 0),
-            );
-            assert(blocks.some((b) => b.kind === 'code' && b.path === first.file));
-            for (const { ref, ...b } of blocks) {
-                const { artifact, bytes } = parts.find((p) => p.artifact.artifactKey === b.artifact)!;
-                const raw = bytes.subarray(b.offset, b.offset + b.size);
-                assert.equal(sha256(raw), b.digest);
-                assert.equal(hashIdentity(b), ref);
-                if (b.kind === 'graph') {
-                    assert.equal(b.first, 2);
-                    assert.equal(b.last, 3);
-                    assert.match(raw.toString(), compact ? /^Relação \{"source":"S\d+ / : /^Relação \{"source":\{/);
-                    if (packaging === 'hybrid') assert.equal(artifact.category, 'context');
-                }
-                if (b.kind === 'code') {
-                    const e = manifest.evidence.find((row) => row.id === b.id)!;
-                    assert.deepEqual([b.artifact, b.path, b.first, b.last], [e.artifactKey, e.path, e.first, e.last]);
-                    if (packaging === 'hybrid') assert.equal(artifact.category, 'code');
-                }
-            }
-        });
+test('physical local graph and code references survive hybrid / compact across parts by default', (t) => {
+    const { manifest, parts, index } = generate(t);
+    assert.equal(manifest.packaging.policy, 'hybrid');
+    assert.equal(manifest.packaging.graphFormat, 'compact-v1');
+    assert(parts.filter(({ artifact }) => artifact.sections.includes('grafo')).length > 1);
+    const { blocks, filtered } = index();
+    assert(filtered);
+    assert(!blocks.some((b) => b.path === hidden.file || b.symbol?.includes(hidden.name)));
+    const edges = blocks.filter((b) => b.kind === 'graph');
+    assert.equal(edges.length, 26);
+    assert.equal(edges.filter((e) => e.path === first.file && e.symbol === 'A.ler calls ler').length, 24);
+    assert(edges.some((e) => e.path === second.file && e.symbol === 'B.ler calls ler'));
+    assert(edges.some((e) => e.path === second.file && e.symbol?.trim() === 'B.ler calls'));
+    assert(blocks.some((b) => b.kind === 'symbol' && b.symbol === isolated.name && b.first === 0 && b.last === 0));
+    assert(blocks.some((b) => b.kind === 'code' && b.path === first.file));
+    for (const { ref, ...b } of blocks) {
+        const { artifact, bytes } = parts.find((p) => p.artifact.artifactKey === b.artifact)!;
+        const raw = bytes.subarray(b.offset, b.offset + b.size);
+        assert.equal(sha256(raw), b.digest);
+        assert.equal(hashIdentity(b), ref);
+        if (b.kind === 'graph') {
+            assert.equal(b.first, 2);
+            assert.equal(b.last, 3);
+            assert.match(raw.toString(), /^Relação \{"source":"S\d+ /);
+            assert.equal(artifact.category, 'context');
+        }
+        if (b.kind === 'code') {
+            const e = manifest.evidence.find((row) => row.id === b.id)!;
+            assert.deepEqual([b.artifact, b.path, b.first, b.last], [e.artifactKey, e.path, e.first, e.last]);
+            assert.equal(artifact.category, 'code');
+        }
     }
-}
+});
 
 test('graph packing preserves logical coordinates, parallel edges and evidence IDs', (t) => {
     function logical(blocks: LocalBlock[]) {
@@ -137,15 +129,14 @@ test('graph packing preserves logical coordinates, parallel edges and evidence I
         }
         return { definitions, remaining: remaining.sort() };
     }
-    for (const packaging of ['consolidated', 'hybrid'] as const) {
-        const expanded = generate(t, packaging, 'expanded').index();
-        const compact = generate(t, packaging, 'compact').index();
-        assert.deepEqual(logical(compact.blocks), logical(expanded.blocks));
-    }
+    const split = generate(t);
+    const single = generate(t, 50000);
+    assert.equal(single.parts.filter(({ artifact }) => artifact.sections.includes('grafo')).length, 1);
+    assert.deepEqual(logical(split.index().blocks), logical(single.index().blocks));
 });
 
 test('compact references cannot escape their part, conflict with another definition or override the manifest', (t) => {
-    const { index, parts, manifest } = generate(t, 'consolidated', 'compact');
+    const { index, parts, manifest } = generate(t);
     const repeated = parts.map(({ bytes }, i) => (bytes.includes('Símbolo S1 ') ? i : -1)).filter((i) => i >= 0);
     assert(repeated.length > 1);
     const corrupt = (edit: (text: string) => string) => {
@@ -163,6 +154,13 @@ test('compact references cannot escape their part, conflict with another definit
     corrupt((s) => s.replace('"target":"S2 ', '"target":"'));
     corrupt((s) => s.replace('"line":2', '"line":-1'));
     corrupt((s) => s.replace('Relação {', 'Relação ['));
+    const context = parts[repeated[0]!]!.artifact;
+    context.category = 'code';
+    assert.throws(() => index(), /LOCAL_ARTIFACT_INTEGRITY/);
+    context.category = 'context';
+    Object.assign(manifest.packaging, { policy: 'unknown' });
+    assert.throws(() => index(), /LOCAL_ARTIFACT_INTEGRITY/);
+    manifest.packaging.policy = 'hybrid';
     delete manifest.packaging.graphFormat;
     assert.throws(() => index(), /LOCAL_ARTIFACT_INTEGRITY/);
     Object.assign(manifest.packaging, { graphFormat: 'unknown' });

@@ -1,3 +1,5 @@
+import type { Packaging } from '../../pipeline.types.ts';
+
 export function isConsultationNotebookId(value: unknown): value is string {
     return (
         typeof value === 'string' &&
@@ -7,7 +9,8 @@ export function isConsultationNotebookId(value: unknown): value is string {
 }
 
 export type NotebookMode = 'baseline' | 'intelligent';
-export type Packaging = 'consolidated' | 'hybrid';
+export type { Packaging };
+export const DEFAULT_PACKAGING: Packaging = 'hybrid';
 
 export function queryMode(env: NodeJS.ProcessEnv): NotebookMode {
     const mode = env.NOTEBOOK_QUERY_MODE?.trim() ?? 'baseline';
@@ -43,8 +46,8 @@ export function experimentalId(env: NodeJS.ProcessEnv) {
 export function publicationTarget(mode: NotebookMode, env: NodeJS.ProcessEnv) {
     const baseline = baselineId(env);
     const packaging =
-        mode === 'intelligent' ? (env.NOTEBOOK_INTELLIGENT_PACKAGING?.trim() ?? 'consolidated') : 'consolidated';
-    if (packaging !== 'consolidated' && packaging !== 'hybrid')
-        throw new Error('NOTEBOOK_INTELLIGENT_PACKAGING inválido.');
+        (mode === 'intelligent' ? env.NOTEBOOK_INTELLIGENT_PACKAGING?.trim() : undefined) ?? DEFAULT_PACKAGING;
+    if (packaging !== DEFAULT_PACKAGING)
+        throw new Error('NOTEBOOK_INTELLIGENT_PACKAGING inválido. Use hybrid ou remova a variável.');
     return { baseline, notebookId: mode === 'intelligent' ? experimentalId(env) : baseline, packaging } as const;
 }

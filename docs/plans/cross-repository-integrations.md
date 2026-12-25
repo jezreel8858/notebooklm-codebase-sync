@@ -6,9 +6,9 @@ O mantenedor autorizou em 10/12/2026 elaborar o plano, implementar a feature com
 abrir PR e integrar em `develop` após aprovação dos checks e da revisão técnica.
 Baseline: `984779c0a3ef988ac6015b69e7f854be6a4d20c3`.
 
-A feature acrescenta fatos e relações HTTP/RabbitMQ verificáveis aos mesmos documentos
-consolidados por projeto. O gerador distingue código, contrato, configuração e lacunas;
-não promete acerto universal do modelo nem execução observada em produção.
+A feature acrescenta fatos e relações HTTP/RabbitMQ verificáveis às fontes de contexto
+de cada projeto. O gerador distingue código, contrato, configuração e lacunas.
+A análise estática não comprova execução em produção nem garante o acerto do modelo.
 
 ## Diagnóstico e decisões
 
@@ -43,7 +43,7 @@ local, de modo que uma alteração no destino não invalidaria uma referência n
 9. Manter catálogo JSON local por notebook/ambiente e relatório separado de publicação.
    Não declarar a coleção remota consistente se houver projetos ausentes, excluídos da
    execução ou com publicação pendente. Não há transação remota de múltiplos projetos.
-10. Inserir seção `Integrações` no Markdown consolidado e considerar todo o conteúdo nos
+10. Inserir seção `Integrações` no Markdown de contexto e considerar todo o conteúdo nos
     limites existentes de palavras/bytes/transporte. Não criar fonte por protocolo, endpoint
     ou diretório; nomes públicos continuam limpos. O catálogo JSON não é enviado.
 
@@ -80,7 +80,7 @@ coordenadas de arquivo inventadas. Dados de runtime/produção não são inferid
 - Extração: comentários e strings não são chamadas; referências locais válidas; nenhum
   arquivo fora da seleção; contratos declarados não convertidos em chamadas implementadas.
 - Proveniência: repo/snapshot/commit, hash, arquivo, linhas e trecho literal verificáveis.
-- Empacotamento: documento único enquanto couber, divisão só no limite, metadados íntegros.
+- O empacotamento separa código e contexto, divide cada categoria só no limite e preserva os metadados.
 - Pipeline: barreira entre extração e publicação; mudança somente em B atualiza A;
   execução idêntica não repete uploads; cache corrompido é descartado; falha de um projeto
   conserva cobertura parcial e fontes antigas; pendências continuam retomáveis.

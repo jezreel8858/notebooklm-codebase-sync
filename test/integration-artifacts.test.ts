@@ -111,7 +111,7 @@ function task(limits: { rmMaxBytes: number; rmMaxWords: number }): GenerationTas
     };
 }
 
-test('integration facts and cross-repository evidence stay inside the single consolidated project artifact', (t) => {
+test('integration facts and cross-repository evidence stay in the context artifact', (t) => {
     const frontend = source('frontend', 'http.post("https://backend.example/orders", order);');
     const backend = source('backend', '@PostMapping("/orders")\npublic void create() {}');
     validateIntegrationEvidence([frontend.input, backend.input], [frontend.facts, backend.facts]);
@@ -127,13 +127,19 @@ test('integration facts and cross-repository evidence stay inside the single con
         selected: frontend.input.selected,
         integrations: projection,
     });
-    assert.equal(manifest.artifacts.length, 1);
-    assert.equal(manifest.artifacts[0]!.displayTitle, 'frontend-orders.md');
-    assert.deepEqual(fs.readdirSync(directory).sort(), ['frontend-orders.md', 'manifest.json']);
-    assert(manifest.artifacts[0]!.sections.includes('integracoes'));
-    assert(manifest.artifacts[0]!.sections.includes('codigo'));
-    assert(manifest.artifacts[0]!.sections.includes('indice'));
-    const text = fs.readFileSync(path.join(directory, 'frontend-orders.md'), 'utf8');
+    assert.deepEqual(
+        manifest.artifacts.map(({ category, sections }) => [category, sections]),
+        [
+            ['code', ['codigo']],
+            ['context', ['integracoes', 'indice']],
+        ],
+    );
+    assert.deepEqual(fs.readdirSync(directory).sort(), [
+        'frontend-orders-code.md',
+        'frontend-orders-context.md',
+        'manifest.json',
+    ]);
+    const text = fs.readFileSync(path.join(directory, 'frontend-orders-context.md'), 'utf8');
     assert.match(text, /## Integrações/);
     assert.match(text, /L000001 \| @PostMapping\("\/orders"\)/);
     assert(text.includes(backend.input.snapshot.meta.snapshot_id));
@@ -181,9 +187,9 @@ test('integration records split only at physical limits and preserve long Unicod
         selected: frontend.input.selected,
         integrations: projection,
     });
-    assert(manifest.artifacts.length > 1);
+    assert(manifest.artifacts.filter(({ category }) => category === 'context').length > 1);
     for (const artifact of manifest.artifacts) {
-        assert.match(artifact.displayTitle, /^frontend-orders-parte-[a-z]+\.md$/);
+        assert.match(artifact.displayTitle, /^frontend-orders-(code|context)-parte-[a-z]+\.md$/);
         const body = fs.readFileSync(path.join(directory, artifact.localPath), 'utf8');
         const marker = transportMarker({
             owner: '0123456789abcdef',

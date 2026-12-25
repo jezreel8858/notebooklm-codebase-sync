@@ -28,7 +28,7 @@ export function writeLauncher(dir: string, name: string, script: string, tool: s
 
 /** Exercise production Git, packaging and registration in a disposable SQLite workspace.
  * The selector projects one file. Any attempted provider invocation leaves a sentinel and fails. */
-export async function generateLocalFixture(dir: string, packaging: Packaging = 'consolidated', padding = '') {
+export async function generateLocalFixture(dir: string, packaging?: Packaging, padding = '') {
     const gitRepo = path.join(dir, 'orders-origin');
     const origin = 'https://example.invalid/orders.git';
     fs.mkdirSync(gitRepo);
@@ -100,8 +100,7 @@ export async function generateLocalFixture(dir: string, packaging: Packaging = '
             '--env',
             path.join(dir, 'unused.env'),
             '--skip-upload',
-            '--local-packaging',
-            packaging,
+            ...(packaging ? ['--local-packaging', packaging] : []),
         ],
         {
             encoding: 'utf8',
@@ -122,7 +121,10 @@ export async function generateLocalFixture(dir: string, packaging: Packaging = '
         },
     );
     assert.equal(fs.existsSync(path.join(dir, 'forbidden-call')), false);
-    const { tasks } = await loadPipelineConfig(configPath, { skipUpload: true, localPackaging: packaging });
+    const { tasks } = await loadPipelineConfig(configPath, {
+        skipUpload: true,
+        ...(packaging && { localPackaging: packaging }),
+    });
     const task = tasks[0]!;
     const scope = localScope(task);
     assert(output.includes(scope), output);
@@ -132,5 +134,11 @@ export async function generateLocalFixture(dir: string, packaging: Packaging = '
     const directory = path.join(territory, entries[0]!);
     const manifest = readManifest(directory);
     assert.equal(manifest.commit, commit);
+    assert.deepEqual(manifest.packaging, {
+        policy: 'hybrid',
+        maxBytes: task.limits.rmMaxBytes,
+        maxWords: task.limits.rmMaxWords,
+        moduleRoots: task.moduleRoots,
+    });
     return { task, commit, scope, manifest, directory, origin, gitRepo, output };
 }

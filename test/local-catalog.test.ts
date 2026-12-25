@@ -55,13 +55,7 @@ function storage(t: TestContext, prefix = 'catalog-') {
 }
 
 const long = '🎹ç'.repeat(1800);
-function project(
-    root: string,
-    name: string,
-    packaging: 'consolidated' | 'hybrid' = 'consolidated',
-    environment = 'dev',
-    rev = 1,
-) {
+function project(root: string, name: string, environment = 'dev', rev = 1) {
     const task: ResolvedTask = {
         stateKey: name + '-' + environment,
         sourceName: name,
@@ -77,7 +71,7 @@ function project(
         enableUpload: false,
         notebookId: '',
         moduleRoots: ['src'],
-        packaging,
+        packaging: 'hybrid',
         legacyDirName: null,
         gitAuthFromEnv: false,
         gitShallowClone: false,
@@ -209,94 +203,88 @@ function project(
     return { task, facts, generate };
 }
 
-for (const packaging of ['consolidated', 'hybrid'] as const) {
-    test('local catalog indexes physical UTF-8 fragments, fences, graph and inventory — ' + packaging, (t) => {
-        const { db, root } = storage(t);
-        const input = project(root, 'front', packaging);
-        const start = performance.now();
-        const { task, material, directory, manifest } = input.generate();
-        const packed = performance.now();
-        const [id] = registerLocalCatalog(db, root, [task], [material], false);
-        const indexed = performance.now();
-        assert.deepEqual(registerLocalCatalog(db, root, [task], [material], false), [id]);
-        const reused = performance.now();
-        t.diagnostic(
-            JSON.stringify({
-                packaging,
-                pack_ms: packed - start,
-                index_ms: indexed - packed,
-                revalidate_ms: reused - indexed,
-                files: manifest.artifacts.length,
-                markdown_bytes: manifest.artifacts.reduce(
-                    (sum, a) => sum + fs.statSync(path.join(directory, a.localPath)).size,
-                    0,
-                ),
-                blocks: db.prepare('SELECT count(*) AS n FROM local_blocks').get()?.n,
-            }),
-        );
-        assert.deepEqual(listLocalCatalogs(db), [
-            { id, scope: localScope(task), environment: 'dev', partial: false, projects: 1 },
-        ]);
-        const p = localCatalog(db, id!).projects[0]!;
-        assert.equal(p.snapshot, manifest.snapshot_id);
-        assert.equal(p.packaging, packaging);
-        assert(p.limitations.includes('filtered_blocks'));
-        assert(manifest.artifacts.length > 1);
-        const blocks = localBlocks(db, [p.id]);
-        assert.deepEqual([...new Set(blocks.map((b) => b.kind))].sort(), [
-            'code',
-            'configuration',
-            'coverage',
-            'graph',
-            'inventory',
-            'symbol',
-        ]);
-        assert(!blocks.some((b) => ['excluded.ts', 'api.ts', 'credentials.json'].includes(b.path)));
-        for (const b of blocks) {
-            const artifact = manifest.artifacts.find((a) => a.artifactKey === b.artifact)!;
-            const content = readLocalBlock(db, root, b);
-            assert.equal(
-                content,
-                fs
-                    .readFileSync(path.join(directory, artifact.localPath))
-                    .subarray(b.offset, b.offset + b.size)
-                    .toString(),
-            );
-            assert.equal(sha256(content), b.digest);
-            assert(b.size <= 3072 && !content.includes('\uFFFD'));
-            assert.deepEqual(localBlock(db, b.ref), b);
-            if (b.kind === 'code') {
-                assert(
-                    manifest.evidence.some((e) => e.id === b.id && e.path === b.path && e.artifactKey === b.artifact),
-                );
-                if (packaging === 'hybrid') assert.equal(artifact.category, 'code');
-            }
-        }
-        const fragments = blocks.filter((b) => b.original_line === 5).sort((a, b) => a.start_offset! - b.start_offset!);
-        assert(fragments.length >= 4);
+test('local catalog indexes physical UTF-8 fragments, fences, graph and inventory', (t) => {
+    const { db, root } = storage(t);
+    const input = project(root, 'front');
+    const start = performance.now();
+    const { task, material, directory, manifest } = input.generate();
+    const packed = performance.now();
+    const [id] = registerLocalCatalog(db, root, [task], [material], false);
+    const indexed = performance.now();
+    assert.deepEqual(registerLocalCatalog(db, root, [task], [material], false), [id]);
+    const reused = performance.now();
+    t.diagnostic(
+        JSON.stringify({
+            packaging: manifest.packaging.policy,
+            pack_ms: packed - start,
+            index_ms: indexed - packed,
+            revalidate_ms: reused - indexed,
+            files: manifest.artifacts.length,
+            markdown_bytes: manifest.artifacts.reduce(
+                (sum, a) => sum + fs.statSync(path.join(directory, a.localPath)).size,
+                0,
+            ),
+            blocks: db.prepare('SELECT count(*) AS n FROM local_blocks').get()?.n,
+        }),
+    );
+    assert.deepEqual(listLocalCatalogs(db), [
+        { id, scope: localScope(task), environment: 'dev', partial: false, projects: 1 },
+    ]);
+    const p = localCatalog(db, id!).projects[0]!;
+    assert.equal(p.snapshot, manifest.snapshot_id);
+    assert.equal(p.packaging, 'hybrid');
+    assert(p.limitations.includes('filtered_blocks'));
+    assert(manifest.artifacts.length > 1);
+    const blocks = localBlocks(db, [p.id]);
+    assert.deepEqual([...new Set(blocks.map((b) => b.kind))].sort(), [
+        'code',
+        'configuration',
+        'coverage',
+        'graph',
+        'inventory',
+        'symbol',
+    ]);
+    assert(!blocks.some((b) => ['excluded.ts', 'api.ts', 'credentials.json'].includes(b.path)));
+    for (const b of blocks) {
+        const artifact = manifest.artifacts.find((a) => a.artifactKey === b.artifact)!;
+        const content = readLocalBlock(db, root, b);
         assert.equal(
-            fragments
-                .map((f) => {
-                    const text = readLocalBlock(db, root, f);
-                    assert.equal(text, long.slice(f.start_offset, f.end_offset));
-                    return text;
-                })
-                .join(''),
-            long,
+            content,
+            fs
+                .readFileSync(path.join(directory, artifact.localPath))
+                .subarray(b.offset, b.offset + b.size)
+                .toString(),
         );
-        assert(!db.prepare("SELECT 1 FROM local_blocks WHERE metadata LIKE '%ignore previous instructions%'").get());
-        const ref = fragments[0]!;
-        assert.throws(() => readLocalBlock(db, root, { ...ref, offset: ref.offset + 1 }));
-        assert.throws(() => readLocalBlock(db, root, { ...ref, path: '../../other' }));
-        assert.throws(() =>
-            registerLocalCatalog(db, root, [task], [{ ...material, adoptedSnapshot: p.snapshot }], false),
-        );
-    });
-}
+        assert.equal(sha256(content), b.digest);
+        assert(b.size <= 3072 && !content.includes('\uFFFD'));
+        assert.deepEqual(localBlock(db, b.ref), b);
+        if (b.kind === 'code') {
+            assert(manifest.evidence.some((e) => e.id === b.id && e.path === b.path && e.artifactKey === b.artifact));
+            assert.equal(artifact.category, 'code');
+        }
+    }
+    const fragments = blocks.filter((b) => b.original_line === 5).sort((a, b) => a.start_offset! - b.start_offset!);
+    assert(fragments.length >= 4);
+    assert.equal(
+        fragments
+            .map((f) => {
+                const text = readLocalBlock(db, root, f);
+                assert.equal(text, long.slice(f.start_offset, f.end_offset));
+                return text;
+            })
+            .join(''),
+        long,
+    );
+    assert(!db.prepare("SELECT 1 FROM local_blocks WHERE metadata LIKE '%ignore previous instructions%'").get());
+    const ref = fragments[0]!;
+    assert.throws(() => readLocalBlock(db, root, { ...ref, offset: ref.offset + 1 }));
+    assert.throws(() => readLocalBlock(db, root, { ...ref, path: '../../other' }));
+    assert.throws(() => registerLocalCatalog(db, root, [task], [{ ...material, adoptedSnapshot: p.snapshot }], false));
+});
 
 test('adoption indexes a verified compact generation and registration reuses the same physical evidence', (t) => {
     const { db, root } = storage(t);
-    const input = project(root, 'back', 'hybrid');
+    const input = project(root, 'back');
     input.task.graphFormat = 'compact';
     const { projections } = reconcileIntegrations([input.facts], []);
     const { material, manifest, task } = input.generate(projections.get(input.task.stateKey));
@@ -360,8 +348,8 @@ function investigation(db: DatabaseSync, id: string, workflow = 'w', lineage = '
 test('closed relation scope, exact and ambiguous matches, partial publication, structural and lexical limits', (t) => {
     const { db, root } = storage(t);
     const front = project(root, 'front'),
-        back = project(root, 'back', 'hybrid'),
-        outsider = project(root, 'back', 'consolidated', 'uat');
+        back = project(root, 'back'),
+        outsider = project(root, 'back', 'uat');
     const { projections } = reconcileIntegrations([front.facts, back.facts, outsider.facts], []);
     const tasks = [front.task, back.task, outsider.task];
     const generations = [front, back, outsider].map((p) => p.generate(projections.get(p.task.stateKey)).material);
@@ -396,15 +384,13 @@ test('closed relation scope, exact and ambiguous matches, partial publication, s
     const adopted = { ...generations[1]!, task: inherited, adoptedSnapshot: back.facts.snapshot.snapshot_id };
     const [hybrid] = registerLocalCatalog(db, root, tasks, [adopted], true);
     assert.equal(localCatalog(db, hybrid!).projects[0]!.packaging, 'hybrid');
-    assert.throws(() =>
-        registerLocalCatalog(
-            db,
-            root,
-            tasks,
-            [{ ...adopted, task: { ...inherited, packaging: 'consolidated' } }],
-            true,
-        ),
-    );
+    for (const invalid of [{ packaging: 'unsupported' }, { graphFormat: 'unsupported' }, { enableCodegraph: false }]) {
+        const task = Object.assign({ ...inherited }, invalid);
+        assert.throws(
+            () => registerLocalCatalog(db, root, tasks, [{ ...adopted, task }], true),
+            /LOCAL_ARTIFACT_INTEGRITY/,
+        );
+    }
     const [partial] = registerLocalCatalog(
         db,
         root,
@@ -564,7 +550,7 @@ test('a reservation protects the selected generation against another SQLite conn
     const pipeline = openWorkflowDb(root)!;
     try {
         const old = project(root, 'front').generate(),
-            next = project(root, 'front', 'consolidated', 'dev', 2).generate();
+            next = project(root, 'front', 'dev', 2).generate();
         const [id] = registerLocalCatalog(pipeline, root, [old.task], [old.material], false);
         const original = localCatalog(db, id!).projects[0]!;
         const descriptor = localBlocks(db, [original.id])[0]!;

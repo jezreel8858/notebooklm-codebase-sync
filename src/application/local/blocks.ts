@@ -1,4 +1,4 @@
-import type { GeneratedManifest, Evidence } from '../../domain/artifact.ts';
+import { isSupportedPackaging, type GeneratedManifest, type Evidence } from '../../domain/artifact.ts';
 import { relativePath } from '../../domain/paths.ts';
 import { hashIdentity, sha256 } from '../../shared/identity.ts';
 import { isRecord } from '../../shared/validation.ts';
@@ -62,10 +62,9 @@ function graphSymbol(value: unknown) {
 }
 
 // The ID is stable across the generation, but only definitions in this part may resolve an edge.
-function graphPart(digests: Map<string, string> | undefined) {
+function graphPart(digests: Map<string, string>) {
     const definitions = new Map<string, ReturnType<typeof graphSymbol>>();
     function endpoint(value: unknown) {
-        if (!digests) return graphSymbol(value);
         ensure(typeof value === 'string');
         const id = value.split(' ', 1)[0]!;
         const node = definitions.get(id);
@@ -84,7 +83,6 @@ function graphPart(digests: Map<string, string> | undefined) {
             return { node: endpoint(source), target: target === null ? null : endpoint(target), kind };
         }
         const body = record.slice(8);
-        if (!digests) return { node: graphSymbol(graphObject(body)) };
         const id = body.split(' ', 1)[0]!;
         ensure(/^S[1-9]\d*$/.test(id) && !definitions.has(id));
         const json = body.slice(id.length + 1);
@@ -195,9 +193,9 @@ function code(
 
 /** Only physical coordinates, digests and structural descriptors survive in SQLite. */
 export function blockIndex(project: string, manifest: GeneratedManifest) {
-    const { graphFormat } = manifest.packaging;
-    ensure(graphFormat === undefined || graphFormat === 'compact-v1');
-    const graphDigests = graphFormat === 'compact-v1' ? new Map<string, string>() : undefined;
+    ensure(isSupportedPackaging(manifest.packaging, manifest.coverage_mode));
+    const graphDigests = new Map<string, string>();
+    const categories = new Map(manifest.artifacts.map((part) => [part.artifactKey, part.category]));
     const inventory = new Map(manifest.inventory.map((item) => [item.path, item]));
     const excluded = new Set(manifest.inventory.filter((item) => privatePath(item.path)).map((item) => item.path));
     const facts = new Map(manifest.integrations?.facts.map((item) => [item.id, item]));
@@ -225,7 +223,9 @@ export function blockIndex(project: string, manifest: GeneratedManifest) {
         evidence.get(e.artifactKey)!.push(e);
     }
     function index(artifact: string, bytes: Buffer) {
-        const graph = graphPart(graphDigests);
+        const category = categories.get(artifact);
+        ensure(category === 'code' || category === 'context');
+        const graph = category === 'context' && manifest.packaging.graphFormat ? graphPart(graphDigests) : undefined;
         const add = (where: Location, offset: number, size: number) => {
             if (
                 where.path &&
@@ -255,7 +255,11 @@ export function blockIndex(project: string, manifest: GeneratedManifest) {
             const heading = record.split('\n', 1)[0]!;
             if (record.startsWith('### "')) {
                 const e = records[ordinal++];
-                ensure(e && record === `### ${JSON.stringify(e.path)} · ${lineLabel(e.first)}–${lineLabel(e.last)}`);
+                ensure(
+                    category === 'code' &&
+                        e &&
+                        record === `### ${JSON.stringify(e.path)} · ${lineLabel(e.first)}–${lineLabel(e.last)}`,
+                );
                 offset = code(bytes, offset, e, add, excluded, continuation);
             } else if (record.startsWith('Cobertura: ') && !seen.has('coverage')) {
                 ensure(record === 'Cobertura: ' + JSON.stringify(manifest.coverage));
@@ -266,6 +270,7 @@ export function blockIndex(project: string, manifest: GeneratedManifest) {
                 const path = JSON.parse(record.slice(9, record.lastIndexOf(' · '))) as string;
                 if (inventory.get(path)?.inclusion === 'included') save({ kind: 'inventory', path, first: 0, last: 0 });
             } else if (record.startsWith('Símbolo ') || record.startsWith('Relação ')) {
+                ensure(graph);
                 const { node, target, kind } = graph(record);
                 const symbol = node.qualified_name ?? node.name;
                 if (target && privatePath(target.file)) continue;

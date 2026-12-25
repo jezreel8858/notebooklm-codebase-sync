@@ -9,7 +9,7 @@ NOTEBOOK_ID=<UUID_BASELINE>
 NOTEBOOK_INTELLIGENT_ID=<UUID_EXPERIMENTAL>
 CONSULT_ALLOWED_NOTEBOOK_IDS=<UUID_EXPERIMENTAL>
 NOTEBOOK_QUERY_MODE=baseline
-NOTEBOOK_INTELLIGENT_PACKAGING=consolidated
+NOTEBOOK_INTELLIGENT_PACKAGING=hybrid
 ```
 
 O UUID experimental precisa ser válido, distinto do padrão, permitido e ausente de `EVIDENCE_ISOLATED_NOTEBOOK_IDS`. Mantenha os projetos no mesmo pipeline.config.ts. Para confirmar a configuração e o plano local, use
@@ -34,7 +34,7 @@ Para testar, altere `NOTEBOOK_QUERY_MODE=intelligent` e inicie outra investigaç
 
 Preservamos um notebook comum por estratégia para permitir perguntas entre projetos. O resolvedor em `src/application/context/` usa publicações confirmadas, manifestos, fatos e relações do reconciliador. Dispensa novo banco, agente e chamada de IA. Só lê os caminhos das gerações do catálogo e os escopos associados em `repos/.artifacts` e `repos/.integrations` na raiz do workspace. Os manifestos incluem o índice local de símbolos quando disponível. O leitor limita cada arquivo a 64 MiB. Projetos sem dados utilizáveis permanecem disponíveis para seleção manual.
 
-No perfil consolidated, o documento inclui todas as seções. Para experimentar hybrid, mude `NOTEBOOK_INTELLIGENT_PACKAGING=hybrid` e repita somente a publicação explícita experimental. A mesma operação com consolidated desfaz a troca. A estratégia participa da identidade da geração. Código e contexto têm chaves distintas por categoria e parte. O código preserva linhas e referências. O contexto reúne índice, módulos, cobertura, grafo e integrações disponíveis. O índice aponta para as evidências produzidas no código. Uma geração somente de grafo carece de código. Os perfis existentes podem excluir testes, documentos ou configurações.
+As duas publicações usam `hybrid` com grafo `compact`. A variável `NOTEBOOK_INTELLIGENT_PACKAGING` é opcional e aceita apenas `hybrid` no destino experimental. O empacotamento participa da identidade da geração. Código e contexto têm chaves distintas por categoria e parte. O código preserva linhas e referências. O contexto reúne índice, módulos, cobertura, grafo e integrações disponíveis. O índice aponta para as evidências produzidas no código. Uma geração somente de grafo carece de código. Os perfis existentes podem excluir testes, documentos ou configurações.
 
 ## Descoberta e diagnóstico
 
@@ -53,7 +53,7 @@ A política considera um salto nos dois sentidos, até oito projetos. Erros visu
 - Em falta de capacidade, confira o limite incluindo a geração anterior e as novas partes antes de republicar. Não remova fontes para contornar uma pendência.
 - Uma reserva incerta exige recuperação da mesma referência. A decisão humana G11 continua obrigatória.
 
-Veja o [protocolo comparativo A–E](../eval/context/README.md). A homologação do Gemini real, do navegador e do host do agente cabe ao operador.
+Veja o [protocolo comparativo A/B/C/E](../eval/context/README.md). A homologação do Gemini real, do navegador e do host do agente cabe ao operador.
 
 ## Contexto do provedor local
 

@@ -210,23 +210,23 @@ test('local selection binds human answers to this workflow, catalog and numbered
     assert.equal(resolve(ask).workflow_error, 'LOCAL_SCOPE_DENIED');
 });
 
-for (const [packaging, external] of [
-    ['consolidated', false],
-    ['hybrid', false],
-    ['consolidated', true],
-    ['hybrid', true],
+for (const [lt, external] of [
+    [false, false],
+    [true, false],
+    [false, true],
+    [true, true],
 ] as const)
     test(
         'local ' +
             (external ? 'external ' : '') +
-            packaging +
+            (lt ? 'technical lead' : 'support') +
             ' real generation, sealed delivery, recovery, G11 and independent scope without NotebookLM',
         async (t) => {
             const { root, call, start, configure, run, next, make, complete } = workspace(t);
-            const { scope, commit, directory } = await generateLocalFixture(
+            const { scope, commit, directory, task } = await generateLocalFixture(
                 root,
-                packaging,
-                packaging === 'hybrid' ? '"'.repeat(1220) : '',
+                lt ? 'hybrid' : undefined,
+                lt ? '"'.repeat(1220) : '',
             );
             const deny = () => assert.fail('unexpected adapter or browser invocation');
             const adapters = [
@@ -242,7 +242,6 @@ for (const [packaging, external] of [
             assert.equal(obj(router.dispatch).agent, 'agent-router');
             configure('notebooklm', scope);
             assert.equal(obj(start({ start_key }).history).provider, 'local');
-            const lt = packaging === 'hybrid';
             const route = {
                 router: 'agent-router',
                 status: 'READY',
@@ -388,7 +387,7 @@ for (const [packaging, external] of [
             const block = read();
             t.diagnostic(
                 JSON.stringify({
-                    packaging,
+                    packaging: task.packaging,
                     read_mcp_ms: performance.now() - beforeRead,
                     elapsed_since_search_ms: performance.now() - started,
                     read_json_bytes: Buffer.byteLength(JSON.stringify(block)),

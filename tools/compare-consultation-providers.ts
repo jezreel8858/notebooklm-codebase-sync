@@ -11,7 +11,7 @@ import { verifiedFile } from '../src/application/local/verified-file.ts';
 import { localEvidenceRef } from '../src/application/local/retrieval.ts';
 import { contextCorpus } from './compare-notebook-context.ts';
 
-const arms = ['D', 'E', 'F', 'G'] as const;
+const arms = ['E', 'G'] as const;
 export const reviewFields = [
     'correctness',
     'root_cause',
@@ -125,7 +125,7 @@ function archive(root: string) {
     };
 }
 
-function sources(run: Fields, load: ReturnType<typeof archive>, hybrid: boolean, environment: unknown) {
+function sources(run: Fields, load: ReturnType<typeof archive>, environment: unknown) {
     check(Array.isArray(run.manifests) && run.manifests.length, 'manifests');
     const docs = new Map<string, GeneratedManifest>();
     const blocks = new Map<string, { block: LocalBlock; manifest: GeneratedManifest; digest: string }>();
@@ -145,7 +145,7 @@ function sources(run: Fields, load: ReturnType<typeof archive>, hybrid: boolean,
             for (const block of index) blocks.set(block.ref, { block, manifest, digest: entry.manifest });
         return { file: entry.project, selected: entry.selected ? manifest.artifacts.map((a) => a.artifactKey) : [] };
     });
-    const corpus = contextCorpus(rows, hybrid ? 'hybrid' : 'consolidated', (p) => docs.get(p));
+    const corpus = contextCorpus(rows, (p) => docs.get(p));
     return { blocks, corpus };
 }
 
@@ -266,6 +266,19 @@ function evidence(
     };
 }
 
+function metricDeltas(remote: ReturnType<typeof measures>, local: ReturnType<typeof measures>) {
+    const delta: Record<string, number | null> = {};
+    const sameBilling =
+        text(remote.billing) && remote.billing === local.billing && remote.cost_unit === local.cost_unit;
+    for (const key of [...counts, ...amounts]) {
+        const left = remote.values[key],
+            right = local.values[key];
+        const cost = key.endsWith('_cost') || key === 'credits';
+        delta[key] = (!cost || sameBilling) && left != null && right != null ? right - left : null;
+    }
+    return delta;
+}
+
 export function compareProviders(input: unknown, root: string) {
     check(
         isRecord(input) && typeof input.synthetic === 'boolean' && Array.isArray(input.cases) && input.cases.length,
@@ -290,7 +303,7 @@ export function compareProviders(input: unknown, root: string) {
         check(Object.keys(runs).length === arms.length, 'arms');
         const observations = arms.map((arm) => {
             const run = runs[arm],
-                local = arm === 'F' || arm === 'G';
+                local = arm === 'G';
             check(
                 isRecord(run) &&
                     text(run.workflow_id) &&
@@ -315,7 +328,7 @@ export function compareProviders(input: unknown, root: string) {
                           text(run.model),
                 'provider',
             );
-            const { blocks, corpus } = sources(run, load, arm === 'E' || arm === 'G', item.environment);
+            const { blocks, corpus } = sources(run, load, item.environment);
             const metrics = measures(run.metrics);
             const { review, status, gaps } = run;
             check(
@@ -338,7 +351,6 @@ export function compareProviders(input: unknown, root: string) {
                 question_sha256: run.question_sha256,
                 model: run.model,
                 model_status: observed === null ? 'unknown' : observed === run.model ? 'matched' : 'mismatch',
-                notebook: run.notebook_id,
                 status,
                 gaps: gaps.length,
                 ...citations,
@@ -346,64 +358,30 @@ export function compareProviders(input: unknown, root: string) {
                 review: Object.fromEntries(reviewFields.map((field) => [field, review[field]])),
             };
         });
-        const [d, e] = observations;
+        const remote = observations[0]!,
+            local = observations[1]!;
         const differences: string[] = [];
-        if (d!.notebook !== e!.notebook || d!.model !== e!.model || d!.question_sha256 !== e!.question_sha256)
-            differences.push('D/E:conditions');
         for (const row of observations) {
             if (row.model_status === 'mismatch') differences.push(row.arm + ':model_mismatch');
         }
-        for (const [left, right] of [
-            [0, 1],
-            [2, 3],
-        ] as const) {
-            const x = observations[left]!,
-                y = observations[right]!;
-            if (
-                x.model_status !== 'unknown' &&
-                y.model_status !== 'unknown' &&
-                x.metrics.model_observed !== y.metrics.model_observed
-            )
-                differences.push(x.arm + '/' + y.arm + ':observed_model');
-        }
-        for (const row of observations.slice(1)) {
-            if (row.corpus.corpus !== d!.corpus.corpus) differences.push(row.arm + ':snapshot_or_coverage');
-            if (row.corpus.projects !== d!.corpus.projects) differences.push(row.arm + ':selection');
-        }
+        if (local.corpus.corpus !== remote.corpus.corpus) differences.push('G:snapshot_or_coverage');
+        if (local.corpus.projects !== remote.corpus.projects) differences.push('G:selection');
         const comparisons = differences.length
             ? []
             : [
-                  [0, 2],
-                  [1, 3],
-                  [2, 3],
-              ].map(([a, b]) => {
-                  const x = observations[a!]!,
-                      y = observations[b!]!;
-                  const delta: Record<string, number | null> = {};
-                  for (const key of [...counts, ...amounts]) {
-                      const left = x.metrics.values[key],
-                          right = y.metrics.values[key];
-                      const cost = key.endsWith('_cost') || key === 'credits';
-                      const matched =
-                          !cost ||
-                          (text(x.metrics.billing) &&
-                              x.metrics.billing === y.metrics.billing &&
-                              x.metrics.cost_unit === y.metrics.cost_unit);
-                      delta[key] = matched && left != null && right != null ? right - left : null;
-                  }
-                  return {
-                      pair: x.arm + '/' + y.arm,
-                      comparison: x.question_sha256 === y.question_sha256 ? 'controlled_inputs' : 'end_to_end',
-                      models_verified: !input.synthetic && x.model_status === 'matched' && y.model_status === 'matched',
-                      delta,
-                  };
-              });
+                  {
+                      pair: 'E/G',
+                      comparison: remote.question_sha256 === local.question_sha256 ? 'controlled_inputs' : 'end_to_end',
+                      models_verified: !input.synthetic && observations.every((row) => row.model_status === 'matched'),
+                      delta: metricDeltas(remote.metrics, local.metrics),
+                  },
+              ];
         return {
             id: item.id,
             differences,
             comparisons,
             review_pending: observations.some((run) => Object.values(run.review).includes(null)),
-            observations: observations.map(({ corpus, notebook, ...row }) => row),
+            observations: observations.map(({ corpus, ...row }) => row),
         };
     });
     return {

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import type { GeneratedManifest } from '../../domain/artifact.ts';
+import { DEFAULT_GRAPH_FORMAT, isSupportedPackaging, type GeneratedManifest } from '../../domain/artifact.ts';
 import type { ResolvedTask } from '../../domain/config.ts';
 import { localScope, type IntegrationProjection, type IntegrationReference } from '../../domain/integration.ts';
 import { compare, repoIdentity } from '../../domain/paths.ts';
@@ -55,9 +55,11 @@ function prepare(db: DatabaseSync, root: string, input: LocalGeneration): Prepar
             manifest.source === task.sourceName &&
             manifest.branch === task.branch &&
             manifest.profile === task.profile &&
-            (adoptedSnapshot !== undefined && task.packaging === undefined
-                ? ['hybrid', 'consolidated'].includes(manifest.packaging.policy)
-                : manifest.packaging.policy === (task.packaging ?? 'consolidated')) &&
+            isSupportedPackaging(manifest.packaging, manifest.coverage_mode) &&
+            (task.packaging === undefined || task.packaging === manifest.packaging.policy) &&
+            (task.graphFormat === undefined || task.graphFormat === DEFAULT_GRAPH_FORMAT) &&
+            manifest.coverage.graph.enabled === task.enableCodegraph &&
+            manifest.coverage.graph.enabled === (manifest.coverage_mode !== 'code_only') &&
             (manifest.snapshot_type === 'local'
                 ? !manifest.commit
                 : manifest.snapshot_type === 'git' &&
