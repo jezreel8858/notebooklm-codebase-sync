@@ -1,3 +1,12 @@
+import { withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
+import {
+    listLocalCatalogs,
+    localCatalog,
+    pinLocalCatalog,
+    releaseLocalCatalog,
+} from '../src/application/local/catalog.ts';
+import { parseCliArgs } from '../src/presentation/cli/arguments.ts';
+import { writeLauncher } from './helpers/local-pipeline.ts';
 import { sourceCatalog, saveCatalog } from '../tools/consultation-selection.ts';
 import { consultationsDirectory, consultationTargetPolicy } from '../tools/consultation-preparation.ts';
 import { recommendSources } from '../tools/consultation-discovery.ts';
@@ -343,22 +352,6 @@ function fakeTool(): void {
     } finally {
         fs.rmdirSync(lock);
     }
-}
-
-function writeLauncher(dir: string, name: string, script: string, tool: string): string {
-    if (process.platform === 'win32') {
-        const file = path.join(dir, name + '.cmd');
-        fs.writeFileSync(file, '@echo off\r\n"' + process.execPath + '" "' + script + '" ' + tool + ' %*\r\n');
-        return file;
-    }
-    const quote = (value: string) => "'" + value.replaceAll("'", "'\\''") + "'";
-    const file = path.join(dir, name);
-    fs.writeFileSync(
-        file,
-        '#!/bin/sh\nexec ' + quote(process.execPath) + ' ' + quote(script) + ' ' + tool + ' "$@"\n',
-        { mode: 0o700 },
-    );
-    return file;
 }
 
 function launcher(dir: string, tool: string): string {
@@ -2626,4 +2619,102 @@ test('intelligent publication isolates ownership, resolves a live fixture HTTP p
     );
     writeJson(f.stateFile, {});
     assert.throws(() => lookup('http'), /divergente/);
+});
+
+test('local-only commands reject publication, ambiguous packaging or activation without --skip-upload', () => {
+    for (const args of [
+        ['--local-packaging', 'hybrid'],
+        ['--skip-upload', '--local-packaging', 'hybrid', '--publication-target', 'baseline'],
+        ['--skip-upload', '--local-packaging', 'invalid'],
+        ['--adopt-local'],
+        ['--skip-upload', '--adopt-local', '--dry-run'],
+    ])
+        assert.throws(() => parseCliArgs(args));
+});
+test('local-only packaging requires SQLite, never promotes dry runs, and keeps partial runs separate', (t) => {
+    const f = integrationPipelineFixture(t, {
+        NOTEBOOK_ID: '',
+        NOTEBOOK_INTELLIGENT_ID: '',
+        CONSULT_ALLOWED_NOTEBOOK_IDS: '',
+        CONSULTATION_PROVIDER: 'local',
+        NOTEBOOK_INTELLIGENT_PACKAGING: 'bad-remote-setting',
+    });
+    delete f.config.defaults.notebookId;
+    f.config.runtime.binaries.nlm = path.join(f.dir, 'no-such-nlm');
+    writeJson(f.configPath, f.config);
+    const args = ['--skip-upload', '--local-packaging', 'hybrid'];
+    const noDb = f.pipeline(...args);
+    expectExit(noDb, 1);
+    assert.match(noDb.stderr + noDb.stdout, /SQLite/);
+    assert(!fs.existsSync(path.join(f.dir, 'repos', '.artifacts')));
+    initializeWorkflowDb(f.dir);
+    const catalogs = () => withWorkflowDb(f.dir, (db) => listLocalCatalogs(db).map(({ id }) => localCatalog(db, id)))!;
+    expectExit(f.pipeline(...args, '--validate-only'), 0);
+    assert.deepEqual(catalogs(), []);
+    expectExit(f.pipeline(...args, '--dry-run'), 0);
+    assert.deepEqual(catalogs(), []);
+    expectExit(f.pipeline(...args), 0);
+    const [full] = catalogs();
+    assert(full);
+    assert.equal(full.partial, false);
+    assert.equal(full.projects.length, 2);
+    assert(full.projects.every((project) => project.packaging === 'hybrid'));
+    assert(full.relations.some((edge) => edge.protocol === 'http' && edge.resolution === 'resolved'));
+    expectExit(f.pipeline('--skip-upload', '--repo', 'sample'), 0);
+    const [partial, prior] = catalogs();
+    assert(partial?.partial);
+    assert.deepEqual(prior, full);
+    assert.deepEqual(partial.unavailable, ['orders']);
+    assert.equal(partial.projects.length, 1);
+    assert.equal(partial.projects[0]?.packaging, 'consolidated');
+    assert(!partial.relations.some((edge) => edge.resolution === 'resolved'));
+    assert(!fs.existsSync(path.join(f.dir, 'repos', '.integrations')));
+    assert.equal(
+        withWorkflowDb(f.dir, (db) => db.prepare('SELECT count(*) AS n FROM pipeline_state').get()?.n),
+        0,
+    );
+    assert.deepEqual(f.readRemote().events, []);
+    expectExit(f.pipeline('--skip-upload', '--adopt-local', '--repo', 'sample'), 1);
+});
+
+test('local adoption verifies its remote anchor, preserves publication receipts and retains pinned bytes', (t) => {
+    const f = integrationPipelineFixture(t);
+    initializeWorkflowDb(f.dir);
+    expectExit(f.pipeline(), 0);
+    const { directory } = required(f.catalogs()[0]);
+    const paths = ['catalog.json', 'publication.json'].map((name) => path.join(directory, name));
+    const receipts = paths.map((file) => fs.readFileSync(file));
+    const remote = f.readRemote();
+    const args = ['--skip-upload', '--adopt-local', '--repo', 'sample'];
+    expectExit(f.pipeline(...args), 0);
+    const initial = withWorkflowDb(f.dir, (db) => {
+        const catalog = localCatalog(db, required(listLocalCatalogs(db)[0]).id);
+        const project = required(catalog.projects[0]);
+        assert(catalog.partial);
+        assert(!catalog.relations.some((edge) => edge.resolution === 'resolved'));
+        db.exec(`INSERT INTO investigations (id,route_id,delivery_mode,revision,status,updated_at,provider)
+            VALUES ('fixture','SUPPORT_NOTEBOOK','MARKDOWN_FILE',1,'AWAITING_USER_DECISION',1,'local')`);
+        pinLocalCatalog(db, 'fixture', catalog.id, [project.id]);
+        return path.join(f.dir, 'repos', '.artifacts', project.task.slice(0, 16), project.generation);
+    })!;
+    const manifestPath = path.join(initial, 'manifest.json');
+    const original = fs.readFileSync(manifestPath);
+    const manifest = readManifest(initial);
+    writeJson(manifestPath, { ...manifest, source: 'altered' });
+    expectExit(f.pipeline(...args), 1);
+    fs.writeFileSync(manifestPath, original);
+    fs.appendFileSync(path.join(f.gitRepo, 'client.ts'), '\n// new revision\n');
+    git(f.gitRepo, 'add', 'client.ts');
+    git(f.gitRepo, '-c', 'user.name=Fixture', '-c', 'user.email=fixture@example.invalid', 'commit', '-m', 'revision');
+    expectExit(f.pipeline('--skip-upload'), 0);
+    assert.deepEqual(
+        paths.map((file) => fs.readFileSync(file)),
+        receipts,
+    );
+    assert.deepEqual(f.readRemote(), remote);
+    expectExit(f.pipeline(), 0);
+    assert(fs.existsSync(manifestPath));
+    withWorkflowDb(f.dir, (db) => releaseLocalCatalog(db, 'fixture'));
+    expectExit(f.pipeline(), 0);
+    assert(!fs.existsSync(manifestPath));
 });

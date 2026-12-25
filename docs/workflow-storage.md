@@ -6,16 +6,16 @@ Use SQLite para atualizar o estado por tarefa, reservar etapas e retomar a deman
 
 1. Atualize o checkout usado pela IDE, pelos agendamentos e pelo servidor MCP. Use disco local no mesmo computador. Evite pastas de rede e diretórios sincronizados. Restrinja as permissões da pasta ao operador. A base contém dados privados, incluindo perguntas preparadas e respostas, sem criptografia própria.
 2. Pare a pipeline, consultas, sessões de evidência e o MCP. Preserve uma cópia privada de `.pipeline-runtime/` e `.pipeline-state.json`, se existirem. Verifique o espaço para manter os originais e a nova base. A migração é local e não envia perguntas.
-3. Na raiz do projeto, execute os comandos abaixo. O comando migrate distingue ativação inicial, atualização da versão 1 e base já atualizada. status só abre a versão compatível; uma base v1 exige a migração antes dessa leitura.
+3. Na raiz do projeto, execute os comandos abaixo. O comando migrate distingue ativação inicial, atualização das versões 1 a 5 e base já atualizada. status só abre a versão compatível; uma base v1 exige a migração antes dessa leitura.
 
 ```sh
 node tools/workflow-storage.ts migrate
 node tools/workflow-storage.ts status
 ```
 
-4. Confira `storage` igual a `sqlite` e schema 3. Em uma ativação inicial, compare as contagens com `imported`; em atualização, preserve o caminho `backup` retornado e confira `counts`. Reinicie o [servidor do fluxo](agent-orchestration.md#verificador-local-do-fluxo) e confira as ferramentas por perfil. Os comandos preparados conservam suas funções e passam a receber os IDs da tentativa quando vinculados ao ciclo durável, conforme o contrato central.
+4. Confira `storage` igual a `sqlite` e schema 6. Em uma ativação inicial, compare as contagens com `imported`; em atualização, preserve o caminho `backup` retornado e confira `counts`. Reinicie o [servidor do fluxo](agent-orchestration.md#verificador-local-do-fluxo) e confira as ferramentas por perfil. Os comandos preparados conservam suas funções e passam a receber os IDs da tentativa quando vinculados ao ciclo durável, conforme o contrato central.
 
-A ativação inicial importa em uma transação e verifica a base antes de publicá-la. migrate também atualiza bases de versão 1 ou 2 para a versão 3 com backup anterior à alteração; os registros legados permanecem identificados, sem inventar tentativas ou resultados ausentes. Versão incompatível, caminhos redirecionados e registros críticos inconsistentes bloqueiam a migração. Os arquivos legados ficam no lugar como histórico congelado. Depois da ativação, a gravação dos registros migrados é exclusiva do SQLite. **Não execute uma revisão antiga sobre a base ativa.** Ela poderia ignorar reservas novas ou usar IDs de publicação desatualizados.
+A ativação inicial importa em uma transação e verifica a base antes de publicá-la. migrate também atualiza bases de versões 1 a 5 para a versão 6 com backup anterior à alteração. Os registros legados permanecem identificados, sem inventar tentativas ou resultados ausentes. Versão incompatível, caminhos redirecionados e registros críticos inconsistentes bloqueiam a migração. Os arquivos legados ficam no lugar como histórico congelado. Depois da ativação, a gravação dos registros migrados é exclusiva do SQLite. **Não execute uma revisão antiga sobre a base ativa.** Ela poderia ignorar reservas novas ou usar IDs de publicação desatualizados.
 
 A base padrão está em `.pipeline-runtime/workflow.db`, vinculada a `workflow.active` no mesmo diretório. Se o estado padrão da pipeline estiver em outra pasta, ative também essa pasta com `node tools/workflow-storage.ts --root "<base>" migrate`. Para o catálogo ler esse estado, aponte `CONSULT_STATE_FILE` para `<base>/.pipeline-state.json`. O nome determina o diretório onde buscar o banco. Um `stateFile` com nome personalizado continua em JSON.
 
@@ -59,3 +59,25 @@ A migração explícita acrescenta `investigations.composition`, `workflow_attem
 A migração física conserva reservas, IDs, decisões, recibos e journals. Uma atualização de contrato é uma operação separada, restrita ao par revisado em `workflow-upgrades.json`. O controlador só vincula tentativas antigas se posição, executor e tarefa forem inequívocos. Em conflito, a transação volta ao estado anterior. Use `resume_workflow` para inspecionar e preserve a reserva. Um resultado já salvo aguarda registro. Uma reserva anterior ao upgrade exige reconciliação.
 
 Se a migração falhar, confira a versão antes de reiniciar. Para reverter uma atualização concluída, pare o MCP, a pipeline e os helpers, preserve a base atual e seus arquivos WAL e SHM em conjunto. Reconcilie quaisquer efeitos posteriores ao backup antes de restaurar. Restaure em diretório isolado a cópia verificada com a identidade correspondente e os artefatos correlacionados, usando a revisão de software compatível. Não misture arquivos WAL ou SHM de outra cópia. Confira integridade, identidade, contagens e pendências antes de reativar. A restauração de um backup antigo não desfaz efeitos externos.
+
+## Schema 6 e interrupções
+
+A versão 6 acrescenta `local_interruptions` ao mesmo banco. Cada evento identifica investigação, tentativa, linhagem, operação e motivo. A resolução pode ocorrer antes do preparo, por isso a referência à solicitação só existe quando já foi emitida. O evento não contém termos ou trechos. O registro após o rollback da operação recusada preserva o débito e evita duplicar o mesmo evento. Os registros anteriores conservam o saldo medido e seus relatórios originais. A migração não infere interrupções passadas. Aplique os mesmos cuidados de backup, exclusão de processos concorrentes e rollback das versões anteriores.
+
+A recuperação de lacunas históricas ocorre na leitura e mantém o schema 6. Uma base já nessa versão dispensa nova migração física. Para uma investigação ativa vinculada ao contrato anterior, use `resume_workflow` e aplique explicitamente a oferta `contract_upgrade` em `prepare_workflow`. Uma reserva antiga passa a `UNCERTAIN`. Só reserve novamente após comprovar a ausência de execução e reconciliar como `not_run`. Para `RESULT_READY`, registre o resultado salvo pela referência original.
+
+Após conferir o escopo e o digest da escolha, o controlador usa [as lacunas da seleção original](local-artifact-intelligence.md) nas novas reservas e nos novos pareceres. A preparação mantém corpo, digest e referência originais. Handoffs já emitidos permanecem intactos. A recuperação preserva os bytes, o hash, o recibo e o checkpoint de cada parecer finalizado, sem reclassificá-lo.
+
+## Schema 5 e continuidade
+
+A mesma transação de migração adiciona a escolha original em `local_selection.choice`, um índice dos filhos por pai e rota, autorizações em `local_validations`, consumo em `local_time_budget` e projeções limitadas em `local_search_pages`. A instalação preserva as linhas antigas e não concede autorização retroativa. Na versão 4 só havia duração registrada das operações. O saldo inicial desconta a soma dessas durações por linhagem. Não é possível atribuir uma duração às resoluções antigas sem medição.
+
+Se a escolha original não foi registrada, recupere pelos termos o conjunto já fixado. `LOCAL_SELECTION_LEGACY` impede confirmar por suposição os projetos que iniciaram a expansão. Resultados existentes mantêm as chaves anteriores. Páginas ainda não calculadas podem exigir uma busca inicial. `ROUND_LINK_AMBIGUOUS` exige comparar o histórico das tentativas e reconciliar seus efeitos com o operador. Preserve os dois ramos. Não repita consultas para resolver a ambiguidade.
+
+A migração estrutural mantém o contrato de cada investigação. Para a troca de versão use somente a oferta explícita de `resume_workflow` conforme o [ciclo durável](workflow-lifecycle.md#ativação-e-compatibilidade). Os resultados salvos continuam recuperáveis. Reservas antigas ainda abertas passam a incertas até reconciliação. A proteção por backup e o procedimento de rollback do schema 3 também se aplicam à versão 5.
+
+## Schema 4 e catálogo local
+
+A atualização aditiva conserva os registros do schema 3 e os mecanismos de backup, marcador, WAL, synchronous FULL, chaves estrangeiras e rollback descritos acima. As novas colunas nulas de investigações anteriores preservam sua interpretação NotebookLM. Uma migração de banco não aceita automaticamente uma mudança de contrato. Use somente a oferta explícita de upgrade devolvida por resume_workflow.
+
+O mesmo banco registra gerações, artefatos verificados, metadados de blocos, catálogos e membros, seleções e pins, linhagem das preparações, consumo e referências entregues e resultados locais. `status` apresenta `local_catalogs` para autorização. O registro local não cria fontes remotas. Uma geração em indexação não oferece cobertura, e reconstruir exige as mesmas âncoras verificadas. Preserve também os Markdown de `repos/.artifacts/` e os relatórios em `.pipeline-runtime/local-reports/`. Consulte [retenção e recuperação](local-artifact-intelligence.md#evidências-limites-e-recuperação).

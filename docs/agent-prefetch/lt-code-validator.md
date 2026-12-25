@@ -8,17 +8,17 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFinicio
 
-- `AGENTS.md` · 1-12, 13-18 · integral · `f3e153fb178ae0e8c087b97138f2522330865c74c4aaab8cb7af4ad434636306`
+- `AGENTS.md` · 1-12, 13-18 · integral · `166aebd70430df1261c628a7b0eaed8ed1f32c059d17f09ebe341f9bbc8431d9`
 - `.github/skills/context-mode-usage/SKILL.md` · 1-19 · integral · `b8926b3d6849e137623cfaba26a957d576fa5e23ac151e4d8397e9cdc8462d3a`
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-16, 51-68 · início / `Identidade e limites` / `Contexto e retorno do especialista` · `dc12392a1da944c20e933b4e5b93650b843a4bb57afc7395634cdbeeb44667d5`
+- `docs/workflow-lifecycle.md` · 1-18, 53-70 · início / `Identidade e limites` / `Contexto e retorno do especialista` · `a19bc330d1d04a82ed1d6d11d510d9d05a2959e398f2f54522ca53f7646015cd`
 
 ## PFcomum
 
 - `.github/skills/agent-orchestration/references/handoff.md` · 1-50, 51-70, 77-79 · início / `Entrada e retorno` / `Rastreabilidade` / `Diagnóstico do especialista` · `d9326777ef03d68d7f5e942dd6437d9021010a211b0ff1dca949fffbef4e0b38`
-- `.github/skills/lt-code-validation/SKILL.md` · 1-23, 24-26 · integral · `53314aa53c9c8bcda6b0d1f9cd66ff0752d70a2e6fb29902f9f730e8af739ac7`
+- `.github/skills/lt-code-validation/SKILL.md` · 1-23, 24-26 · integral · `98ff3549fae954fb4d380c0e95c2ebf583a5a4be2203cc023f9ec1b76fff6d7e`
 
 ## PFretificar
 
@@ -27,7 +27,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 ## PFinspecao
 
 - `.github/skills/notebook-grounding/references/evidence-policy.md` · 1-26, 27-32 · integral · `5986b753b6252510b916c22f7e0bf517619c607677be03dac0e0a3be61b7e8ee`
-- `.github/skills/lt-code-validation/references/local-inspection.md` · 1-50, 51-62 · integral · `de32d1cdc26d25e4a03b3f13967f8a92b7f04ce5dd20ce921a0a9d9bc7e0ed8a`
+- `.github/skills/lt-code-validation/references/local-inspection.md` · 1-50, 51-62 · integral · `aba6fcdaa2f87b68ae0dbd661552a1b15f58362ea15eea0f732b6b8f7f07f154`
 - `.github/skills/lt-code-validation/references/validation-ledger.md` · 1-50, 51-53 · integral · `1368756c4aed47d538b2f26e74b6d2acb2095a311c4400950792f103a85804af`
 
 ## PFprojecao
@@ -46,4 +46,4 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFexecucao
 
-- `.github/skills/code-implementation/references/contract.md` · 1-17, 18-48, 49-54 · início / `Decisão, escopo e continuidade` / `Resolução pelo lt-code-validator` / `Despacho e recibos` · `014a561436b3d1f8a8219b74219ae9cf452b6b64c975b8e2e40f1c2a3e029da6`
+- `.github/skills/code-implementation/references/contract.md` · 1-18, 19-49, 50-56 · início / `Decisão, escopo e continuidade` / `Resolução pelo lt-code-validator` / `Despacho e recibos` · `1baa2e663c5ab269a58e632629a2ffe9d8eb8d088c0f26447e6f799e2674042c`

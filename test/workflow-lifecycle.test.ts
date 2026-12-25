@@ -66,6 +66,56 @@ function invoke(server: ReturnType<typeof workflowServer>, name: string, args: F
     const response: unknown = JSON.parse(JSON.stringify(server(rpc(name, args))));
     return fields(fields(fields(response).result).structuredContent);
 }
+test('MCP advertises operation boundaries while preserving legacy and durable tool inventories', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-list-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    function list() {
+        const response = workflowServer(root)(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+        const tools = fields(fields(response).result).tools;
+        assert(Array.isArray(tools));
+        return new Map(tools.map((t) => [String(fields(t).name), fields(t)]));
+    }
+    const legacy = list();
+    assert.deepEqual([...legacy.keys()], ['check_workflow']);
+    initializeWorkflowDb(root);
+    const tools = list();
+    assert.equal(tools.size, 12);
+    assert.deepEqual(tools.get('check_workflow'), legacy.get('check_workflow'));
+    function schema(name: string, required: string[]) {
+        const schema = fields(tools.get(name)?.inputSchema);
+        assert.equal(schema.additionalProperties, false);
+        assert.deepEqual(schema.required, required);
+        return fields(schema.properties);
+    }
+    const check = schema('check_workflow', ['operation']);
+    assert.match(String(fields(check.stage_id).description), /validate_handoff.*evaluate_transition/);
+    const prepare = schema('prepare_workflow', ['operation']);
+    assert.deepEqual(fields(prepare.operation).enum, ['start', 'next', 'reconcile', 'upgrade']);
+    assert.match(String(fields(prepare.task).description), /next.*start/);
+    const record = schema('record_workflow', ['workflow_id', 'revision']);
+    assert.deepEqual(fields(record.result_ref).required, ['workflow_id', 'handoff_id', 'sha256']);
+    assert.equal(fields(record.result_ref).additionalProperties, false);
+    for (const key of ['message', 'handoff', 'summary_redundant', 'review_decision', 'checkpoint', 'gaps_resolved'])
+        assert(key in record);
+    const ids = ['workflow_id', 'handoff_id'];
+    const local = schema('prepare_local_consultation', ids);
+    assert.match(String(fields(local.mode).description), /analítico.*recuperar/);
+    assert.deepEqual(Object.keys(schema('recover_local_report', ids)), ids);
+    const result = fields(schema('finalize_local_report', [...ids, 'result']).result);
+    assert.deepEqual(result.required, ['status', 'evidence', 'findings', 'limitations']);
+    const props = fields(result.properties);
+    assert.equal(fields(props.scope_justification).maxLength, 1000);
+    assert.deepEqual(fields(fields(props.relationships).items).required, [
+        'text',
+        'support',
+        'refs',
+        'source',
+        'target',
+    ]);
+    for (const name of ['relationships', 'flow', 'findings', 'business_rules', 'limitations', 'scope_justification'])
+        assert(fields(props[name]).description);
+});
+
 function fixture(t: TestContext) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-lifecycle-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -1098,6 +1148,19 @@ test('implementation is pinned to the plan accepted from code validation', (t) =
     const implement = f.next(approved, authorization);
     assert.equal(fields(implement.dispatch).task, 'IMPLEMENT');
     assert.equal(f.payload(implement).plan_sha256, plan_sha256);
+    const input = f.payload(implement);
+    withWorkflowDb(f.root, (db) =>
+        db
+            .prepare('UPDATE investigations SET provider=NULL, contract_sha256=? WHERE id=?')
+            .run(
+                '0683841fe8c81ca84c6e7d6e54ed4af3ba8dbe084571f9126029a421e39b651f',
+                String(history(implement).workflow_id),
+            ),
+    );
+    const migration = f.call('prepare_workflow', fields(f.resume(implement).contract_upgrade));
+    assert.equal(migration.decision, 'UPGRADED');
+    assert.equal(migration.can_dispatch, false);
+    assert.deepEqual(f.payload(implement), input);
 });
 
 test('an uncertain PR retains its original target and revision for read-only reconciliation', (t) => {
@@ -1549,4 +1612,56 @@ test('unrelated catalog material cannot reenter a documentation handoff through 
     const f = fixture(t);
     const routed = f.complete(f.start(), ready({ route_id: 'DIRECT', delivery_mode: 'MARKDOWN_FILE' }));
     assert.equal(f.next(routed, { notebook_candidates: ['private'] }).workflow_error, 'WORKFLOW_SCOPE');
+});
+test('two independent controllers link only one consultative child, keeping uncertainty and legacy forks visible', async (t) => {
+    const f = fixture(t);
+    const parent = f.complete(f.start(), ready());
+    const id = String(history(parent).workflow_id);
+    // Synthetic closed parent. The complete consultation and chain are exercised in workflow-local.
+    withWorkflowDb(f.root, (db) => {
+        db.prepare("UPDATE investigations SET status='END' WHERE id=?").run(id);
+        db.prepare("UPDATE agent_receipts SET checkpoint='fixture' WHERE workflow_id=?").run(id);
+        db.prepare("INSERT INTO user_decisions VALUES (?,3,'fixture','DELIVER',0)").run(id);
+    });
+    const start = (start_key: string) =>
+        f.call('prepare_workflow', { operation: 'start', parent_workflow_id: id, start_key, payload: { request } });
+    const keys = [randomUUID(), randomUUID()];
+    const children = keys.map((k) => f.complete(start(k), ready()));
+    const results = await Promise.all(children.map((c) => subprocess(f.root, 'prepare_workflow', f.nextArgs(c))));
+    assert.equal(results.filter((r) => r.can_dispatch).length, 1, JSON.stringify(results));
+    const winner = results.find((r) => r.can_dispatch)!;
+    const index = results.findIndex((r) => !r.can_dispatch);
+    const blocked = results[index]!;
+    assert.equal(blocked.workflow_error, 'ROUND_ALREADY_LINKED');
+    assert.deepEqual(history(blocked), history(winner));
+    const replay = start(keys[1 - index]!);
+    assert.equal(replay.decision, 'REPLAYED');
+    assert.equal(replay.can_dispatch, false);
+    const uncertain = f.call('prepare_workflow', {
+        ...f.nextArgs(winner),
+        operation: 'reconcile',
+        handoff_id: ref(winner).handoff_id,
+        disposition: 'unknown',
+    });
+    assert.equal(uncertain.decision, 'RECONCILE_REQUIRED', JSON.stringify(uncertain));
+    const waiting = f.next(children[index]!);
+    assert.equal(waiting.can_dispatch, false);
+    assert.deepEqual(history(waiting), history(uncertain));
+    assert.equal(fields(history(waiting).pending_attempt).status, 'UNCERTAIN');
+    const review = f.complete(start(randomUUID()), ready({ route_id: 'LT_REVIEW' }));
+    assert.equal(fields(f.next(review).dispatch).task, 'VALIDATE_CODE');
+    // Import a second historical reservation. Neither sibling is selected by row order.
+    withWorkflowDb(f.root, (db) =>
+        db
+            .prepare(
+                `INSERT INTO workflow_attempts
+        (workflow_id,handoff_id,revision,agent,task,handoff,handoff_sha256,status,created_at,updated_at)
+        VALUES(?,'T1-2-2',3,'prompt-engineer','REFINE_PROMPT','{}',?,'UNCERTAIN',0,0)`,
+            )
+            .run(String(history(children[index]!).workflow_id), 'a'.repeat(64)),
+    );
+    const ambiguous = f.next(f.complete(start(randomUUID()), ready()));
+    assert.equal(ambiguous.workflow_error, 'ROUND_LINK_AMBIGUOUS');
+    assert.equal(ambiguous.can_dispatch, false);
+    assert.equal(ambiguous.history, undefined);
 });

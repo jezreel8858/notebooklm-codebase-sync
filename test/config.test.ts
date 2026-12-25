@@ -224,6 +224,22 @@ test('configuration validation rejects malformed external values before expansio
     }
 });
 
+test('compact generation ignores upload capacity only for local runs', async (t) => {
+    const cfg = config();
+    const file = writeSource(
+        configurationDirectory(t),
+        'local.json',
+        JSON.stringify({
+            ...cfg,
+            defaults: { ...cfg.defaults, enableUpload: true, graphFormat: 'expanded' },
+            groups: [{ ...cfg.groups[0], graphFormat: 'compact', notebookSourceLimit: 0 }],
+        }),
+    );
+    const { tasks } = await loadPipelineConfig(file, { skipUpload: true });
+    assert.partialDeepStrictEqual(tasks[0], { graphFormat: 'compact', enableUpload: false, notebookSourceLimit: 50 });
+    await assert.rejects(loadPipelineConfig(file), /notebookSourceLimit/);
+});
+
 test('graphFormat inherits defaults and respects group and repository overrides', async (t) => {
     const directory = configurationDirectory(t);
     const source = {

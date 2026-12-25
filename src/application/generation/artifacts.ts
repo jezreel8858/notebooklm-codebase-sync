@@ -630,6 +630,10 @@ export function readManifest(directory: string): ManifestDocument {
     } catch {
         throw new Error('Manifesto de artefatos inválido.');
     }
+    return validateManifest(manifest, directory);
+}
+
+export function validateManifest(manifest: unknown, directory: string): ManifestDocument {
     if (
         !isRecord(manifest) ||
         typeof manifest.generation_id !== 'string' ||
@@ -676,12 +680,18 @@ export function readManifest(directory: string): ManifestDocument {
     return { ...manifest, generation_id: manifest.generation_id, snapshot_id: manifest.snapshot_id, artifacts };
 }
 
-export function cleanupArtifacts(territory: string, keep: string, warn: (message: string) => void): void {
+export function cleanupArtifacts(
+    territory: string,
+    keep: string,
+    warn: (message: string) => void,
+    retire?: (generation: string) => boolean,
+): void {
     for (const entry of fs.readdirSync(territory, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name === keep || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
         const directory = path.join(territory, entry.name);
         try {
             const manifest = readManifest(directory);
+            if (retire && !retire(entry.name)) continue;
             for (const { localPath } of manifest.artifacts) fs.rmSync(path.join(directory, localPath), { force: true });
             if (fs.readdirSync(directory).every((name) => name === MANIFEST)) {
                 fs.unlinkSync(path.join(directory, MANIFEST));
