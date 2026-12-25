@@ -3,6 +3,8 @@ import { releaseLocalCatalog } from '../src/application/local/catalog.ts';
 import { composition } from './workflow-composition.ts';
 import { contractForTask, taskContracts } from './task-contracts.ts';
 import { createHash } from 'node:crypto';
+import { stringify } from 'yaml';
+import { canonical } from './workflow-packet.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
@@ -66,7 +68,10 @@ function ensure(condition: unknown, message = 'HISTORY_CONFLICT'): asserts condi
     if (!condition) throw new HistoryError(message);
 }
 export class HistoryError extends Error {}
-const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const historyDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export function receiptMessage(receipt: Fields) {
+    return stringify({ receipt: JSON.parse(canonical(receipt)) as unknown }, { lineWidth: 0 });
+}
 
 // Hints only. The helper must recheck the pack, allocation and catalog before use.
 function pendingPreparation(result: Fields) {
@@ -225,8 +230,8 @@ export function storeReceipt(
     ensure(validHandoff(h) && typeof h.task === 'string');
     const { decision, route } = checked;
     ensure(gaps === undefined || (typeof gaps === 'boolean' && decision === 'CHECK_GAPS' && h.task === 'DISCOVER'));
-    const handoffHash = digest(h),
-        receiptHash = digest(message);
+    const handoffHash = historyDigest(h),
+        receiptHash = historyDigest(message);
     const prior = db
         .prepare(
             `SELECT r.revision,r.handoff_sha256,r.receipt_sha256,s.position

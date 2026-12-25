@@ -38,7 +38,6 @@ import {
 } from './workflow-packet.ts';
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { stringify } from 'yaml';
 import { isDeepStrictEqual } from 'node:util';
 import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
 import { isRecord } from '../src/shared/validation.ts';
@@ -49,6 +48,7 @@ import {
     context,
     HistoryError,
     historyAction,
+    receiptMessage,
     review,
     snapshot,
     storeReceipt,
@@ -432,9 +432,6 @@ function readContext(db: DatabaseSync, workflowId: string, args: Fields) {
     canonical(projected);
     return { decision: 'CONTEXT', context: projected, attempt_status: row.status, can_dispatch: false };
 }
-function receiptMessage(receipt: Fields) {
-    return stringify({ receipt: JSON.parse(canonical(receipt)) as unknown }, { lineWidth: 0 });
-}
 function validateStage(db: DatabaseSync, id: string, index: number, row: Fields) {
     const stage = pinnedStages(db, id)[index]!;
     ensure(row.stage_id === stage.id && stageMatches(stage, row.agent, row.task), 'WORKFLOW_HANDOFF');
@@ -745,5 +742,7 @@ export function lifecycleAction(
     verifiedAtEntry?: string,
 ): Fields {
     const result = perform(root, name, args, check, verifiedAtEntry);
+    // Recovery verified the specific report and current gate together under the transaction.
+    if (name === 'recover_local_report' && result.decision === 'LOCAL_RESULT') return result;
     return 'can_dispatch' in result ? { ...result, next_action: action(result) } : result;
 }

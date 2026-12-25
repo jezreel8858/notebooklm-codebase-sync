@@ -215,7 +215,7 @@ test('a real HTTP projection carries the selected gap through preparation, recov
     const child = f.begin(scope, 'integration', delivered);
     assert.deepEqual(child.selected.projects, round.selected.projects);
     assert.deepEqual(obj(child.recovered.preparation).selection_gaps, round.selected.gaps);
-    assert.deepEqual(round.recover(), report);
+    assert.deepEqual(round.recover(), { ...report, next_action: 'COMPLETE' });
 });
 
 test('a strictly local method can justify a peripheral expansion restriction without hiding it', async (t) => {
@@ -276,7 +276,19 @@ test('an interruption belongs to the child attempt and still permits an honest s
     assert.equal(obj(result.coverage).budget_exhausted, true);
     assert.equal(result.abstention, true);
     assert.equal(obj(result.verification).references, 'NOT_APPLICABLE');
+    const gate = f.complete(child.consultant, partial.receipt);
+    const recovered = f.run('recover_local_report', child.consultant);
+    assert.equal(recovered.next_action, 'PRESENT_REPORT');
+    assert.equal(obj(recovered.presentation).round, 2);
+    assert.equal(obj(recovered.presentation).checkpoint, obj(gate.history).checkpoint);
+    assert.deepEqual(recovered.receipt, partial.receipt);
     assert.deepEqual(parent.recover(), original);
+    withWorkflowDb(f.root, (db) =>
+        db
+            .prepare('UPDATE investigations SET parent_id=? WHERE id=?')
+            .run(String(flow(fresh.consultant).workflow_id), String(flow(child.consultant).workflow_id)),
+    );
+    assert.equal(f.run('recover_local_report', child.consultant).workflow_error, 'LOCAL_REVIEW_INTEGRITY');
 });
 
 type Fixture = Awaited<ReturnType<typeof fixture>>;
@@ -583,6 +595,175 @@ test('T14 T15 a sealed report awaiting acceptance survives migration, replay and
     assert.equal(obj(gate.history).checkpoint, before?.checkpoint);
     assert.equal(gate.next_action, 'PRESENT_REPORT');
     f.restart();
-    assert.deepEqual(round.recover(), original);
+    const recovered = round.recover();
+    assert.deepEqual(recovered, {
+        ...original,
+        next_action: 'PRESENT_REPORT',
+        presentation: expectedPresentation(saved),
+    });
     assert.deepEqual(report(), before);
+});
+
+function expectedPresentation(saved: Fields) {
+    const result = obj(obj(saved.receipt).result);
+    const { workflow_id, handoff_id, checkpoint } = obj(result.review);
+    const report = obj(result.report_ref);
+    return {
+        status: 'AWAITING_USER_DECISION',
+        workflow_id,
+        handoff_id,
+        prepared_ref: result.prepared_ref,
+        report_ref: report,
+        link: '[Parecer técnico local](' + String(report.path) + ')',
+        round: 1,
+        checkpoint,
+        instruction:
+            'Exiba link e rodada, reproduza markdown integral sem alterações, mostre checkpoint exato e aguarde a decisão humana.',
+    };
+}
+
+test('G11 binds the original bytes and checkpoint only after acceptance, never after CLOSE', async (t) => {
+    const f = await fixture(t);
+    const r = f.begin({ revision: f.front.commit }, 'integration');
+    const saved = r.finalize(partial);
+    const expected = expectedPresentation(saved);
+    const { workflow_id, handoff_id } = ref(r.consultant);
+    const file = path.join(f.root, String(expected.report_ref.path));
+    const bytes = fs.readFileSync(file);
+    const original = {
+        decision: 'LOCAL_RESULT',
+        can_dispatch: false,
+        markdown: bytes.toString(),
+        receipt: saved.receipt,
+    };
+    assert.deepEqual(r.recover(), { ...original, next_action: 'RECOVER' });
+    const stored = f.run('submit_workflow_result', r.consultant, { receipt: saved.receipt });
+    assert.deepEqual(r.recover(), { ...original, next_action: 'RECORD' });
+    const register = {
+        ...flow(r.consultant),
+        selected_agent: obj(r.consultant.dispatch).agent,
+        result_ref: stored.result_ref,
+    };
+    const gate = f.call('record_workflow', register);
+    const history = obj(gate.history);
+    assert.equal(gate.next_action, 'PRESENT_REPORT');
+    assert.equal(history.checkpoint, expected.checkpoint);
+    assert.deepEqual(expected.prepared_ref, r.prepared.prepared_ref);
+    assert.equal(expected.workflow_id, workflow_id);
+    assert.equal(expected.handoff_id, handoff_id);
+    assert.equal(
+        expected.report_ref.path,
+        '.pipeline-runtime/local-reports/' + String(obj(expected.prepared_ref).request_id) + '.md',
+    );
+    const prep = obj(expected.prepared_ref);
+    assert.equal(expected.checkpoint, [prep.request_id, prep.source_receipt_id, prep.sha256, sha256(bytes)].join(':'));
+    assert.notEqual(prep.source_receipt_id, handoff_id);
+    const records = () =>
+        withWorkflowDb(f.root, (db) =>
+            [
+                'investigations',
+                'workflow_attempts',
+                'agent_receipts',
+                'local_preparations',
+                'local_reports',
+                'local_operations',
+                'local_time_budget',
+                'user_decisions',
+            ].map((table) => db.prepare('SELECT * FROM ' + table).all()),
+        );
+    const before = records();
+    const decision = { ...flow(gate), review_decision: 'CLOSE' };
+    assert.equal(
+        f.call('record_workflow', { ...decision, checkpoint: handoff_id }).workflow_error,
+        'HISTORY_CHECKPOINT',
+    );
+    for (const admin of [f.call('record_workflow', register), f.call('resume_workflow', { workflow_id })]) {
+        assert.deepEqual(admin.history, history);
+        assert.doesNotMatch(
+            JSON.stringify(admin),
+            /Parecer técnico local|presentation|local-reports|expansion_restricted/,
+        );
+    }
+    for (let i = 0; i < 2; i++) {
+        f.restart();
+        const result = r.recover();
+        assert.deepEqual(result, { ...original, next_action: 'PRESENT_REPORT', presentation: expected });
+        assert.deepEqual(Buffer.from(String(result.markdown)), bytes);
+        assert.equal(expected.report_ref.sha256, sha256(String(result.markdown)));
+        assert.match(String(result.markdown), /^# Parecer técnico local[\s\S]*supported[\s\S]*expansion_restricted/);
+    }
+    assert.equal(
+        f.run('recover_local_report', r.consultant, { handoff_id: 'T1-9-9' }).workflow_error,
+        'WORKFLOW_ATTEMPT',
+    );
+    f.configure('local');
+    assert.equal(r.recover().workflow_error, 'LOCAL_SCOPE_DENIED');
+    f.configure('local', String(obj(r.prepared.preparation).scope));
+    assert.deepEqual(records(), before);
+    fs.writeFileSync(file, Buffer.alloc(bytes.length));
+    assert.equal(r.recover().workflow_error, 'LOCAL_REPORT_INTEGRITY');
+    fs.writeFileSync(file, bytes);
+    const change = (checkpoint: unknown) =>
+        withWorkflowDb(f.root, (db) =>
+            db.prepare("UPDATE agent_receipts SET checkpoint=? WHERE task='CONSULT_ARTIFACTS'").run(String(checkpoint)),
+        );
+    change(handoff_id);
+    assert.equal(r.recover().workflow_error, 'LOCAL_REVIEW_INTEGRITY');
+    change(expected.checkpoint);
+    const foreign = f.start();
+    assert.equal(
+        f.run('recover_local_report', r.consultant, { workflow_id: flow(foreign).workflow_id }).workflow_error,
+        'WORKFLOW_ATTEMPT',
+    );
+    const closed = f.call('record_workflow', { ...decision, checkpoint: history.checkpoint });
+    assert.equal(obj(closed.history).status, 'END');
+    assert.deepEqual(r.recover(), { ...original, next_action: 'COMPLETE' });
+    assert.deepEqual(obj(f.call('resume_workflow', { workflow_id }).history), closed.history);
+});
+
+test('an unsubmitted report remains recoverable under uncertainty without releasing G11', async (t) => {
+    const f = await fixture(t);
+    const r = f.begin({}, 'method');
+    const saved = r.finalize();
+    const uncertain = f.call('prepare_workflow', {
+        operation: 'reconcile',
+        ...flow(r.consultant),
+        ...ref(r.consultant),
+        disposition: 'unknown',
+    });
+    assert.equal(obj(obj(uncertain.history).pending_attempt).status, 'UNCERTAIN');
+    const recovered = r.recover();
+    assert.equal(recovered.next_action, 'RECOVER');
+    assert.equal(recovered.can_dispatch, false);
+    assert.equal(recovered.presentation, undefined);
+    assert.deepEqual(recovered.receipt, saved.receipt);
+});
+
+test('G11 preserves an unnumbered historical report and rejects an untrusted relative link', async (t) => {
+    const f = await fixture(t);
+    const { prompt, prepared } = f.preparePrompt({}, 'integration');
+    const { parent_request_id: _, ...legacy } = obj(prepared.preparation);
+    withWorkflowDb(f.root, (db) =>
+        db.prepare('UPDATE local_preparations SET body=?,digest=?').run(canonical(legacy), hash(legacy)),
+    );
+    const preparation = f.run('prepare_local_consultation', prompt);
+    const consultant = f.next(f.complete(prompt, preparation.receipt));
+    const r = f.evidence(consultant);
+    const saved = r.finalize();
+    const gate = f.complete(consultant, saved.receipt);
+    const presentation = obj(r.recover().presentation);
+    assert.equal(presentation.round, null);
+    assert.match(String(presentation.round_limitation), /Linhagem/);
+    assert.equal(presentation.checkpoint, obj(gate.history).checkpoint);
+    const result = obj(obj(saved.receipt).result);
+    withWorkflowDb(f.root, (db) => db.exec("UPDATE local_reports SET digest='invalid'"));
+    assert.equal(r.recover().workflow_error, 'LOCAL_REPORT_INTEGRITY');
+    obj(result.report_ref).path = '../outside.md';
+    obj(result.review).report = result.report_ref;
+    withWorkflowDb(f.root, (db) =>
+        db.prepare('UPDATE local_reports SET result=?,digest=?').run(canonical(result), hash(result)),
+    );
+    const rejected = r.recover();
+    assert.equal(rejected.workflow_error, 'LOCAL_REPORT_INTEGRITY');
+    assert.doesNotMatch(JSON.stringify(rejected), /outside|presentation|markdown/);
 });

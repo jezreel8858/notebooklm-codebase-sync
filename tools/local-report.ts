@@ -453,6 +453,15 @@ function render(
     );
     return lines.join('\n');
 }
+function reportReference(request: string, bytes: number, digest: string) {
+    return {
+        format: 'markdown',
+        self_contained: true,
+        path: '.pipeline-runtime/local-reports/' + request + '.md',
+        bytes,
+        sha256: digest,
+    };
+}
 function reportFile(root: string, request: string, create: boolean) {
     ensure(localRequest.test(request), 'LOCAL_REQUEST');
     return path.join(runtimeDirectory(root, ['.pipeline-runtime', 'local-reports'], create), request + '.md');
@@ -470,16 +479,28 @@ export function recoverReport(root: string, db: DatabaseSync, a: Attempt) {
     ensure(row, 'LOCAL_REPORT_REQUIRED');
     const result = object(row.result);
     const report = result.report_ref;
+    const review = result.review;
     ensure(
         row.digest === hash(result) &&
+            result.provider === 'local' &&
+            result.request_id === a.request_id &&
             isRecord(report) &&
             typeof report.sha256 === 'string' &&
-            isRecord(result.review) &&
-            row.checkpoint === result.review.checkpoint,
+            isDeepStrictEqual(report, reportReference(a.request_id, Number(report.bytes), report.sha256)) &&
+            isRecord(review) &&
+            review.provider === 'local' &&
+            review.status === 'AWAITING_USER_DECISION' &&
+            review.workflow_id === a.workflow_id &&
+            review.handoff_id === a.handoff_id &&
+            review.request_id === a.request_id &&
+            isDeepStrictEqual(review.report, report) &&
+            row.checkpoint === review.checkpoint,
         'LOCAL_REPORT_INTEGRITY',
     );
     return {
         result,
+        report: reportReference(a.request_id, Number(report.bytes), report.sha256),
+        checkpoint: row.checkpoint,
         markdown: verifiedBytes(reportFile(root, a.request_id, false), Number(report.bytes), report.sha256),
     };
 }
@@ -510,13 +531,7 @@ export function finalizeReport(
     ensure(bytes <= 98304, 'LOCAL_REPORT_LIMIT');
     const digest = sha256(markdown);
     const file = reportFile(root, a.request_id, true);
-    const report = {
-        format: 'markdown',
-        self_contained: true,
-        path: '.pipeline-runtime/local-reports/' + a.request_id + '.md',
-        bytes,
-        sha256: digest,
-    };
+    const report = reportReference(a.request_id, bytes, digest);
     const checkpoint = [a.request_id, prep.ref.source_receipt_id, prep.ref.sha256, digest].join(':');
     const review = {
         status: 'AWAITING_USER_DECISION',

@@ -36,4 +36,4 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFrecuperar
 
-- `.github/skills/artifact-grounding/SKILL.md` · 42-46 · `Recuperação e avaliação` · `774de85e6d62dba6319fd0e896a457b058ac18b2743ae97ac5401d3031fab36c`
+- `.github/skills/artifact-grounding/SKILL.md` · 42-50 · `Recuperação e avaliação` · `a73692b046540c27bfefc071f169f351bfff53213d329cb1a4b6364df586b37a`

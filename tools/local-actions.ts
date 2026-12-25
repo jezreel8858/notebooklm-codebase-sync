@@ -22,7 +22,7 @@ import {
 import { validSourceGroups } from './agent-communication.ts';
 import { policy, providerOf, sanitized } from './local-contract.ts';
 import { pinnedStages, stageMatches } from './workflow-composition.ts';
-import { snapshot, type Fields } from './workflow-history.ts';
+import { historyDigest, receiptMessage, snapshot, type Fields } from './workflow-history.ts';
 import {
     attempt,
     canonical,
@@ -642,6 +642,120 @@ export function verifyLocalReceipt(
     ensure(isDeepStrictEqual(receipt(h, expected), submitted), 'LOCAL_RECEIPT');
 }
 
+// Count linked preparations, never attempts or downstream work. Old preparations
+// without ancestry cannot establish an ordinal. A contradictory link is an error.
+function consultationRound(db: DatabaseSync, prep: Preparation) {
+    const visited = new Set<string>();
+    for (;;) {
+        const { workflow_id, lineage, parent_request_id } = prep.body;
+        ensure(!visited.has(workflow_id), 'LOCAL_REVIEW_INTEGRITY');
+        visited.add(workflow_id);
+        const parent = db.prepare('SELECT parent_id FROM investigations WHERE id=?').get(workflow_id)!.parent_id;
+        if (parent_request_id === undefined) return null;
+        if (parent === null) {
+            ensure(parent_request_id === null && lineage === workflow_id, 'LOCAL_REVIEW_INTEGRITY');
+            return visited.size;
+        }
+        const prior = readPreparation(db, String(parent));
+        ensure(
+            prior.ref.request_id === parent_request_id &&
+                prior.body.lineage === lineage &&
+                db
+                    .prepare(
+                        `SELECT 1 FROM investigations i JOIN local_reports r ON r.workflow_id=i.id
+                JOIN agent_receipts a USING(workflow_id,handoff_id,checkpoint)
+                JOIN user_decisions d USING(workflow_id,checkpoint)
+                WHERE i.id=? AND i.status='END' AND i.provider='local' AND r.request_id=?`,
+                    )
+                    .get(String(parent), parent_request_id),
+            'LOCAL_REVIEW_INTEGRITY',
+        );
+        prep = prior;
+    }
+}
+
+function recovery(
+    db: DatabaseSync,
+    state: NonNullable<ReturnType<typeof snapshot>>,
+    row: Fields,
+    h: Fields & { id: string },
+    prep: Preparation,
+    recovered: ReturnType<typeof recoverReport>,
+) {
+    const { result, markdown, report, checkpoint } = recovered;
+    const { workflow_id, status } = state;
+    const handoff_id = h.id;
+    const ref = prep.ref;
+    const original = { markdown, receipt: receipt(h, result) };
+    ensure(
+        isDeepStrictEqual(result.prepared_ref, ref) &&
+            isDeepStrictEqual(state.prepared_ref, ref) &&
+            checkpoint === [ref.request_id, ref.source_receipt_id, ref.sha256, report.sha256].join(':'),
+        'LOCAL_REVIEW_INTEGRITY',
+    );
+    if (row.status !== 'COMPLETED') {
+        ensure(
+            row.revision === state.revision && !state.review_decision && !state.checkpoint && status === row.agent,
+            'LOCAL_REVIEW_INTEGRITY',
+        );
+        if (row.status !== 'RESULT_READY') return { ...original, next_action: 'RECOVER' };
+        ensure(isDeepStrictEqual(object(row.receipt), original.receipt), 'LOCAL_REVIEW_INTEGRITY');
+        return { ...original, next_action: 'RECORD' };
+    }
+    const accepted = db
+        .prepare(
+            `SELECT r.*,s.position FROM agent_receipts r JOIN workflow_steps s USING(workflow_id,handoff_id)
+        WHERE r.workflow_id=? AND r.handoff_id=?`,
+        )
+        .get(workflow_id, handoff_id);
+    ensure(
+        accepted &&
+            accepted.task === h.task &&
+            accepted.agent === h.to &&
+            accepted.decision === 'AWAITING_USER_DECISION' &&
+            accepted.checkpoint === checkpoint &&
+            state.checkpoint === checkpoint &&
+            accepted.handoff_sha256 === historyDigest(h) &&
+            accepted.receipt_sha256 === historyDigest(receiptMessage(original.receipt)) &&
+            isDeepStrictEqual(object(row.receipt), original.receipt),
+        'LOCAL_REVIEW_INTEGRITY',
+    );
+    const round = consultationRound(db, prep);
+    if (status !== 'AWAITING_USER_DECISION') {
+        ensure(state.review_decision, 'LOCAL_REVIEW_INTEGRITY');
+        return { ...original, next_action: status === 'END' ? 'COMPLETE' : 'BLOCKED' };
+    }
+    ensure(
+        !state.review_decision &&
+            state.last?.handoff_id === handoff_id &&
+            accepted.revision === state.revision &&
+            accepted.position === state.accepted_stages.length - 1 &&
+            !db
+                .prepare(
+                    "SELECT 1 FROM workflow_attempts WHERE workflow_id=? AND status IN ('RESERVED','RESULT_READY','UNCERTAIN')",
+                )
+                .get(workflow_id),
+        'LOCAL_REVIEW_INTEGRITY',
+    );
+    return {
+        ...original,
+        next_action: 'PRESENT_REPORT',
+        presentation: {
+            status,
+            workflow_id,
+            handoff_id,
+            prepared_ref: ref,
+            report_ref: report,
+            link: '[Parecer técnico local](' + report.path + ')',
+            round,
+            ...(round === null && { round_limitation: 'Linhagem histórica insuficiente para numerar a rodada.' }),
+            checkpoint,
+            instruction:
+                'Exiba link e rodada, reproduza markdown integral sem alterações, mostre checkpoint exato e aguarde a decisão humana.',
+        },
+    };
+}
+
 export function localAction(root: string, db: DatabaseSync, name: string, workflow: string, args: Fields): Fields {
     try {
         keys(args, Object.keys(localTools.find((t) => t.name === name)!.inputSchema.properties));
@@ -703,7 +817,7 @@ export function localAction(root: string, db: DatabaseSync, name: string, workfl
         };
         if (recovering) {
             const recovered = recoverReport(root, db, ctx.attempt);
-            return reply({ markdown: recovered.markdown, receipt: receipt(h, recovered.result) });
+            return reply(recovery(db, state, row, h, prep, recovered));
         }
         if (name === 'finalize_local_report') {
             ensure(

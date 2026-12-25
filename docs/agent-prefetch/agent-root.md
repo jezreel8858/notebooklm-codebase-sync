@@ -13,7 +13,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-22, 23-38, 39-52, 71-84, 85-98, 99-100 · início / `Identidade e limites` / `Execução pela raiz` / `Retomada e reconciliação` · `ddef4711b9286a3db1f7156a7f01eefe24773438eeef60f3cf9b9c145066a6c9`
+- `docs/workflow-lifecycle.md` · 1-22, 23-36, 37-52, 71-84, 85-98, 99-100 · início / `Identidade e limites` / `Execução pela raiz` / `Retomada e reconciliação` · `af687ae1b0656797d4f696e9b7e1e2eaa8856783baa7b0c895cb9f4f62e790d3`
 
 ## PFcomum
 
@@ -109,7 +109,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFlocal
 
-- `.github/skills/artifact-grounding/SKILL.md` · 1-11, 42-46 · início / `Recuperação e avaliação` · `49a6fdebd8bc8d631b230addeb80cbce25529f6337237b768e085849072e856c`
+- `.github/skills/artifact-grounding/SKILL.md` · 1-11, 42-50 · início / `Recuperação e avaliação` · `639f09d2d6c291e0b110a653fe10a8373cab0ff37e470905abcb36bc13be84dd`
 
 ## PFsintese
 

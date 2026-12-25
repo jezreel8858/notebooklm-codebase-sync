@@ -37,6 +37,13 @@ export function workspace(t: TestContext) {
             JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name, arguments: args } }),
         );
         const reply = obj(obj(obj(JSON.parse(JSON.stringify(raw))).result).structuredContent);
+        if (name === 'recover_local_report') {
+            const { decision, ...detail } = reply;
+            assert.deepEqual(obj(obj(raw).result).content, [
+                { type: 'text', text: decision },
+                { type: 'text', text: JSON.stringify(detail) },
+            ]);
+        }
         if (['read_local_evidence', 'search_local_evidence'].includes(name))
             assert(Buffer.byteLength(JSON.stringify(raw)) <= 8192);
         return reply;
