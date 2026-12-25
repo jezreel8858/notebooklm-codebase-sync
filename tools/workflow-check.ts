@@ -1,5 +1,5 @@
 import { isRecord } from '../src/shared/validation.ts';
-import { diagnostic, problem, type Problem } from './workflow-diagnostics.ts';
+import { describe, diagnostic, problem, type Problem } from './workflow-diagnostics.ts';
 import { consultationProblem, handoffProblem, validHandoff, digestPattern } from './agent-communication.ts';
 import { assessReturnMessage } from './compare-agent-evals.ts';
 import { registry } from './agent-registry.ts';
@@ -30,7 +30,11 @@ export const tool = {
             message: { type: 'string' },
             selected_agent: { type: 'string' },
             summary_redundant: { type: 'boolean' },
-            stage_id: { type: 'string', description: 'Identidade da etapa em validate_handoff.' },
+            stage_id: {
+                type: 'string',
+                description:
+                    'Somente validate_handoff. Omita em evaluate_transition. No fluxo durável siga next_action de resume_workflow.',
+            },
             accepted_stage_ids: {
                 type: 'array',
                 items: { type: 'string' },
@@ -50,12 +54,21 @@ export function checkWorkflow(input: unknown) {
 export function workflowResult(input: unknown, onChecked?: (receipt: Record<string, unknown>) => void) {
     const result = evaluate(input, onChecked);
     if (typeof result === 'string') return { decision: result };
-    if ('code' in result && result.code) return { ...result, ...diagnostic(result.code) };
+    if ('code' in result && result.code) return { ...diagnostic(result.code), ...result };
     return result;
 }
 
 import { localContext } from './local-contract.ts';
 const invalidHandoff = (code: Problem) => problem('INVALID_HANDOFF', code);
+const invalidStage = {
+    decision: 'INVALID_HANDOFF',
+    ...describe('HANDOFF_STAGE', {
+        field: 'stage_id',
+        expected: 'stage_id é o ID textual da etapa esperada, exclusivo de validate_handoff.',
+        next_step:
+            'Remova stage_id nas demais operações. No fluxo durável siga resume_workflow sem reconstruir etapas.',
+    }),
+};
 const transition = (code: Problem) => problem('INVALID_TRANSITION', code);
 
 // Some stdio clients call the tool without checking its advertised schema.
@@ -69,8 +82,7 @@ function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>)
         return problem('INVALID_INPUT', 'OPERATION_UNKNOWN');
     if ('summary_redundant' in input && typeof input.summary_redundant !== 'boolean')
         return problem('INVALID_INPUT', 'SUMMARY_REDUNDANT');
-    if ('stage_id' in input && (operation !== 'validate_handoff' || typeof stage_id !== 'string'))
-        return invalidHandoff('HANDOFF_STAGE');
+    if ('stage_id' in input && (operation !== 'validate_handoff' || typeof stage_id !== 'string')) return invalidStage;
     if (
         (byId && 'accepted_stages' in input) ||
         ((byId || 'accepted_stages' in input) && (!Array.isArray(done) || !done.every((s) => typeof s === 'string')))
@@ -93,7 +105,7 @@ function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>)
     if (operation === 'validate_handoff' && isRecord(h) && h.to === entry.executor) {
         const issue = handoffProblem(h);
         if (issue) return invalidHandoff(issue);
-        if (stage_id !== undefined && stage_id !== entry.id) return invalidHandoff('HANDOFF_STAGE');
+        if (stage_id !== undefined && stage_id !== entry.id) return invalidStage;
         return done === undefined || (Array.isArray(done) && !done.length)
             ? 'HANDOFF'
             : transition('STAGES_BEFORE_ROUTER');
@@ -127,8 +139,8 @@ function evaluate(input: unknown, onChecked?: (receipt: Record<string, unknown>)
     if (operation === 'evaluate_transition') return next?.executor ?? 'END';
     if (!validHandoff(h)) return invalidHandoff(handoffProblem(h) ?? 'HANDOFF_SHAPE');
     if (!next) return invalidHandoff('STAGES_FINISHED');
-    if (h.to !== next.executor || (stage_id !== undefined && stage_id !== next.id))
-        return invalidHandoff('HANDOFF_STAGE');
+    if (h.to !== next.executor) return invalidHandoff('HANDOFF_STAGE');
+    if (stage_id !== undefined && stage_id !== next.id) return invalidStage;
     if (contractForTask(h.task) !== next.contract) return invalidHandoff('HANDOFF_TASK');
     const p = h.payload;
     const codeTask = ['IMPLEMENT', 'FIX_IMPLEMENTATION', 'PUBLISH_PR', 'REVIEW_IMPLEMENTATION'].includes(next.contract);

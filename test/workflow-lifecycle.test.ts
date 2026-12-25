@@ -66,6 +66,56 @@ function invoke(server: ReturnType<typeof workflowServer>, name: string, args: F
     const response: unknown = JSON.parse(JSON.stringify(server(rpc(name, args))));
     return fields(fields(fields(response).result).structuredContent);
 }
+test('MCP advertises operation boundaries while preserving legacy and durable tool inventories', (t) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-list-'));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    function list() {
+        const response = workflowServer(root)(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+        const tools = fields(fields(response).result).tools;
+        assert(Array.isArray(tools));
+        return new Map(tools.map((t) => [String(fields(t).name), fields(t)]));
+    }
+    const legacy = list();
+    assert.deepEqual([...legacy.keys()], ['check_workflow']);
+    initializeWorkflowDb(root);
+    const tools = list();
+    assert.equal(tools.size, 12);
+    assert.deepEqual(tools.get('check_workflow'), legacy.get('check_workflow'));
+    function schema(name: string, required: string[]) {
+        const schema = fields(tools.get(name)?.inputSchema);
+        assert.equal(schema.additionalProperties, false);
+        assert.deepEqual(schema.required, required);
+        return fields(schema.properties);
+    }
+    const check = schema('check_workflow', ['operation']);
+    assert.match(String(fields(check.stage_id).description), /validate_handoff.*evaluate_transition/);
+    const prepare = schema('prepare_workflow', ['operation']);
+    assert.deepEqual(fields(prepare.operation).enum, ['start', 'next', 'reconcile', 'upgrade']);
+    assert.match(String(fields(prepare.task).description), /next.*start/);
+    const record = schema('record_workflow', ['workflow_id', 'revision']);
+    assert.deepEqual(fields(record.result_ref).required, ['workflow_id', 'handoff_id', 'sha256']);
+    assert.equal(fields(record.result_ref).additionalProperties, false);
+    for (const key of ['message', 'handoff', 'summary_redundant', 'review_decision', 'checkpoint', 'gaps_resolved'])
+        assert(key in record);
+    const ids = ['workflow_id', 'handoff_id'];
+    const local = schema('prepare_local_consultation', ids);
+    assert.match(String(fields(local.mode).description), /analítico.*recuperar/);
+    assert.deepEqual(Object.keys(schema('recover_local_report', ids)), ids);
+    const result = fields(schema('finalize_local_report', [...ids, 'result']).result);
+    assert.deepEqual(result.required, ['status', 'evidence', 'findings', 'limitations']);
+    const props = fields(result.properties);
+    assert.equal(fields(props.scope_justification).maxLength, 1000);
+    assert.deepEqual(fields(fields(props.relationships).items).required, [
+        'text',
+        'support',
+        'refs',
+        'source',
+        'target',
+    ]);
+    for (const name of ['relationships', 'flow', 'findings', 'business_rules', 'limitations', 'scope_justification'])
+        assert(fields(props[name]).description);
+});
+
 function fixture(t: TestContext) {
     const root = fs.mkdtempSync(path.join(os.tmpdir(), 'workflow-lifecycle-'));
     t.after(() => fs.rmSync(root, { recursive: true, force: true }));

@@ -37,7 +37,7 @@ export function workspace(t: TestContext) {
             JSON.stringify({ jsonrpc: '2.0', method: 'tools/call', id: 1, params: { name, arguments: args } }),
         );
         const reply = obj(obj(obj(JSON.parse(JSON.stringify(raw))).result).structuredContent);
-        if (name === 'recover_local_report') {
+        if (name === 'recover_local_report' || reply.code) {
             const { decision, ...detail } = reply;
             assert.deepEqual(obj(obj(raw).result).content, [
                 { type: 'text', text: decision },

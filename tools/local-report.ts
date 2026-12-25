@@ -150,6 +150,14 @@ function mechanicalCoverage(db: DatabaseSync, ctx: ReportContext, prep: Preparat
                 !value.diagram &&
                 !['relationships', 'impacts', 'data_lineage'].some((key) => value[key] !== undefined),
             'LOCAL_SCOPE_JUSTIFICATION',
+            {
+                field: 'result.scope_justification',
+                owner: 'artifact-consultant',
+                expected:
+                    'Até 1000 caracteres só para expansion_restricted periférica em método local elegível, sem abstenção, diagrama, relationships, impacts ou data_lineage.',
+                next_step:
+                    'Fora da exceção omita o campo e explique as lacunas em limitations. Preserve PARCIAL e a mesma tentativa.',
+            },
         );
     return {
         catalog_partial: ctx.catalog.partial,
@@ -297,7 +305,14 @@ function validate(
                             ),
                         ),
                 );
-                ensure(relation, 'LOCAL_RELATION');
+                ensure(relation, 'LOCAL_RELATION', {
+                    field: 'result.relationships',
+                    owner: 'artifact-consultant',
+                    expected:
+                        'Integração resolved do catálogo com IDs de projetos em source e target e refs desta tentativa cobrindo ambas as pontas.',
+                    next_step:
+                        'Confira os IDs e as referências. Para chamadas internas use flow e findings. Registre lacunas em limitations.',
+                });
             }
         }
         claims[field] = entries as Claim[];

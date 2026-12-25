@@ -5,10 +5,17 @@ import type { Stage } from './agent-registry.ts';
 import { createHash } from 'node:crypto';
 import { inspectableHandoff, validHandoff, receiptIdPattern } from './agent-communication.ts';
 import type { Fields } from './workflow-history.ts';
+import type { Guidance } from './workflow-diagnostics.ts';
 import { workflowContractHash } from './workflow-contract-version.ts';
 export const uuid = /^[a-f\d]{8}-[a-f\d]{4}-4[a-f\d]{3}-[89ab][a-f\d]{3}-[a-f\d]{12}$/;
 const limit = 128 * 1024;
-export class LifecycleError extends Error {}
+export class LifecycleError extends Error {
+    readonly guide: Guidance | undefined;
+    constructor(code: string, guide?: Guidance) {
+        super(code);
+        this.guide = guide;
+    }
+}
 export class DiscoveryConflict extends LifecycleError {
     field: string;
     constructor(field: string) {
@@ -16,8 +23,8 @@ export class DiscoveryConflict extends LifecycleError {
         this.field = 'payload.' + field;
     }
 }
-export function ensure(value: unknown, code: string): asserts value {
-    if (!value) throw new LifecycleError(code);
+export function ensure(value: unknown, code: string, guide?: Guidance): asserts value {
+    if (!value) throw new LifecycleError(code, guide);
 }
 export function keys(input: Fields, allowed: string[]) {
     ensure(

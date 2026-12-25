@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
@@ -724,6 +725,9 @@ test('G11 binds the original bytes and checkpoint only after acceptance, never a
 test('an unsubmitted report remains recoverable under uncertainty without releasing G11', async (t) => {
     const f = await fixture(t);
     const r = f.begin({}, 'method');
+    const active = f.next(r.consultant);
+    assert.equal(active.workflow_error, 'WORKFLOW_ATTEMPT_ACTIVE');
+    assert.match(String(active.next_step), /RESERVED/);
     const saved = r.finalize();
     const uncertain = f.call('prepare_workflow', {
         operation: 'reconcile',
@@ -732,6 +736,7 @@ test('an unsubmitted report remains recoverable under uncertainty without releas
         disposition: 'unknown',
     });
     assert.equal(obj(obj(uncertain.history).pending_attempt).status, 'UNCERTAIN');
+    assert.match(String(f.next(uncertain).next_step), /UNCERTAIN/);
     const recovered = r.recover();
     assert.equal(recovered.next_action, 'RECOVER');
     assert.equal(recovered.can_dispatch, false);
@@ -766,4 +771,220 @@ test('G11 preserves an unnumbered historical report and rejects an untrusted rel
     const rejected = r.recover();
     assert.equal(rejected.workflow_error, 'LOCAL_REPORT_INTEGRITY');
     assert.doesNotMatch(JSON.stringify(rejected), /outside|presentation|markdown/);
+});
+
+for (const mistakes of [true, false]) {
+    test(
+        'local MCP from start to G11 ' +
+            (mistakes
+                ? 'corrects eight rejected inputs without repeated work'
+                : 'accepts the nominal path without diagnostics'),
+        async (t) => {
+            const f = await fixture(t);
+            const question = 'Como o cliente avalia o total e envia o pedido?';
+            const start_key = randomUUID();
+            const counts = () =>
+                withWorkflowDb(f.root, (db) =>
+                    [
+                        'investigations',
+                        'workflow_attempts',
+                        'local_preparations',
+                        'local_reports',
+                        'user_decisions',
+                        'local_operations',
+                    ].map((table) => db.prepare('SELECT count(*) n FROM ' + table).get()!.n),
+                );
+            const snapshot = () =>
+                withWorkflowDb(f.root, (db) =>
+                    [
+                        'investigations',
+                        'workflow_attempts',
+                        'agent_receipts',
+                        'workflow_steps',
+                        'local_preparations',
+                        'local_reports',
+                        'local_operations',
+                        'local_time_budget',
+                        'user_decisions',
+                    ].map((table) => db.prepare('SELECT * FROM ' + table).all()),
+                );
+            let refusals = 0;
+            function refuse(name: string, input: Fields, code: string, field: string, guide: RegExp) {
+                const before = snapshot();
+                const error = f.call(name, input);
+                const check = name === 'check_workflow';
+                assert.equal(error.decision, check ? 'INVALID_HANDOFF' : 'INVALID_WORKFLOW');
+                assert.equal(check ? error.code : error.workflow_error, code);
+                assert.deepEqual(snapshot(), before);
+                assert(!JSON.stringify(error).includes('untrusted-value'));
+                if (!check) {
+                    assert.equal(error.can_dispatch, false);
+                    assert.equal(error.next_action, 'BLOCKED');
+                }
+                assert.equal(error.field, field, code);
+                assert.match(String(error.expected) + ' ' + String(error.next_step), guide, code);
+                assert.equal(error.version, 1);
+                assert.equal(
+                    error.owner,
+                    name.endsWith('_local_consultation') || name === 'finalize_local_report'
+                        ? 'artifact-consultant'
+                        : 'agent-root',
+                );
+                assert.equal(error.action, code === 'WORKFLOW_ATTEMPT_ACTIVE' ? 'VERIFY_BINDING' : 'CORRECT_INPUT');
+                refusals++;
+            }
+            const start = { operation: 'start', start_key, payload: { request: question } };
+            if (mistakes)
+                refuse(
+                    'prepare_workflow',
+                    { ...start, task: 'CLASSIFY_INTENT' },
+                    'WORKFLOW_INPUT',
+                    'task',
+                    /start_key/,
+                );
+            assert.deepEqual(counts(), [0, 0, 0, 0, 0, 0]);
+            const router = f.call('prepare_workflow', start);
+            const { workflow_id } = flow(router);
+            const receipt = f.make(router, {
+                router: 'agent-router',
+                status: 'READY',
+                route_id: 'SUPPORT_NOTEBOOK',
+                delivery_mode: 'CHAT',
+                objective: question,
+                scope: { sources: [] },
+                output_requirements: {},
+            });
+            const stored = f.run('submit_workflow_result', router, { receipt });
+            assert.equal(stored.decision, 'RESULT_STORED');
+            const args = { ...flow(router), selected_agent: obj(router.dispatch).agent, result_ref: stored.result_ref };
+            if (mistakes) {
+                refuse(
+                    'record_workflow',
+                    { ...args, message: 'untrusted-value', summary_redundant: true },
+                    'WORKFLOW_INPUT',
+                    'result_ref',
+                    /message/,
+                );
+                const transition = {
+                    operation: 'evaluate_transition',
+                    route_id: 'SUPPORT_NOTEBOOK',
+                    delivery_mode: 'CHAT',
+                    accepted_stage_ids: ['routing'],
+                };
+                refuse(
+                    'check_workflow',
+                    { ...transition, stage_id: 'preparation' },
+                    'HANDOFF_STAGE',
+                    'stage_id',
+                    /validate_handoff/,
+                );
+                assert.equal(f.call('check_workflow', transition).decision, 'prompt-engineer');
+                refuse(
+                    'prepare_workflow',
+                    { operation: 'next', ...flow(router) },
+                    'WORKFLOW_ATTEMPT_ACTIVE',
+                    'operation',
+                    /RESULT_READY.*result_ref/,
+                );
+                refuse('record_workflow', flow(router), 'WORKFLOW_RESULT_REF', 'result_ref', /selected_agent/);
+                const resumed = f.call('resume_workflow', { workflow_id });
+                assert.equal(resumed.next_action, 'RECORD');
+                assert.deepEqual(obj(resumed.history).result_ref, stored.result_ref);
+                assert.equal(resumed.can_dispatch, false);
+            }
+            const registered = f.call('record_workflow', args);
+            const prompt = f.next(registered);
+            const selected = f.run('resolve_local_context', prompt, {
+                terms: ['front'],
+                method: 'single',
+                projects: [f.front.id],
+            });
+            assert.equal(selected.status, 'CATALOG_READY');
+            const prepared = f.run('prepare_local_consultation', prompt, {
+                question,
+                mode: 'integration',
+                requirements: [question],
+                diagram_required: false,
+            });
+            const consultant = f.next(f.complete(prompt, prepared.receipt));
+            const ids = ref(consultant);
+            if (mistakes)
+                refuse(
+                    'prepare_local_consultation',
+                    { ...ids, mode: 'recover' },
+                    'LOCAL_PREPARATION',
+                    'mode',
+                    /workflow_id.*handoff_id/,
+                );
+            const recovered = f.call('prepare_local_consultation', ids);
+            assert.deepEqual(recovered.preparation, prepared.preparation);
+            assert.deepEqual(recovered.prepared_ref, prepared.prepared_ref);
+            const r = f.evidence(consultant);
+            const evidence_ref = obj(r.read.evidence).evidence_ref;
+            assert.equal(typeof evidence_ref, 'string');
+            const claim = { text: 'O cliente compara o total com 10.', support: 'supported', refs: [evidence_ref] };
+            const answer = {
+                ...partial,
+                conclusion: claim.text,
+                flow: 'approve compara o total e devolve a condição.',
+                findings: [claim],
+                business_rules: [claim],
+                evidence: [evidence_ref],
+            };
+            const relationship = { ...claim, source: 'Client.approve', target: 'Client.send' };
+            if (mistakes) {
+                refuse(
+                    'finalize_local_report',
+                    { ...ids, result: { ...answer, scope_justification: 'untrusted-value' } },
+                    'LOCAL_SCOPE_JUSTIFICATION',
+                    'result.scope_justification',
+                    /limitations/,
+                );
+                refuse(
+                    'finalize_local_report',
+                    { ...ids, result: { ...answer, relationships: [relationship] } },
+                    'LOCAL_RELATION',
+                    'result.relationships',
+                    /flow.*findings/,
+                );
+            }
+            const saved = f.call('finalize_local_report', { ...ids, result: answer });
+            const accepted = f.complete(consultant, saved.receipt);
+            const report = r.recover();
+            assert.equal(report.next_action, 'PRESENT_REPORT');
+            assert.equal(report.can_dispatch, false);
+            assert.equal(obj(accepted.history).status, 'AWAITING_USER_DECISION');
+            assert.deepEqual(obj(accepted.history).accepted_stage_ids, ['routing', 'preparation', 'consultation']);
+            assert.equal(obj(accepted.history).revision, 6);
+            assert.deepEqual(report.presentation, expectedPresentation(saved));
+            assert.equal(obj(report.presentation).checkpoint, obj(accepted.history).checkpoint);
+            assert(String(report.markdown).includes(answer.flow));
+            assert.deepEqual(counts(), [1, 3, 1, 1, 0, 2]);
+            assert.equal(fs.readdirSync(path.join(f.root, '.pipeline-runtime', 'local-reports')).length, 1);
+            assert.equal(refusals, mistakes ? 8 : 0);
+        },
+    );
+}
+
+test('a catalog relationship needs both delivered endpoints on this attempt', async (t) => {
+    const f = await fixture(t);
+    const r = f.begin({}, 'integration');
+    const hit = f.run('search_local_evidence', r.consultant, { terms: ['Server.java'] });
+    assert(Array.isArray(hit.hits));
+    const target = obj(hit.hits.find((x) => obj(x).kind === 'code' && obj(x).project === f.back.id)).evidence_ref;
+    assert.match(String(f.run('read_local_evidence', r.consultant, { evidence_ref: target }).text), /PostMapping/);
+    const source = obj(r.read.evidence).evidence_ref;
+    const relation = {
+        text: 'O cliente envia o pedido ao servidor.',
+        source: f.front.id,
+        target: f.back.id,
+        support: 'supported',
+        refs: [source, target],
+    };
+    const input = { evidence: [source, target], relationships: [relation] };
+    const refused = r.finalize({ relationships: [{ ...relation, refs: [source] }] });
+    assert.equal(refused.workflow_error, 'LOCAL_RELATION');
+    assert.equal(refused.field, 'result.relationships');
+    const result = obj(obj(r.finalize(input).receipt).result);
+    assert.deepEqual(result.relationships, input.relationships);
 });

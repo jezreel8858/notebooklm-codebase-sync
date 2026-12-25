@@ -22,25 +22,35 @@ const decisions = ['VALIDATE', 'DELIVER', 'CLOSE'];
 export const recording = {
     workflow_id: identifier,
     revision: { type: 'integer', minimum: 0 },
-    handoff: { type: 'object' },
-    selected_agent: { type: 'string' },
-    message: { type: 'string' },
-    summary_redundant: { type: 'boolean' },
+    handoff: { type: 'object', description: 'Somente retorno inline com message e selected_agent, sem result_ref.' },
+    selected_agent: { type: 'string', description: 'Executor efetivamente observado no host.' },
+    message: { type: 'string', description: 'Recibo inline original com handoff. Omita com result_ref.' },
+    summary_redundant: { type: 'boolean', description: 'Somente no retorno inline.' },
     gaps_resolved: {
         type: 'boolean',
         description:
             'Após CHECK_GAPS de DISCOVER já registrado, use true com workflow_id e revision somente se as lacunas forem comprovadamente não materiais.',
     },
     review_decision: { type: 'string', enum: decisions },
-    checkpoint: { type: 'string' },
-    result_ref: { type: 'object' },
+    checkpoint: { type: 'string', description: 'Somente G11 com review_decision. Use review.checkpoint integral.' },
+    result_ref: {
+        type: 'object',
+        description: 'Referência salva por submit_workflow_result. Exclui handoff, message e summary_redundant.',
+        required: ['workflow_id', 'handoff_id', 'sha256'],
+        additionalProperties: false,
+        properties: {
+            workflow_id: identifier,
+            handoff_id: { type: 'string' },
+            sha256: { type: 'string', pattern: digestPattern.source },
+        },
+    },
 };
 
 export const historyTools = [
     {
         name: 'record_workflow',
         description:
-            'Registre o retorno com workflow_id, revision, selected_agent observado e result_ref. Avaliação posterior de lacunas usa gaps_resolved. Decisão G11 exige checkpoint. Sem autorização de efeitos.',
+            'Use workflow_id e revision com uma modalidade. Resultado salvo usa selected_agent observado e result_ref original. Inline usa selected_agent, handoff e message. Reavaliação usa gaps_resolved. G11 usa só review_decision e checkpoint. Sem autorização de efeitos.',
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true },
         inputSchema: {
             type: 'object',

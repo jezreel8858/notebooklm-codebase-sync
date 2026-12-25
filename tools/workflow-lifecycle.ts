@@ -43,6 +43,7 @@ import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/w
 import { isRecord } from '../src/shared/validation.ts';
 import { tasks, validHandoff, receiptIdPattern, digestPattern, activeRoot } from './agent-communication.ts';
 import { workflowContractHash, WorkflowContractChanged } from './workflow-contract-version.ts';
+import { describe } from './workflow-diagnostics.ts';
 import { applyUpgrade, upgradeOffer } from './workflow-upgrades.ts';
 import {
     context,
@@ -72,7 +73,12 @@ export const lifecycleTools = [
             'Antes de delegar ao router, use start com start_key UUID e payload.request original sanitizado. Só despache com can_dispatch=true e dispatch.context_ref. next usa a sequência persistida. Reconcile conserva efeitos incertos. Em WORKFLOW_CONTRACT_CHANGED use resume_workflow e somente o upgrade indicado.',
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false },
         inputSchema: schema(['operation'], {
-            operation: { type: 'string', enum: ['start', 'next', 'reconcile', 'upgrade'] },
+            operation: {
+                type: 'string',
+                enum: ['start', 'next', 'reconcile', 'upgrade'],
+                description:
+                    'start só com start_key e payload, mais parent_workflow_id quando autorizado. next exige workflow_id e revision sem tentativa ativa. reconcile acrescenta handoff_id e disposition. upgrade usa a oferta intacta de resume_workflow.',
+            },
             from_sha256: { type: 'string', pattern: digestPattern.source },
             to_sha256: { type: 'string', pattern: digestPattern.source },
             start_key: identifier,
@@ -103,7 +109,10 @@ export const lifecycleTools = [
                     'Em start, request é obrigatório. Em next sem novos dados, omita payload. O serviço usa a triagem salva. Não inclua histórico bruto, segredos ou anexos brutos.',
                 properties: { request: { type: 'string', minLength: 1, description: 'Pedido original sanitizado.' } },
             },
-            task: { type: 'string' },
+            task: {
+                type: 'string',
+                description: 'Somente em next, para uma variante permitida da etapa. Omita em start.',
+            },
             input_refs: { type: 'array', maxItems: 8, items: handoffId },
             resolution: { type: 'string', maxLength: 1600 },
             disposition: { type: 'string', enum: ['unknown', 'not_run'] },
@@ -230,10 +239,22 @@ function reserve(
     check: Check,
     state = snapshot(db, workflowId)!,
 ) {
-    ensure(
-        !db.prepare('SELECT 1 FROM workflow_attempts WHERE workflow_id=? AND ' + active).get(workflowId),
-        'WORKFLOW_ATTEMPT_ACTIVE',
-    );
+    const pending = db
+        .prepare('SELECT status FROM workflow_attempts WHERE workflow_id=? AND ' + active)
+        .get(workflowId);
+    if (pending)
+        throw new LifecycleError('WORKFLOW_ATTEMPT_ACTIVE', {
+            field: 'operation',
+            action: pending.status === 'RESULT_READY' ? 'VERIFY_BINDING' : 'RECONCILE',
+            expected: 'next exige a conclusão da tentativa ativa.',
+            next_step:
+                'Use resume_workflow com o mesmo UUID. ' +
+                (pending.status === 'RESULT_READY'
+                    ? 'Em RESULT_READY, registre o result_ref original com o selected_agent observado.'
+                    : pending.status === 'UNCERTAIN'
+                      ? 'Em UNCERTAIN, reconcilie o efeito sem repetir a execução.'
+                      : 'Em RESERVED, confira a reserva e recupere o retorno sem novo despacho.'),
+        });
     const agent = stage.executor;
     const count = Number(db.prepare('SELECT count(*) n FROM workflow_attempts WHERE workflow_id=?').get(workflowId)?.n);
     const handoff_id = `T1-${state.accepted_stages.length + 1}-${count + 1}`;
@@ -278,6 +299,11 @@ function reserve(
     return ready(db, workflowId, { handoff_id, agent, task }, stage);
 }
 function start(root: string, db: DatabaseSync, args: Fields, check: Check) {
+    ensure(!('task' in args), 'WORKFLOW_INPUT', {
+        field: 'task',
+        expected: 'start aceita apenas operation, start_key, payload e parent_workflow_id quando autorizado.',
+        next_step: 'Remova task. Preserve o mesmo start_key UUID e o pedido original sanitizado em payload.request.',
+    });
     keys(args, ['operation', 'start_key', 'payload', 'parent_workflow_id']);
     id(args.start_key);
     if (!isRecord(args.payload) || typeof args.payload.request !== 'string' || !args.payload.request.trim())
@@ -529,6 +555,12 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
     let ref = args.result_ref;
     if (ref === undefined) {
         sameContract(db, workflowId);
+        ensure(Object.keys(args).length > 2, 'WORKFLOW_RESULT_REF', {
+            field: 'result_ref',
+            expected: 'Para resultado salvo, informe também selected_agent observado e result_ref original.',
+            next_step:
+                'Confira resume_workflow com o mesmo UUID e registre a referência salva apenas com o executor observado.',
+        });
         ensure(validHandoff(args.handoff) && typeof args.message === 'string', 'WORKFLOW_RESULT_REF');
         const existing = attempt(db, workflowId, args.handoff.id);
         ensure(isDeepStrictEqual(existing.handoff, args.handoff), 'WORKFLOW_HANDOFF');
@@ -550,7 +582,13 @@ function finish(db: DatabaseSync, workflowId: string, args: Fields, check: Check
         const saved = submit(db, workflowId, { workflow_id: workflowId, handoff_id: args.handoff.id, receipt }, check);
         ensure('result_ref' in saved, 'WORKFLOW_RECEIPT');
         ref = saved.result_ref;
-    } else ensure(!('handoff' in args || 'message' in args || 'summary_redundant' in args), 'WORKFLOW_INPUT');
+    } else
+        ensure(!('handoff' in args || 'message' in args || 'summary_redundant' in args), 'WORKFLOW_INPUT', {
+            field: 'result_ref',
+            expected: 'Registro por referência exclui handoff, message e summary_redundant.',
+            next_step:
+                'Remova os campos inline. Use workflow_id, revision, selected_agent observado e result_ref original.',
+        });
     ensure(
         isRecord(ref) &&
             Object.keys(ref).length === 3 &&
@@ -698,6 +736,7 @@ function perform(root: string, name: string, args: Fields, check: Check, verifie
     } catch (error) {
         return {
             decision: 'INVALID_WORKFLOW',
+            ...(error instanceof LifecycleError && error.guide && describe(error.message, error.guide)),
             ...(error instanceof LifecycleError &&
                 error.message === 'WORKFLOW_CONTRACT_CHANGED' && {
                     next_step:

@@ -26,14 +26,14 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFconsulta
 
-- `.github/skills/artifact-grounding/SKILL.md` · 21-33 · `Investigação focal` · `0c9be7781e3563e03ca3299a1bfa46c7f7e3159afcd70ac310ece5a08aaf3aa4`
+- `.github/skills/artifact-grounding/SKILL.md` · 21-33 · `Investigação focal` · `3cda38ee0bdd1bb3fdd0155d746cc3bb6bc0910b7794aaf9140a5271f67c7140`
 - `.github/skills/notebook-grounding/references/evidence-policy.md` · 1-26, 27-32 · integral · `5986b753b6252510b916c22f7e0bf517619c607677be03dac0e0a3be61b7e8ee`
 
 ## PFretorno
 
-- `.github/skills/artifact-grounding/SKILL.md` · 34-41 · `Parecer vinculado` · `b587fd42b24606a38c5b24f58aa814b6fe77f683aea9f842c42882b6fea687fb`
+- `.github/skills/artifact-grounding/SKILL.md` · 34-43 · `Parecer vinculado` · `a1fe79b7dc2c068f3bb5cc8e464b890e11f3b9f9acf45ef45d7d48cb89959388`
 - `.github/skills/notebook-grounding/references/response-contract.md` · 100-112 · `Conteúdo analítico por modo` · `b8c9d2aca0f7d4b315f0a1c24e29dda4cced88cbadcbc119d28bb36dc775571b`
 
 ## PFrecuperar
 
-- `.github/skills/artifact-grounding/SKILL.md` · 42-50 · `Recuperação e avaliação` · `a73692b046540c27bfefc071f169f351bfff53213d329cb1a4b6364df586b37a`
+- `.github/skills/artifact-grounding/SKILL.md` · 44-52 · `Recuperação e avaliação` · `a73692b046540c27bfefc071f169f351bfff53213d329cb1a4b6364df586b37a`

@@ -60,30 +60,48 @@ const resultSchema = {
         conclusion: str,
         abstention: { type: 'boolean', const: true },
         diagram_unavailable: str,
-        scope_justification: str,
+        scope_justification: {
+            ...str,
+            maxLength: 1000,
+            description:
+                'Exceção para expansion_restricted periférica com local_method=true e mode=method. Sem abstenção, diagrama, relationships, impacts ou data_lineage. Para PARCIAL use limitations.',
+        },
         status: { enum: ['OK', 'PARCIAL'] },
-        flow: str,
+        flow: {
+            ...str,
+            description:
+                'Texto sobre métodos, chamadas, condições e caminhos internos. Sustente as afirmações em findings.',
+        },
         diagram: str,
-        limitations: strings,
+        limitations: {
+            ...strings,
+            description: 'Lacunas, limites da análise estática e dependências sem prova. Obrigatórias em PARCIAL.',
+        },
+        findings: {
+            type: 'array',
+            items: claim,
+            description: 'Afirmações sustentadas por refs entregues nesta tentativa.',
+        },
+        business_rules: { type: 'array', items: claim, description: 'Regras, condições e consequências do negócio.' },
         evidence: strings,
         ...Object.fromEntries(
-            [
-                'findings',
-                'impacts',
-                'business_rules',
-                'data_lineage',
-                'alternatives',
-                'validation',
-                'hypotheses',
-                'recommended_actions',
-            ].map((k) => [k, { type: 'array', items: claim }]),
+            ['impacts', 'data_lineage', 'alternatives', 'validation', 'hypotheses', 'recommended_actions'].map((k) => [
+                k,
+                { type: 'array', items: claim },
+            ]),
         ),
         relationships: {
             type: 'array',
+            description:
+                'Apenas integrações resolved do catálogo, com IDs de projetos e refs válidas cobrindo as duas pontas. Para chamadas internas use flow e findings.',
             items: {
                 ...claim,
                 required: [...claim.required, 'source', 'target'],
-                properties: { ...claim.properties, source: str, target: str },
+                properties: {
+                    ...claim.properties,
+                    source: { ...str, description: 'ID do projeto de origem.' },
+                    target: { ...str, description: 'ID do projeto de destino.' },
+                },
             },
         },
     },
@@ -118,10 +136,10 @@ export const localTools = [
     ),
     tool(
         'prepare_local_consultation',
-        'Publica pergunta sanitizada e requisitos. Sem novos campos recupera o preparo reservado.',
+        'Para recuperar, envie somente workflow_id e handoff_id da tentativa. Só REFINE_LOCAL_PROMPT publica com question, mode, requirements e diagram_required, mais external_facts se aplicável.',
         {
             question: str,
-            mode: str,
+            mode: { ...str, description: 'Modo analítico definido na publicação. Omita ao recuperar.' },
             requirements: strings,
             diagram_required: { type: 'boolean' },
             external_facts: {
@@ -155,7 +173,7 @@ export const localTools = [
     ),
     tool(
         'recover_local_report',
-        'Recupera o mesmo relatório e receipt pelo handoff consultivo, sem novo despacho.',
+        'Recupera markdown e receipt pelos IDs da tentativa consultiva. Em PRESENT_REPORT use presentation e reproduza markdown integral com checkpoint exato. Sem despacho.',
         {},
         [],
         true,
@@ -497,6 +515,14 @@ function prepare(
         db.prepare('SELECT 1 FROM local_preparations WHERE workflow_id=?').get(workflow) &&
         readPreparation(db, workflow);
     if (!existing || Object.keys(args).length > 2) {
+        if (h.task === 'CONSULT_ARTIFACTS' && existing)
+            throw new LifecycleError('LOCAL_PREPARATION', {
+                field: 'mode' in args ? 'mode' : 'prepare_local_consultation',
+                owner: 'artifact-consultant',
+                expected: 'Para recuperar, envie somente workflow_id e handoff_id da tentativa consultiva.',
+                next_step:
+                    'Remova os campos adicionais. mode é analítico e pertence à publicação pelo prompt-engineer.',
+            });
         ensure(
             h.task === 'REFINE_LOCAL_PROMPT' &&
                 text(args.question) &&
