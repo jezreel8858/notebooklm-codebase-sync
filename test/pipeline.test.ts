@@ -1880,7 +1880,7 @@ test('integrates generators from a private snapshot and publishes local code, gr
     expectExit(f.pipeline('--skip-upload'), 0);
     assert.deepEqual(fs.readdirSync(output), [path.basename(directory)]);
     assert.deepEqual(readManifest(directory), manifest);
-    assert.partialDeepStrictEqual(manifest.packaging, { policy: 'hybrid', graphFormat: 'compact-v1' });
+    assert.partialDeepStrictEqual(manifest.packaging, { policy: 'hybrid', graphFormat: 'compact-v2' });
     const markdown = fs.readFileSync(path.join(directory, 'sample-context.md'), 'utf8');
     assert.match(markdown, /Símbolo S1 \{"name":"fixture"/);
     assert.doesNotMatch(markdown, /L000003 \| const fixture = true;/);
@@ -1923,7 +1923,7 @@ test('integrates generators installed locally and scores the controlled Notebook
                 return (
                     manifest.commit === commit &&
                     manifest.packaging.policy === 'hybrid' &&
-                    manifest.packaging.graphFormat === 'compact-v1'
+                    manifest.packaging.graphFormat === 'compact-v2'
                 );
             }),
         );

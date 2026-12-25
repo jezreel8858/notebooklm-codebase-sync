@@ -72,11 +72,12 @@ const sectionHeadings = {
 };
 const citationGuidance =
     'Copie as coordenadas fornecidas e cite trecho e fonte. Distinga evidência, interpretação e hipótese. ' +
-    'Use uma revisão por repositório. Reconheça cobertura insuficiente. A ausência nas fontes deixa a existência no repositório indeterminada.';
+    'Use uma revisão por repositório. A ausência nas fontes deixa a existência no repositório indeterminada. ' +
+    'Análise estática. Chamadas de persistência e declarações transacionais não comprovam commit ou rollback.';
 export const graphLimitations =
     'Local exato da chamada não informado pelo grafo. ' +
     'As coordenadas de nós são definições. analyzer_confidence é o escore original, sem interpretação probabilística. ' +
-    'Campos dinâmicos ausentes deixam o comportamento dinâmico indeterminado.';
+    'Campos dinâmicos ausentes deixam o comportamento dinâmico indeterminado. Uma relação calls não comprova execução.';
 
 export function evidenceProfile(profile: RepomixProfile) {
     const output = profile.output ?? {};
@@ -220,6 +221,73 @@ export function lineLabel(line: number): string {
     return `L${String(line).padStart(6, '0')}`;
 }
 
+function callable(symbol: GraphSymbol): symbol is GraphSymbol & { line: number; end_line: number } {
+    return (
+        (symbol.kind === 'method' || symbol.kind === 'function') &&
+        symbol.line !== null &&
+        symbol.end_line != null &&
+        symbol.end_line >= symbol.line
+    );
+}
+
+/**
+ * Keep the original block budget. Move a cut only if doing so avoids splitting
+ * a callable without cutting another one or leaving a new tiny neighbour.
+ */
+function planCodeEnds(count: number, symbols: GraphSymbol[]): number[] {
+    const boundaries = new Set<number>();
+    const depth = new Int32Array(count + 1);
+    for (const symbol of symbols) {
+        if (symbol.line === null) continue;
+        boundaries.add(symbol.line - 1);
+        if (symbol.end_line != null) boundaries.add(symbol.end_line);
+        if (callable(symbol) && symbol.line > 0 && symbol.end_line <= count) {
+            depth[symbol.line] = depth[symbol.line]! + 1;
+            depth[symbol.end_line] = depth[symbol.end_line]! - 1;
+        }
+    }
+    // depth[n] is the number of callable scopes spanning the cut after line n.
+    for (let n = 1; n <= count; n++) depth[n] = depth[n]! + depth[n - 1]!;
+    const ends: number[] = [];
+    for (let first = 1; first <= count; ) {
+        const target = Math.min(first + 119, count);
+        let end = target;
+        if (target < count) {
+            for (let d = 0; d <= 15; d++) {
+                if (boundaries.has(target - d)) {
+                    end = target - d;
+                    break;
+                }
+                if (target + d <= count && boundaries.has(target + d)) {
+                    end = target + d;
+                    break;
+                }
+            }
+        }
+        ends.push(end);
+        first = end + 1;
+    }
+    for (let i = 0; i + 1 < ends.length; i++) {
+        const cut = ends[i]!;
+        if (!depth[cut]) continue;
+        const left = ends[i - 1] ?? 0;
+        const right = ends[i + 1]!;
+        const min = Math.max(left + Math.min(40, cut - left), right - 135);
+        const max = Math.min(right - Math.min(40, right - cut), left + 135);
+        for (let d = 1; d <= 30; d++) {
+            if (cut - d >= min && !depth[cut - d]) {
+                ends[i] = cut - d;
+                break;
+            }
+            if (cut + d <= max && !depth[cut + d]) {
+                ends[i] = cut + d;
+                break;
+            }
+        }
+    }
+    return ends;
+}
+
 function renderCode(
     file: SelectedFile,
     meta: GenerationMetadata,
@@ -233,10 +301,21 @@ function renderCode(
     const coords = `${lineLabel(first)}–${lineLabel(last)}`;
     const code = fragment ? [fragment.text] : file.lines.slice(first - 1, last);
     const reference = permalink(meta, file.path, first, last);
-    const fileSymbols = symbols.filter((symbol) => symbol.line !== null && symbol.line >= first && symbol.line <= last);
-    const symbolLine = fileSymbols.length
-        ? `Símbolos: ${fileSymbols.map((symbol) => JSON.stringify(symbol.qualified_name ?? symbol.name)).join(', ')}\n`
-        : '';
+    const scopes: string[] = [];
+    const declarations: string[] = [];
+    for (const symbol of symbols) {
+        if (symbol.line === null || symbol.line > last) continue;
+        if (symbol.line >= first) {
+            declarations.push(JSON.stringify(symbol.qualified_name ?? symbol.name));
+        } else if (callable(symbol) && symbol.end_line >= first && symbol.end_line <= file.line_count) {
+            const name = JSON.stringify(symbol.qualified_name ?? symbol.name);
+            const full = `${lineLabel(symbol.line)}–${lineLabel(symbol.end_line)}`;
+            const here = `${lineLabel(first)}–${lineLabel(Math.min(last, symbol.end_line))}`;
+            scopes.push(`${name} (continuação ${full}, neste bloco ${here})`);
+        }
+    }
+    const labels = [...scopes, ...declarations];
+    const symbolLine = labels.length ? `Símbolos: ${labels.join(', ')}\n` : '';
     const longestFence = code.reduce((longest, line) => {
         for (const run of line.matchAll(/`+/g)) longest = Math.max(longest, run[0].length);
         return longest;
@@ -270,36 +349,39 @@ export function* codeBlocks(
     symbols: GraphSymbol[],
     fits: (text: string) => boolean,
 ): Generator<CodeBlock> {
-    const boundaries = [
-        ...new Set(
-            symbols.flatMap(({ line, end_line }) =>
-                line === null ? [] : end_line == null ? [line - 1] : [line - 1, end_line],
-            ),
-        ),
-    ];
-    for (let first = 1; first <= file.line_count; ) {
-        const target = Math.min(first + 119, file.line_count);
-        const near =
-            target === file.line_count ? [] : boundaries.filter((end) => end >= first && Math.abs(end - target) <= 15);
-        near.sort((a, b) => Math.abs(a - target) - Math.abs(b - target) || a - b);
-        let last = near[0] ?? target;
+    const ends = planCodeEnds(file.line_count, symbols);
+    for (let first = 1, index = 0; first <= file.line_count; ) {
+        let last = ends[index]!;
         let block = renderCode(file, meta, first, last, symbols);
         while (last > first && !fits(block.text)) {
             last = first + Math.floor((last - first) / 2);
             block = renderCode(file, meta, first, last, symbols);
         }
+        // A symbol list is optional. It must never prevent publication of a single line.
+        if (first === last && !fits(block.text)) block = renderCode(file, meta, first, first, []);
         if (fits(block.text)) {
             yield block;
         } else {
             const line = file.lines[first - 1]!;
+            const active = symbols.filter((s) => callable(s) && s.line <= first && first <= s.end_line);
             for (let start = 0; start < line.length; ) {
+                const minimum = start + (line.codePointAt(start)! > 0xffff ? 2 : 1);
+                const scoped =
+                    active.length &&
+                    fits(
+                        renderCode(file, meta, first, first, active, {
+                            start,
+                            end: minimum,
+                            text: line.slice(start, minimum),
+                        }).text,
+                    );
                 let low = start + 1;
                 let high = line.length;
                 let best;
                 while (low <= high) {
                     const middle = Math.floor((low + high) / 2);
                     const end = /[\uDC00-\uDFFF]/.test(line[middle] ?? '') ? middle + 1 : middle;
-                    const fragment = renderCode(file, meta, first, first, [], {
+                    const fragment = renderCode(file, meta, first, first, scoped ? active : [], {
                         start,
                         end,
                         text: line.slice(start, end),
@@ -317,6 +399,7 @@ export function* codeBlocks(
             }
             if (!line.length) throw new Error(`O envelope de ${file.path}:${first} excede os limites físicos.`);
         }
+        if (last === ends[index]) index++;
         first = last + 1;
     }
 }
@@ -516,7 +599,7 @@ export function generateArtifacts({
             }
         }
         if (graph) {
-            yield* compactGraphRecords(graph);
+            yield* compactGraphRecords(graph, (text) => fits('grafo', compactGraphLegend + text));
             if (!symbols.length && !graph.relations.length)
                 yield {
                     section: 'grafo',

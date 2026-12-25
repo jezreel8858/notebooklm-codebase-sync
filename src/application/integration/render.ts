@@ -54,15 +54,57 @@ function* fields(context: string, values: Record<string, unknown>, fits: Fits): 
             yield* field(context, label, typeof value === 'string' ? value : JSON.stringify(value), fits);
 }
 
-function referenceLabel(reference: IntegrationReference): string {
-    return JSON.stringify({
-        projeto: reference.sourceName,
-        repositorio: reference.repoIdentity,
-        snapshot: reference.snapshotId,
-        commit: reference.commit ?? null,
-        fato: reference.factId,
-        simbolo: reference.symbol ?? null,
-    });
+function revision(item: IntegrationReference | IntegrationEvidence): string {
+    return JSON.stringify([item.repoIdentity, item.snapshotId, item.commit ?? null]);
+}
+
+/** A projection owns its facts. Remote evidence is pooled and can include bindings or corroborating contracts. */
+function relationEnds(relation: IntegrationRelation, projectKey: string, facts: Map<string, IntegrationFact>) {
+    const byRevision = new Map<string, IntegrationEvidence[] | null>();
+    for (const ref of [relation.source, ...relation.targets]) {
+        const key = revision(ref);
+        byRevision.set(key, byRevision.has(key) ? null : []);
+    }
+    for (const span of relation.evidence) {
+        if (span.kind !== 'configuration') byRevision.get(revision(span))?.push(span);
+    }
+
+    function describe(ref: IntegrationReference) {
+        const key = revision(ref);
+        const local = ref.projectKey === projectKey;
+        const fact = local ? facts.get(ref.factId) : undefined;
+        const basis = ref === relation.source ? relation.transport.sourceBasis : relation.transport.destinationBasis;
+        const spans = local
+            ? (fact?.evidence.filter((span) => span.kind === fact.basis && revision(span) === key) ?? [])
+            : (byRevision.get(key) ?? []).filter(
+                  (span) => basis === span.kind || basis === 'multiple' || basis === 'mixed',
+              );
+        // A remote AMQP topology may share the consumer's revision. Do not label a binding as a consumer.
+        const attributable = local || spans.length === 1 || (relation.protocol !== 'amqp' && basis === 'code');
+        return {
+            projeto: ref.sourceName,
+            repositorio: ref.repoIdentity,
+            snapshot: ref.snapshotId,
+            commit: ref.commit ?? null,
+            fato: ref.factId,
+            simbolo: ref.symbol ?? null,
+            coordenadas:
+                attributable && spans.length
+                    ? spans.map((span) => ({
+                          tipo: span.kind,
+                          caminho: span.path,
+                          linhas: `${line(span.first)}–${line(span.last)}`,
+                      }))
+                    : null,
+        };
+    }
+    const label = relation.resolution === 'resolved' ? 'Destino compatível' : 'Destino candidato';
+    return {
+        Origem: describe(relation.source),
+        ...(relation.targets.length
+            ? Object.fromEntries(relation.targets.map((target, i) => [`${label} ${i + 1}`, describe(target)]))
+            : { Destino: 'Não identificado nesta projeção. Pode existir fora da cobertura analisada.' }),
+    };
 }
 
 function* evidenceRecords(context: string, evidence: IntegrationEvidence, fits: Fits): Generator<string> {
@@ -105,6 +147,7 @@ function factFields(fact: IntegrationFact): Record<string, unknown> {
             return {
                 Método: fact.method,
                 URL: fact.url,
+                'Caminho literal sem base confirmada': fact.pathHint,
                 'Serviço de destino': fact.targetService,
                 Restrições: fact.constraints,
             };
@@ -138,42 +181,73 @@ function factFields(fact: IntegrationFact): Record<string, unknown> {
                 Broker: fact.broker,
                 'Virtual host': fact.virtualHost,
                 Exchange: fact.exchange,
-                Tipo: fact.exchangeType,
+                'Tipo de exchange': fact.exchangeType,
             };
         case 'amqp_binding':
             return {
                 Broker: fact.broker,
                 'Virtual host': fact.virtualHost,
                 Exchange: fact.exchange,
-                Tipo: fact.exchangeType,
+                'Tipo de exchange': fact.exchangeType,
                 Fila: fact.queue,
                 'Binding key': fact.routingKey,
             };
     }
 }
 
+function factScope(fact: IntegrationFact): string {
+    if (fact.basis === 'contract')
+        return fact.kind.startsWith('amqp_')
+            ? 'Contrato AMQP. Não comprova implantação, entrega ou ACK.'
+            : 'Contrato declarado. Não comprova implementação ou implantação.';
+    switch (fact.kind) {
+        case 'http_call':
+        case 'soap_call':
+            return 'Chamada no cliente. Envio e resposta não observados.';
+        case 'http_endpoint':
+        case 'soap_endpoint':
+            return 'Código do receptor. Implantação e execução não observadas.';
+        case 'amqp_publisher':
+            return 'Publicação no código. Entrega e ACK não observados.';
+        case 'amqp_consumer':
+            return 'Consumo no código. Recebimento e ACK não observados.';
+        case 'amqp_exchange':
+        case 'amqp_binding':
+        case 'amqp_queue':
+            return 'Topologia declarada. Roteamento e entrega não observados.';
+    }
+}
+
 function* factRecords(fact: IntegrationFact, fits: Fits): Generator<string> {
     const context = `### Fato de integração ${fact.id}`;
-    yield* fields(context, { Tipo: fact.kind, Base: fact.basis, Símbolo: fact.symbol, ...factFields(fact) }, fits);
+    yield* fields(
+        context,
+        { Tipo: fact.kind, Base: fact.basis, Símbolo: fact.symbol, ...factFields(fact), Alcance: factScope(fact) },
+        fits,
+    );
     for (const limitation of fact.limitations) yield* field(context, 'Limitação', limitation, fits);
     for (const evidence of fact.evidence) yield* evidenceRecords(context, evidence, fits);
 }
 
-function* relationRecords(relation: IntegrationRelation, fits: Fits): Generator<string> {
+function* relationRecords(
+    relation: IntegrationRelation,
+    projectKey: string,
+    facts: Map<string, IntegrationFact>,
+    fits: Fits,
+): Generator<string> {
     const context = `### Integração ${relation.id}`;
     yield* fields(
         context,
         {
             Protocolo: relation.protocol,
             Resolução: relation.resolution,
-            Origem: referenceLabel(relation.source),
             'Regra de resolução': relation.rule,
+            Alcance: 'Análise estática. Não comprova execução, entrega ou implantação.',
+            ...relationEnds(relation, projectKey, facts),
             ...relation.transport,
         },
         fits,
     );
-    for (const target of relation.targets)
-        yield* field(context, 'Destino candidato ou resolvido', referenceLabel(target), fits);
     for (const setting of relation.configuredBy)
         yield* field(context, 'Configuração explícita utilizada', setting, fits);
     for (const limitation of relation.limitations) yield* field(context, 'Limitação', limitation, fits);
@@ -218,5 +292,6 @@ export function* renderIntegrationRecords(projection: IntegrationProjection, fit
         for (const evidence of diagnostic.evidence ?? []) yield* evidenceRecords(context, evidence, fits);
     }
     for (const fact of projection.facts) yield* factRecords(fact, fits);
-    for (const relation of projection.relations) yield* relationRecords(relation, fits);
+    const facts = new Map(projection.facts.map((fact) => [fact.id, fact]));
+    for (const relation of projection.relations) yield* relationRecords(relation, projection.projectKey, facts, fits);
 }

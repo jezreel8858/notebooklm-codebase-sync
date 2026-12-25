@@ -1,5 +1,6 @@
 import type { IntegrationEvidence, IntegrationInput, IntegrationProjectFacts } from '../../domain/integration.ts';
 import { relativePath } from '../../domain/paths.ts';
+import { isHttpPathHint } from '../../domain/integration.ts';
 import { isRecord } from '../../shared/validation.ts';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -95,6 +96,7 @@ function fact(value: unknown): boolean {
         return (
             nullableText(value.method) &&
             nullableText(value.url) &&
+            (value.pathHint === undefined || (value.url === null && isHttpPathHint(value.pathHint))) &&
             nullableText(value.targetService) &&
             constraints(value.constraints)
         );

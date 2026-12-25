@@ -146,6 +146,36 @@ function input(facts: IntegrationProjectFacts): IntegrationInput {
     };
 }
 
+test('literal path hints aid lookup but never establish service identity or automatic dependencies', () => {
+    const hint = call('sender', '', { url: null, pathHint: '/events/status', limitations: ['Unknown origin'] });
+    const a = project('sender', [hint]);
+    const b = project('observer', [endpoint('observer', '/events/status')]);
+    const result = reconcileIntegrations([a, b]);
+    const projection = result.projections.get('sender')!;
+    const edge = projection.relations[0]!;
+    assert.equal(edge.transport.pathHint, hint.pathHint);
+    assert.equal(edge.resolution, 'unresolved');
+    assert.deepEqual(edge.targets, []);
+    assert.deepEqual(
+        projection.dependencies.map((d) => d.projectKey),
+        ['sender'],
+    );
+    assert(decodeIntegrationProjectFacts(a));
+    for (const pathHint of [
+        '//example.invalid/a',
+        '/a?b=c',
+        '/a/../b',
+        '/a#fragment',
+        '/x%20y',
+        '/x/{id}',
+        'a/b',
+        null,
+    ]) {
+        assert.equal(decodeIntegrationProjectFacts({ ...a, facts: [{ ...hint, pathHint }] }), null);
+    }
+    assert.equal(decodeIntegrationProjectFacts({ ...a, facts: [{ ...hint, url: 'https://example.invalid' }] }), null);
+});
+
 test('HTTP resolves service identity and prefix before the route; same paths in other services are not candidates', () => {
     const a = project('a', [call('a', 'https://b.example/api/orders')]);
     const b = project('b', [endpoint('b', '/orders')]);

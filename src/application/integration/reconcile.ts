@@ -281,6 +281,7 @@ function http(source: Owned<HttpCallFact>, projects: IntegrationProjectFacts[]):
     const transport = {
         method: call.method,
         url: call.url,
+        ...(call.pathHint && { pathHint: call.pathHint }),
         targetService: call.targetService,
         sourceBasis: call.basis,
     };

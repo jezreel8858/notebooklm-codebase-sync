@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { generateArtifacts, generationMetadata, transportMarker } from '../src/application/generation/artifacts.ts';
+import { maxContainsTargets } from '../src/application/generation/compact-graph.ts';
 import type { GenerationTask } from '../src/domain/artifact.ts';
 import type { GraphRelation, GraphSnapshot, GraphSymbol } from '../src/domain/graph.ts';
 import { countWords } from '../src/domain/limits.ts';
@@ -101,7 +102,7 @@ test('hybrid and compact defaults produce the same generation as explicit settin
     const graph = fixture();
     const baseline = generate(t, graph);
     assert.equal(baseline.manifest.packaging.policy, 'hybrid');
-    assert.equal(baseline.manifest.packaging.graphFormat, 'compact-v1');
+    assert.equal(baseline.manifest.packaging.graphFormat, 'compact-v2');
     assert(baseline.parts.length > 1);
     assert(baseline.parts.every((part) => !part.includes(`Relação ${JSON.stringify(graph.relations[0])}`)));
     assert.deepEqual(generate(t, fixture(), { graphFormat: 'compact', packaging: 'hybrid' }), baseline);
@@ -109,6 +110,8 @@ test('hybrid and compact defaults produce the same generation as explicit settin
 
 test('each compact graph part resolves every endpoint locally and preserves the complete graph', (t) => {
     const graph = fixture();
+    graph.relations.push(...graph.relations.map((edge) => ({ ...edge, kind: 'contains' })));
+    graph.coverage.relations = graph.relations.length;
     const original = structuredClone(graph);
     const { parts, manifest } = generate(
         t,
@@ -129,7 +132,11 @@ test('each compact graph part resolves every endpoint locally and preserves the 
             const symbol = local.get(id);
             assert(symbol, `Undefined endpoint in this part: ${label}`);
             assert(label.includes(symbol.parent ? `${symbol.parent.name}.${symbol.name}` : symbol.name));
-            if (symbol.parent) assert(label.includes(' ' + symbol.file.slice('src/'.length) + ' '));
+            if (symbol.parent)
+                assert(
+                    label.includes(' ' + symbol.file.slice('src/'.length) + ' ') ||
+                        label.includes(' ' + symbol.file + ' '),
+                );
             if (symbol.line === null) assert.doesNotMatch(label, / L(?:\d+|null|undefined)$/);
             else assert(label.endsWith(` L${symbol.line}`));
             return symbol;
@@ -146,26 +153,115 @@ test('each compact graph part resolves every endpoint locally and preserves the 
                 definitions.set(id, symbol);
                 local.set(id, symbol);
             } else if (line.startsWith('Relação ')) {
-                const { source, target, ...fields } = JSON.parse(line.slice('Relação '.length));
-                relations.push({
-                    ...fields,
-                    source: resolve(source),
-                    target: target === null ? null : resolve(target),
-                });
+                const { source, kind, targets, ...single } = JSON.parse(line.slice('Relação '.length));
+                if (targets) {
+                    assert.equal(kind, 'contains');
+                    assert.deepEqual(single, {});
+                    assert(targets.length > 1 && targets.length <= maxContainsTargets);
+                    assert.match(part, /cada item de targets herda source e kind/);
+                }
+                for (const { target, ...fields } of targets ?? [single]) {
+                    for (const key of ['limitation', 'technique', 'dynamic_kind']) {
+                        assert.notEqual(fields[key], null);
+                        fields[key] ??= null;
+                    }
+                    relations.push({
+                        ...fields,
+                        kind,
+                        source: resolve(source),
+                        target: target === null ? null : resolve(target),
+                    });
+                }
             }
         }
         if (relations.length > previous) {
             assert.match(part, /Cada ID S identifica uma definição nesta parte/);
+            assert.match(part, /limitation, technique e dynamic_kind ausentes equivalem a null/);
             partsWithRelations++;
         }
     }
     assert(partsWithRelations > 1);
     assert.deepEqual(graph, original);
     const edges = (items: GraphRelation[]) =>
-        items.map(({ source, target, ...fields }) => JSON.stringify({ ...fields, source, target })).sort();
+        items
+            .map(({ source, target, ...fields }) => JSON.stringify([Object.entries(fields).sort(), source, target]))
+            .sort();
     assert.deepEqual(edges(relations), edges(original.relations));
     assert.equal(definitions.size, graph.symbols.length);
     assert.deepEqual(new Set(definitions.values()), new Set(graph.symbols));
+});
+
+test('calls and imports stay adjacent before contains, independent of traversal order', (t) => {
+    const graph = fixture();
+    const call = graph.relations[1]!;
+    graph.relations = [
+        { ...call, kind: 'contains' },
+        { ...call, kind: 'imports' },
+        { ...call, kind: 'contains', dynamic: null },
+        { ...call, target: graph.symbols[1]! },
+        { ...call, technique: '', limitation: '', dynamic_kind: '' },
+        call,
+    ];
+    graph.coverage.relations = graph.relations.length;
+    const { parts } = generate(t, graph);
+    graph.relations.reverse();
+    assert.deepEqual(generate(t, graph).parts, parts);
+    const records = parts
+        .join('')
+        .split('\n')
+        .filter((line) => line.startsWith('Relação '))
+        .map((line) => JSON.parse(line.slice(8)));
+    assert.deepEqual(
+        records.map((r) => r.kind),
+        ['calls', 'calls', 'calls', 'imports', 'contains'],
+    );
+    assert.match(records[0].target, /src\/consulta\/Pedido.ts L12$/);
+    assert(records.slice(0, 4).every((edge) => edge.source.includes('src/emissão/Pedido.ts L12')));
+    assert(records.some((r) => r.technique === '' && r.limitation === '' && r.dynamic_kind === ''));
+    assert(records[4].targets.some((item: GraphRelation) => item.dynamic === null));
+});
+
+test('contains subgroups respect the dictionary, byte and word budgets and fall back to one edge', (t) => {
+    const origin = { name: 'container', file: 'src/module.ts', line: 1 };
+    const graph = fixture();
+    const targets = Array.from({ length: maxContainsTargets + 3 }, (_, i) => ({
+        ...origin,
+        name: 'member' + i,
+        line: i + 2,
+        signature: 'value '.repeat(300),
+    }));
+    graph.symbols = [origin, ...targets];
+    graph.relations = targets.map((target) => ({ ...graph.relations[0]!, kind: 'contains', source: origin, target }));
+    graph.coverage = { enabled: true, symbols: graph.symbols.length, relations: targets.length };
+    for (const limits of [
+        { dbMaxBytes: 100_000, dbMaxWords: 100_000 },
+        { dbMaxBytes: 100_000, dbMaxWords: 1200 },
+        { dbMaxBytes: 4800, dbMaxWords: 100_000 },
+    ]) {
+        const { parts } = generate(t, graph, {}, limits);
+        const names: string[] = [];
+        const sizes: number[] = [];
+        for (const part of parts) {
+            for (const line of part.split('\n').filter((line) => line.startsWith('Relação '))) {
+                const edge = JSON.parse(line.slice(8));
+                const items = edge.targets ?? [edge];
+                sizes.push(items.length);
+                assert(part.includes('Símbolo S1 '));
+                for (const { target } of items) {
+                    const [id, name] = target.split(' ');
+                    assert(part.includes('Símbolo ' + id + ' '));
+                    names.push(name);
+                }
+            }
+        }
+        assert.deepEqual(
+            names,
+            targets.map((node) => node.name),
+        );
+        if (limits.dbMaxBytes === 4800) assert(sizes.every((size) => size === 1));
+        else if (limits.dbMaxWords === 1200) assert(Math.max(...sizes) < maxContainsTargets && Math.max(...sizes) > 1);
+        else assert.deepEqual(sizes, [maxContainsTargets, 3]);
+    }
 });
 
 test('compact graph preserves duplicate definitions and disambiguates root paths and detached endpoints', (t) => {
@@ -178,7 +274,7 @@ test('compact graph preserves duplicate definitions and disambiguates root paths
     graph.relations = [{ ...edge, source: duplicate, target: { ...root } }, edge];
     const { parts } = generate(t, graph, { graphFormat: 'compact' });
     const body = parts.join('');
-    assert.match(body, /"source":"S5 Pedido\.processar emissão\/Pedido.ts L12"/);
+    assert.match(body, /"source":"S5 Pedido\.processar src\/emissão\/Pedido.ts L12"/);
     assert.match(body, /"target":"S6 root \.\/main.ts L1"/);
     assert.match(body, /"source":"S3 main.ts src\/main.ts"/);
     assert(body.includes('Símbolo S1 ' + JSON.stringify(first)));

@@ -28,7 +28,7 @@ const isolated = { name: 'inativo', file: 'src/outro.ts', line: null };
 const hidden = { name: 'oculto', file: 'interno/credentials.json', line: 1 };
 const source = 'class A {\n  ler() {\n  }\n}';
 
-function generate(t: TestContext, maxBytes = 5000) {
+function generate(t: TestContext, maxBytes = 5000, contains = false) {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'local-graph-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const { snapshot, selected } = integrationFixture({
@@ -61,6 +61,17 @@ function generate(t: TestContext, maxBytes = 5000) {
         { ...call, source: second, target: null, dynamic: 1, limitation: 'unresolved' },
         { ...call, target: hidden },
     ];
+    if (contains) {
+        const edge = { ...call, kind: 'contains' };
+        relations.push(
+            edge,
+            edge,
+            { ...edge, target: first },
+            { ...edge, target: null, limitation: 'indisponível' },
+            { ...edge, target: hidden },
+            { ...edge, technique: 'password=synthetic-only' },
+        );
+    }
     const symbols = [first, second, isolated, hidden];
     const graph = {
         symbols,
@@ -86,7 +97,7 @@ function generate(t: TestContext, maxBytes = 5000) {
 test('physical local graph and code references survive hybrid / compact across parts by default', (t) => {
     const { manifest, parts, index } = generate(t);
     assert.equal(manifest.packaging.policy, 'hybrid');
-    assert.equal(manifest.packaging.graphFormat, 'compact-v1');
+    assert.equal(manifest.packaging.graphFormat, 'compact-v2');
     assert(parts.filter(({ artifact }) => artifact.sections.includes('grafo')).length > 1);
     const { blocks, filtered } = index();
     assert(filtered);
@@ -114,6 +125,48 @@ test('physical local graph and code references survive hybrid / compact across p
             assert.deepEqual([b.artifact, b.path, b.first, b.last], [e.artifactKey, e.path, e.first, e.last]);
             assert.equal(artifact.category, 'code');
         }
+    }
+});
+
+test('each grouped edge has distinct physical bytes and cannot expose private neighbours', (t) => {
+    const { parts, index } = generate(t, 50000, true);
+    const { blocks, filtered } = index();
+    const edges = blocks.filter((b) => b.kind === 'graph' && b.symbol?.startsWith('A.ler contains'));
+    assert(filtered);
+    assert.equal(edges.length, 4);
+    assert.equal(new Set(edges.map((e) => e.ref)).size, 4);
+    const items = edges.map((b) => {
+        const { bytes } = parts.find((p) => p.artifact.artifactKey === b.artifact)!;
+        assert.equal(b.path, first.file);
+        assert.equal(b.first, first.line);
+        const raw = bytes.subarray(b.offset, b.offset + b.size);
+        assert.equal(sha256(raw), b.digest);
+        assert.doesNotMatch(raw.toString(), /oculto|credentials|synthetic-only/);
+        return JSON.parse(raw.toString());
+    });
+    assert.equal(items.filter((item) => item.target?.startsWith('S2 B.ler ')).length, 2);
+    assert(items.some((item) => item.target?.startsWith('S1 A.ler ')));
+    assert(items.some((item) => item.target === null && item.limitation === 'indisponível'));
+});
+
+test('malformed contains groups cannot bypass local endpoint or metadata validation', (t) => {
+    const { index } = generate(t, 50000, true);
+    for (const replacement of [
+        '"kind":"calls","targets":[{',
+        '"kind":"contains","target":null,"targets":[{',
+        '"kind":"contains","targets":[{"kind":"imports",',
+        '"kind":"contains","targets":[{"source":"S1",',
+    ]) {
+        assert.throws(
+            () => index((text) => text.replace('"kind":"contains","targets":[{', replacement)),
+            /LOCAL_ARTIFACT_INTEGRITY/,
+        );
+    }
+    for (const field of ['"target":"S99 missing"', '"target":42', '"dynamic":"unknown"', '"limitation":false', '']) {
+        assert.throws(
+            () => index((text) => text.replace(/"targets":\[\{"target":"[^"]+"/, '"targets":[{' + field)),
+            /LOCAL_ARTIFACT_INTEGRITY/,
+        );
     }
 });
 

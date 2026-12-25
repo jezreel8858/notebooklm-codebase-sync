@@ -241,13 +241,14 @@ test('every context observation requires complete hybrid groups and compact grap
     const withGraph = (arm: string) => ({
         ...manifest(arm),
         coverage_mode: 'code_and_graph',
-        packaging: { policy: 'hybrid', graphFormat: 'compact-v1' },
+        packaging: { policy: 'hybrid', graphFormat: 'compact-v2' },
     });
     assert(compareContext(matrix(), withGraph).comparable);
     for (const change of [
         { packaging: { policy: 'other' } },
         { packaging: { policy: 'hybrid' } },
         { packaging: { policy: 'hybrid', graphFormat: 'other' } },
+        { packaging: { policy: 'hybrid', graphFormat: 'compact-v1' } },
         { artifacts: manifest('A').artifacts.slice(0, 1) },
     ]) {
         assert.throws(
