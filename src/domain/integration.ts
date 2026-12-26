@@ -103,19 +103,9 @@ export interface HttpCallFact extends IntegrationFactBase {
     kind: 'http_call';
     method: string | null;
     url: string | null;
-    /** A literal path without a proven base. Search context only, never a service identity. */
-    pathHint?: string;
     /** Explicitly identified logical target (e.g. a Feign name). */
     targetService: string | null;
     constraints?: HttpConstraints;
-}
-
-export function isHttpPathHint(value: unknown): value is string {
-    return (
-        typeof value === 'string' &&
-        /^\/(?:[A-Za-z0-9._~-]+\/)*[A-Za-z0-9._~-]+\/?$/.test(value) &&
-        !value.split('/').some((segment) => segment === '.' || segment === '..')
-    );
 }
 
 /** Expanded XML names are compared by namespace URI and local name, never by prefix. */

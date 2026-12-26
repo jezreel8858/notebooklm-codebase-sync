@@ -3,7 +3,6 @@ import { relativePath } from '../../domain/paths.ts';
 import { hashIdentity, sha256 } from '../../shared/identity.ts';
 import { isRecord } from '../../shared/validation.ts';
 import { lineLabel } from '../generation/artifacts.ts';
-import { maxContainsTargets } from '../generation/compact-graph.ts';
 import { ensure } from './verified-file.ts';
 
 export interface LocalBlock {
@@ -91,37 +90,10 @@ function graphPart(digests: Map<string, string>) {
     }
     return (record: string) => {
         if (record.startsWith('Relação ')) {
-            const { source, target, targets, kind, ...fields } = graphObject(record.slice(8));
-            ensure(typeof kind === 'string' && kind.length);
-            const node = endpoint(source);
-            if (targets === undefined) {
-                graphFields(fields);
-                return [
-                    {
-                        node,
-                        target: target === null ? null : endpoint(target),
-                        kind,
-                        offset: 0,
-                        size: Buffer.byteLength(record),
-                    },
-                ];
-            }
-            ensure(kind === 'contains' && target === undefined && !Object.keys(fields).length);
-            ensure(Array.isArray(targets) && targets.length >= 2 && targets.length <= maxContainsTargets);
-            // Index only the physical bytes of one child. The descriptor carries the shared origin
-            // and kind. Reading a public edge must never expose any neighbouring private target.
-            const prefix = `Relação {"source":${JSON.stringify(source)},"kind":"contains","targets":[`;
-            ensure(record === prefix + JSON.stringify(targets).slice(1) + '}');
-            let offset = Buffer.byteLength(prefix);
-            return targets.map((item) => {
-                ensure(isRecord(item) && !('source' in item || 'kind' in item || 'targets' in item));
-                graphFields(item);
-                const target = item.target === null ? null : endpoint(item.target);
-                const size = Buffer.byteLength(JSON.stringify(item));
-                const edge = { node, target, kind, offset, size };
-                offset += size + 1;
-                return edge;
-            });
+            const { source, target, kind, ...fields } = graphObject(record.slice(8));
+            ensure(typeof kind === 'string' && kind.length && !('targets' in fields));
+            graphFields(fields);
+            return { node: endpoint(source), target: target === null ? null : endpoint(target), kind };
         }
         const body = record.slice(8);
         const id = body.split(' ', 1)[0]!;
@@ -132,7 +104,7 @@ function graphPart(digests: Map<string, string>) {
         ensure(!digests.has(id) || digests.get(id) === digest);
         digests.set(id, digest);
         definitions.set(id, node);
-        return [{ node, target: null, kind: null, offset: 0, size: Buffer.byteLength(record) }];
+        return { node, target: null, kind: null };
     };
 }
 
@@ -315,31 +287,28 @@ export function blockIndex(project: string, manifest: GeneratedManifest) {
                 if (inventory.get(path)?.inclusion === 'included') save({ kind: 'inventory', path, first: 0, last: 0 });
             } else if (record.startsWith('Símbolo ') || record.startsWith('Relação ')) {
                 ensure(graph);
-                for (const { node, target, kind, offset: relative, size } of graph(record)) {
-                    if (
-                        node.sensitive ||
-                        target?.sensitive ||
-                        (target &&
-                            manifest.coverage.code.enabled &&
-                            inventory.get(target.file)?.inclusion !== 'included')
-                    ) {
-                        skip();
-                        continue;
-                    }
-                    const symbol = node.qualified_name ?? node.name;
-                    const block = add(
-                        {
-                            kind: kind ? 'graph' : 'symbol',
-                            path: node.file,
-                            first: node.line ?? 0,
-                            last: node.end_line ?? node.line ?? 0,
-                            symbol: kind ? `${symbol} ${kind} ${target?.name ?? ''}` : symbol,
-                        },
-                        start + relative,
-                        size,
-                    );
-                    if (block && target) graphTargets.set(block, target.file);
+                const { node, target, kind } = graph(record);
+                if (
+                    node.sensitive ||
+                    target?.sensitive ||
+                    (target && manifest.coverage.code.enabled && inventory.get(target.file)?.inclusion !== 'included')
+                ) {
+                    skip();
+                    continue;
                 }
+                const symbol = node.qualified_name ?? node.name;
+                const block = add(
+                    {
+                        kind: kind ? 'graph' : 'symbol',
+                        path: node.file,
+                        first: node.line ?? 0,
+                        last: node.end_line ?? node.line ?? 0,
+                        symbol: kind ? `${symbol} ${kind} ${target?.name ?? ''}` : symbol,
+                    },
+                    start,
+                    end - start,
+                );
+                if (block && target) graphTargets.set(block, target.file);
             } else if (
                 heading.startsWith('### Fato de integração ') &&
                 !record.includes('\nEvidência de integração: ')

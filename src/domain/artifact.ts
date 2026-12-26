@@ -9,7 +9,7 @@ export type ArtifactSection = 'codigo' | 'grafo' | 'indice' | 'integracoes';
 export type CoverageMode = 'code_only' | 'code_and_graph' | 'graph_only';
 
 export const DEFAULT_GRAPH_FORMAT: GraphFormat = 'compact';
-export const COMPACT_GRAPH_VERSION = 'compact-v2';
+export const COMPACT_GRAPH_VERSION = 'compact-v1';
 
 /** The wire version is present only when the generation includes a graph. */
 export function isSupportedPackaging(packaging: unknown, coverageMode: unknown): boolean {

@@ -288,7 +288,7 @@ test('adoption indexes a verified compact generation and registration reuses the
     input.task.graphFormat = 'compact';
     const { projections } = reconcileIntegrations([input.facts], []);
     const { material, manifest, task } = input.generate(projections.get(input.task.stateKey));
-    assert.equal(manifest.packaging.graphFormat, 'compact-v2');
+    assert.equal(manifest.packaging.graphFormat, 'compact-v1');
     const adopted = { ...material, adoptedSnapshot: manifest.snapshot_id };
     assert.throws(() =>
         registerLocalCatalog(db, root, [task], [{ ...adopted, manifestSha256: sha256('other') }], false),

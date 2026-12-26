@@ -14,7 +14,6 @@ import {
 } from '../src/infrastructure/git/snapshot.ts';
 import {
     artifactTitle,
-    codeBlocks,
     evidenceProfile,
     generateArtifacts,
     generationMetadata,
@@ -183,70 +182,36 @@ test('allowlist, BOM, physical coordinates, exact content, fences and long Unico
     assert(body.indexOf('Arquivo: "src2/file.js"') < body.indexOf(`Evidência: ${first.id}`));
 });
 
-test('code cuts respect callable ranges over nearer inner declarations without adding blocks', (t) => {
-    const file = 'lib/converter.ts';
-    const lines = Array.from({ length: 224 }, (_, n) => String(n + 1));
+test('hybrid preserves numeric literals and uses the nearest symbol boundary for compact code blocks', (t) => {
+    const file = 'src/check.ts';
+    const literal = 'const accepted = [11, 23, 47].includes(value);';
+    const lines = Array.from({ length: 160 }, (_, i) => '// line ' + (i + 1));
+    lines[103] = 'function check(value: number) {';
+    lines[118] = '    ' + literal;
+    lines[132] = '}';
     const files = { [file]: lines.join('\n') };
-    const f = fixture(t, files);
-    const selected = required(f.select(files).get(file));
-    const symbols = [
-        { name: 'convert', kind: 'function', file, line: 101, end_line: 132 },
-        { name: 'factor', kind: 'constant', file, line: 120, end_line: 120 },
-    ];
-    const chunks = (s: typeof symbols) => [...codeBlocks(selected, f.metadata(), s, () => true)];
+    const f = fixture(t, files, { enableCodegraph: true, limits: { rmMaxBytes: 50000, dbMaxBytes: 50000 } });
+    const manifest = f.generate(f.select(files), {
+        symbols: [
+            { name: 'check', kind: 'function', file, line: 104, end_line: 133 },
+            { name: 'accepted', kind: 'variable', file, line: 119, end_line: 119 },
+        ],
+        relations: [],
+        coverage: { enabled: true },
+    });
     assert.deepEqual(
-        chunks(symbols).map((b) => [b.first, b.last]),
+        manifest.artifacts.map((a) => a.category),
+        ['code', 'context'],
+    );
+    assert.deepEqual(
+        manifest.evidence.map(({ first, last }) => [first, last]),
         [
-            [1, 132],
-            [133, 224],
+            [1, 119],
+            [120, 160],
         ],
     );
-    assert.deepEqual(
-        chunks(symbols.toReversed()).map((b) => b.id),
-        chunks(symbols).map((b) => b.id),
-    );
-    const nested = chunks([...symbols, { name: 'wrap', kind: 'method', file, line: 127, end_line: 154 }]);
-    assert.deepEqual(
-        nested.map((b) => b.last),
-        [100, 224],
-    );
-    assert.deepEqual(
-        chunks([]).map((b) => b.last),
-        [120, 224],
-    );
-});
-
-test('continuations carry qualified scope only within a known callable range and preserve bounded Unicode fragments', (t) => {
-    const file = 'src/Worker.java';
-    const lines = Array.from({ length: 400 }, (_, i) => (i === 180 ? '🌐'.repeat(1000) : String(i + 1)));
-    const files = { [file]: lines.join('\n') };
-    const f = fixture(t, files);
-    const selected = required(f.select(files).get(file));
-    const symbols = [
-        { file, name: 'run', qualified_name: 'Worker.run', kind: 'method', line: 3, end_line: 280 },
-        { file, name: 'unknown', kind: 'function', line: 5, end_line: null },
-        { file, name: 'Worker', kind: 'class', line: 1, end_line: 400 },
-    ];
-    const chunks = [...codeBlocks(selected, f.metadata(), symbols, () => true)];
-    assert.match(
-        required(chunks[1]).text,
-        /Símbolos: "Worker\.run" \(continuação L000003–L000280, neste bloco L000121–L000240\)/,
-    );
-    assert.match(required(chunks[2]).text, /neste bloco L000241–L000280/);
-    assert(!required(chunks[1]).text.includes('unknown'));
-    assert(!required(chunks[3]).text.includes('continuação'));
-    const limited = [...codeBlocks(selected, f.metadata(), symbols, (s) => Buffer.byteLength(s) <= 1200)];
-    const fragments = limited.filter((b) => b.original_line === 181);
-    assert(fragments.length > 1);
-    assert(fragments.every((b) => b.text.includes('Worker.run') && !b.text.includes('\uFFFD')));
-    assert.equal(fragments.map((b) => required(b.text.match(/L000181 \| (.+)/)?.[1])).join(''), lines[180]);
-    assert(limited.every((b) => Buffer.byteLength(b.text) <= 1200 && b.last - b.first < 135));
-    assert.deepEqual(
-        limited.flatMap((b) =>
-            b.start_offset ? [] : Array.from({ length: b.last - b.first + 1 }, (_, i) => b.first + i),
-        ),
-        lines.map((_, i) => i + 1),
-    );
+    const body = fs.readFileSync(path.join(f.directory, manifest.artifacts[0]!.localPath), 'utf8');
+    assert(body.includes('L000119 |     ' + literal + '\n'));
 });
 
 test('selection rejects divergent or unsupported bytes and incompatible Repomix settings', (t) => {
@@ -587,7 +552,7 @@ test('packs 100 directories into code and context even above the legacy word tar
         assert.equal(manifest.artifact_schema_version, 2);
         assert.equal(manifest.naming_policy, 2);
         assert.equal(manifest.packaging.policy, 'hybrid');
-        assert.equal(manifest.packaging.graphFormat, 'compact-v2');
+        assert.equal(manifest.packaging.graphFormat, 'compact-v1');
         assert.equal(manifest.artifacts.length, 2);
         const code = required(manifest.artifacts[0]);
         const context = required(manifest.artifacts[1]);
@@ -676,7 +641,7 @@ test('uses only the active word and byte limits for each coverage mode', (t) => 
         assert.equal(manifest.packaging.maxBytes, bytes);
         assert.equal(manifest.packaging.maxWords, words);
         assert.equal(manifest.packaging.policy, 'hybrid');
-        assert.equal(manifest.packaging.graphFormat, enableCodegraph ? 'compact-v2' : undefined);
+        assert.equal(manifest.packaging.graphFormat, enableCodegraph ? 'compact-v1' : undefined);
         assert.deepEqual(
             manifest.artifacts.map((artifact) => artifact.sections),
             sections,
@@ -817,8 +782,6 @@ test('compact graph keeps code and index intact and rejects oversized atomic rel
     const { body: code } = uploadedPart(f.directory, compact, required(compact.artifacts[0]));
     const { body: compactText } = uploadedPart(f.directory, compact, required(compact.artifacts[1]));
     assert.match(code, /L000001 \| export const a = b\(\);/);
-    assert.match(code, /não comprovam commit ou rollback/);
-    assert.match(compactText, /calls não comprova execução/);
     assert(!code.includes('## Grafo'));
     const index = required(compactText.split('## Índice\n')[1]);
     assert.equal(compact.evidence.length, 2);

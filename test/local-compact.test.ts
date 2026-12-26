@@ -97,7 +97,7 @@ function generate(t: TestContext, maxBytes = 5000, contains = false) {
 test('physical local graph and code references survive hybrid / compact across parts by default', (t) => {
     const { manifest, parts, index } = generate(t);
     assert.equal(manifest.packaging.policy, 'hybrid');
-    assert.equal(manifest.packaging.graphFormat, 'compact-v2');
+    assert.equal(manifest.packaging.graphFormat, 'compact-v1');
     assert(parts.filter(({ artifact }) => artifact.sections.includes('grafo')).length > 1);
     const { blocks, filtered } = index();
     assert(filtered);
@@ -128,7 +128,7 @@ test('physical local graph and code references survive hybrid / compact across p
     }
 });
 
-test('each grouped edge has distinct physical bytes and cannot expose private neighbours', (t) => {
+test('each contains edge has its own record and cannot expose private targets or neighbours', (t) => {
     const { parts, index } = generate(t, 50000, true);
     const { blocks, filtered } = index();
     const edges = blocks.filter((b) => b.kind === 'graph' && b.symbol?.startsWith('A.ler contains'));
@@ -142,29 +142,36 @@ test('each grouped edge has distinct physical bytes and cannot expose private ne
         const raw = bytes.subarray(b.offset, b.offset + b.size);
         assert.equal(sha256(raw), b.digest);
         assert.doesNotMatch(raw.toString(), /oculto|credentials|synthetic-only/);
-        return JSON.parse(raw.toString());
+        assert.match(raw.toString(), /^Relação /);
+        const relation = JSON.parse(raw.toString().slice('Relação '.length));
+        assert.equal(relation.kind, 'contains');
+        assert.match(relation.source, /^S1 A\.ler /);
+        assert(!('targets' in relation));
+        return relation;
     });
     assert.equal(items.filter((item) => item.target?.startsWith('S2 B.ler ')).length, 2);
     assert(items.some((item) => item.target?.startsWith('S1 A.ler ')));
     assert(items.some((item) => item.target === null && item.limitation === 'indisponível'));
 });
 
-test('malformed contains groups cannot bypass local endpoint or metadata validation', (t) => {
+test('unexpected grouped targets, invalid endpoints and malformed relation fields fail closed', (t) => {
     const { index } = generate(t, 50000, true);
-    for (const replacement of [
-        '"kind":"calls","targets":[{',
-        '"kind":"contains","target":null,"targets":[{',
-        '"kind":"contains","targets":[{"kind":"imports",',
-        '"kind":"contains","targets":[{"source":"S1",',
+    for (const field of [
+        { targets: [{ target: null }, { target: null }] },
+        { target: 'S99 missing' },
+        { target: 42 },
+        { dynamic: 'unknown' },
+        { limitation: false },
+        { target: undefined },
     ]) {
         assert.throws(
-            () => index((text) => text.replace('"kind":"contains","targets":[{', replacement)),
-            /LOCAL_ARTIFACT_INTEGRITY/,
-        );
-    }
-    for (const field of ['"target":"S99 missing"', '"target":42', '"dynamic":"unknown"', '"limitation":false', '']) {
-        assert.throws(
-            () => index((text) => text.replace(/"targets":\[\{"target":"[^"]+"/, '"targets":[{' + field)),
+            () =>
+                index((text) =>
+                    text.replace(
+                        /^Relação (.*"kind":"contains".*)$/m,
+                        (_, record) => 'Relação ' + JSON.stringify({ ...JSON.parse(record), ...field }),
+                    ),
+                ),
             /LOCAL_ARTIFACT_INTEGRITY/,
         );
     }

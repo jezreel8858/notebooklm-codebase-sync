@@ -1,5 +1,4 @@
 import type { CstNode, IToken } from 'java-parser';
-import { isHttpPathHint } from '../../domain/integration.ts';
 import type {
     AmqpBindingFact,
     AmqpExchangeFact,
@@ -41,7 +40,6 @@ const AMQP_CORE = 'org.springframework.amqp.core.';
 const AMQP_ANNOTATIONS = 'org.springframework.amqp.rabbit.annotation.';
 const RABBIT_TEMPLATE = 'org.springframework.amqp.rabbit.core.RabbitTemplate';
 const REST_TEMPLATE = 'org.springframework.web.client.RestTemplate';
-const VALUE_ANNOTATION = 'org.springframework.beans.factory.annotation.Value';
 const MAPPING_METHODS: Record<string, string> = {
     GetMapping: 'GET',
     PostMapping: 'POST',
@@ -200,14 +198,13 @@ function evaluate(
     context: JavaContext,
     raw: readonly IToken[] | undefined,
     seen = new Set<string>(),
-    allowPlaceholders = true,
 ): ResolvedIntegrationValue {
     if (!raw?.length) return unresolved('Expressão ausente.');
     const tokens = stripParentheses(raw);
     const ownEvidence = tokenEvidence(context, tokens);
     const terms = splitTokens(tokens, '+');
     if (terms.length > 1) {
-        const values = terms.map((term) => evaluate(context, term, new Set(seen), allowPlaceholders));
+        const values = terms.map((term) => evaluate(context, term, new Set(seen)));
         return {
             value: values.every((item) => item.value !== null) ? values.map((item) => item.value).join('') : null,
             evidence: uniqueEvidence(values.flatMap((item) => item.evidence)),
@@ -217,8 +214,6 @@ function evaluate(
     if (tokens.length === 1) {
         const decoded = decodeString(tokens[0]!.image);
         if (decoded !== null) {
-            if (!allowPlaceholders && decoded.includes('${'))
-                return unresolved('Placeholder literal de URI sem injeção comprovada.', ownEvidence);
             const resolved = resolvePlaceholders(decoded, context.configuration);
             return { ...resolved, evidence: uniqueEvidence([...ownEvidence, ...resolved.evidence]) };
         }
@@ -234,18 +229,6 @@ function evaluate(
     const field = context.fields.get(name);
     if (!field || (!field.immutable && !field.injected) || seen.has(name))
         return unresolved('Expressão Java dinâmica ou constante fora do escopo.', ownEvidence);
-    if (
-        field.injected &&
-        !allowPlaceholders &&
-        !annotations(context.unit, field.node, 'fieldModifier').some((annotation) =>
-            frameworkImported(context, annotation.name, VALUE_ANNOTATION),
-        )
-    ) {
-        return unresolved('A anotação de injeção Java não foi identificada como Spring @Value.', [
-            ...ownEvidence,
-            evidence(context, field.node),
-        ]);
-    }
     if (field.writes.length) {
         return unresolved('Campo Java possui reatribuição explícita; valor inicial não comprovado.', [
             ...ownEvidence,
@@ -254,12 +237,7 @@ function evaluate(
         ]);
     }
     seen.add(name);
-    const resolved = evaluate(
-        context,
-        field.injected ?? field.value ?? undefined,
-        seen,
-        allowPlaceholders || !!field.injected,
-    );
+    const resolved = evaluate(context, field.injected ?? field.value ?? undefined, seen);
     return {
         ...resolved,
         evidence: uniqueEvidence([...ownEvidence, evidence(context, field.node), ...resolved.evidence]),
@@ -341,7 +319,9 @@ function readFields(unit: JavaUnit, declaration: CstNode): Map<string, JavaField
         );
         const injected =
             modifiers
-                .find((annotation) => isImported(unit, annotation.name, VALUE_ANNOTATION))
+                .find((annotation) =>
+                    isImported(unit, annotation.name, 'org.springframework.beans.factory.annotation.Value'),
+                )
                 ?.arguments.get('value') ?? null;
         const immutable =
             node.name === 'constantDeclaration' || nodeTokens(unit, node).some((token) => token.image === 'final');
@@ -655,7 +635,7 @@ function soapSignature(): SoapSignature {
 }
 
 /** A selected local type shadows wildcard framework imports; only qualified framework identities count. */
-function frameworkImported(context: JavaContext, name: string, expected: string): boolean {
+function soapImported(context: JavaContext, name: string, expected: string): boolean {
     if (name === expected) return true;
     if (name.includes('.')) return false;
     if (context.localTypeNames.has(name)) return false;
@@ -681,7 +661,7 @@ function soapImplementationId(context: JavaContext, method: JavaMethod): string 
 }
 
 function soapAnnotation(context: JavaContext, items: JavaAnnotation[], names: readonly string[]) {
-    return items.find((annotation) => names.some((name) => frameworkImported(context, annotation.name, name)));
+    return items.find((annotation) => names.some((name) => soapImported(context, annotation.name, name)));
 }
 
 function annotationValue(context: JavaContext, annotation: JavaAnnotation, key: string, fallback?: string) {
@@ -715,7 +695,7 @@ function soapMappings(context: JavaContext): SoapEndpointFact[] {
     if (endpoint) {
         for (const method of context.methods) {
             const payloadRoots = method.annotations.filter((annotation) =>
-                frameworkImported(context, annotation.name, `${SPRING_WS_ENDPOINT}PayloadRoot`),
+                soapImported(context, annotation.name, `${SPRING_WS_ENDPOINT}PayloadRoot`),
             );
             const container = soapAnnotation(context, method.annotations, [`${SPRING_WS_ENDPOINT}PayloadRoots`]);
             if (container) {
@@ -725,7 +705,7 @@ function soapMappings(context: JavaContext): SoapEndpointFact[] {
                         .filter(
                             (annotation): annotation is JavaAnnotation =>
                                 annotation !== undefined &&
-                                frameworkImported(context, annotation.name, `${SPRING_WS_ENDPOINT}PayloadRoot`),
+                                soapImported(context, annotation.name, `${SPRING_WS_ENDPOINT}PayloadRoot`),
                         ),
                 );
             }
@@ -799,13 +779,13 @@ function soapMappings(context: JavaContext): SoapEndpointFact[] {
         const type = expression.slice(0, lastDot);
         const constant = expression.slice(lastDot + 1);
         const soapBinding = ['javax.xml.ws.soap.SOAPBinding', 'jakarta.xml.ws.soap.SOAPBinding'].some((expected) =>
-            frameworkImported(context, type, expected),
+            soapImported(context, type, expected),
         );
         if (
             value.value === 'http://www.w3.org/2004/08/wsdl/http' ||
             (constant === 'HTTP_BINDING' &&
                 ['javax.xml.ws.http.HTTPBinding', 'jakarta.xml.ws.http.HTTPBinding'].some((expected) =>
-                    frameworkImported(context, type, expected),
+                    soapImported(context, type, expected),
                 ))
         ) {
             diagnostic(
@@ -1000,7 +980,7 @@ function bindingProviderReceiver(context: JavaContext, raw: readonly IToken[]): 
     const type = textOf(tokens.slice(1, close));
     if (
         !['javax.xml.ws.BindingProvider', 'jakarta.xml.ws.BindingProvider'].some((name) =>
-            frameworkImported(context, type, name),
+            soapImported(context, type, name),
         )
     )
         return null;
@@ -1060,7 +1040,7 @@ function soapRuntimeUrl(
     if (
         key.slice(dot + 1) !== 'ENDPOINT_ADDRESS_PROPERTY' ||
         !['javax.xml.ws.BindingProvider', 'jakarta.xml.ws.BindingProvider'].some((name) =>
-            frameworkImported(context, type, name),
+            soapImported(context, type, name),
         )
     ) {
         return unresolved('Propriedade de endereço BindingProvider não reconhecida.');
@@ -1127,7 +1107,7 @@ function soapClientCalls(context: JavaContext, contracts: SoapContract[]): void 
             const commonEvidence = [...callEvidence, ...writes.map((node) => evidence(context, node))];
             if (
                 [WEB_SERVICE_TEMPLATE, 'org.springframework.ws.client.core.WebServiceOperations'].some((name) =>
-                    frameworkImported(context, type, name),
+                    soapImported(context, type, name),
                 ) &&
                 call.name === 'marshalSendAndReceive'
             ) {
@@ -1143,7 +1123,7 @@ function soapClientCalls(context: JavaContext, contracts: SoapContract[]): void 
                         SOAP_ACTION_CALLBACK,
                         'org.springframework.ws.soap.addressing.client.ActionCallback',
                         'org.springframework.ws.client.core.WebServiceMessageCallback',
-                    ].some((name) => frameworkImported(context, callbackType, name));
+                    ].some((name) => soapImported(context, callbackType, name));
                 const explicitUri = args.length === 3;
                 const url = explicitUri
                     ? evaluate(context, args[0])
@@ -1154,12 +1134,12 @@ function soapClientCalls(context: JavaContext, contracts: SoapContract[]): void 
                 const action =
                     hasCallback &&
                     callback &&
-                    frameworkImported(context, callback.type, SOAP_ACTION_CALLBACK) &&
+                    soapImported(context, callback.type, SOAP_ACTION_CALLBACK) &&
                     callback.args.length === 1
                         ? evaluate(context, callback.args[0])
                         : literal('');
                 const limitations = [...receiverLimitations, ...url.unresolved, ...action.unresolved];
-                if (hasCallback && !(callback && frameworkImported(context, callback.type, SOAP_ACTION_CALLBACK)))
+                if (hasCallback && !(callback && soapImported(context, callback.type, SOAP_ACTION_CALLBACK)))
                     limitations.push('Callback SOAP dinâmico ou WS-Addressing: SOAPAction não comprovada.');
                 if (!hasCallback)
                     limitations.push('Payload QName e SOAPAction não resolvidos para esta sobrecarga Spring-WS.');
@@ -1213,7 +1193,7 @@ function soapClientCalls(context: JavaContext, contracts: SoapContract[]): void 
             }
             if (
                 ['javax.xml.soap.SOAPConnection', 'jakarta.xml.soap.SOAPConnection'].some((name) =>
-                    frameworkImported(context, type, name),
+                    soapImported(context, type, name),
                 ) &&
                 call.name === 'call' &&
                 call.args.length === 2
@@ -1240,7 +1220,7 @@ function soapClientCalls(context: JavaContext, contracts: SoapContract[]): void 
                     'org.apache.cxf.endpoint.Client',
                     'javax.xml.ws.Dispatch',
                     'jakarta.xml.ws.Dispatch',
-                ].some((name) => frameworkImported(context, type.split('<')[0]!, name)) &&
+                ].some((name) => soapImported(context, type.split('<')[0]!, name)) &&
                 ['invoke', 'invokeOneWay', 'invokeAsync'].includes(call.name)
             ) {
                 diagnostic(
@@ -1254,250 +1234,6 @@ function soapClientCalls(context: JavaContext, contracts: SoapContract[]): void 
     }
 }
 
-const REST_CLIENT = 'org.springframework.web.client.RestClient';
-const REQUEST_METHODS = new Set(['get', 'head', 'post', 'put', 'patch', 'delete', 'options', 'method']);
-const REQUEST_OPTIONS = new Set([
-    'accept',
-    'acceptCharset',
-    'contentLength',
-    'contentType',
-    'header',
-    'headers',
-    'ifModifiedSince',
-    'ifNoneMatch',
-    'attribute',
-    'attributes',
-    'body',
-]);
-
-/** A local must have a unique binding in an enclosing block, before the use. */
-function localBinding(context: JavaContext, method: JavaMethod, name: string, offset: number) {
-    if (!method.body || !method.shadowed.has(name)) return null;
-    const declarations = descendants(method.body, new Set(['variableDeclaratorId']), true).filter(
-        (node) => textOf(nodeTokens(context.unit, node)) === name,
-    );
-    if (declarations.length !== 1) return null;
-    const id = declarations[0]!;
-    for (const block of descendants(method.body, new Set(['block']), true)) {
-        if (block.location.startOffset >= offset || block.location.endOffset < offset) continue;
-        const statements = childNodes(block).find((node) => node.name === 'blockStatements');
-        if (!statements) continue;
-        for (const statement of childNodes(statements)) {
-            if (statement.location.endOffset >= offset) continue;
-            const local = childNodes(statement).find((node) => node.name === 'localVariableDeclarationStatement');
-            if (!local) continue;
-            const list = firstNode(local, 'variableDeclaratorList');
-            const variable = list && childNodes(list).find((node) => firstNode(node, 'variableDeclaratorId') === id);
-            const type = firstNode(local, 'localVariableType');
-            if (!variable || !type) continue;
-            const value = firstNode(variable, 'variableInitializer');
-            return {
-                type: textOf(nodeTokens(context.unit, type)),
-                value: value && nodeTokens(context.unit, value),
-                node: local,
-            };
-        }
-    }
-    return null;
-}
-
-/** Type parameters shadow imports only in their enclosing class or method. */
-function restType(context: JavaContext, method: JavaMethod, name: string, expected: string): boolean {
-    if (!frameworkImported(context, name, expected)) return false;
-    if (name === expected) return true;
-    const header = firstNode(method.node, 'methodHeader');
-    const owners = [...childNodes(context.declaration), ...(header ? [header] : [])];
-    return !owners.some((owner) => {
-        const params = childNodes(owner).find((node) => node.name === 'typeParameters');
-        return (
-            params &&
-            descendants(params, new Set(['typeParameter'])).some((param) => {
-                const identifier = firstNode(param, 'typeIdentifier');
-                return identifier && textOf(nodeTokens(context.unit, identifier)) === name;
-            })
-        );
-    });
-}
-
-function staticReceiver(context: JavaContext, method: JavaMethod, name: string, expected: string): boolean {
-    const root = name.split('.')[0]!;
-    return (
-        !method.parameters.has(root) &&
-        !method.shadowed.has(root) &&
-        !context.fields.has(root) &&
-        restType(context, method, name, expected)
-    );
-}
-
-/** Parse contiguous member calls, ignoring all nested argument expressions. */
-function fluentCalls(tokens: IToken[], open: number) {
-    const calls = [];
-    while (open >= 3 && tokens[open]?.image === '(' && tokens[open - 2]?.image === '.') {
-        const close = matchingClose(tokens, open);
-        if (close < 0) break;
-        calls.push({ name: tokens[open - 1]!.image, args: splitTokens(tokens.slice(open + 1, close)), end: close + 1 });
-        open = close + 3;
-    }
-    return calls;
-}
-
-type RestUri = ResolvedIntegrationValue & { pathHint?: string };
-
-function restUri(context: JavaContext, method: JavaMethod, raw: IToken[], depth = 0): RestUri {
-    const tokens = stripParentheses(raw);
-    const own = tokenEvidence(context, tokens);
-    if (!tokens.length || depth > 12) return unresolved('Limite de resolução da URI do RestClient.', own);
-    const name = tokens[0]!.image;
-    if (tokens.length === 1 && method.shadowed.has(name)) {
-        const local = localBinding(context, method, name, tokens[0]!.startOffset);
-        if (!local) return unresolved('Escopo da variável de URI do RestClient não comprovado.', own);
-        const proof = [...own, evidence(context, local.node)];
-        if (method.writtenNames.has(name)) {
-            const writes = assignmentTargets(context.unit, method.body!).filter((item) => item.target === name);
-            return unresolved('Variável de URI do RestClient possui reatribuição.', [
-                ...proof,
-                ...writes.map((item) => evidence(context, item.node)),
-            ]);
-        }
-        if (
-            !local.value ||
-            (!['var', 'String', 'java.lang.String'].includes(local.type) &&
-                !restType(context, method, local.type, 'java.net.URI'))
-        )
-            return unresolved('Valor local da URI do RestClient não comprovado.', proof);
-        const value = restUri(context, method, local.value, depth + 1);
-        return { ...value, evidence: uniqueEvidence([...proof, ...value.evidence]) };
-    }
-    const open = tokens.findIndex((token) => token.image === '(');
-    // Literal strings, including Java constants, do not trigger Spring placeholder substitution.
-    if (open === -1) {
-        const result = evaluate(context, tokens, new Set(), false);
-        // Carry the exact literal only. A path from an injected property is not a source literal.
-        if (
-            tokens.length === 1 &&
-            !name.includes('\\') &&
-            isHttpPathHint(result.value) &&
-            name === JSON.stringify(result.value)
-        )
-            return { ...result, pathHint: result.value };
-        return result;
-    }
-    const calls = fluentCalls(tokens, open);
-    const first = calls[0],
-        type = textOf(tokens.slice(0, open - 2));
-    if (first && first.args.length === 1 && calls.at(-1)?.end === tokens.length) {
-        if (first.name === 'create' && calls.length === 1 && staticReceiver(context, method, type, 'java.net.URI'))
-            return restUri(context, method, first.args[0]!, depth + 1);
-        if (
-            first.name === 'fromUriString' &&
-            staticReceiver(context, method, type, 'org.springframework.web.util.UriComponentsBuilder')
-        ) {
-            const base = restUri(context, method, first.args[0]!, depth + 1);
-            const path = calls[1];
-            const tail = calls.slice(2);
-            if (
-                path?.name === 'path' &&
-                path.args.length === 1 &&
-                tail.every((call) => !call.args.length) &&
-                ['toUriString', 'build.toUri', 'build.toUriString'].includes(tail.map((call) => call.name).join('.'))
-            ) {
-                const suffix = restUri(context, method, path.args[0]!, depth + 1);
-                const proof = uniqueEvidence([...own, ...base.evidence, ...suffix.evidence]);
-                if (base.value === null || suffix.value === null)
-                    return {
-                        value: null,
-                        evidence: proof,
-                        unresolved: [...base.unresolved, ...suffix.unresolved],
-                        ...(base.value === null &&
-                            suffix.value !== null &&
-                            suffix.pathHint && { pathHint: suffix.pathHint }),
-                    };
-                if (/^https?:\/\/[^/?#]+(?:\/[^?#]*)?$/i.test(base.value) && /^\/(?!\/)[^?#]*$/.test(suffix.value))
-                    return literal(base.value.replace(/\/$/, '') + suffix.value, proof);
-                return unresolved('Base ou caminho do UriComponentsBuilder não comprovado.', proof);
-            }
-        }
-    }
-    return unresolved('Construção dinâmica da URI do RestClient.', own);
-}
-
-function restClientCall(
-    context: JavaContext,
-    method: JavaMethod,
-    tokens: IToken[],
-    open: number,
-    receiverEvidence: IntegrationEvidence[],
-    limitations: string[],
-) {
-    const calls = fluentCalls(tokens, open);
-    const first = calls[0]!;
-    let verb: string | null = first.name.toUpperCase();
-    if (first.name === 'method') {
-        const expression = textOf(first.args[0] ?? []);
-        const match = /^(.*)\.(GET|HEAD|POST|PUT|DELETE|OPTIONS|TRACE|PATCH)$/.exec(expression);
-        verb =
-            first.args.length === 1 &&
-            match &&
-            staticReceiver(context, method, match[1]!, 'org.springframework.http.HttpMethod')
-                ? match[2]!
-                : null;
-        if (!verb) limitations.push('Método HTTP do RestClient não resolvido.');
-    } else if (first.args.length) return;
-    let index = 1;
-    const uri = calls[index]?.name === 'uri' ? calls[index++] : undefined;
-    while (REQUEST_OPTIONS.has(calls[index]?.name ?? '')) index++;
-    const response = calls[index++];
-    let end;
-    if (response?.name === 'exchange' && (response.args.length === 1 || response.args.length === 2)) end = response.end;
-    if (response?.name === 'retrieve' && !response.args.length) {
-        while (calls[index]?.name === 'onStatus') index++;
-        const consume = calls[index];
-        if (
-            consume &&
-            ((['body', 'toEntity'].includes(consume.name) && consume.args.length === 1) ||
-                (consume.name === 'toBodilessEntity' && !consume.args.length))
-        )
-            end = consume.end;
-    }
-    if (!end) {
-        diagnostic(
-            context,
-            'java_restclient_chain_unsupported',
-            'Cadeia RestClient sem consumo comprovado ou com etapas não suportadas.',
-            method.node,
-        );
-        return;
-    }
-    const url: RestUri =
-        uri?.args.length === 1
-            ? restUri(context, method, uri.args[0]!)
-            : unresolved('URI ausente ou expansão de argumentos do RestClient não resolvida.');
-    if (url.value !== null) {
-        const parsed = URL.parse(url.value);
-        if (
-            !parsed ||
-            !/^https?:\/\/[^/]/i.test(url.value) ||
-            parsed.username ||
-            parsed.password ||
-            /[\s\\{}#]|\/\.{1,2}(?:\/|$)|%(?![a-f\d]{2})/i.test(url.value)
-        ) {
-            url.value = null;
-            limitations.push('URL absoluta do RestClient não comprovada; base, variáveis ou codificação pendentes.');
-        }
-    }
-    addFact(context, {
-        kind: 'http_call',
-        basis: 'code',
-        symbol: context.symbol + '.' + method.name,
-        method: verb,
-        url: url.value,
-        ...(url.value === null && url.pathHint && { pathHint: url.pathHint }),
-        targetService: null,
-        evidence: [...tokenEvidence(context, tokens.slice(0, end)), ...receiverEvidence, ...url.evidence],
-        limitations: [...limitations, ...url.unresolved],
-    });
-}
-
 function clientCalls(context: JavaContext): void {
     for (const method of context.methods) {
         for (const tokens of callTokens(context, method)) {
@@ -1507,12 +1243,7 @@ function clientCalls(context: JavaContext): void {
             const functionName = tokens[open - 1]!.image;
             if (tokens[open - 2]?.image !== '.') continue;
             const receiver = textOf(tokens.slice(0, open - 2));
-            const restMethod = REQUEST_METHODS.has(functionName) && (functionName === 'method' || close === open + 1);
-            const local =
-                restMethod && method.shadowed.has(receiver)
-                    ? localBinding(context, method, receiver, tokens[0]!.startOffset)
-                    : null;
-            const type = local?.type ?? receiverType(context, method, receiver);
+            const type = receiverType(context, method, receiver);
             if (!type) continue;
             const args = splitTokens(tokens.slice(open + 1, close));
             const callEvidence = tokenEvidence(context, tokens.slice(0, close + 1));
@@ -1528,13 +1259,7 @@ function clientCalls(context: JavaContext): void {
                     ? ['Receptor Java reatribuído; configuração efetiva do cliente não resolvida.']
                     : [];
             const receiverEvidence = receiverWrites.map((node) => evidence(context, node));
-            if (restMethod && restType(context, method, type, REST_CLIENT)) {
-                if (local || field) receiverEvidence.push(evidence(context, (local ?? field)!.node));
-                restClientCall(context, method, tokens, open, receiverEvidence, receiverLimitations);
-            } else if (
-                isImported(context.unit, type, RABBIT_TEMPLATE) &&
-                ['convertAndSend', 'send'].includes(functionName)
-            ) {
+            if (isImported(context.unit, type, RABBIT_TEMPLATE) && ['convertAndSend', 'send'].includes(functionName)) {
                 const address = location(context);
                 // Three-argument convertAndSend is also an overload with MessagePostProcessor.
                 // Only an unambiguously String second argument identifies exchange+routingKey.
@@ -2035,6 +1760,7 @@ export function extractJava(input: IntegrationInput, configuration: IntegrationC
             };
             markFieldWrites(context);
             httpMappings(context);
+            clientCalls(context);
             beans(context);
             listeners(context);
             contexts.push(context);
@@ -2042,8 +1768,6 @@ export function extractJava(input: IntegrationInput, configuration: IntegrationC
     }
     const contracts: SoapContract[] = [];
     for (const context of contexts) {
-        // Wildcard imports can be shadowed by types in files visited later.
-        clientCalls(context);
         const mappings = soapMappings(context);
         if (
             context.declaration.name !== 'interfaceDeclaration' ||

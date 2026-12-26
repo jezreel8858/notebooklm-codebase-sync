@@ -187,7 +187,7 @@ test('provider audit indexes the default hybrid output with compact graphs', (t)
         compare,
     } = fixture(t, true);
     assert.equal(manifest.packaging.policy, 'hybrid');
-    assert.equal(manifest.packaging.graphFormat, 'compact-v2');
+    assert.equal(manifest.packaging.graphFormat, 'compact-v1');
     assert(
         manifest.artifacts.some((a) => fs.readFileSync(path.join(dir, a.localPath), 'utf8').includes('Símbolo S1 ')),
     );
