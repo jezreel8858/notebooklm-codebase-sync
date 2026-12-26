@@ -1,6 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
+import { privatePath } from '../src/application/local/blocks.ts';
 import type { ResolvedTask } from '../src/domain/config.ts';
 import { relativePath, repoIdentity } from '../src/domain/paths.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
@@ -104,7 +105,7 @@ export function safeSourcePath(value: unknown): string {
 function boundedBytes(filename: string, limit: number): Buffer | null {
     try {
         const stat = fs.lstatSync(filename);
-        if (!stat.isFile() || stat.size > limit) return null;
+        if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit) return null;
         const bytes = fs.readFileSync(filename);
         return bytes.length <= limit ? bytes : null;
     } catch {
@@ -383,6 +384,7 @@ export function verifyEvidence(
     check: EvidenceCheck,
     git: GitRead,
     sanitize: (value: string) => string,
+    pins?: ReadonlyMap<string, Record<string, unknown>>,
 ): CheckResult {
     const candidates = repositories.filter(
         (repo) =>
@@ -400,6 +402,35 @@ export function verifyEvidence(
     let verifiedSnapshot: string | null;
     let worktreeMatches: boolean | null;
     const basis = check.commit || check.basis === 'HEAD' ? 'git' : 'local_snapshot';
+    const review = pins?.get(repo.task.stateKey);
+    if (pins && !review) return failure(check, 'UNAVAILABLE', 'REVIEW_MANIFEST_UNVERIFIED');
+    let expectedDigest: string | undefined;
+    if (review) {
+        if (privatePath(check.path) || !Array.isArray(review.inventory))
+            return failure(check, 'UNAVAILABLE', 'FILE_NOT_VERIFIED_IN_MANIFEST');
+        const selected = review.inventory.filter((v: unknown) => isRecord(v) && v.path === check.path);
+        const entry: unknown = selected.length === 1 ? selected[0] : undefined;
+        if (
+            !isRecord(entry) ||
+            entry.inclusion !== 'included' ||
+            typeof entry.raw_sha256 !== 'string' ||
+            !digest.test(entry.raw_sha256)
+        )
+            return failure(check, 'UNAVAILABLE', 'FILE_NOT_VERIFIED_IN_MANIFEST');
+        expectedDigest = entry.raw_sha256;
+        if (
+            review.snapshot_type === 'git'
+                ? basis !== 'git' ||
+                  repo.head !== review.commit ||
+                  repo.actualBranch !== repo.task.branch ||
+                  (check.commit !== undefined && check.commit !== review.commit) ||
+                  (check.snapshotId !== undefined && check.snapshotId !== review.snapshot_id)
+                : basis !== 'local_snapshot' ||
+                  check.generationId !== review.generation_id ||
+                  check.snapshotId !== review.snapshot_id
+        )
+            return failure(check, 'MISMATCH', 'REVIEW_REVISION_CHANGED');
+    }
     if (basis === 'git') {
         if (repo.checkout !== 'GIT') return failure(check, 'UNAVAILABLE', 'GIT_NOT_VERIFIED');
         const commit = check.commit ?? repo.head;
@@ -433,7 +464,7 @@ export function verifyEvidence(
         const worktree = workingBytes(repo, check.path);
         worktreeMatches = worktree === null ? null : sha256(worktree) === sha256(bytes);
     } else {
-        const manifest = check.generationId ? loadManifest(repo, check.generationId) : null;
+        const manifest = review ?? (check.generationId ? loadManifest(repo, check.generationId) : null);
         if (
             !manifest ||
             manifest.snapshot_type !== 'local' ||
@@ -459,6 +490,8 @@ export function verifyEvidence(
         worktreeMatches = true;
     }
 
+    if (review && (verifiedSnapshot !== review.snapshot_id || sha256(bytes) !== expectedDigest))
+        return failure(check, 'MISMATCH', 'REVIEW_REVISION_CHANGED');
     let lines: string[];
     try {
         lines = physicalLines(bytes);
@@ -473,6 +506,7 @@ export function verifyEvidence(
         repo.checkout === 'GIT' &&
         (gitText(git, repo.directory, ['rev-parse', '--verify', 'HEAD^{commit}']) !== repo.head ||
             gitText(git, repo.directory, ['symbolic-ref', '--quiet', '--short', 'HEAD']) !== repo.actualBranch);
+    if (review && checkoutChanged) return failure(check, 'MISMATCH', 'REVIEW_REVISION_CHANGED');
     return {
         id: check.id,
         status: literalMatches === false ? 'MISMATCH' : 'MATCHED',

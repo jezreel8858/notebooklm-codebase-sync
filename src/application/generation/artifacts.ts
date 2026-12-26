@@ -10,6 +10,8 @@ import { writeJsonAtomic } from '../../infrastructure/runtime/runtime.ts';
 import { decodeFile } from '../../infrastructure/filesystem/source-file.ts';
 import type { Snapshot } from '../../domain/snapshot.ts';
 import type { GraphSnapshot, GraphSymbol } from '../../domain/graph.ts';
+import { DEFAULT_PACKAGING } from '../../domain/notebook.ts';
+import { COMPACT_GRAPH_VERSION, DEFAULT_GRAPH_FORMAT, isSupportedPackaging } from '../../domain/artifact.ts';
 import type { IntegrationProjection } from '../../domain/integration.ts';
 import { renderIntegrationRecords } from '../integration/render.ts';
 import { compactGraphLegend, compactGraphRecords, type GraphDefinition } from './compact-graph.ts';
@@ -152,6 +154,10 @@ export function generationMetadata(
     generator: string,
     integrations?: Pick<IntegrationProjection, 'fingerprint'>,
 ): GenerationMetadata {
+    if (task.packaging !== undefined && task.packaging !== DEFAULT_PACKAGING)
+        throw new Error('packaging deve ser "hybrid".');
+    if (task.graphFormat !== undefined && task.graphFormat !== DEFAULT_GRAPH_FORMAT)
+        throw new Error('graphFormat deve ser "compact".');
     const metadata: Omit<GenerationMetadata, 'generation_id'> = {
         artifact_schema_version: SCHEMA_VERSION,
         producer: PRODUCER,
@@ -165,8 +171,8 @@ export function generationMetadata(
         source: task.sourceName,
         coverage_mode: task.enableRepomix ? (task.enableCodegraph ? 'code_and_graph' : 'code_only') : 'graph_only',
         packaging: {
-            policy: task.packaging ?? 'consolidated',
-            ...(task.enableCodegraph && task.graphFormat === 'compact' && { graphFormat: 'compact-v1' }),
+            policy: task.packaging ?? DEFAULT_PACKAGING,
+            ...(task.enableCodegraph && { graphFormat: COMPACT_GRAPH_VERSION }),
             ...effectiveLimits(task),
             ...(task.enableRepomix ? { moduleRoots: task.moduleRoots } : {}),
         },
@@ -321,7 +327,7 @@ function packProject(
     header: string,
     records: (fits: FitsSection) => Generator<ArtifactRecord>,
     recordEvidence: (block: Evidence) => void,
-    category?: 'code' | 'context',
+    category: GeneratedArtifact['category'],
 ): GeneratedArtifact[] {
     const { maxBytes, maxWords } = meta.packaging;
     const append = (size: { bytes: number; counter: WordCounter }, text: string): PartSize | null => {
@@ -347,7 +353,7 @@ function packProject(
             temporary,
             artifactKey,
             kind: 'projeto',
-            ...(category && { category }),
+            category,
             sections: [...sections],
             digest: hash.digest('hex'),
             uploadBytes: size.bytes,
@@ -362,7 +368,7 @@ function packProject(
                 let text = '';
                 if (!part?.sections.has(section)) {
                     text = sectionHeadings[section];
-                    if (section === 'grafo' && meta.packaging.graphFormat === 'compact-v1') text += compactGraphLegend;
+                    if (section === 'grafo') text += compactGraphLegend;
                 }
                 for (const definition of definitions ?? []) {
                     if (!part?.graphIds.has(definition.id)) text += definition.text;
@@ -389,7 +395,7 @@ function packProject(
                     sections: new Set(),
                     graphIds: new Set(),
                     size,
-                    artifactKey: hashIdentity([category ?? 'projeto', parts.length]),
+                    artifactKey: hashIdentity([category, parts.length]),
                 };
                 fs.writeFileSync(fd, header);
             }
@@ -403,11 +409,7 @@ function packProject(
         if (part) closePart();
 
         const namedParts = parts.map(({ temporary, ...artifact }, index) => {
-            const displayTitle = artifactTitle(
-                category ? meta.source + '-' + category : meta.source,
-                index,
-                parts.length,
-            );
+            const displayTitle = artifactTitle(meta.source + '-' + category, index, parts.length);
             const filename = path.join(directory, displayTitle);
             if (fs.lstatSync(filename, { throwIfNoEntry: false }))
                 throw new Error(`Colisão de nome público: ${displayTitle}`);
@@ -432,6 +434,12 @@ export function generateArtifacts({
     graph,
     integrations,
 }: GenerateArtifactsOptions): GeneratedManifest {
+    if (
+        !isSupportedPackaging(meta.packaging, meta.coverage_mode) ||
+        !!graph !== task.enableCodegraph ||
+        !!graph !== (meta.coverage_mode !== 'code_only')
+    )
+        throw new Error('Empacotamento ou cobertura incompatível. Gere novamente com hybrid e compact.');
     if (task.enableRepomix && selected.size === 0) throw emptyCodeCoverage('A seleção do Repomix está vazia.');
     if (integrations && meta.integration_fingerprint !== integrations.fingerprint) {
         throw new Error('Projeção de integrações difere da identidade da geração.');
@@ -468,7 +476,6 @@ export function generateArtifacts({
         (meta.snapshot_type === 'local' ? 'Bytes locais congelados, sem equivalência comprovada com commit.\n\n' : '') +
         (graph ? graphLimitations + '\n\n' : '');
     const symbols = graph?.symbols ?? [];
-    const relations = graph?.relations ?? [];
     const symbolsByFile = new Map<string, GraphSymbol[]>();
     for (const symbol of symbols) {
         if (!symbolsByFile.has(symbol.file)) symbolsByFile.set(symbol.file, []);
@@ -483,47 +490,44 @@ export function generateArtifacts({
         evidenceByPath.get(block.path)!.push(block);
     }
 
-    function* records(fits: FitsSection, category?: 'code' | 'context'): Generator<ArtifactRecord> {
-        if (integrations && category !== 'code') {
+    function* codeRecords(fits: FitsSection): Generator<ArtifactRecord> {
+        let previousModule;
+        for (const file of [...selected.values()].sort((a, b) => compare(a.path, b.path))) {
+            const module = task.moduleRoots.find((root) => file.path.startsWith(`${root}/`));
+            const moduleHeading = module && module !== previousModule ? `### Módulo ${JSON.stringify(module)}\n\n` : '';
+            previousModule = module;
+            let prefix =
+                moduleHeading +
+                `Arquivo: ${JSON.stringify(file.path)} · ${file.line_count} linhas · SHA-256 ${file.raw_sha256}\n\n`;
+            if (!file.line_count) yield { section: 'codigo', text: prefix };
+            for (const block of codeBlocks(file, meta, symbolsByFile.get(file.path) ?? [], (text) =>
+                fits('codigo', prefix + text),
+            )) {
+                yield { ...block, section: 'codigo', text: prefix + block.text };
+                prefix = '';
+            }
+        }
+    }
+
+    function* contextRecords(fits: FitsSection): Generator<ArtifactRecord> {
+        if (integrations) {
             for (const text of renderIntegrationRecords(integrations, (text) => fits('integracoes', text))) {
                 yield { section: 'integracoes', text };
             }
         }
-        if (category !== 'context') {
-            let previousModule;
-            for (const file of [...selected.values()].sort((a, b) => compare(a.path, b.path))) {
-                const module = task.moduleRoots.find((root) => file.path.startsWith(`${root}/`));
-                const moduleHeading =
-                    module && module !== previousModule ? `### Módulo ${JSON.stringify(module)}\n\n` : '';
-                previousModule = module;
-                let prefix =
-                    moduleHeading +
-                    `Arquivo: ${JSON.stringify(file.path)} · ${file.line_count} linhas · SHA-256 ${file.raw_sha256}\n\n`;
-                if (!file.line_count) yield { section: 'codigo', text: prefix };
-                for (const block of codeBlocks(file, meta, symbolsByFile.get(file.path) ?? [], (text) =>
-                    fits('codigo', prefix + text),
-                )) {
-                    yield { ...block, section: 'codigo', text: prefix + block.text };
-                    prefix = '';
-                }
-            }
-        }
-        if (category === 'code') return;
-        if (graph && meta.packaging.graphFormat === 'compact-v1') {
+        if (graph) {
             yield* compactGraphRecords(graph);
-        } else {
-            for (const symbol of symbols) yield { section: 'grafo', text: `Símbolo ${JSON.stringify(symbol)}\n\n` };
-            for (const relation of relations)
-                yield { section: 'grafo', text: `Relação ${JSON.stringify(relation)}\n\n` };
-        }
-        if (graph && !symbols.length && !relations.length) {
-            yield { section: 'grafo', text: 'Nenhum símbolo ou relação na cobertura publicável do analisador.\n\n' };
+            if (!symbols.length && !graph.relations.length)
+                yield {
+                    section: 'grafo',
+                    text: 'Nenhum símbolo ou relação na cobertura publicável do analisador.\n\n',
+                };
         }
 
         if (!inventory.length) yield { section: 'indice', text: 'Nenhum arquivo inventariado no snapshot.\n\n' };
         for (const entry of inventory) {
             const detail = entry.inclusion === 'included' ? `incluído, ${entry.line_count} linhas` : entry.reason;
-            const module = category && task.moduleRoots.find((root) => entry.path.startsWith(root + '/'));
+            const module = task.moduleRoots.find((root) => entry.path.startsWith(root + '/'));
             if (module) yield { section: 'indice', text: 'Módulo ' + JSON.stringify(module) + '\n\n' };
             yield { section: 'indice', text: `Arquivo: ${JSON.stringify(entry.path)} · ${detail}\n\n` };
             for (const block of evidenceByPath.get(entry.path) ?? []) {
@@ -550,21 +554,16 @@ export function generateArtifacts({
 
     // Collect evidence while writing code, then render its coordinates in the structural index.
     const artifacts: GeneratedArtifact[] = [];
-    const categories = meta.packaging.policy === 'hybrid' ? (['code', 'context'] as const) : [undefined];
     try {
-        for (const category of categories) {
-            const parts = packProject(
-                directory,
-                meta,
-                header,
-                (fits) => records(fits, category),
-                recordEvidence,
-                category,
-            );
+        for (const [category, records] of [
+            ['code', codeRecords],
+            ['context', contextRecords],
+        ] as const) {
+            const parts = packProject(directory, meta, header, records, recordEvidence, category);
             for (const part of parts) artifacts.push(part);
         }
     } catch (error) {
-        // Hybrid code parts have already been named when the context cannot fit.
+        // Code parts have already been named when the context cannot fit.
         for (const part of artifacts) fs.rmSync(path.join(directory, part.localPath), { force: true });
         throw error;
     }
@@ -630,6 +629,10 @@ export function readManifest(directory: string): ManifestDocument {
     } catch {
         throw new Error('Manifesto de artefatos inválido.');
     }
+    return validateManifest(manifest, directory);
+}
+
+export function validateManifest(manifest: unknown, directory: string): ManifestDocument {
     if (
         !isRecord(manifest) ||
         typeof manifest.generation_id !== 'string' ||
@@ -676,12 +679,18 @@ export function readManifest(directory: string): ManifestDocument {
     return { ...manifest, generation_id: manifest.generation_id, snapshot_id: manifest.snapshot_id, artifacts };
 }
 
-export function cleanupArtifacts(territory: string, keep: string, warn: (message: string) => void): void {
+export function cleanupArtifacts(
+    territory: string,
+    keep: string,
+    warn: (message: string) => void,
+    retire?: (generation: string) => boolean,
+): void {
     for (const entry of fs.readdirSync(territory, { withFileTypes: true })) {
         if (!entry.isDirectory() || entry.name === keep || !/^[a-f0-9]{64}$/.test(entry.name)) continue;
         const directory = path.join(territory, entry.name);
         try {
             const manifest = readManifest(directory);
+            if (retire && !retire(entry.name)) continue;
             for (const { localPath } of manifest.artifacts) fs.rmSync(path.join(directory, localPath), { force: true });
             if (fs.readdirSync(directory).every((name) => name === MANIFEST)) {
                 fs.unlinkSync(path.join(directory, MANIFEST));

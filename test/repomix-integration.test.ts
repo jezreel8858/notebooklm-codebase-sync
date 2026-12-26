@@ -123,16 +123,22 @@ test('real Repomix preserves target ignores under an ignored host directory', as
         assert.equal(manifest.artifact_schema_version, 2);
         assert.deepEqual(
             manifest.artifacts.map(({ displayTitle, sections }) => [displayTitle, sections]),
-            [['sample.md', ['integracoes', 'codigo', 'indice']]],
+            [
+                ['sample-code.md', ['codigo']],
+                ['sample-context.md', ['integracoes', 'indice']],
+            ],
         );
-        assert.deepEqual(fs.readdirSync(artifactDir).sort(), ['manifest.json', 'sample.md']);
-        const document = fs.readFileSync(path.join(artifactDir, 'sample.md'), 'utf8');
-        const [code, index] = document.split('\n## Índice\n');
+        assert.deepEqual(fs.readdirSync(artifactDir).sort(), ['manifest.json', 'sample-code.md', 'sample-context.md']);
+        const code = fs.readFileSync(path.join(artifactDir, 'sample-code.md'), 'utf8');
+        const context = fs.readFileSync(path.join(artifactDir, 'sample-context.md'), 'utf8');
+        const [, index] = context.split('\n## Índice\n');
         assert(code && index);
         const evidence = manifest.evidence;
         assert(Array.isArray(evidence) && evidence.every(isRecord));
         assert.doesNotMatch(code, /Nenhum corpo de arquivo autorizado pelo Repomix/);
-        assert.doesNotMatch(document, /excludedBy|Arquivo: "(?:.*\/)?\.git(?:\/|")/);
+        for (const document of [code, context]) {
+            assert.doesNotMatch(document, /excludedBy|Arquivo: "(?:.*\/)?\.git(?:\/|")/);
+        }
         for (const name of Object.keys(ignored)) {
             assert(!code.includes(name));
             assert(index.includes(name));

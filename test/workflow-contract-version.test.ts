@@ -10,6 +10,12 @@ test('migration policy fails closed on a different target, missing or malformed 
     const current = workflowContractHash();
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade(previous, current), true);
+    assert.equal(reviewedUpgrade('58e09851baee203499eeca971fd436430d52eeadb397d408127ab165f28ddb40', current), true);
+    assert.equal(reviewedUpgrade('493c0961fa2c7c5b9700cba4661815b06404b5c027b90b5fd8c01ac2081c47cc', current), true);
+    assert.equal(reviewedUpgrade('5209a50d4cbf8ccba544ebd70d63324dbb238c4163f1b5b8a931a72fd8e12fe5', current), true);
+    assert.equal(reviewedUpgrade('fecb7d5bdb23d6e07537e0e5a69f63a0ea69bbd98496f47121f03aaa39a79881', current), true);
+    assert.equal(reviewedUpgrade('5cc539ae24845f8074a9b6eda8d89135cfba1b1adefd468cdad52209ae9184d0', current), true);
+    assert.equal(reviewedUpgrade('f'.repeat(64), current), false);
     assert.equal(reviewedUpgrade(previous, 'f'.repeat(64)), false);
     const read = fs.readFileSync;
     let manifest = JSON.stringify({ to: current, from: previous });
@@ -24,6 +30,13 @@ test('migration policy fails closed on a different target, missing or malformed 
 // Select guards independently of the fingerprint manifest. Only the reads made by
 // the verifier see the changed bytes, leaving the checkout and other tests intact.
 for (const [file, before, after] of [
+    ['tools/local-review.ts', "a.status='RESERVED'", "a.status='UNCERTAIN'"],
+    ['tools/lt-evidence.ts', '--implementation-workflow', '--unbound'],
+    ['tools/local-report.ts', 'LOCAL_UNUSED_REFERENCE', 'WEAK_REFERENCE'],
+    ['src/application/generation/compact-graph.ts', 'if (!match)', 'if (false)'],
+    ['src/domain/artifact.ts', 'packaging.policy !== DEFAULT_PACKAGING', 'false'],
+    ['src/application/local/retrieval.ts', 'LOCAL_READ_BUDGET', 'WEAK_BUDGET'],
+    ['tools/local-contract.ts', 'CONSULT_LOCAL_ALLOWED_SCOPES', 'UNTRUSTED_OVERRIDE'],
     ['tools/evidence-jira.ts', '{1,48}', '{0,48}'],
     ['tools/consultation-browser-sources.ts', '!sameIds(selected, plan.selected)', 'false'],
     ['tools/consultation-browser-ui.ts', '!isNotebookTarget(url, notebookId)', 'false'],

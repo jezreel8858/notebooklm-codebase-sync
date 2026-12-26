@@ -4,6 +4,9 @@ import path from 'node:path';
 import packageMetadata from '../../../package.json' with { type: 'json' };
 import type { CliOptions, ResolvedConfig, ResolvedTask, ToolName } from '../../domain/config.ts';
 import type { TaskSummary, TaskStatus, Logger } from '../../domain/pipeline.ts';
+import type { LocalGeneration } from '../local/catalog.ts';
+import { retireGeneration } from '../local/catalog.ts';
+import { withWorkflowDb } from '../../infrastructure/persistence/workflow-db.ts';
 import type { Snapshot } from '../../domain/snapshot.ts';
 import type { GenerationMetadata, ManifestDocument, SelectedFile } from '../../domain/artifact.ts';
 import type { IntegrationInput, IntegrationProjectFacts, IntegrationProjection } from '../../domain/integration.ts';
@@ -50,6 +53,7 @@ interface ProjectDependencies {
     isInterrupted: () => boolean;
     executables: Record<ToolName, string | null>;
     generator: string;
+    onLocalGeneration?: (generation: LocalGeneration) => void;
 }
 
 export interface PreparedProject {
@@ -362,8 +366,14 @@ export function createProjectProcessor(
                         Object.assign(summary, { uploaded: result.uploaded, removed: result.removed });
                         if (result.status !== 'OK') summary.errors++;
                         else
-                            cleanupArtifacts(territory, meta.generation_id, (message) =>
-                                log(`${tag} ${message}`, 'AVISO'),
+                            cleanupArtifacts(
+                                territory,
+                                meta.generation_id,
+                                (message) => log(`${tag} ${message}`, 'AVISO'),
+                                (generation) =>
+                                    withWorkflowDb(config.baseDir, (db) =>
+                                        retireGeneration(db, territory, generation),
+                                    ) ?? true,
                             );
                     });
                     if (summary.errors || isInterrupted()) return finish('PARCIAL');
@@ -488,6 +498,7 @@ export function createProjectProcessor(
                         preparedSnapshotMeta = snapshot.meta;
                         if (integrationEnabled) {
                             facts = collectIntegrationFacts(input(snapshot, selected));
+                            if (!task.notebookId) facts.localGroupId = task.groupId;
                         }
                     } else {
                         log(`${tag} Artefatos em cache; verificação remota agendada após a reconciliação global.`);
@@ -566,7 +577,8 @@ export function createProjectProcessor(
                                     `${tag} Artefatos canônicos em ${directory} | manifesto=${path.join(directory, 'manifest.json')}.`,
                                 );
                                 const manifest = readManifest(directory);
-                                if (hashIdentity(manifest.artifacts) !== hashIdentity(generated.artifacts)) {
+                                const manifestSha256 = hashIdentity(generated);
+                                if (hashIdentity(manifest) !== manifestSha256) {
                                     throw new Error('Artefatos divergentes para a mesma identidade de geração.');
                                 }
                                 summary.files = manifest.artifacts.length;
@@ -579,6 +591,8 @@ export function createProjectProcessor(
                                         `${tag} ${displayTitle} | ${uploadWords} palavras, ${uploadBytes} bytes com transporte.`,
                                     );
                                 }
+                                if (cli.skipUpload && !cli.dryRun)
+                                    dependencies.onLocalGeneration?.({ task, directory, manifestSha256 });
                                 if (!task.enableUpload || cli.dryRun)
                                     return finish(cli.dryRun ? 'SIMULADO' : 'LOCAL_OK');
                                 return await publishArtifacts(meta, manifest, directory);

@@ -180,7 +180,7 @@ function* relationRecords(relation: IntegrationRelation, fits: Fits): Generator<
     for (const evidence of relation.evidence) yield* evidenceRecords(context, evidence, fits);
 }
 
-/** Stream into the existing consolidated packer. Every fragment counts against its physical limits. */
+/** Stream into context parts. Every fragment counts against their physical limits. */
 export function* renderIntegrationRecords(projection: IntegrationProjection, fits: Fits): Generator<string> {
     const context = '### Cobertura de integrações';
     const counts = { resolved: 0, ambiguous: 0, unresolved: 0, unsupported: 0 };

@@ -72,7 +72,10 @@ export async function reconcileOwnedSources({
     ]) {
         if (intent.sourceId && hasIdentity(intent)) known.set(intent.sourceId, intent);
     }
-    const namespace = new RegExp(`^${escapeRegex(normalizedTitle(sourceName))}(?:-parte-[a-z]+)?$`);
+    // Part counts can change before a journal is rebuilt. A title selects candidates only.
+    const namespace = new RegExp(
+        `^${escapeRegex(normalizedTitle(sourceName))}(?:-(?:code|context))?(?:-parte-[a-z]+)?$`,
+    );
     const currentTitles = new Set(manifest.artifacts.map(({ displayTitle }) => normalizedTitle(displayTitle)));
     const pendingIds = new Set(Object.values(pending.intents).flatMap(({ sourceId }) => (sourceId ? [sourceId] : [])));
     const proved: ProvenSource[] = [];

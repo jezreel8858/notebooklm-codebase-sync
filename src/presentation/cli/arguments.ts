@@ -1,5 +1,6 @@
 import path from 'node:path';
 import type { CliOptions } from '../../domain/config.ts';
+import { DEFAULT_PACKAGING } from '../../domain/notebook.ts';
 import { validId } from '../../domain/publication.ts';
 import { projectRoot } from '../../shared/project-root.ts';
 
@@ -111,6 +112,16 @@ export function parseCliArgs(argv: string[]): CliOptions {
                 opts.publicationTarget = target;
                 break;
             }
+            case '--local-packaging': {
+                const policy = next();
+                if (opts.localPackaging || policy !== DEFAULT_PACKAGING)
+                    throw new Error('Use --local-packaging hybrid uma única vez ou omita a opção.');
+                opts.localPackaging = policy;
+                break;
+            }
+            case '--adopt-local':
+                opts.adoptLocal = true;
+                break;
             case '--skip-upload':
                 opts.skipUpload = true;
                 break;
@@ -119,6 +130,13 @@ export function parseCliArgs(argv: string[]): CliOptions {
         }
     }
 
+    if ((opts.localPackaging || opts.adoptLocal) && (!opts.skipUpload || opts.publicationTarget))
+        throw new Error('--local-packaging e --adopt-local exigem --skip-upload sem --publication-target.');
+    if (
+        opts.adoptLocal &&
+        (opts.localPackaging || opts.dryRun || opts.validateOnly || opts.force || opts.branchOverride)
+    )
+        throw new Error('--adopt-local é uma operação de registro sem regeneração, simulação ou alteração de branch.');
     if (opts.recoverMissingIds?.length) {
         opts.recoverMissingIds = [...new Set(opts.recoverMissingIds)];
         if (
@@ -154,6 +172,8 @@ Opcoes:
       --skip-codegraph          Pula build e dump do Codegraph
       --skip-repomix            Pula geracao e split do Repomix
       --publication-target modo Publica os projetos de NOTEBOOK_ID em baseline ou intelligent
+      --local-packaging hybrid  Explicita o padrão hybrid com --skip-upload e SQLite ativo
+      --adopt-local             Registra com --skip-upload uma geração verificável pelo estado SQLite
       --skip-upload             Gera apenas os arquivos locais sem enviar ao NotebookLM
       --verbose                 Exibe saida completa dos comandos externos no console
   -h, --help                    Exibe esta ajuda

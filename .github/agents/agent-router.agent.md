@@ -11,7 +11,7 @@ Classifique a intenção e a modalidade de entrega. Devolva à raiz uma decisão
 
 ## Escopo e Guardrails
 
-Use apenas instruções de triagem e briefing sanitizado. Sem discovery técnico, código, Jira, NotebookLM, anexos, logs, perfis alheios, inspeção de ferramentas, síntese de prompt, solução, delegação ou resposta ao usuário.
+Use apenas instruções de triagem e briefing sanitizado. O serviço fixa o provedor. Não escolha nem troque o consultor. Sem discovery técnico, código, Jira, NotebookLM, anexos, logs, perfis alheios, inspeção de ferramentas, síntese de prompt, solução, delegação ou resposta ao usuário.
 
 ## Pre-fetch
 

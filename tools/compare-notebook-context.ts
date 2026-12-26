@@ -1,14 +1,15 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
+import { isSupportedPackaging } from '../src/domain/artifact.ts';
 import { isConsultationNotebookId } from '../src/domain/notebook.ts';
 import { hashIdentity } from '../src/shared/identity.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { validateCodeCoverage } from '../src/application/generation/artifacts.ts';
 import { integrationIdentity } from '../src/application/integration/reconcile.ts';
 
-const arms = ['A', 'B', 'C', 'D', 'E'] as const;
-const strategies = ['all', 'manual', 'manual', 'intelligent', 'intelligent'];
+const arms = ['A', 'B', 'C', 'E'] as const;
+const strategies = ['all', 'manual', 'manual', 'intelligent'];
 const dimensions = ['correctness', 'dependencies', 'unsupported_claims', 'abstention', 'implementation'];
 const digest = (s: unknown) => typeof s === 'string' && /^[0-9a-f]{64}$/.test(s);
 function ensure(condition: unknown, field: string): asserts condition {
@@ -17,7 +18,7 @@ function ensure(condition: unknown, field: string): asserts condition {
 const count = (v: unknown): v is number => typeof v === 'number' && Number.isSafeInteger(v) && v >= 0;
 
 // Compare logical sources across notebooks, keeping physical artifact IDs local to their own run.
-function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
+export function contextCorpus(raw: unknown, read: (p: string) => unknown, all = false) {
     ensure(Array.isArray(raw) && raw.length, 'manifests');
     const entries = new Map<string, string>();
     const chosen: string[] = [];
@@ -28,8 +29,7 @@ function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
         const m = read(row.file);
         ensure(
             isRecord(m) &&
-                isRecord(m.packaging) &&
-                m.packaging.policy === (arm === 'E' ? 'hybrid' : 'consolidated') &&
+                isSupportedPackaging(m.packaging, m.coverage_mode) &&
                 typeof m.repo_identity === 'string' &&
                 typeof m.branch === 'string' &&
                 digest(m.snapshot_id) &&
@@ -75,15 +75,13 @@ function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
                 files,
             ]),
         );
-        if (arm === 'E') {
-            const categories = new Set(m.artifacts.map((a: unknown) => (isRecord(a) ? a.category : null)));
-            ensure(
-                categories.has('context') &&
-                    (m.coverage_mode === 'graph_only' || categories.has('code')) &&
-                    [...categories].every((c) => c === 'context' || c === 'code'),
-                'hybrid categories',
-            );
-        }
+        const categories = new Set(m.artifacts.map((a: unknown) => (isRecord(a) ? a.category : null)));
+        ensure(
+            categories.has('context') &&
+                categories.has('code') === (m.coverage_mode !== 'graph_only') &&
+                [...categories].every((c) => c === 'context' || c === 'code'),
+            'hybrid categories',
+        );
         const keys = new Set(
             m.artifacts.map((a: unknown) => {
                 ensure(isRecord(a) && digest(a.artifactKey) && digest(a.digest), 'artifact');
@@ -103,7 +101,7 @@ function corpus(raw: unknown, arm: string, read: (p: string) => unknown) {
         available += keys.size;
         selected += row.selected.length;
     }
-    ensure(selected > 0 && (arm !== 'A' || available === selected), 'sources');
+    ensure(selected > 0 && (!all || available === selected), 'sources');
     return { available, selected, projects: hashIdentity(chosen.sort()), corpus: hashIdentity([...entries].sort()) };
 }
 
@@ -121,6 +119,7 @@ export function compareContext(input: unknown, read: (p: string) => unknown) {
         );
         seen.add(row.id);
         const runs = row.runs;
+        ensure(Object.keys(runs).length === arms.length, 'arms');
         const results = arms.map((arm, i) => {
             const r = runs[arm];
             ensure(
@@ -164,7 +163,7 @@ export function compareContext(input: unknown, read: (p: string) => unknown) {
                     dimensions.every((k) => [null, 'pass', 'fail'].includes(review[k] as string | null)),
                 'review',
             );
-            const coverage = corpus(r.manifests, arm, read);
+            const coverage = contextCorpus(r.manifests, read, arm === 'A');
             ensure(r.available === coverage.available && r.selected === coverage.selected, 'inventory counts');
             return {
                 arm,
@@ -193,7 +192,6 @@ export function compareContext(input: unknown, read: (p: string) => unknown) {
             if (r.corpus !== results[0]!.corpus) differences.push(r.arm + ':snapshot_or_coverage');
         }
         if (results[1]!.projects !== results[2]!.projects) differences.push('B/C:selection');
-        if (results[3]!.projects !== results[4]!.projects) differences.push('D/E:selection');
         return {
             case_id: row.id,
             differences,

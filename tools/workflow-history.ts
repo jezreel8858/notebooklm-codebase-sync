@@ -1,6 +1,10 @@
+import { localContext } from './local-contract.ts';
+import { releaseLocalCatalog } from '../src/application/local/catalog.ts';
 import { composition } from './workflow-composition.ts';
 import { contractForTask, taskContracts } from './task-contracts.ts';
 import { createHash } from 'node:crypto';
+import { stringify } from 'yaml';
+import { canonical } from './workflow-packet.ts';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import { transaction, withWorkflowDb } from '../src/infrastructure/persistence/workflow-db.ts';
@@ -18,25 +22,35 @@ const decisions = ['VALIDATE', 'DELIVER', 'CLOSE'];
 export const recording = {
     workflow_id: identifier,
     revision: { type: 'integer', minimum: 0 },
-    handoff: { type: 'object' },
-    selected_agent: { type: 'string' },
-    message: { type: 'string' },
-    summary_redundant: { type: 'boolean' },
+    handoff: { type: 'object', description: 'Somente retorno inline com message e selected_agent, sem result_ref.' },
+    selected_agent: { type: 'string', description: 'Executor efetivamente observado no host.' },
+    message: { type: 'string', description: 'Recibo inline original com handoff. Omita com result_ref.' },
+    summary_redundant: { type: 'boolean', description: 'Somente no retorno inline.' },
     gaps_resolved: {
         type: 'boolean',
         description:
             'Após CHECK_GAPS de DISCOVER já registrado, use true com workflow_id e revision somente se as lacunas forem comprovadamente não materiais.',
     },
     review_decision: { type: 'string', enum: decisions },
-    checkpoint: { type: 'string' },
-    result_ref: { type: 'object' },
+    checkpoint: { type: 'string', description: 'Somente G11 com review_decision. Use review.checkpoint integral.' },
+    result_ref: {
+        type: 'object',
+        description: 'Referência salva por submit_workflow_result. Exclui handoff, message e summary_redundant.',
+        required: ['workflow_id', 'handoff_id', 'sha256'],
+        additionalProperties: false,
+        properties: {
+            workflow_id: identifier,
+            handoff_id: { type: 'string' },
+            sha256: { type: 'string', pattern: digestPattern.source },
+        },
+    },
 };
 
 export const historyTools = [
     {
         name: 'record_workflow',
         description:
-            'Registre o retorno com workflow_id, revision, selected_agent observado e result_ref. Avaliação posterior de lacunas usa gaps_resolved. Decisão G11 exige checkpoint. Sem autorização de efeitos.',
+            'Use workflow_id e revision com uma modalidade. Resultado salvo usa selected_agent observado e result_ref original. Inline usa selected_agent, handoff e message. Reavaliação usa gaps_resolved. G11 usa só review_decision e checkpoint. Sem autorização de efeitos.',
         annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: false, idempotentHint: true },
         inputSchema: {
             type: 'object',
@@ -64,7 +78,10 @@ function ensure(condition: unknown, message = 'HISTORY_CONFLICT'): asserts condi
     if (!condition) throw new HistoryError(message);
 }
 export class HistoryError extends Error {}
-const digest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export const historyDigest = (value: unknown) => createHash('sha256').update(JSON.stringify(value)).digest('hex');
+export function receiptMessage(receipt: Fields) {
+    return stringify({ receipt: JSON.parse(canonical(receipt)) as unknown }, { lineWidth: 0 });
+}
 
 // Hints only. The helper must recheck the pack, allocation and catalog before use.
 function pendingPreparation(result: Fields) {
@@ -100,7 +117,7 @@ function pendingPreparation(result: Fields) {
 export function snapshot(db: DatabaseSync, id: string) {
     const flow = db
         .prepare(
-            'SELECT route_id, delivery_mode, revision, status, composition IS NOT NULL AS pinned FROM investigations WHERE id=?',
+            'SELECT provider, parent_id, route_id, delivery_mode, revision, status, composition IS NOT NULL AS pinned FROM investigations WHERE id=?',
         )
         .get(id);
     if (!flow) return;
@@ -136,6 +153,8 @@ export function snapshot(db: DatabaseSync, id: string) {
         .get(id)?.decision;
     return {
         workflow_id: id,
+        provider: flow.provider ?? 'notebooklm',
+        ...(flow.parent_id && { parent_workflow_id: flow.parent_id }),
         revision: flow.revision,
         route_id: flow.route_id,
         delivery_mode: flow.delivery_mode,
@@ -154,6 +173,7 @@ type Snapshot = NonNullable<ReturnType<typeof snapshot>>;
 export function context(state: Snapshot) {
     const { route_id, delivery_mode, accepted_stages, review_decision } = state;
     return {
+        ...(state.provider === 'local' && { [localContext]: true }),
         route_id,
         delivery_mode,
         ...(state.accepted_stage_ids ? { accepted_stage_ids: state.accepted_stage_ids } : { accepted_stages }),
@@ -171,6 +191,7 @@ export function progress(db: DatabaseSync, id: string, revision: number, check: 
         Date.now(),
         id,
     );
+    if (status === 'END' && state.provider === 'local') releaseLocalCatalog(db, id);
     return { ...state, revision, status };
 }
 
@@ -219,8 +240,8 @@ export function storeReceipt(
     ensure(validHandoff(h) && typeof h.task === 'string');
     const { decision, route } = checked;
     ensure(gaps === undefined || (typeof gaps === 'boolean' && decision === 'CHECK_GAPS' && h.task === 'DISCOVER'));
-    const handoffHash = digest(h),
-        receiptHash = digest(message);
+    const handoffHash = historyDigest(h),
+        receiptHash = historyDigest(message);
     const prior = db
         .prepare(
             `SELECT r.revision,r.handoff_sha256,r.receipt_sha256,s.position
@@ -259,7 +280,7 @@ export function storeReceipt(
         db.prepare('UPDATE investigations SET route_id=?,delivery_mode=?,composition=? WHERE id=?').run(
             route.route_id,
             route.delivery_mode,
-            JSON.stringify(composition(route.route_id, route.delivery_mode)),
+            JSON.stringify(composition(route.route_id, route.delivery_mode, current.provider)),
             id,
         );
         current = snapshot(db, id)!;
@@ -274,9 +295,9 @@ export function storeReceipt(
         const contract = taskContracts[contractForTask(h.task)!]!;
         if (current.status === 'RECOVER_ONLY') ensure(h.task === contract.recover);
         if (current.status === 'RECONCILE_ONLY') ensure(h.task === contract.reconcile);
-        if (contractForTask(h.task) === 'CONSULT')
+        if (contract.requiresPreparation)
             ensure(current.prepared_ref && isDeepStrictEqual(current.prepared_ref, h.payload.prepared_ref));
-        if (contractForTask(h.task) === 'REFINE_PROMPT' && decision === 'COMPLETE')
+        if (['REFINE_PROMPT', 'REFINE_LOCAL_PROMPT'].includes(contractForTask(h.task)!) && decision === 'COMPLETE')
             ensure(result.route_id === current.route_id);
     }
     ensure(
@@ -289,7 +310,7 @@ export function storeReceipt(
         'HISTORY_ORDER',
     );
     const prepared =
-        contractForTask(h.task) === 'REFINE_PROMPT' && decision === 'COMPLETE'
+        ['REFINE_PROMPT', 'REFINE_LOCAL_PROMPT'].includes(contractForTask(h.task)!) && decision === 'COMPLETE'
             ? JSON.stringify(result.prepared_ref)
             : null;
     const checkpoint =
