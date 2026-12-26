@@ -7,6 +7,8 @@ import { registry, prefetchFile } from '../tools/agent-registry.ts';
 export function copyAgentRuntime(root: string) {
     const files = new Set([
         'tools',
+        // The worker contract includes this pin even without the optional browser installation.
+        'tools/consultation-browser-package.json',
         'node_modules/yaml',
         '.github/agents/catalog.yaml',
         prefetchFile,
