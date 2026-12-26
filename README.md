@@ -831,7 +831,7 @@ Antes de retomar uma base SQLite anterior ao schema 6, siga a [migração local]
 
 O workspace oferece `agent-root` como entrada consultiva padrão, `agent-router` para triagem sem discovery, `source-discovery` para coleta focal de fontes externas (Jira atualmente), `prompt-engineer` para refinamento e publicação local validada antes de nova consulta e `notebooklm-consultant` para submissão/recuperação por referência (ID, SHA-256 e recibo de origem). O [catálogo](.github/agents/catalog.yaml) define as rotas; a raiz executa delegações planas e recebe recibos compactos. As regras globais ficam em [AGENTS.md](AGENTS.md); cada perfil define Pre-fetch essencial e condicional, com referências carregadas por papel/fase. A descoberta externa só integra a rota quando necessária. Consulte [papéis e roteamento](docs/agent-orchestration.md). O helper aguarda a resposta do NotebookLM com prazo limitado e reserva local. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Drafts, preparações, reservas e resultados ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
 
-As consultas usam Chrome com Playwright e perfil dedicado. A instalação e o login da consulta seguem o [guia de operação do navegador](docs/notebooklm-web-parity.md).
+As consultas web usam a dependência externa `notebooklm-browser-mcp-cli` com Chrome e perfil dedicado. A instalação é opcional para os demais fluxos. A instalação e o login da consulta seguem o [guia de operação do navegador](docs/notebooklm-web-parity.md).
 
 
 ## Liderança técnica com Copilot
