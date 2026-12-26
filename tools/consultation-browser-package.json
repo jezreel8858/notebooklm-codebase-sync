@@ -1,0 +1,20 @@
+{
+    "version": "0.1.0",
+    "apiVersion": 1,
+    "playwright": "1.66.0",
+    "files": {
+        "cli.js": "27a2eb1bce65702f8511a4b9b51b2495a301dfec2b5a502e6c8834a3eb894b2e",
+        "command.js": "51cec9985afb27e6f452d6007f1d6ce7f46433a12ad8d0d47c5e97c094b367d1",
+        "contracts.js": "494a503525b2df5ca659bb7cf93152a92238e7ed1ac8af77124f18c547520603",
+        "core.js": "c9b2b563d424da7cdde39f1ce66fbb87048810ce197404ce7dacff2385a949a0",
+        "dom.js": "d50a577a7ec5e0f2f86e4c6292fabb9a795f87b376b5a61cc2d49cd5504fc24b",
+        "groups.js": "ff55dcacd092bd53771d2f8c84bdb19ae229f6ae04ccdbd53a87d707ffdac4eb",
+        "index.js": "a920b2f8fa123ce779fbf945e8745ee97a550638695e89e643fe3d07d3beb7eb",
+        "mcp.js": "76fc4957a72136f9348a2f9bb88b1254bcbf73ebd9cc0c384a3455fb560707c7",
+        "readiness.js": "828c83802007c6a723c9c3cdb69a8b2c0e9eb3dfa78cf060124cd491eb90f3f1",
+        "runtime.js": "cdadb63ec554360856691ace48449dbbedc254bb8ff2ea933fc541d5a2c838e8",
+        "server.js": "86aca97d336fe26b8ac77076adad1b9192080183e1f3a4263a75f5fe86f02d3f",
+        "sources.js": "27af69fdcd934f0682995aeba35ba53601e448e92ea76bf19fbaa32046ddf3c8",
+        "ui.js": "8d0abf5b11ee31790b63304ef58b386cc46513f58e742f33e523442c515a2e4d"
+    }
+}
