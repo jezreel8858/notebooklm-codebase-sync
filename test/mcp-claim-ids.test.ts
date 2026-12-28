@@ -83,6 +83,18 @@ test('resolve literal passages in order without stitching quotes, replacing nega
     assert.match(markdown, /E1 · example@bbbbbbbb lib\/rate.ts L9/);
 });
 
+test('a grouped qualification can cite more than eight valid passages without weakening ID checks', () => {
+    const claims = Array.from({ length: 10 }, (_, i) => 'A' + (i + 1));
+    const source = claims.map((_, i) => 'Condition ' + i).join('\n');
+    const item = { tipo: 'nao_verificada', texto: 'Missing data.', refs: [], claims };
+    const result = semanticReview(output(intro, item), source, proofs);
+    assert.equal(result.semantic.complete, true);
+    assert.equal(result.markdown.match(/^> /gm)?.length, 10);
+    const invalid = semanticReview(output(intro, { ...item, claims: [...claims, 'A11'] }), source, proofs);
+    assert.deepEqual(invalid.semantic.pending, [{ row: 2, reason: 'QUOTE' }]);
+    assert.doesNotMatch(invalid.markdown, /Missing data/);
+});
+
 test('never grant claims from embedded text, old quotes, graph hits, Git IDs or another review', () => {
     const answer = 'Texto contendo A2 e E1.';
     const wrong = [undefined, [], ['A2'], ['A1', 'A2'], ['E1'], ['a1'], ['A01'], ['A1-A2'], [' A1'], ['__proto__']];

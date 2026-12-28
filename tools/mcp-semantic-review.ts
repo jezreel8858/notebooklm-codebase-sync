@@ -12,7 +12,9 @@ const legacyFinding = z.strictObject({
     refs: z.array(z.string().max(640)).max(32),
 });
 const finding = legacyFinding.omit({ original: true }).extend({
-    claims: z.array(z.string().max(32)).max(8).optional(),
+    // The prompt encourages short lists. Only IDs from this answer can
+    // resolve, and repeated IDs produce a single quote.
+    claims: z.array(z.string().max(32)).optional(),
 });
 const headings = {
     resposta: 'Resposta consolidada',
