@@ -52,6 +52,7 @@ test('manual CLI and diagnostic use MCP once, without granting history deletion 
     });
     fs.copyFileSync(path.join(projectRoot, 'package.json'), path.join(root, 'package.json'));
     const modules = path.join(root, 'node_modules');
+    fs.symlinkSync(path.join(projectRoot, 'node_modules', 'zod'), path.join(modules, 'zod'), 'junction');
     fs.symlinkSync(
         path.join(projectRoot, 'node_modules', '@modelcontextprotocol'),
         path.join(modules, '@modelcontextprotocol'),

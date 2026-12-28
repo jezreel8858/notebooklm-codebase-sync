@@ -40,6 +40,46 @@ $chromeNotebook = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.
 
 Entre na conta autorizada, abra o notebook de destino e use o menu **Sair** do Chrome dedicado. O fechamento da última janela pode deixar o processo ativo em segundo plano. Depois da saída, execute o `check` em headless para confirmar o acesso e o destino antes da consulta.
 
+## Revisão da resposta manual
+
+Depois de gravar a resposta manual do MCP, o helper confere as citações localmente. Ele usa os manifestos das publicações concluídas do notebook e as partes verificadas por SHA-256. A seleção e o conteúdo remoto não são certificados por esse vínculo local. O empacotamento continua `hybrid` e o grafo continua `compact`. As consultas preparadas mantêm seu fluxo e a decisão do desenvolvedor.
+
+O uso do MAI Code 2 requer autorização para enviar a pergunta, a resposta, os diagnósticos das coordenadas e trechos de código ao GitHub Copilot. Consome créditos. Configure uma conta autenticada com acesso ao modelo `mai-code-2`. O fluxo em duas etapas pode ser autorizado para um pedido manual novo.
+
+```sh
+npm run --silent consult -- smoke-01 --with-mai
+```
+
+Para conferir um pedido já respondido, use o subcomando de revisão. A primeira linha só confere as citações. A segunda também pede a consolidação ao agente. Ambas preservam a conversa e dispensam uma nova chamada ao NotebookLM.
+
+```sh
+npm run --silent consult -- review-mcp smoke-01
+npm run --silent consult -- review-mcp smoke-01 --with-mai
+```
+
+O [perfil de revisão](../tools/mcp-code-review.agent.md) é um agente customizado do SDK do Copilot. A sessão é isolada, sem ferramentas, instruções do workspace ou memória compartilhada. O helper confere agente, provedor, modelo e ferramentas antes do envio. O agente recebe apenas os dados da revisão e linhas lidas diretamente dos objetos Git depois de verificar origem, commit, árvore e tipo do arquivo. O processo exclui caminhos restritos e linhas mascaradas, aplica limites por intervalo e por chamada e registra omissões. Não envia os Markdown gerados, o grafo, os manifestos, as credenciais ou o histórico de transporte. O revisor só enxerga um recorte. A ausência de uma evidência nesse recorte pode explicar uma dúvida ou uma classificação incorreta.
+
+Os arquivos permanecem em `.pipeline-runtime/consultations/`.
+
+| Arquivo do pedido | Conteúdo |
+| --- | --- |
+| `<id>.question.json` | Vínculo da pergunta antes de consultar o MCP |
+| `<id>.citations.json` | Coordenadas por linha da resposta, motivos, contagens e hashes. Uma nova análise com resultados diferentes mantém a primeira e acrescenta o hash ao nome |
+| `<id>.review.started` | Reserva exclusiva anterior à única submissão paga, com hashes e intervalos Git |
+| `<id>.review.json` e `<id>.review.md` | Recibo, uso informado pelo SDK e consolidação separada da resposta original |
+
+`LOCATED` exige repositório, commit compatível, caminho, intervalo original coberto e símbolo indexado presente. `PARTIAL` indica uma localização com ressalvas. `AMBIGUOUS` conserva candidatos. `UNRESOLVED` indica dados insuficientes, caminho indisponível ou restrito. `INVALID` aponta conflito verificável como intervalo invertido. O detector reconhece referências textuais com linhas, como `lib/file.ts L10–L15`, `file.py:7` ou `linhas 4 a 8`. Ignora blocos de código e índices de citações da interface. Contagens de coordenadas não medem a correção de uma resposta.
+
+Sem publicação compatível, confira o escopo antes de prosseguir. Uma ausência de escopo, evidência Git insuficiente, resposta parcial, entrada excessiva ou configuração de modelo incompatível impede a submissão paga. O resultado original fica preservado. `REVIEW_REUSED` indica recuperação. Em `REVIEW_RESERVED`, preserve a reserva e confira o efeito da tentativa. `PRIOR_AUDIT_ONLY` identifica uma revisão anterior a uma mudança no diagnóstico local.
+
+### Lote congelado
+
+Para pedidos antigos sem vínculo prévio da pergunta, confira os hashes do pedido e da resposta no arquivo de controle do ensaio. Use `review-mcp <id> --scope <lote>` e acrescente `--with-mai` apenas se o envio estiver autorizado. O operador fornece `<lote>.scope.json` no mesmo diretório das consultas. Ele deve vir do controle local confiável do ensaio. A resposta nunca seleciona o escopo.
+
+- `notebookId` é o UUID do pedido. `root` é a raiz absoluta da geração que contém `repos/`.
+- `projects` contém um registro por projeto. Use `territory` e `generation` de `repos/.artifacts/<territory>/<generation>/`, `manifest` igual ao SHA-256 de `JSON.stringify(JSON.parse(conteudoManifesto))`, `clone` igual ao nome da pasta do clone gerenciado e `source` e `identity` iguais a `source` e `repo_identity` do manifesto.
+- Se houve cópias sanitizadas, informe `upload.directory` com o caminho absoluto e `upload.digests` com o mapa de nome de arquivo para SHA-256 de todas as partes enviadas. Diferenças são aceitas apenas no conteúdo de linhas de código numeradas. Essas linhas também são retiradas dos trechos Git.
+
 ## Diagnóstico e consulta manual por MCP
 
 Use o `NOTEBOOK_ID` configurado pelo operador. Para permitir outros destinos manuais, acrescente os UUIDs em `CONSULT_ALLOWED_NOTEBOOK_IDS`. O servidor recebe apenas o UUID autorizado da operação. O helper mantém o perfil dedicado, mesmo que existam variáveis globais `NOTEBOOKLM_BROWSER_HOME` ou `NOTEBOOKLM_BROWSER_IDS`. Destinos isolados ou reservados para evidências ficam fora do envio manual.

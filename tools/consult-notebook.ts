@@ -67,7 +67,11 @@ function sanitizeReportQuestion(text: string) {
 }
 
 /** Only the reserved execution path can send a question to the worker. */
-async function execute(input: () => unknown, prepared?: BrowserSettings): Promise<ConsultationResult> {
+async function execute(
+    input: () => unknown,
+    prepared?: BrowserSettings,
+    manual?: { directory: string; name: string },
+): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const controller = new AbortController();
     const abort = (): void => controller.abort();
@@ -86,6 +90,10 @@ async function execute(input: () => unknown, prepared?: BrowserSettings): Promis
             });
         }
         if (!prepared) {
+            if (manual) {
+                const { bindManualQuestion } = await import('./mcp-review.ts');
+                bindManualQuestion(manual.directory, manual.name, request);
+            }
             const result = await queryManualMcp(
                 request,
                 controller.signal,
@@ -127,7 +135,8 @@ async function main(): Promise<void> {
                 'Descoberta local: resolve-context <hash-fontes> com sinais JSON via stdin. Em REFINE_PROMPT durável acrescente --workflow-id <uuid> --handoff-id <id> ao lote, list-sources e descoberta.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
-                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only]',
+                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai]',
+                'Revisão sem consultar o notebook: consult -- review-mcp <pedido> [--scope <lote>] [--with-mai]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
@@ -143,6 +152,20 @@ async function main(): Promise<void> {
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
             ].join('\n'),
         );
+        return;
+    }
+    if (name === 'review-mcp') {
+        const [id, ...flags] = args;
+        const withMai = flags.at(-1) === '--with-mai';
+        if (withMai) flags.pop();
+        if (!id || (flags.length && !(flags.length === 2 && flags[0] === '--scope' && flags[1])))
+            throw Error('INVALID_FLAGS');
+        const { reviewArchived, reviewFailure } = await import('./mcp-review.ts');
+        const review = await reviewArchived(consultationsDirectory(projectRoot, false), id, {
+            withMai,
+            ...(flags[1] ? { scope: flags[1] } : {}),
+        }).catch(reviewFailure);
+        emit(review, (withMai ? ['REVIEWED', 'REVIEW_REUSED'] : ['CITATIONS_READY']).includes(review.status) ? 0 : 1);
         return;
     }
     if (name === 'suggest-notebook-policy') {
@@ -321,6 +344,8 @@ async function main(): Promise<void> {
         output(consultation.result, parsed.receiptOnly, consultation.preparation, consultation.review);
         return;
     }
+    const withMai = args.at(-1) === '--with-mai';
+    if (withMai) args.pop();
     const [flag] = args;
     if (
         !name ||
@@ -334,8 +359,17 @@ async function main(): Promise<void> {
     }
     const directory = consultationsDirectory(projectRoot);
     const result = await runConsultationOnce(directory, name, () =>
-        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024)),
+        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024), undefined, { directory, name }),
     );
+    if ('answer' in result && result.provider === 'mcp') {
+        const { reviewMcp, reviewFailure } = await import('./mcp-review.ts');
+        const review = await reviewMcp(directory, name, result, { withMai }).catch(reviewFailure);
+        emit(
+            { ...consultationOutput(result, flag === '--receipt-only'), review },
+            withMai && !['REVIEWED', 'REVIEW_REUSED'].includes(review?.status ?? '') ? 1 : 0,
+        );
+        return;
+    }
     output(result, flag === '--receipt-only');
 }
 

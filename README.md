@@ -220,6 +220,8 @@ NotebookLM continua padrão. A escolha do provedor consultivo não controla uplo
 
 ## Integração com o NotebookLM
 
+As consultas manuais por MCP conferem as citações no lote local vinculado. O operador pode autorizar a [revisão pelo MAI Code 2](docs/notebooklm-web-parity.md#revisão-da-resposta-manual) com `--with-mai`. Ela consome créditos do Copilot e usa trechos dos commits dos repositórios. A conferência local funciona sem essa autorização.
+
 A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
 
 Execute estes comandos na pasta do projeto. Eles funcionam em Bash, Git Bash, CMD e PowerShell, inclusive quando `.pipeline-tools/bin` não está no `PATH`:

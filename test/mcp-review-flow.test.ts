@@ -1,0 +1,118 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { generateArtifacts, generationMetadata } from '../src/application/generation/artifacts.ts';
+import { hashIdentity, sha256 } from '../src/shared/identity.ts';
+import { integrationFixture } from './helpers/integration-fixture.ts';
+import { citationIndex, pinnedScope } from '../tools/mcp-citation-scope.ts';
+import { reviewArchived, bindManualQuestion } from '../tools/mcp-review.ts';
+import { checkCitations } from '../tools/mcp-citations.ts';
+import { repositoryEvidence } from '../tools/mcp-repository-evidence.ts';
+import type { GitRead } from '../tools/lt-evidence-core.ts';
+
+test('hybrid + compact can audit a frozen manual response without calling either provider or unmasking a line', async (t) => {
+    const root = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'mcp-batch-')));
+    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+    const tree = 'b'.repeat(40),
+        commit = 'a'.repeat(40),
+        notebookId = 'b3140819-a6e9-46ab-abf7-93cc7c54e85f';
+    const file = 'lib/Engine.ts',
+        code = 'export class Engine {\n  run() {\n    return 42;\n  }\n}';
+    const { snapshot, selected } = integrationFixture({ [file]: code });
+    const identity = 'https://example.invalid/alpha.git';
+    Object.assign(snapshot.meta, {
+        commit,
+        tree,
+        snapshot_id: hashIdentity(['git-tree', tree]),
+        repo_identity: identity,
+    });
+    const task = {
+        sourceName: 'alpha',
+        profile: 'test',
+        moduleRoots: [],
+        enableCodegraph: true,
+        enableRepomix: true,
+        limits: { rmMaxBytes: 5000, rmMaxWords: 2000, dbMaxBytes: 5000, dbMaxWords: 2000 },
+    };
+    const meta = generationMetadata(snapshot, task, {}, {}, 'test');
+    const generation = meta.generation_id,
+        territory = 'd'.repeat(16);
+    const directory = path.join(root, 'repos', '.artifacts', territory, generation);
+    fs.mkdirSync(directory, { recursive: true });
+    const symbol = { name: 'run', qualified_name: 'Engine.run', file, line: 2, end_line: 4 };
+    const graph = { symbols: [symbol], relations: [], coverage: { enabled: true, symbols: 1, relations: 0 } };
+    const m = generateArtifacts({ task, directory, meta, snapshot, selected, graph });
+    assert.equal(m.generation_id, generation);
+    const upload = { directory: path.join(root, 'upload'), digests: {} as Record<string, string> };
+    fs.mkdirSync(upload.directory);
+    for (const a of m.artifacts) {
+        const body = fs.readFileSync(path.join(directory, a.localPath), 'utf8').replace('return 42', 'return XX');
+        fs.writeFileSync(path.join(upload.directory, a.localPath), body);
+        upload.digests[a.localPath] = sha256(body);
+    }
+    const clone = 'repo-example';
+    const scope = pinnedScope(
+        {
+            root,
+            notebookId,
+            projects: [{ source: 'alpha', identity, generation, territory, manifest: hashIdentity(m), clone }],
+            upload,
+        },
+        notebookId,
+    );
+    const idx = citationIndex(scope);
+    assert.equal(idx.withheld.size, 1);
+    const answer = '\u0060Engine.run\u0060 (alpha, commit aaaaaaa, lib/Engine.ts, L000002)';
+    const result = {
+        status: 'OK',
+        answer,
+        provider: 'mcp',
+        notebookId,
+        evidence: '{}',
+        conversationId: null,
+        truncated: false,
+    };
+    const write = (name: string, obj: object) => fs.writeFileSync(path.join(root, name + '.json'), JSON.stringify(obj));
+    const request = { notebookId, question: 'How?', timeoutSeconds: 300 };
+    write('batch.scope', scope);
+    write('sample', request);
+    write('sample.result', result);
+    bindManualQuestion(root, 'sample', request);
+    const options = { scope: 'batch', withMai: false };
+    const first = await reviewArchived(root, 'sample', options);
+    assert.equal(first.status, 'CITATIONS_READY');
+    assert.deepEqual(await reviewArchived(root, 'sample', options), first);
+    assert.equal(fs.existsSync(path.join(root, 'sample.review.started')), false);
+    assert.equal((await reviewArchived(root, 'sample', { ...options, withMai: true })).status, 'NO_GIT_EVIDENCE');
+    fs.writeFileSync(path.join(root, 'sample.review.started'), 'interrupted');
+    assert.equal((await reviewArchived(root, 'sample', { ...options, withMai: true })).status, 'REVIEW_RESERVED');
+    write('sample.result', { ...result, answer: 'modified' });
+    await assert.rejects(reviewArchived(root, 'sample', options), /BINDING_MISMATCH/);
+    write('partial', request);
+    write('partial.result', { ...result, truncated: true, status: 'PARCIAL' });
+    assert.equal((await reviewArchived(root, 'partial', { ...options, withMai: true })).status, 'INCOMPLETE_INPUT');
+    const checkout = path.join(root, 'repos', clone);
+    fs.mkdirSync(path.join(checkout, '.git'), { recursive: true });
+    const git: GitRead = (cwd, args) => {
+        assert.equal(cwd, checkout);
+        if (args.includes('--show-toplevel')) return Buffer.from(checkout);
+        if (args.includes('remote.origin.url')) return Buffer.from(identity);
+        if (args.includes(commit + '^{tree}')) return Buffer.from(tree);
+        if (args[0] === 'ls-tree' && args.at(-1) === file)
+            return Buffer.from('100644 blob ' + commit + '\t' + file + '\0');
+        if (args[0] === 'cat-file' && args[1] === 'blob') return Buffer.from(code.replace('run()', 'fromGit()'));
+        throw Error('unexpected command');
+    };
+    const checks = checkCitations(answer, idx.files);
+    assert.equal(checks.counts.LOCATED, 1);
+    const proof = repositoryEvidence(root, idx.repositories, checks.findings, idx.withheld, git);
+    assert.equal(proof.excerpts.length, 1);
+    assert.match(JSON.stringify(proof.excerpts), /fromGit/);
+    assert(!JSON.stringify(proof.excerpts).includes('return'));
+    const wrongOrigin = repositoryEvidence(root, idx.repositories, checks.findings, idx.withheld, () => null);
+    assert.equal(wrongOrigin.excerpts.length, 0);
+    fs.appendFileSync(path.join(upload.directory, m.artifacts[0]!.localPath), '!');
+    assert.throws(() => citationIndex(scope));
+});
