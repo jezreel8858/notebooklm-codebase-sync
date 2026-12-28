@@ -22,22 +22,29 @@ function* sentences(line: string) {
 
 // The input has already been sanitized. Concatenating text in order restores
 // it byte for byte. Offsets are zero-based UTF-16, end exclusive.
-export function identifyClaims(answer: string) {
+function identifyPassages(input: string, prefix: 'A' | 'R') {
     const passages: Passage[] = [];
     const index = new Map<string, Claim>();
     let offset = 0;
     let fence = '';
-    for (const [i, line] of answer.split(/(?<=\n)/).entries()) {
+    for (const [i, line] of input.split(/(?<=\n)/).entries()) {
         const row = i + 1;
         const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
         const boundary = marker && (!fence || (marker.startsWith(fence) && line.trim() === marker));
         if (boundary) fence = fence ? '' : marker;
-        const context = boundary || !line.trim() || (!fence && /^(?:#{1,6}\s|[-*_:| \t]+$)/.test(line.trim()));
+        // A question may itself be a heading. Fenced examples in a question
+        // remain visible without creating one obligation per line of code.
+        const context =
+            boundary ||
+            !line.trim() ||
+            (prefix === 'R'
+                ? fence || /^[-*_:| \t]+$/.test(line.trim())
+                : !fence && /^(?:#{1,6}\s|[-*_:| \t]+$)/.test(line.trim()));
         const parts = context || fence || line.trimStart().startsWith('|') ? [line] : sentences(line);
         for (const text of parts) {
             if (context) passages.push({ row, text });
             else {
-                const id = 'A' + (index.size + 1);
+                const id = prefix + (index.size + 1);
                 const start = offset + text.length - text.trimStart().length;
                 index.set(id, { id, row, start, end: offset + text.trimEnd().length });
                 passages.push({ id, row, text });
@@ -47,3 +54,6 @@ export function identifyClaims(answer: string) {
     }
     return { passages, index };
 }
+
+export const identifyClaims = (answer: string) => identifyPassages(answer, 'A');
+export const identifyRequirements = (question: string) => identifyPassages(question, 'R');

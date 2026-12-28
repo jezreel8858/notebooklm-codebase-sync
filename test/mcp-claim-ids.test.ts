@@ -63,7 +63,7 @@ test('the model and local reviewer use only the same sanitized answer with the i
     assert.doesNotMatch(prompt, /sample-token-abc/);
     assert.equal(input.answer.map((p: { text: string }) => p.text).join(''), answer);
     assert.equal(input.answer[1].id, 'A2');
-    const { markdown, semantic } = semanticReview(output(intro, error), answer, proofs);
+    const { markdown, semantic } = semanticReview(output(intro, error), answer, proofs, 4);
     assert.equal(semantic.answerSha256, sha256(answer));
     assert.equal(semantic.complete, true);
     assert.doesNotMatch(markdown, /sample-token-abc/);
@@ -81,6 +81,7 @@ test('resolve literal passages in order without stitching quotes, replacing nega
         ),
         answer,
         proofs,
+        4,
     );
     assert.equal(semantic.complete, true);
     assert.equal(semantic.counts.erro, 1);
@@ -94,10 +95,10 @@ test('a grouped qualification can cite more than eight valid passages without we
     const claims = Array.from({ length: 10 }, (_, i) => 'A' + (i + 1));
     const source = claims.map((_, i) => 'Condition ' + i).join('\n');
     const item = { tipo: 'nao_verificada', texto: 'Missing data.', refs: [], claims };
-    const result = semanticReview(output(intro, item), source, proofs);
+    const result = semanticReview(output(intro, item), source, proofs, 4);
     assert.equal(result.semantic.complete, true);
     assert.equal(result.markdown.match(/^> /gm)?.length, 10);
-    const invalid = semanticReview(output(intro, { ...item, claims: [...claims, 'A11'] }), source, proofs);
+    const invalid = semanticReview(output(intro, { ...item, claims: [...claims, 'A11'] }), source, proofs, 4);
     assert.deepEqual(invalid.semantic.pending, [{ row: 2, reason: 'QUOTE' }]);
     assert.doesNotMatch(invalid.markdown, /Missing data/);
 });
@@ -112,7 +113,7 @@ test('never grant claims from embedded text, old quotes, graph hits, Git IDs or 
         { ...error, refs: ['A1'] },
         { tipo: 'nao_verificada', texto: 'Incerto.', refs: [], claims: ['A8'] },
     );
-    const { semantic, markdown } = semanticReview(raw, answer, proofs);
+    const { semantic, markdown } = semanticReview(raw, answer, proofs, 4);
     assert.equal(semantic.complete, false);
     assert.equal(semantic.counts.erro, 0);
     assert.deepEqual(

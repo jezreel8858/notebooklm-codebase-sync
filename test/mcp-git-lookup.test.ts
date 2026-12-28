@@ -106,7 +106,7 @@ test('only delivered Git calls extend the initial IDs, and exact repeats reuse t
     for (let i = 0; i < 2; i++) assert.equal(JSON.parse(lookup.lookup(args)).blocks[0].id, 'E2');
     const proofs = [...initial, ...deliveredGit(lookup.receipt().decisions)];
     const raw = JSON.stringify({ tipo: 'resposta', texto: 'ok', refs: ['E2'] });
-    const { semantic, markdown } = semanticReview(raw, 'a', proofs);
+    const { semantic, markdown } = semanticReview(raw, 'a', proofs, 3);
     assert.match(markdown, /E2 · alpha@aaaaaaaa lib\/entry.ts L1–L3/);
     assert.equal(semantic.evidence?.length, 2);
     assert.equal(semantic.complete, true);

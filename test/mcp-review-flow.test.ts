@@ -135,7 +135,7 @@ test('hybrid + compact can audit a frozen manual response without calling either
     assert.equal((await reuse()).status, 'REVIEW_REUSED');
     write('sample.review', { ...v3, semantic: { ...v3.semantic, claims: [] } });
     await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
-    const v4 = semanticReview('invalid response', answer, []);
+    const v4 = semanticReview('invalid response', answer, [], 4);
     fs.writeFileSync(path.join(root, 'sample.review.started'), JSON.stringify({ ...reservation, semanticVersion: 4 }));
     write('sample.review', v3);
     await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
@@ -146,6 +146,14 @@ test('hybrid + compact can audit a frozen manual response without calling either
         semanticSha256: hashIdentity(v4.semantic),
     });
     assert.equal((await reuse()).status, 'REVIEW_REUSED');
+    const v5 = semanticReview('invalid response', answer, [], 5, request.question);
+    fs.writeFileSync(path.join(root, 'sample.review.started'), JSON.stringify({ ...reservation, semanticVersion: 5 }));
+    await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
+    const receipt = { ...saved, semanticVersion: 5, semantic: v5.semantic, semanticSha256: hashIdentity(v5.semantic) };
+    write('sample.review', receipt);
+    assert.equal((await reuse()).status, 'REVIEW_REUSED');
+    write('sample.review', { ...receipt, semantic: { ...v5.semantic, coverage: [] } });
+    await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
     write('sample.result', { ...result, answer: 'modified' });
     await assert.rejects(reviewArchived(root, 'sample', options), /BINDING_MISMATCH/);
     write('partial', request);

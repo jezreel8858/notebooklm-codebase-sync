@@ -8,7 +8,7 @@ import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process
 import { sha256 } from '../src/shared/identity.ts';
 import type { Excerpt } from './mcp-repository-evidence.ts';
 import { identifiedExcerpts } from './mcp-evidence-ids.ts';
-import { identifyClaims } from './mcp-claim-ids.ts';
+import { identifyClaims, identifyRequirements } from './mcp-claim-ids.ts';
 import { lookupName, lookupLimits, lookupParams, type GitLookup } from './mcp-git-lookup.ts';
 import {
     graphNames,
@@ -105,15 +105,18 @@ export function reviewInput(
     if (!excerpts.length || !question.trim() || !answer.trim()) throw Error('MISSING_EVIDENCE');
     const sanitize = createDiagnosticSanitizer();
     const sanitizedAnswer = sanitize(answer);
+    const sanitizedQuestion = sanitize(question);
+    const requirements = identifyRequirements(sanitizedQuestion);
+    if (!requirements.index.size) throw Error('MISSING_EVIDENCE');
     const prompt = JSON.stringify({
-        question: sanitize(question),
+        question: requirements.passages,
         answer: identifyClaims(sanitizedAnswer).passages,
         coordinates: notes.map(({ row, status, reasons }) => ({ row, status, reasons })),
         repositories: identifiedExcerpts(excerpts),
         omitted,
     });
     if (Buffer.byteLength(prompt) > 128 * 1024) throw Error('REVIEW_INPUT_LIMIT');
-    return { prompt, answer: sanitizedAnswer };
+    return { prompt, answer: sanitizedAnswer, question: sanitizedQuestion };
 }
 
 export async function runReviewer(

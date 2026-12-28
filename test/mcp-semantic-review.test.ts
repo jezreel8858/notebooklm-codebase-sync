@@ -19,7 +19,7 @@ const objection = {
 };
 const serialize = (...items: unknown[]) => items.map((x) => JSON.stringify(x)).join('\n');
 
-test('the MAI profile and the renderer distinguish corrections, additions and missing proof', () => {
+test('v4 replays distinguish corrections, additions and missing proof', () => {
     const agent = reviewerProfile();
     const raw = serialize(
         intro,
@@ -32,7 +32,7 @@ test('the MAI profile and the renderer distinguish corrections, additions and mi
             refs: [],
         },
     );
-    const { markdown, semantic } = semanticReview(raw, answer, [proof]);
+    const { markdown, semantic } = semanticReview(raw, answer, [proof], 4);
     assert.equal(semantic.complete, true);
     assert.deepEqual(semantic.counts, { resposta: 1, erro: 1, complemento: 1, nao_verificada: 1 });
     for (const label of Object.keys(semantic.counts)) assert.ok(agent.prompt.includes(label));
@@ -41,7 +41,6 @@ test('the MAI profile and the renderer distinguish corrections, additions and mi
     assert.match(markdown, /sample@aaaaaaaa lib\/Rate.ts L7–L8/);
     assert.match(markdown, /E2 · sample@aaaaaaaa lib\/Rate.ts L10/);
     assert.equal(semantic.version, 4);
-    for (const field of ['condicao', 'contradicao']) assert.ok(agent.prompt.includes('"' + field + '"'));
     assert.ok(markdown.includes('**Condição** — ' + objection.condicao));
     assert.ok(markdown.includes('**Contradição** — ' + objection.contradicao));
     assert.ok(markdown.includes('**Correção** — ' + objection.texto));
@@ -64,7 +63,7 @@ test('v4 withholds objections without a distinct common condition, conflict and 
         { condicao: objection.texto },
     ];
     const raw = serialize(intro, ...incomplete.map((fields) => ({ ...objection, ...fields })));
-    const { semantic, markdown } = semanticReview(raw, answer, [proof]);
+    const { semantic, markdown } = semanticReview(raw, answer, [proof], 4);
     assert.equal(semantic.raw, raw);
     assert.equal(semantic.complete, false);
     assert.deepEqual(semantic.counts, { resposta: 1, erro: 0, complemento: 0, nao_verificada: 0 });
@@ -86,7 +85,7 @@ test('v4 requires both ID types and reserves the contradiction fields for errors
         { ...objection, tipo: 'complemento' },
         { ...objection, tipo: 'nao_verificada' },
     );
-    const { semantic } = semanticReview(raw, answer, [proof]);
+    const { semantic } = semanticReview(raw, answer, [proof], 4);
     assert.deepEqual(
         semantic.pending.map((x) => x.reason),
         ['QUOTE', 'EVIDENCE', 'FORMAT', 'FORMAT', 'FORMAT', 'FORMAT', 'FORMAT'],
@@ -100,7 +99,7 @@ test('replay preserves v3 errors without applying the v4 rule or accepting a v4 
     assert.equal(old.semantic.complete, true);
     assert.equal(old.semantic.counts.erro, 1);
     assert.doesNotMatch(old.markdown, /Contradição/);
-    assert.equal(semanticReview(raw, answer, [proof]).semantic.counts.erro, 0);
+    assert.equal(semanticReview(raw, answer, [proof], 4).semantic.counts.erro, 0);
     assert.deepEqual(semanticReview(serialize(objection), answer, [proof], 3).semantic.pending, [
         { row: 1, reason: 'FORMAT' },
     ]);
@@ -129,11 +128,11 @@ test('legacy v2 rejects a fabricated quote, dropped negation or missing quote', 
 test('IDs must be issued in this review, even with a real coordinate or another valid ID alongside', () => {
     const bad = ['E3', 'E01', 'e1', 'E1-E2', ' E2', 'E1:7', 'aaaaaaa:Rate.ts:7-8', '__proto__'];
     const items = bad.map((ref) => ({ ...intro, tipo: 'erro', claims: ['A1'], refs: ['E1', ref] }));
-    const { semantic, markdown } = semanticReview(serialize(...items), answer + ' E3', [proof]);
+    const { semantic, markdown } = semanticReview(serialize(...items), answer + ' E3', [proof], 3);
     assert.equal(semantic.pending.length, bad.length);
     assert.ok(semantic.pending.every((x) => x.reason === 'EVIDENCE'));
     assert.doesNotMatch(markdown, /Rate.calculate/);
-    assert.equal(semanticReview(serialize(intro), answer, []).semantic.complete, false);
+    assert.equal(semanticReview(serialize(intro), answer, [], 3).semantic.complete, false);
 });
 
 test('delivery and replay split on omissions, cap spans and identify homonyms and duplicate Git blocks', () => {
@@ -170,7 +169,7 @@ test('delivery and replay split on omissions, cap spans and identify homonyms an
     );
     const proofs = [first, ...more].map(verifyExcerpt);
     const refs = ['E2', 'E3', 'E5', 'E7', 'E9', 'E10', 'E2'];
-    const { semantic, markdown } = semanticReview(serialize({ ...intro, refs }), answer, proofs);
+    const { semantic, markdown } = semanticReview(serialize({ ...intro, refs }), answer, proofs, 3);
     assert.deepEqual(semantic.evidence, [...evidenceIndex(proofs).byId.values()]);
     assert.equal(semantic.complete, true);
     assert.equal(markdown.match(/E2 ·/g)?.length, 1);
@@ -221,13 +220,13 @@ test('homonyms require an unambiguous path and only the supplied Git rows can br
 
 test('invalid output is preserved for inspection without presenting it as a verified paragraph', () => {
     const raw = '## Erros\n' + serialize({ ...intro, tipo: 'unknown' }) + '\nnot-json';
-    const { semantic, markdown } = semanticReview(raw, answer, [proof]);
+    const { semantic, markdown } = semanticReview(raw, answer, [proof], 4);
     assert.equal(semantic.raw, raw);
     assert.equal(semantic.pending.length, 3);
     assert.equal(semantic.complete, false);
     assert.doesNotMatch(markdown, /unknown|not-json/);
     assert.match(markdown, /Sem conclusão verificável/);
-    assert.equal(semanticReview('', answer, [proof]).semantic.complete, false);
+    assert.equal(semanticReview('', answer, [proof], 4).semantic.complete, false);
 });
 
 test('a gap is explicit and only the visible spans of a pending paragraph are shown', () => {

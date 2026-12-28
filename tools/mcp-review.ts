@@ -198,7 +198,7 @@ export async function reviewMcp(
     if (!response) throw Error('REVIEW_UNCONFIRMED');
     const proofs = [...receipt.git, ...deliveredGit(response.lookups?.decisions ?? [])];
     const { raw, ...usage } = response;
-    const { markdown, semantic } = semanticReview(raw, input.answer, proofs, semanticVersion);
+    const { markdown, semantic } = semanticReview(raw, input.answer, proofs, semanticVersion, input.question);
     const saved = {
         ...receipt,
         ...usage,

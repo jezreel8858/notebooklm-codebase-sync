@@ -3,9 +3,10 @@ import { sha256 } from '../src/shared/identity.ts';
 import type { verifyExcerpt } from './mcp-repository-evidence.ts';
 import { evidenceIndex } from './mcp-evidence-ids.ts';
 import { identifyClaims } from './mcp-claim-ids.ts';
+import { contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 4;
+export const semanticVersion = 5;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -19,7 +20,8 @@ const finding = legacyFinding.omit({ original: true }).extend({
 });
 // Optional at parsing time so incomplete objections have their own pending reason.
 const explanation = z.string().trim().max(5000).optional();
-const currentFinding = finding.extend({ condicao: explanation, contradicao: explanation });
+const contradictionFinding = finding.extend({ condicao: explanation, contradicao: explanation });
+const coverageFinding = finding.extend({ requisitos: requirementIds.optional() });
 const headings = {
     resposta: 'Resposta consolidada',
     erro: 'Erros',
@@ -75,10 +77,18 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 // Historical formats are only for offline replay. Never fall back to a
 // free-form quote or coordinate when an ID does not belong to this review.
-export function semanticReview(raw: string, answer: string, proofs: Proof[], version: 1 | 2 | 3 | 4 = semanticVersion) {
+export function semanticReview(
+    raw: string,
+    answer: string,
+    proofs: Proof[],
+    ...protocol: [version: 1 | 2 | 3 | 4] | [version: 5, question: string]
+) {
+    const [version, question] = protocol;
+    const requirements = version === 5 ? questionCoverage(question) : undefined;
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
     const claims = version >= 3 ? identifyClaims(answer).index : undefined;
-    const schema = version === 4 ? currentFinding : claims ? finding : legacyFinding;
+    const schema =
+        version === 5 ? coverageFinding : version === 4 ? contradictionFinding : claims ? finding : legacyFinding;
     function resolve(ref: string) {
         if (!index) return legacyReference(ref, proofs);
         const block = index.get(ref);
@@ -94,7 +104,10 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
         complemento: [],
         nao_verificada: [],
     };
-    const pending: { row: number; reason: 'FORMAT' | 'QUOTE' | 'EVIDENCE' | 'CONTRADICTION' }[] = [];
+    const pending: (
+        | { row: number; reason: 'FORMAT' | 'QUOTE' | 'EVIDENCE' | 'CONTRADICTION' | 'REQUIREMENT' }
+        | { requirement: string; reason: 'COVERAGE' }
+    )[] = [];
     const partial: string[] = [];
     for (const [i, line] of raw.split(/\r?\n/).entries()) {
         const row = i + 1;
@@ -104,6 +117,12 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
             value = JSON.parse(line);
         } catch {
             pending.push({ row, reason: 'FORMAT' });
+            continue;
+        }
+        const context = requirements && contextItem.safeParse(value);
+        if (requirements && context?.success) {
+            if (!requirements.link('contexto', context.data.requisitos, row))
+                pending.push({ row, reason: 'REQUIREMENT' });
             continue;
         }
         const item = schema.safeParse(value);
@@ -144,7 +163,7 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
                 partial.push(`**Parágrafo ${row} do MAI com evidência parcial**\n\n> ${oneLine(texto)}${evidence}`);
             continue;
         }
-        const { condicao: condition, contradicao: conflict }: z.infer<typeof currentFinding> = item.data;
+        const { condicao: condition, contradicao: conflict }: z.infer<typeof contradictionFinding> = item.data;
         let body = oneLine(texto);
         if (version === 4 && tipo === 'erro') {
             // Check structure and repetition only. The reviewer must establish
@@ -158,10 +177,20 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
             pending.push({ row, reason: 'FORMAT' });
             continue;
         }
+        const { requisitos: ids }: z.infer<typeof coverageFinding> = item.data;
+        if (requirements && (tipo === 'resposta' || ids)) {
+            if (!ids || (tipo !== 'resposta' && tipo !== 'nao_verificada') || !requirements.link(tipo, ids, row)) {
+                pending.push({ row, reason: 'REQUIREMENT' });
+                continue;
+            }
+            body += ' **[' + [...new Set(ids)].join(', ') + ']**';
+        }
         sections[tipo].push(quote + body + evidence);
     }
     const kinds = Object.keys(headings) as (keyof typeof headings)[];
     const counts = Object.fromEntries(kinds.map((key) => [key, sections[key].length]));
+    const mapping = requirements?.result();
+    for (const item of mapping?.pending ?? []) pending.push({ requirement: item.id, reason: 'COVERAGE' });
     const complete = sections.resposta.length > 0 && !pending.length;
     const parts = kinds.map((key) => {
         const body =
@@ -169,6 +198,7 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
             (key === 'resposta' ? 'Sem conclusão verificável.' : 'Nenhum item registrado.');
         return `## ${headings[key]}\n\n${body}`;
     });
+    if (mapping) parts.push(mapping.markdown);
     if (!complete)
         parts.push(
             '## Conferência pendente\n\nParecer parcial. Consulte o recibo antes de usar o resultado. Os itens pendentes não fazem parte das conclusões verificadas.',
@@ -184,6 +214,7 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
             version,
             ...(index ? { evidence: [...index.values()] } : {}),
             ...(claims ? { claims: [...claims.values()], answerSha256: sha256(answer) } : {}),
+            ...(mapping ? { coverage: mapping.coverage, questionSha256: sha256(question!) } : {}),
             complete,
             counts,
             pending,
