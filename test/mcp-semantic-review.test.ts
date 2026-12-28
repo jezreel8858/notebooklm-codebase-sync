@@ -10,13 +10,20 @@ const proof = { repository: 'sample', commit: 'a'.repeat(40), path: 'lib/Rate.ts
 const answer = 'A taxa é `fixa` por item.\nO prazo não foi verificado.';
 const intro = { tipo: 'resposta', texto: 'Rate.calculate aplica a taxa por pacote.', refs: ['E1'] };
 const correction = { ...intro, tipo: 'erro', original: 'A taxa é fixa por item.' };
+const objection = {
+    ...intro,
+    tipo: 'erro',
+    claims: ['A1'],
+    condicao: 'Um pacote com dois itens sujeitos à taxa.',
+    contradicao: 'A cobrança por item exigiria duas taxas. O cálculo aplica uma só ao pacote.',
+};
 const serialize = (...items: unknown[]) => items.map((x) => JSON.stringify(x)).join('\n');
 
 test('the MAI profile and the renderer distinguish corrections, additions and missing proof', () => {
     const agent = reviewerProfile();
     const raw = serialize(
         intro,
-        { ...intro, tipo: 'erro', claims: ['A1'] },
+        objection,
         { tipo: 'complemento', texto: 'Pacotes vazios são isentos.', refs: ['E2'] },
         {
             tipo: 'nao_verificada',
@@ -33,13 +40,70 @@ test('the MAI profile and the renderer distinguish corrections, additions and mi
     assert.match(markdown, /## Erros\n\n> \*\*A1 · linha 1\*\* — A taxa é `fixa` por item\./);
     assert.match(markdown, /sample@aaaaaaaa lib\/Rate.ts L7–L8/);
     assert.match(markdown, /E2 · sample@aaaaaaaa lib\/Rate.ts L10/);
-    assert.equal(semantic.version, 3);
+    assert.equal(semantic.version, 4);
+    for (const field of ['condicao', 'contradicao']) assert.ok(agent.prompt.includes('"' + field + '"'));
+    assert.ok(markdown.includes('**Condição** — ' + objection.condicao));
+    assert.ok(markdown.includes('**Contradição** — ' + objection.contradicao));
+    assert.ok(markdown.includes('**Correção** — ' + objection.texto));
     assert.equal(semantic.claims?.length, 2);
     assert.equal(semantic.evidence?.length, 2);
     assert.match(markdown, /## Informações complementares\n\nPacotes/);
     assert.match(markdown, /## Afirmações não verificadas e lacunas\n\n> \*\*A2 · linha 2\*\* — O prazo não/);
     assert.doesNotMatch(markdown, /alucinações/i);
     assert.equal(semantic.rawSha256, sha256(raw));
+});
+
+test('v4 withholds objections without a distinct common condition, conflict and correction', () => {
+    const incomplete = [
+        { condicao: undefined },
+        { contradicao: undefined },
+        { contradicao: '  \n ' },
+        { condicao: '' },
+        { contradicao: objection.condicao },
+        { contradicao: '`Rate.calculate`  aplica a taxa por pacote.' },
+        { condicao: objection.texto },
+    ];
+    const raw = serialize(intro, ...incomplete.map((fields) => ({ ...objection, ...fields })));
+    const { semantic, markdown } = semanticReview(raw, answer, [proof]);
+    assert.equal(semantic.raw, raw);
+    assert.equal(semantic.complete, false);
+    assert.deepEqual(semantic.counts, { resposta: 1, erro: 0, complemento: 0, nao_verificada: 0 });
+    assert.deepEqual(
+        semantic.pending,
+        incomplete.map((_, i) => ({ row: i + 2, reason: 'CONTRADICTION' })),
+    );
+    assert.doesNotMatch(markdown, /A1 ·|duas taxas|\*\*Correção/);
+});
+
+test('v4 requires both ID types and reserves the contradiction fields for errors', () => {
+    const raw = serialize(
+        intro,
+        { ...objection, claims: [] },
+        { ...objection, refs: [] },
+        { ...objection, texto: ' ' },
+        { ...objection, contradicao: 1 },
+        { ...intro, condicao: 'X' },
+        { ...objection, tipo: 'complemento' },
+        { ...objection, tipo: 'nao_verificada' },
+    );
+    const { semantic } = semanticReview(raw, answer, [proof]);
+    assert.deepEqual(
+        semantic.pending.map((x) => x.reason),
+        ['QUOTE', 'EVIDENCE', 'FORMAT', 'FORMAT', 'FORMAT', 'FORMAT', 'FORMAT'],
+    );
+    assert.deepEqual(semantic.counts, { resposta: 1, erro: 0, complemento: 0, nao_verificada: 0 });
+});
+
+test('replay preserves v3 errors without applying the v4 rule or accepting a v4 extension', () => {
+    const raw = serialize(intro, { ...intro, tipo: 'erro', claims: ['A1'] });
+    const old = semanticReview(raw, answer, [proof], 3);
+    assert.equal(old.semantic.complete, true);
+    assert.equal(old.semantic.counts.erro, 1);
+    assert.doesNotMatch(old.markdown, /Contradição/);
+    assert.equal(semanticReview(raw, answer, [proof]).semantic.counts.erro, 0);
+    assert.deepEqual(semanticReview(serialize(objection), answer, [proof], 3).semantic.pending, [
+        { row: 1, reason: 'FORMAT' },
+    ]);
 });
 
 test('legacy v2 rejects a fabricated quote, dropped negation or missing quote', () => {

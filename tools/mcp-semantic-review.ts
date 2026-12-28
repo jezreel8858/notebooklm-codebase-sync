@@ -5,6 +5,7 @@ import { evidenceIndex } from './mcp-evidence-ids.ts';
 import { identifyClaims } from './mcp-claim-ids.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
+export const semanticVersion = 4;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -16,6 +17,9 @@ const finding = legacyFinding.omit({ original: true }).extend({
     // resolve, and repeated IDs produce a single quote.
     claims: z.array(z.string().max(32)).optional(),
 });
+// Optional at parsing time so incomplete objections have their own pending reason.
+const explanation = z.string().trim().max(5000).optional();
+const currentFinding = finding.extend({ condicao: explanation, contradicao: explanation });
 const headings = {
     resposta: 'Resposta consolidada',
     erro: 'Erros',
@@ -71,10 +75,10 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 // Historical formats are only for offline replay. Never fall back to a
 // free-form quote or coordinate when an ID does not belong to this review.
-export function semanticReview(raw: string, answer: string, proofs: Proof[], version: 1 | 2 | 3 = 3) {
+export function semanticReview(raw: string, answer: string, proofs: Proof[], version: 1 | 2 | 3 | 4 = semanticVersion) {
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
-    const claims = version === 3 ? identifyClaims(answer).index : undefined;
-    const schema = claims ? finding : legacyFinding;
+    const claims = version >= 3 ? identifyClaims(answer).index : undefined;
+    const schema = version === 4 ? currentFinding : claims ? finding : legacyFinding;
     function resolve(ref: string) {
         if (!index) return legacyReference(ref, proofs);
         const block = index.get(ref);
@@ -90,7 +94,7 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
         complemento: [],
         nao_verificada: [],
     };
-    const pending: { row: number; reason: 'FORMAT' | 'QUOTE' | 'EVIDENCE' }[] = [];
+    const pending: { row: number; reason: 'FORMAT' | 'QUOTE' | 'EVIDENCE' | 'CONTRADICTION' }[] = [];
     const partial: string[] = [];
     for (const [i, line] of raw.split(/\r?\n/).entries()) {
         const row = i + 1;
@@ -140,7 +144,21 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
                 partial.push(`**Parágrafo ${row} do MAI com evidência parcial**\n\n> ${oneLine(texto)}${evidence}`);
             continue;
         }
-        sections[tipo].push(quote + oneLine(texto) + evidence);
+        const { condicao: condition, contradicao: conflict }: z.infer<typeof currentFinding> = item.data;
+        let body = oneLine(texto);
+        if (version === 4 && tipo === 'erro') {
+            // Check structure and repetition only. The reviewer must establish
+            // that the cited claim and Git evidence cannot both hold in this case.
+            if (!condition || !conflict || new Set([condition, conflict, texto].map(normalized)).size !== 3) {
+                pending.push({ row, reason: 'CONTRADICTION' });
+                continue;
+            }
+            body = `**Condição** — ${oneLine(condition)}\n\n**Contradição** — ${oneLine(conflict)}\n\n**Correção** — ${body}`;
+        } else if (condition !== undefined || conflict !== undefined) {
+            pending.push({ row, reason: 'FORMAT' });
+            continue;
+        }
+        sections[tipo].push(quote + body + evidence);
     }
     const kinds = Object.keys(headings) as (keyof typeof headings)[];
     const counts = Object.fromEntries(kinds.map((key) => [key, sections[key].length]));

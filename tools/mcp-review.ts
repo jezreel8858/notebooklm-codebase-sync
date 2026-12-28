@@ -9,7 +9,7 @@ import { citationIndex, pinnedScope, publishedScope, type ReviewScope } from './
 import { repositoryEvidence } from './mcp-repository-evidence.ts';
 import { deliveredGit, gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
 import { graphLimits, graphNames } from './mcp-graph-lookup.ts';
-import { semanticReview } from './mcp-semantic-review.ts';
+import { semanticReview, semanticVersion } from './mcp-semantic-review.ts';
 import { createGitReader } from './lt-evidence-core.ts';
 import { parseRequest, type ConsultationResult, type ConsultationRequest } from './consultation-client.ts';
 import {
@@ -172,7 +172,7 @@ export async function reviewMcp(
         ? gitLookup(scope.root, repositories, files, withheld, reader, evidence.verification)
         : undefined;
     const receipt = {
-        semanticVersion: 3 as const,
+        semanticVersion,
         auditSha256,
         inputSha256: sha256(input.prompt),
         omitted: evidence.omitted,
@@ -198,7 +198,7 @@ export async function reviewMcp(
     if (!response) throw Error('REVIEW_UNCONFIRMED');
     const proofs = [...receipt.git, ...deliveredGit(response.lookups?.decisions ?? [])];
     const { raw, ...usage } = response;
-    const { markdown, semantic } = semanticReview(raw, input.answer, proofs, receipt.semanticVersion);
+    const { markdown, semantic } = semanticReview(raw, input.answer, proofs, semanticVersion);
     const saved = {
         ...receipt,
         ...usage,

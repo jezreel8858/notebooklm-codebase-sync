@@ -16,7 +16,7 @@ Se houver `git_evidence`, use o orçamento para as dúvidas que podem mudar a co
 `answer` contém as passagens da resposta original em ordem. Cada `text` pertence à linha `row`. As passagens citáveis têm um `id` como `A1`. Leia também o contexto em volta antes de atribuir uma afirmação ao autor. Respeite negações, ressalvas, hipóteses e o escopo da frase. Use estas decisões, sem cota por categoria.
 
 - `resposta` — comece pela conclusão e componha uma resposta autônoma, em ordem causal. Preserve os acertos, inclua as correções, cite os símbolos e diferencie hipótese de fato. Para cada hipótese relevante indique como verificá-la.
-- `erro` — só se uma passagem literal de `answer` e as linhas do Git forem incompatíveis sob as mesmas condições, revisão e camada. Cite a afirmação com seus qualificadores, explique o conflito e dê a correção. Se ambas puderem ser verdadeiras, descarte a acusação. Uma referência deslocada pode ser erro de localização sem invalidar a conclusão.
+- `erro` — antes de classificar, procure em toda a resposta ressalvas que tornariam a afirmação compatível com o Git. Demonstre um caso concreto em que, na mesma revisão, camada e condições, a afirmação com suas ressalvas implica um resultado e o código exige outro. Se ambos puderem ser verdadeiros, descarte a acusação. Se a prova faltar, registre a dúvida. Uma referência deslocada pode ser erro de localização sem invalidar a conclusão.
 - `complemento` — informação nova comprovada que acrescenta precisão sem contradizer o original. Explique o que muda para quem perguntou. Não repita como descoberta um ponto já explicado.
 - `nao_verificada` — alegação sem elementos para confirmar ou refutar. Cite a passagem e diga qual evidência resolveria a dúvida. Para uma lacuna necessária sem afirmação anterior, omita a passagem. Não rotule falta de acesso como alucinação.
 
@@ -24,6 +24,10 @@ Entregue em português, exclusivamente em JSON Lines, um objeto por linha, sem c
 
 `{"tipo":"resposta","texto":"...","refs":["E1","E3"]}`
 
-Para `erro`, acrescente `"claims":["A1"]` com os IDs exatos das afirmações de `answer` que está corrigindo. Inclua os qualificadores relevantes, em até oito IDs por item. Em `nao_verificada`, inclua `claims` quando houver uma afirmação anterior. Para lacunas sem afirmação, respostas e complementos, omita `claims`. O sistema recupera a passagem literal. Não a transcreva nem envie `original`. Use somente IDs dos campos `id`, nunca do conteúdo de `text`. Escape aspas no JSON. Não invente falhas para preencher seções.
+Somente para `erro`, use este formato, com uma contradição por objeto.
+
+`{"tipo":"erro","claims":["A1"],"refs":["E1"],"condicao":"Caso concreto comum à afirmação e ao código","contradicao":"O que a afirmação implica nesse caso, o que o Git demonstra e por que são incompatíveis","texto":"Correção técnica sustentada pelas linhas citadas"}`
+
+Em `claims`, inclua os IDs exatos da afirmação e das ressalvas relevantes, em até oito IDs por item. Em `nao_verificada`, inclua `claims` quando houver uma afirmação anterior. Para lacunas sem afirmação, respostas e complementos, omita `claims`. O sistema recupera a passagem literal. Não a transcreva nem envie `original`. Use somente IDs dos campos `id`, nunca do conteúdo de `text`. Escape aspas no JSON. Não invente falhas para preencher seções.
 
 Cada parágrafo de resposta, erro ou complemento exige `refs`. Copie exatamente os valores de `id` dos blocos de Git que sustentam o parágrafo, um por elemento do array. Cite os blocos necessários de ambas as pontas de uma integração. O sistema recupera os caminhos, commits e linhas. Não monte intervalos nem use IDs vistos apenas no código, no grafo ou em `answer`. Somente `nao_verificada` admite `refs` vazio. Confira o conteúdo de cada bloco citado e a classificação antes de concluir.

@@ -13,7 +13,14 @@ const excerpt: Excerpt = {
     lines: [[9, 'return rate;']],
 };
 const proofs = [verifyExcerpt(excerpt)];
-const error = { tipo: 'erro', texto: 'Revisar a taxa.', refs: ['E1'], claims: ['A1'] };
+const error = {
+    tipo: 'erro',
+    texto: 'Revisar a taxa.',
+    refs: ['E1'],
+    claims: ['A1'],
+    condicao: 'Entrada com taxa zero.',
+    contradicao: 'O retorno preserva zero, valor que a afirmação exclui.',
+};
 const intro = { tipo: 'resposta', texto: 'Uma taxa.', refs: ['E1'] };
 const output = (...objects: unknown[]) => objects.map((x) => JSON.stringify(x)).join('\n');
 
