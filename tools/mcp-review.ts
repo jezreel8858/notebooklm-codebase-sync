@@ -7,6 +7,7 @@ import { isRecord } from '../src/shared/validation.ts';
 import { checkCitations } from './mcp-citations.ts';
 import { citationIndex, pinnedScope, publishedScope, type ReviewScope } from './mcp-citation-scope.ts';
 import { repositoryEvidence } from './mcp-repository-evidence.ts';
+import { gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
 import { createGitReader } from './lt-evidence-core.ts';
 import { parseRequest, type ConsultationResult, type ConsultationRequest } from './consultation-client.ts';
 import {
@@ -41,11 +42,12 @@ export function bindManualQuestion(directory: string, name: string, request: Con
     });
 }
 
+type ReviewOptions = { withMai?: boolean | 'git'; scope?: string };
 export async function reviewMcp(
     directory: string,
     name: string,
     result: ConsultationResult,
-    options: { withMai?: boolean; scope?: string } = {},
+    options: ReviewOptions = {},
 ) {
     if (!('answer' in result) || result.provider !== 'mcp' || !result.answer.trim()) return;
     validName(name);
@@ -119,8 +121,10 @@ export async function reviewMcp(
     if (!current && !options.scope) return { ...summary, status: 'ARCHIVE_REQUIRES_PIN' };
     if (result.truncated || result.status !== 'OK' || result.terminationUnconfirmed || audit.truncated)
         return { ...summary, status: 'INCOMPLETE_INPUT' };
-    const final = base + '.review.json';
-    const marker = base + '.review.started';
+    const onDemand = options.withMai === 'git';
+    const reviewBase = base + (onDemand ? '.git' : '');
+    const final = reviewBase + '.review.json';
+    const marker = reviewBase + '.review.started';
     if (fs.existsSync(final)) {
         const old = readLocalJson(final, 4 * 1024 * 1024);
         const reservation = readLocalJson(marker, 4 * 1024 * 1024);
@@ -129,6 +133,10 @@ export async function reviewMcp(
             !isRecord(reservation) ||
             old.auditSha256 !== reservation.auditSha256 ||
             old.inputSha256 !== reservation.inputSha256 ||
+            !Array.isArray(old.tools) ||
+            (onDemand
+                ? old.tools.length !== 1 || old.tools[0] !== lookupName || !isRecord(old.lookups) || !reservation.limits
+                : old.tools.length !== 0) ||
             typeof old.markdown !== 'string' ||
             sha256(old.markdown) !== old.markdownSha256
         )
@@ -136,38 +144,52 @@ export async function reviewMcp(
         return {
             ...summary,
             status: old.auditSha256 === auditSha256 ? 'REVIEW_REUSED' : 'PRIOR_AUDIT_ONLY',
-            review: name + '.review.json',
-            markdown: publishMarkdown(base, old.markdown),
+            review: path.basename(final),
+            markdown: publishMarkdown(reviewBase, old.markdown),
         };
     }
     if (fs.existsSync(marker)) return { ...summary, status: 'REVIEW_RESERVED' };
     const git = resolvePipelineExecutable('git', 'git', projectRoot);
     if (!git) return { ...summary, status: 'GIT_UNAVAILABLE' };
-    const evidence = repositoryEvidence(scope.root, repositories, audit.findings, withheld, createGitReader(git));
+    const reader = createGitReader(git);
+    const evidence = repositoryEvidence(scope.root, repositories, audit.findings, withheld, reader);
     if (!evidence.excerpts.length) return { ...summary, status: 'NO_GIT_EVIDENCE' };
     const { reviewInput, runReviewer } = await import('./mcp-code-review.ts');
     const input = reviewInput(request.question, answer, audit.findings, evidence.excerpts, evidence.omitted);
-    const receipt = { auditSha256, inputSha256: sha256(input), omitted: evidence.omitted, git: evidence.verification };
-    // Exclusive per request even across processes. A timeout or interruption
+    const lookup = onDemand ? gitLookup(scope.root, repositories, files, withheld, reader) : undefined;
+    const receipt = {
+        auditSha256,
+        inputSha256: sha256(input),
+        omitted: evidence.omitted,
+        git: evidence.verification,
+        ...(lookup ? { limits: lookupLimits } : {}),
+    };
+    // Exclusive per request and authorized mode even across processes. A timeout or interruption
     // after this point never authorizes a second paid request.
-    const response = await runReviewer(input, (profileSha256) => {
-        if (!publishLocalExclusive(marker, JSON.stringify({ ...receipt, profileSha256 })))
-            throw Error('REVIEW_RESERVED');
-    });
+    const response = await runReviewer(
+        input,
+        (profileSha256) => {
+            if (!publishLocalExclusive(marker, JSON.stringify({ ...receipt, profileSha256 })))
+                throw Error('REVIEW_RESERVED');
+        },
+        false,
+        lookup,
+    );
     if (!response) throw Error('REVIEW_UNCONFIRMED');
     const saved = { ...receipt, ...response, markdownSha256: sha256(response.markdown) };
     publishOrMatch(final, saved);
     return {
         ...summary,
         status: 'REVIEWED',
-        review: name + '.review.json',
-        markdown: publishMarkdown(base, response.markdown),
+        review: path.basename(final),
+        markdown: publishMarkdown(reviewBase, response.markdown),
         model: response.model,
         modelUsageVerified: response.modelUsageVerified,
+        ...(lookup ? { queries: lookup.receipt().decisions.length, gitBytes: lookup.receipt().bytes } : {}),
     };
 }
 
-export async function reviewArchived(directory: string, name: string, options: { withMai: boolean; scope?: string }) {
+export async function reviewArchived(directory: string, name: string, options: ReviewOptions) {
     validName(name);
     const result = readReservedConsultation(directory, name);
     if (!result) throw Error('MISSING_ARCHIVE');

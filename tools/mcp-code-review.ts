@@ -1,12 +1,13 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CopilotClient, RuntimeConnection, type CreateSessionOptions } from '@microsoft/copilot-sdk';
+import { CopilotClient, RuntimeConnection, defineTool, type CreateSessionOptions } from '@microsoft/copilot-sdk';
 import { parse } from 'yaml';
 import { z } from 'zod';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { sha256 } from '../src/shared/identity.ts';
 import type { Excerpt } from './mcp-repository-evidence.ts';
+import { lookupName, lookupLimits, lookupParams, type GitLookup } from './mcp-git-lookup.ts';
 
 export function reviewerProfile() {
     const file = fs
@@ -25,13 +26,36 @@ export function reviewerProfile() {
     return { ...meta, skills: [], modelPolicy: 'required' as const, prompt: header[2]!.trim() };
 }
 
-export function restrictedSession(workingDirectory: string, agent = reviewerProfile()): CreateSessionOptions {
+export function restrictedSession(
+    workingDirectory: string,
+    agent = reviewerProfile(),
+    git?: GitLookup,
+): CreateSessionOptions {
+    const definitions = git
+        ? [
+              defineTool(lookupName, {
+                  description: `Leia apenas o Git congelado por arquivo e linha ou texto literal. Até ${lookupLimits.queries} consultas de ${lookupLimits.lines} linhas, ${lookupLimits.bytes} bytes no total. Não há acesso ao sistema de arquivos.`,
+                  parameters: lookupParams,
+                  defer: 'never',
+                  skipPermission: true,
+                  handler: (args) => git.lookup(args),
+              }),
+          ]
+        : [];
     return {
         model: agent.model,
         workingDirectory,
         enableConfigDiscovery: false,
-        tools: { availableTools: [], excludedTools: ['builtin:*', 'mcp:*', 'custom:*'] },
-        agents: { selected: agent.name, definitions: [agent], includedBuiltinAgents: [] },
+        tools: {
+            definitions,
+            availableTools: git ? ['custom:' + lookupName] : [],
+            excludedTools: ['builtin:*', 'mcp:*', ...(git ? [] : ['custom:*'])],
+        },
+        agents: {
+            selected: agent.name,
+            definitions: [{ ...agent, tools: git ? [lookupName] : [] }],
+            includedBuiltinAgents: [],
+        },
         skills: { enabled: false },
         extensions: { enabled: false },
         instructions: { skipCustomInstructions: true },
@@ -64,7 +88,12 @@ export function reviewInput(
     return prompt;
 }
 
-export async function runReviewer(prompt: string, reserve: (profileHash: string) => void, checkOnly = false) {
+export async function runReviewer(
+    prompt: string,
+    reserve: (profileHash: string) => void,
+    checkOnly = false,
+    git?: GitLookup,
+) {
     const agent = reviewerProfile();
     const base = fs.realpathSync.native(os.tmpdir());
     const sandbox = fs.mkdtempSync(path.join(base, 'mcp-code-review-'));
@@ -79,7 +108,7 @@ export async function runReviewer(prompt: string, reserve: (profileHash: string)
         output: number | undefined;
         nanoAiu: number | undefined;
     }[] = [];
-    let toolsUsed = false;
+    let unexpectedTool = false;
     try {
         await client.start();
         const matches = (await client.listModels()).filter(
@@ -87,7 +116,7 @@ export async function runReviewer(prompt: string, reserve: (profileHash: string)
         );
         if (matches.length !== 1) throw Error('MODEL_UNAVAILABLE');
         const session = await client.createSession({
-            ...restrictedSession(sandbox, agent),
+            ...restrictedSession(sandbox, agent, git),
             events: {
                 onEvent: (e) => {
                     if (e.type === 'assistant.usage')
@@ -97,7 +126,11 @@ export async function runReviewer(prompt: string, reserve: (profileHash: string)
                             output: e.data.outputTokens,
                             nanoAiu: e.data.copilotUsage?.totalNanoAiu,
                         });
-                    if (e.type === 'tool.execution_start') toolsUsed = true;
+                    if (
+                        e.type === 'tool.execution_start' &&
+                        (!git || e.data.toolName !== lookupName || e.data.mcpServerName)
+                    )
+                        unexpectedTool = true;
                 },
             },
         });
@@ -109,20 +142,28 @@ export async function runReviewer(prompt: string, reserve: (profileHash: string)
                 selected?.name !== agent.name ||
                 model.modelId !== agent.model ||
                 model.providerId !== 'copilot' ||
-                tools?.length !== 0
+                !tools ||
+                (git
+                    ? tools.length !== 1 || tools[0]?.name !== lookupName || tools[0].mcpServerName
+                    : tools.length !== 0)
             )
                 throw Error('SESSION_NOT_RESTRICTED');
             if (checkOnly) return;
-            reserve(sha256(JSON.stringify(agent)));
+            reserve(sha256(JSON.stringify(git ? { agent, tool: lookupName, limits: lookupLimits } : agent)));
             const start = Date.now();
-            const response = await session.sendAndWait({ prompt }, 300000);
+            const response = await session.sendAndWait(
+                { prompt, ...(git ? { maxToolTurns: lookupLimits.queries + 1 } : {}) },
+                300000,
+            );
             const text = response?.data.content?.trim();
-            if (!text || toolsUsed || usage.some((x) => x.model !== agent.model)) throw Error('REVIEW_UNCONFIRMED');
+            if (!text || unexpectedTool || usage.some((x) => x.model !== agent.model))
+                throw Error('REVIEW_UNCONFIRMED');
             return {
                 agent: agent.name,
                 model: agent.model,
                 provider: model.providerId,
-                tools: [],
+                tools: tools.map((t) => t.name),
+                ...(git ? { lookups: git.receipt() } : {}),
                 usage,
                 elapsedMs: Date.now() - start,
                 modelUsageVerified: usage.length > 0,

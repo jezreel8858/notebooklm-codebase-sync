@@ -72,6 +72,7 @@ const files = [
     'tools/mcp-citation-scope.ts',
     'tools/mcp-citations.ts',
     'tools/mcp-repository-evidence.ts',
+    'tools/mcp-git-lookup.ts',
     'tools/mcp-review.ts',
     'tools/mcp-code-review.ts',
     'tools/mcp-code-review.agent.md',

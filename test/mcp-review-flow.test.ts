@@ -10,6 +10,7 @@ import { citationIndex, pinnedScope } from '../tools/mcp-citation-scope.ts';
 import { reviewArchived, bindManualQuestion } from '../tools/mcp-review.ts';
 import { checkCitations } from '../tools/mcp-citations.ts';
 import { repositoryEvidence } from '../tools/mcp-repository-evidence.ts';
+import { gitLookup } from '../tools/mcp-git-lookup.ts';
 import type { GitRead } from '../tools/lt-evidence-core.ts';
 
 test('hybrid + compact can audit a frozen manual response without calling either provider or unmasking a line', async (t) => {
@@ -88,6 +89,10 @@ test('hybrid + compact can audit a frozen manual response without calling either
     assert.equal((await reviewArchived(root, 'sample', { ...options, withMai: true })).status, 'NO_GIT_EVIDENCE');
     fs.writeFileSync(path.join(root, 'sample.review.started'), 'interrupted');
     assert.equal((await reviewArchived(root, 'sample', { ...options, withMai: true })).status, 'REVIEW_RESERVED');
+    const withGit = { ...options, withMai: 'git' as const };
+    assert.equal((await reviewArchived(root, 'sample', withGit)).status, 'NO_GIT_EVIDENCE');
+    fs.writeFileSync(path.join(root, 'sample.git.review.started'), 'interrupted');
+    assert.equal((await reviewArchived(root, 'sample', withGit)).status, 'REVIEW_RESERVED');
     write('sample.result', { ...result, answer: 'modified' });
     await assert.rejects(reviewArchived(root, 'sample', options), /BINDING_MISMATCH/);
     write('partial', request);
@@ -111,6 +116,12 @@ test('hybrid + compact can audit a frozen manual response without calling either
     assert.equal(proof.excerpts.length, 1);
     assert.match(JSON.stringify(proof.excerpts), /fromGit/);
     assert(!JSON.stringify(proof.excerpts).includes('return'));
+    const lookup = gitLookup(root, idx.repositories, idx.files, idx.withheld, git);
+    const actual = lookup.lookup({ file: 'Engine.ts', text: 'fromGit' });
+    assert.match(actual, /fromGit/);
+    assert.doesNotMatch(actual, /return|run\(\)|manifest|artifact|symbol/);
+    assert.equal(JSON.parse(lookup.lookup({ file, text: 'return' })).status, 'NO_MATCH');
+    assert.deepEqual(lookup.receipt().decisions[0]?.git, proof.verification[0]);
     const wrongOrigin = repositoryEvidence(root, idx.repositories, checks.findings, idx.withheld, () => null);
     assert.equal(wrongOrigin.excerpts.length, 0);
     fs.appendFileSync(path.join(upload.directory, m.artifacts[0]!.localPath), '!');

@@ -49,6 +49,34 @@ function readSource(dir: string, target: Location, git: GitRead) {
 }
 
 export type Excerpt = Location & { lines: [number, string][] };
+
+// Both passes must apply the same restrictions, including lines removed by
+// the operator. Search may only match text that may itself be disclosed.
+export function gitSources(root: string, pins: RepositoryPin[], withheld: Set<string>, git: GitRead) {
+    const clones = new Map<RepositoryPin, string | undefined>();
+    const sanitize = createDiagnosticSanitizer();
+    return (target: Location) => {
+        const pin = pins.find((p) => p.source === target.repository && p.commit === target.commit);
+        if (!pin) return;
+        if (!clones.has(pin)) clones.set(pin, checkedClone(root, pin, git));
+        const directory = clones.get(pin);
+        const rows = directory && readSource(directory, target, git);
+        if (!rows) return;
+        const visible = (n: number, line: string) =>
+            !withheld.has(JSON.stringify([target.repository, target.path, n])) &&
+            line.length <= 480 &&
+            sanitize(line) === line &&
+            !/(?:password|passwd|api[_-]?key|client[_-]?secret|access[_-]?token|secret|token|authorization)["']?\s*[:=]\s*["']?[^\s]{4,}|bearer\s+[\w.-]{12,}/i.test(
+                line,
+            );
+        return { rows, visible };
+    };
+}
+
+export function verifyExcerpt({ lines, repository, path, commit }: Excerpt) {
+    return { repository, commit, path, lines: lines.map((l) => l[0]), sha256: sha256(JSON.stringify(lines)) };
+}
+
 export function repositoryEvidence(
     root: string,
     pins: RepositoryPin[],
@@ -77,25 +105,21 @@ export function repositoryEvidence(
             sources.set(id, source);
         }
     }
-    const clones = new Map<string, string | undefined>();
+    const load = gitSources(root, pins, withheld, git);
     const excerpts: Excerpt[] = [];
-    const sanitize = createDiagnosticSanitizer();
     let bytes = 0;
     for (const { target, numbers } of sources.values()) {
         try {
-            const { repository, commit } = target;
-            const pin = pins.find((p) => p.source === repository && p.commit === commit);
-            if (!pin || excerpts.length >= 40) {
+            if (excerpts.length >= 40) {
                 omitted += numbers.size;
                 continue;
             }
-            if (!clones.has(repository)) clones.set(repository, checkedClone(root, pin, git));
-            const directory = clones.get(repository);
-            const rows = directory && readSource(directory, target, git);
-            if (!rows) {
+            const source = load(target);
+            if (!source) {
                 omitted += numbers.size;
                 continue;
             }
+            const { rows, visible } = source;
             // Check the nearest occurrence of an explicitly named symbol independently
             // of the model's line number. Keep the evidence small even for a common name.
             for (const f of findings) {
@@ -104,13 +128,13 @@ export function repositoryEvidence(
                     !word ||
                     word.length < 5 ||
                     ![f.target, ...(f.candidates ?? [])].some(
-                        (t) => t?.path === target.path && t.repository === repository,
+                        (t) => t?.path === target.path && t.repository === target.repository,
                     )
                 )
                     continue;
                 for (let offset = 0; offset <= 40; offset++) {
-                    const hit = [f.first - offset, f.first + offset].find((n) =>
-                        rows[n - 1]?.split(/[^\p{L}\d_$]+/u).includes(word),
+                    const hit = [f.first - offset, f.first + offset].find(
+                        (n) => rows[n - 1]?.split(/[^\p{L}\d_$]+/u).includes(word) && visible(n, rows[n - 1]!),
                     );
                     if (!hit) continue;
                     if (!numbers.has(hit)) for (let n = Math.max(1, hit - 2); n <= hit + 6; n++) numbers.add(n);
@@ -121,14 +145,7 @@ export function repositoryEvidence(
             for (const n of [...numbers].sort((a, b) => a - b)) {
                 const line = rows[n - 1];
                 if (line === undefined) continue;
-                if (
-                    withheld.has(JSON.stringify([repository, target.path, n])) ||
-                    line.length > 480 ||
-                    sanitize(line) !== line ||
-                    /(?:password|passwd|api[_-]?key|client[_-]?secret|access[_-]?token|secret|token|authorization)["']?\s*[:=]\s*["']?[^\s]{4,}|bearer\s+[\w.-]{12,}/i.test(
-                        line,
-                    )
-                ) {
+                if (!visible(n, line)) {
                     omitted++;
                     continue;
                 }
@@ -148,10 +165,6 @@ export function repositoryEvidence(
     return {
         excerpts,
         omitted,
-        verification: excerpts.map(({ lines, ...target }) => ({
-            ...target,
-            lines: lines.map((l) => l[0]),
-            sha256: sha256(JSON.stringify(lines)),
-        })),
+        verification: excerpts.map(verifyExcerpt),
     };
 }

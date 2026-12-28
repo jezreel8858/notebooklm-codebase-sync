@@ -125,6 +125,16 @@ async function execute(
     }
 }
 
+function reviewMode(args: string[]) {
+    if (args.at(-1) === '--with-mai-git') {
+        args.pop();
+        return 'git' as const;
+    }
+    if (args.at(-1) !== '--with-mai') return false;
+    args.pop();
+    return true;
+}
+
 async function main(): Promise<void> {
     const [name, ...args] = process.argv.slice(2);
     if (name === '--help' && !args.length) {
@@ -135,8 +145,8 @@ async function main(): Promise<void> {
                 'Descoberta local: resolve-context <hash-fontes> com sinais JSON via stdin. Em REFINE_PROMPT durável acrescente --workflow-id <uuid> --handoff-id <id> ao lote, list-sources e descoberta.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
-                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai]',
-                'Revisão sem consultar o notebook: consult -- review-mcp <pedido> [--scope <lote>] [--with-mai]',
+                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai|--with-mai-git]',
+                'Revisão sem consultar o notebook: consult -- review-mcp <pedido> [--scope <lote>] [--with-mai|--with-mai-git]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
@@ -156,8 +166,7 @@ async function main(): Promise<void> {
     }
     if (name === 'review-mcp') {
         const [id, ...flags] = args;
-        const withMai = flags.at(-1) === '--with-mai';
-        if (withMai) flags.pop();
+        const withMai = reviewMode(flags);
         if (!id || (flags.length && !(flags.length === 2 && flags[0] === '--scope' && flags[1])))
             throw Error('INVALID_FLAGS');
         const { reviewArchived, reviewFailure } = await import('./mcp-review.ts');
@@ -344,8 +353,7 @@ async function main(): Promise<void> {
         output(consultation.result, parsed.receiptOnly, consultation.preparation, consultation.review);
         return;
     }
-    const withMai = args.at(-1) === '--with-mai';
-    if (withMai) args.pop();
+    const withMai = reviewMode(args);
     const [flag] = args;
     if (
         !name ||

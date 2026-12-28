@@ -57,7 +57,20 @@ npm run --silent consult -- review-mcp smoke-01
 npm run --silent consult -- review-mcp smoke-01 --with-mai
 ```
 
-O [perfil de revisão](../tools/mcp-code-review.agent.md) é um agente customizado do SDK do Copilot. A sessão é isolada, sem ferramentas, instruções do workspace ou memória compartilhada. O helper confere agente, provedor, modelo e ferramentas antes do envio. O agente recebe apenas os dados da revisão e linhas lidas diretamente dos objetos Git depois de verificar origem, commit, árvore e tipo do arquivo. O processo exclui caminhos restritos e linhas mascaradas, aplica limites por intervalo e por chamada e registra omissões. Não envia os Markdown gerados, o grafo, os manifestos, as credenciais ou o histórico de transporte. O revisor só enxerga um recorte. A ausência de uma evidência nesse recorte pode explicar uma dúvida ou uma classificação incorreta.
+O [perfil de revisão](../tools/mcp-code-review.agent.md) é um agente customizado do SDK do Copilot. A sessão é isolada, sem instruções do workspace ou memória compartilhada. O helper confere agente, provedor, modelo e ferramentas antes do envio. O agente recebe apenas os dados da revisão e linhas lidas diretamente dos objetos Git depois de verificar origem, commit, árvore e tipo do arquivo. O processo exclui caminhos restritos e linhas mascaradas. Os Markdown gerados, o grafo, os manifestos, as credenciais e o histórico de transporte ficam fora da revisão. A ausência de evidência em um recorte pode explicar uma dúvida ou uma classificação incorreta.
+
+### Revisão com consultas ao Git
+
+O modo `--with-mai` mantém a sessão sem ferramentas. Se a autorização incluir leituras adicionais pelo modelo, escolha `--with-mai-git` no lugar dele. Para uma resposta arquivada, execute apenas a primeira linha. A segunda é um exemplo para uma consulta manual nova.
+
+```sh
+npm run --silent consult -- review-mcp smoke-01 --with-mai-git
+npm run --silent consult -- smoke-02 --with-mai-git
+```
+
+O modelo dispõe somente de [git_evidence](../tools/mcp-git-lookup.ts). Ele pode indicar um arquivo pelo caminho relativo ou nome, uma linha ou trecho literal e o repositório para distinguir homônimos. Só são elegíveis os caminhos de código e configuração autorizados no lote. O helper resolve as coordenadas, lê os objetos dos commits congelados e conserva os números de linha originais. Não há terminal, busca remota, leitura da árvore de trabalho nem escolha de revisão pelo modelo. Os clones locais podem estar offline.
+
+Cada revisão admite até oito consultas adicionais, com até 40 linhas por consulta e 24 KiB de resultados com código no conjunto. Tentativas inválidas, ambíguas ou repetidas também gastam uma consulta. A sessão limita os turnos do modelo a nove, incluindo a resposta. O consumo de créditos varia com os turnos e o volume processado. A primeira submissão em cada modo é independente e paga. Repetir o mesmo modo recupera a revisão gravada ou indica a reserva pendente. Trocar de modo autoriza uma nova submissão.
 
 Os arquivos permanecem em `.pipeline-runtime/consultations/`.
 
@@ -65,8 +78,9 @@ Os arquivos permanecem em `.pipeline-runtime/consultations/`.
 | --- | --- |
 | `<id>.question.json` | Vínculo da pergunta antes de consultar o MCP |
 | `<id>.citations.json` | Coordenadas por linha da resposta, motivos, contagens e hashes. Uma nova análise com resultados diferentes mantém a primeira e acrescenta o hash ao nome |
-| `<id>.review.started` | Reserva exclusiva anterior à única submissão paga, com hashes e intervalos Git |
+| `<id>.review.started` | Reserva exclusiva da revisão com trechos iniciais, com hashes e intervalos Git |
 | `<id>.review.json` e `<id>.review.md` | Recibo, uso informado pelo SDK e consolidação separada da resposta original |
+| `<id>.git.review.started`, `<id>.git.review.json` e `<id>.git.review.md` | Reserva, recibo e parecer do modo com consultas. O recibo inclui limites, decisões, bytes, coordenadas e hashes das leituras adicionais |
 
 `LOCATED` exige repositório, commit compatível, caminho, intervalo original coberto e símbolo indexado presente. `PARTIAL` indica uma localização com ressalvas. `AMBIGUOUS` conserva candidatos. `UNRESOLVED` indica dados insuficientes, caminho indisponível ou restrito. `INVALID` aponta conflito verificável como intervalo invertido. O detector reconhece referências textuais com linhas, como `lib/file.ts L10–L15`, `file.py:7` ou `linhas 4 a 8`. Ignora blocos de código e índices de citações da interface. Contagens de coordenadas não medem a correção de uma resposta.
 
@@ -74,7 +88,7 @@ Sem publicação compatível, confira o escopo antes de prosseguir. Uma ausênci
 
 ### Lote congelado
 
-Para pedidos antigos sem vínculo prévio da pergunta, confira os hashes do pedido e da resposta no arquivo de controle do ensaio. Use `review-mcp <id> --scope <lote>` e acrescente `--with-mai` apenas se o envio estiver autorizado. O operador fornece `<lote>.scope.json` no mesmo diretório das consultas. Ele deve vir do controle local confiável do ensaio. A resposta nunca seleciona o escopo.
+Para pedidos antigos sem vínculo prévio da pergunta, confira os hashes do pedido e da resposta no arquivo de controle do ensaio. Use `review-mcp <id> --scope <lote>` e acrescente `--with-mai` ou `--with-mai-git` conforme o envio autorizado. O operador fornece `<lote>.scope.json` no mesmo diretório das consultas. Ele deve vir do controle local confiável do ensaio. A resposta nunca seleciona o escopo.
 
 - `notebookId` é o UUID do pedido. `root` é a raiz absoluta da geração que contém `repos/`.
 - `projects` contém um registro por projeto. Use `territory` e `generation` de `repos/.artifacts/<territory>/<generation>/`, `manifest` igual ao SHA-256 de `JSON.stringify(JSON.parse(conteudoManifesto))`, `clone` igual ao nome da pasta do clone gerenciado e `source` e `identity` iguais a `source` e `repo_identity` do manifesto.
