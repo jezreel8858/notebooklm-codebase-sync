@@ -85,94 +85,178 @@ export function verifyExcerpt({ lines, repository, path, commit }: Excerpt) {
     return { repository, commit, path, lines: lines.map((l) => l[0]), sha256: sha256(JSON.stringify(lines)) };
 }
 
+type Anchor = Pick<Finding, 'first' | 'last' | 'symbol'> & { priority: number };
+type Candidate = { target: Location; anchors: Map<string, Anchor> };
+const keyOf = ({ repository, commit, path }: Location) => JSON.stringify([repository, commit, path]);
+const order = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const ownerPath = (t: Location) => '/' + t.path.replace(/\.[^./]+$/, '');
+const maxSources = 40;
+const maxBytes = 48000;
+
+function candidatesFor(findings: Finding[], catalog: Location[]) {
+    const sources = new Map<string, Candidate>();
+    const hints = new Map<string, Finding>();
+    function add(target: Location, f: Finding, priority: number) {
+        const { repository, commit, path } = target;
+        const key = keyOf(target);
+        const entry = sources.get(key) ?? { target: { repository, commit, path }, anchors: new Map<string, Anchor>() };
+        const { first, last, symbol } = f;
+        const id = JSON.stringify([first, last, symbol]);
+        if ((entry.anchors.get(id)?.priority ?? Infinity) > priority)
+            entry.anchors.set(id, { first, last, symbol, priority });
+        sources.set(key, entry);
+    }
+    for (const f of findings) {
+        if (
+            !Number.isSafeInteger(f.first) ||
+            !Number.isSafeInteger(f.last) ||
+            f.first < 1 ||
+            f.last < f.first ||
+            f.last - f.first >= 500
+        )
+            continue;
+        if (f.target && (f.status === 'LOCATED' || f.status === 'PARTIAL')) add(f.target, f, 0);
+        else if (f.status === 'AMBIGUOUS') for (const target of f.candidates ?? []) add(target, f, 1);
+        else if (
+            f.status === 'UNRESOLVED' &&
+            f.reasons.includes('MISSING_FILE') &&
+            !f.file &&
+            f.symbol &&
+            /^[\p{L}_$][\p{L}\d_$]*(?:\.[\p{L}_$][\p{L}\d_$]*)+$/u.test(f.symbol) &&
+            (!f.commit || /^[a-f0-9]{7,64}$/.test(f.commit)) &&
+            f.last - f.first < 40
+        )
+            hints.set(JSON.stringify([f.repository, f.commit, f.symbol, f.first, f.last]), f);
+    }
+    // Unbound coordinates are search hints only. Limit them to cited files or a
+    // unique qualified owner within the permitted catalog. Never use indexed text.
+    const rank = () =>
+        [...sources]
+            .map(([key, entry]) => ({
+                key,
+                ...entry,
+                rank: Math.min(...[...entry.anchors.values()].map((a) => a.priority)),
+            }))
+            .sort((a, b) => a.rank - b.rank || order(a.key, b.key));
+    const cited = rank()
+        .slice(0, maxSources)
+        .map((s) => s.target);
+    for (const f of hints.values()) {
+        const parts = f.symbol!.split('.');
+        parts.pop();
+        const owner = parts.join('/');
+        const compatible = (t: Location) =>
+            (!f.repository || t.repository === f.repository) && (!f.commit || t.commit.startsWith(f.commit));
+        for (const t of cited) if (compatible(t)) add(t, f, 2);
+        if (cited.length >= maxSources) continue;
+        const matches = catalog.filter((t) => compatible(t) && ownerPath(t).endsWith('/' + owner));
+        if (matches.length === 1) add(matches[0]!, f, 2);
+    }
+    return rank();
+}
+
+// Spend the budget first on anchors across files, then on wider intervals and
+// neighbouring lines. A missing or masked line never contributes to ranking.
+function rankedLines(candidate: Candidate, source: { rows: string[]; visible: (n: number, line: string) => boolean }) {
+    const { rows, visible } = source;
+    const weights = new Map<number, number>();
+    const safe = new Map<number, boolean>();
+    const allowed = (n: number) => {
+        if (n < 1 || n > rows.length) return false;
+        if (!safe.has(n)) safe.set(n, visible(n, rows[n - 1]!));
+        return safe.get(n)!;
+    };
+    const mark = (n: number, weight: number) => {
+        if (n >= 1 && n <= rows.length) weights.set(n, Math.min(weight, weights.get(n) ?? Infinity));
+    };
+    const words = (n: number) => (allowed(n) ? rows[n - 1]!.split(/[^\p{L}\d_$]+/u) : []);
+    for (const { first, last, symbol, priority } of candidate.anchors.values()) {
+        const parts = symbol?.split('.') ?? [];
+        const word = parts.at(-1);
+        if (priority === 2) {
+            const owner = parts.at(-2)!;
+            const ownerFile = ownerPath(candidate.target).endsWith('/' + parts.slice(0, -1).join('/'));
+            for (let n = first; n <= last; n++) {
+                const tokens = words(n);
+                if (!tokens.some((token, i) => token === word && (ownerFile || tokens[i - 1] === owner))) continue;
+                for (let i = n - 3; i <= n + 3; i++) mark(i, i === n ? 1 : 4);
+            }
+            continue;
+        }
+        for (let n = first - 3; n <= last + 3; n++) {
+            const distance = Math.min(n - first, last - n);
+            mark(n, distance < 0 ? 5 : distance === 0 ? priority : distance < 22 ? 2 : 3);
+        }
+        if (!word || word.length < 5) continue;
+        for (let offset = 0; offset <= 40; offset++) {
+            const hit = [first - offset, first + offset].find((n) => words(n).includes(word));
+            if (hit === undefined) continue;
+            for (let i = hit - 2; i <= hit + 6; i++) mark(i, i === hit ? 1 : 4);
+            break;
+        }
+    }
+    const lines = [...weights]
+        .filter(([n]) => allowed(n))
+        .sort(([a, x], [b, y]) => x - y || a - b)
+        .map(([n, rank]) => ({ n, rank, text: rows[n - 1]! }));
+    return { lines, omitted: weights.size - lines.length };
+}
+
 export function repositoryEvidence(
     root: string,
     pins: RepositoryPin[],
     findings: Finding[],
     withheld: Set<string>,
     git: GitRead,
+    catalog: Location[] = [],
 ) {
-    const sources = new Map<string, { target: Location; numbers: Set<number> }>();
-    let omitted = 0;
-    for (const f of findings) {
-        const candidates =
-            f.status === 'AMBIGUOUS'
-                ? f.candidates
-                : f.target && ['PARTIAL', 'LOCATED'].includes(f.status)
-                  ? [f.target]
-                  : undefined;
-        for (const target of candidates ?? []) {
-            const id = JSON.stringify(target);
-            const source = sources.get(id) ?? { target, numbers: new Set<number>() };
-            // Three neighbouring lines help spot a shifted anchor. Keep long
-            // ranges bounded, start at both ends, preserve original line numbers.
-            for (let n = Math.max(1, f.first - 3); n <= f.last + 3; n++) {
-                if (n < f.first + 22 || n > f.last - 22) source.numbers.add(n);
-                else omitted++;
-            }
-            sources.set(id, source);
-        }
-    }
     const load = gitSources(root, pins, withheld, git);
-    const excerpts: Excerpt[] = [];
-    let bytes = 0;
-    for (const { target, numbers } of sources.values()) {
+    const candidates = candidatesFor(findings, catalog);
+    const queues: {
+        target: Location;
+        lines: ReturnType<typeof rankedLines>['lines'];
+        index: number;
+        selected: Excerpt['lines'];
+    }[] = [];
+    let omitted = 0;
+    for (const candidate of candidates.slice(0, maxSources)) {
+        const { target } = candidate;
         try {
-            if (excerpts.length >= 40) {
-                omitted += numbers.size;
-                continue;
-            }
             const source = load(target);
-            if (!source) {
-                omitted += numbers.size;
+            if (source) {
+                const result = rankedLines(candidate, source);
+                omitted += result.omitted;
+                queues.push({ target, lines: result.lines, index: 0, selected: [] });
                 continue;
             }
-            const { rows, visible } = source;
-            // Check the nearest occurrence of an explicitly named symbol independently
-            // of the model's line number. Keep the evidence small even for a common name.
-            for (const f of findings) {
-                const word = f.symbol?.split('.').at(-1);
-                if (
-                    !word ||
-                    word.length < 5 ||
-                    ![f.target, ...(f.candidates ?? [])].some(
-                        (t) => t?.path === target.path && t.repository === target.repository,
-                    )
-                )
-                    continue;
-                for (let offset = 0; offset <= 40; offset++) {
-                    const hit = [f.first - offset, f.first + offset].find(
-                        (n) => rows[n - 1]?.split(/[^\p{L}\d_$]+/u).includes(word) && visible(n, rows[n - 1]!),
-                    );
-                    if (!hit) continue;
-                    if (!numbers.has(hit)) for (let n = Math.max(1, hit - 2); n <= hit + 6; n++) numbers.add(n);
-                    break;
-                }
-            }
-            const lines: Excerpt['lines'] = [];
-            for (const n of [...numbers].sort((a, b) => a - b)) {
-                const line = rows[n - 1];
-                if (line === undefined) continue;
-                if (!visible(n, line)) {
-                    omitted++;
-                    continue;
-                }
-                const size = Buffer.byteLength(line) + 12;
-                if (bytes + size > 48000) {
-                    omitted++;
-                    continue;
-                }
-                bytes += size;
-                lines.push([n, line]);
-            }
-            if (lines.length) excerpts.push({ ...target, lines });
         } catch {
-            omitted += numbers.size;
+            // Treat unavailable Git snapshots as missing evidence.
         }
+        omitted += candidate.anchors.size;
     }
-    return {
-        excerpts,
-        omitted,
-        verification: excerpts.map(verifyExcerpt),
-    };
+    for (const candidate of candidates.slice(maxSources)) omitted += candidate.anchors.size;
+    let bytes = 0;
+    for (let rank = 0; rank <= 5; rank++) {
+        let progress: boolean;
+        do {
+            progress = false;
+            for (const queue of queues) {
+                const line = queue.lines[queue.index];
+                if (!line || line.rank !== rank) continue;
+                queue.index++;
+                progress = true;
+                const cost = Buffer.byteLength(line.text) + 12;
+                if (bytes + cost > maxBytes) {
+                    omitted++;
+                    continue;
+                }
+                bytes += cost;
+                queue.selected.push([line.n, line.text]);
+            }
+        } while (progress);
+    }
+    const excerpts = queues
+        .filter((q) => q.selected.length)
+        .map(({ target, selected }) => ({ ...target, lines: selected.sort(([a], [b]) => a - b) }));
+    return { excerpts, omitted, verification: excerpts.map(verifyExcerpt) };
 }

@@ -59,6 +59,10 @@ npm run --silent consult -- review-mcp smoke-01 --with-mai
 
 O [perfil de revisão](../tools/mcp-code-review.agent.md) é um agente customizado do SDK do Copilot. A sessão é isolada, sem instruções do workspace ou memória compartilhada. O helper confere agente, provedor, modelo e ferramentas antes do envio. O agente recebe apenas os dados da revisão e linhas lidas diretamente dos objetos Git depois de verificar origem, commit, árvore e tipo do arquivo. O processo exclui caminhos restritos e linhas mascaradas. Os Markdown gerados, o grafo, os manifestos, as credenciais e o histórico de transporte ficam fora da revisão. A ausência de evidência em um recorte pode explicar uma dúvida ou uma classificação incorreta.
 
+A seleção inicial de evidências usa até 40 arquivos e um orçamento de 48.000 bytes, contando 12 bytes de margem por linha. O seletor prioriza as pontas dos intervalos e as ocorrências de símbolos. A cada rodada distribui uma linha por arquivo da mesma prioridade. Com orçamento suficiente, inclui também o meio dos intervalos longos e o contexto vizinho. A ordem de desempate usa repositório, commit, caminho e linha. Alterar a ordem das citações não muda os blocos selecionados.
+
+Uma referência sem arquivo pode orientar a busca quando traz um símbolo qualificado e um intervalo curto. O seletor procura o uso nas linhas visíveis de arquivos já citados ou o membro em um único caminho compatível com o nome qualificado do arquivo. A situação da citação original permanece inalterada. O recibo registra a versão da seleção e os hashes dos trechos enviados. O contador de omissões inclui linhas filtradas ou fora do orçamento e âncoras de arquivos indisponíveis ou acima do limite. Uma omissão não demonstra ausência de código.
+
 ### Como interpretar o parecer
 
 As três modalidades usam o mesmo perfil. O parecer começa pela resposta consolidada, com as condições demonstradas, referências ao código e limites de execução. O revisor analisa a resposta anterior por afirmação.

@@ -10,6 +10,7 @@ test('migration policy fails closed on a different target, missing or malformed 
     const current = workflowContractHash();
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade(previous, current), true);
+    assert.equal(reviewedUpgrade('c44740348a75cb14cef5d451332e6e32cc26fc480cb8cc993d4bb9b9e277cd57', current), true);
     assert.equal(reviewedUpgrade('5be7f29f422a17130d4df0d6e21e5b9ca6d88be193dca152d3dbba8598e3df07', current), true);
     assert.equal(reviewedUpgrade('e3965732dfa4b520abf01134e473e7df119baff1d749bb7dbe9210e70e24c631', current), true);
     assert.equal(reviewedUpgrade('77991a8e29214de3682d94c9bee400f56786c702950fd49b01e51fe164b2fcc6', current), true);
@@ -38,6 +39,7 @@ test('migration policy fails closed on a different target, missing or malformed 
 // Select guards independently of the fingerprint manifest. Only the reads made by
 // the verifier see the changed bytes, leaving the checkout and other tests intact.
 for (const [file, before, after] of [
+    ['tools/mcp-repository-evidence.ts', 'const maxSources = 40;', 'const maxSources = 50;'],
     ['tools/local-review.ts', "a.status='RESERVED'", "a.status='UNCERTAIN'"],
     ['tools/lt-evidence.ts', '--implementation-workflow', '--unbound'],
     ['tools/local-report.ts', 'LOCAL_UNUSED_REFERENCE', 'WEAK_REFERENCE'],
