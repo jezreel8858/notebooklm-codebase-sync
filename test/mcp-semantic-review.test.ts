@@ -16,11 +16,11 @@ test('the MAI profile and the renderer distinguish corrections, additions and mi
     const agent = reviewerProfile();
     const raw = serialize(
         intro,
-        correction,
+        { ...intro, tipo: 'erro', claims: ['A1'] },
         { tipo: 'complemento', texto: 'Pacotes vazios são isentos.', refs: ['E2'] },
         {
             tipo: 'nao_verificada',
-            original: 'O prazo não foi verificado.',
+            claims: ['A2'],
             texto: 'Falta a política vigente.',
             refs: [],
         },
@@ -30,18 +30,19 @@ test('the MAI profile and the renderer distinguish corrections, additions and mi
     assert.deepEqual(semantic.counts, { resposta: 1, erro: 1, complemento: 1, nao_verificada: 1 });
     for (const label of Object.keys(semantic.counts)) assert.ok(agent.prompt.includes(label));
     assert.equal(restrictedSession('empty', agent).agents?.definitions?.[0]?.prompt, agent.prompt);
-    assert.match(markdown, /## Erros\n\n> A taxa é fixa por item\./);
+    assert.match(markdown, /## Erros\n\n> \*\*A1 · linha 1\*\* — A taxa é `fixa` por item\./);
     assert.match(markdown, /sample@aaaaaaaa lib\/Rate.ts L7–L8/);
     assert.match(markdown, /E2 · sample@aaaaaaaa lib\/Rate.ts L10/);
-    assert.equal(semantic.version, 2);
+    assert.equal(semantic.version, 3);
+    assert.equal(semantic.claims?.length, 2);
     assert.equal(semantic.evidence?.length, 2);
     assert.match(markdown, /## Informações complementares\n\nPacotes/);
-    assert.match(markdown, /## Afirmações não verificadas e lacunas\n\n> O prazo não/);
+    assert.match(markdown, /## Afirmações não verificadas e lacunas\n\n> \*\*A2 · linha 2\*\* — O prazo não/);
     assert.doesNotMatch(markdown, /alucinações/i);
     assert.equal(semantic.rawSha256, sha256(raw));
 });
 
-test('a fabricated quote, dropped negation or missing quote cannot become an error', () => {
+test('legacy v2 rejects a fabricated quote, dropped negation or missing quote', () => {
     const raw = serialize(
         intro,
         ...[undefined, 'O prazo foi verificado.', 'A taxa é variável.'].map((original) => ({
@@ -50,7 +51,7 @@ test('a fabricated quote, dropped negation or missing quote cannot become an err
             texto: 'Correção inventada.',
         })),
     );
-    const { markdown, semantic } = semanticReview(raw, answer, [proof]);
+    const { markdown, semantic } = semanticReview(raw, answer, [proof], 2);
     assert.equal(semantic.complete, false);
     assert.equal(semantic.counts.erro, 0);
     assert.deepEqual(
@@ -63,7 +64,7 @@ test('a fabricated quote, dropped negation or missing quote cannot become an err
 
 test('IDs must be issued in this review, even with a real coordinate or another valid ID alongside', () => {
     const bad = ['E3', 'E01', 'e1', 'E1-E2', ' E2', 'E1:7', 'aaaaaaa:Rate.ts:7-8', '__proto__'];
-    const items = bad.map((ref) => ({ ...correction, refs: ['E1', ref] }));
+    const items = bad.map((ref) => ({ ...intro, tipo: 'erro', claims: ['A1'], refs: ['E1', ref] }));
     const { semantic, markdown } = semanticReview(serialize(...items), answer + ' E3', [proof]);
     assert.equal(semantic.pending.length, bad.length);
     assert.ok(semantic.pending.every((x) => x.reason === 'EVIDENCE'));

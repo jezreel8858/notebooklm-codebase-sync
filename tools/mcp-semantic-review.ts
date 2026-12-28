@@ -2,13 +2,17 @@ import { z } from 'zod';
 import { sha256 } from '../src/shared/identity.ts';
 import type { verifyExcerpt } from './mcp-repository-evidence.ts';
 import { evidenceIndex } from './mcp-evidence-ids.ts';
+import { identifyClaims } from './mcp-claim-ids.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-const finding = z.strictObject({
+const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
     original: z.string().trim().min(1).max(2000).optional(),
     refs: z.array(z.string().max(640)).max(32),
+});
+const finding = legacyFinding.omit({ original: true }).extend({
+    claims: z.array(z.string().max(32)).max(8).optional(),
 });
 const headings = {
     resposta: 'Resposta consolidada',
@@ -63,10 +67,12 @@ const normalized = (text: string) =>
         .trim();
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-// Version 1 is only for offline replay. Never fall back to parsing free-form
-// coordinates when an ID is missing or does not belong to this review.
-export function semanticReview(raw: string, answer: string, proofs: Proof[], version: 1 | 2 = 2) {
-    const index = version === 2 ? evidenceIndex(proofs).byId : undefined;
+// Historical formats are only for offline replay. Never fall back to a
+// free-form quote or coordinate when an ID does not belong to this review.
+export function semanticReview(raw: string, answer: string, proofs: Proof[], version: 1 | 2 | 3 = 3) {
+    const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
+    const claims = version === 3 ? identifyClaims(answer).index : undefined;
+    const schema = claims ? finding : legacyFinding;
     function resolve(ref: string) {
         if (!index) return legacyReference(ref, proofs);
         const block = index.get(ref);
@@ -75,7 +81,7 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
         const range = first === last ? 'L' + first : `L${first}–L${last}`;
         return { partial: false, label: `${id} · ${repository}@${commit.slice(0, 8)} ${path} ${range}` };
     }
-    const source = normalized(answer);
+    const source = claims ? '' : normalized(answer);
     const sections: Record<keyof typeof headings, string[]> = {
         resposta: [],
         erro: [],
@@ -94,22 +100,36 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
             pending.push({ row, reason: 'FORMAT' });
             continue;
         }
-        const item = finding.safeParse(value);
+        const item = schema.safeParse(value);
         if (!item.success) {
             pending.push({ row, reason: 'FORMAT' });
             continue;
         }
-        const { tipo, original, texto, refs } = item.data;
-        if ((tipo === 'erro' && !original) || (original && !source.includes(normalized(original)))) {
-            pending.push({ row, reason: 'QUOTE' });
-            continue;
+        const { tipo, texto, refs } = item.data;
+        let quote = '';
+        if (claims) {
+            const ids = new Set('claims' in item.data ? item.data.claims : []);
+            const cited = [...ids].map((id) => claims.get(id));
+            if ((tipo === 'erro' && !ids.size) || !cited.every((c) => c !== undefined)) {
+                pending.push({ row, reason: 'QUOTE' });
+                continue;
+            }
+            for (const c of cited.sort((a, b) => a.start - b.start)) {
+                quote += `> **${c.id} · linha ${c.row}** — ${answer.slice(c.start, c.end)}\n\n`;
+            }
+        } else {
+            const original = 'original' in item.data ? item.data.original : undefined;
+            if ((tipo === 'erro' && !original) || (original && !source.includes(normalized(original)))) {
+                pending.push({ row, reason: 'QUOTE' });
+                continue;
+            }
+            if (original) quote = `> ${oneLine(original)}\n\n`;
         }
         const cited = refs.map(resolve);
         if ((!cited.length && tipo !== 'nao_verificada') || !cited.every((ref) => ref !== undefined)) {
             pending.push({ row, reason: 'EVIDENCE' });
             continue;
         }
-        const quote = original ? `> ${oneLine(original)}\n\n` : '';
         const labels = [...new Set(cited.map((ref) => ref.label))];
         const evidence = labels.length ? '\n\n' + labels.map((s) => '`' + s + '`').join(' · ') : '';
         if (cited.some((ref) => ref.partial)) {
@@ -143,6 +163,7 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[], ver
         semantic: {
             version,
             ...(index ? { evidence: [...index.values()] } : {}),
+            ...(claims ? { claims: [...claims.values()], answerSha256: sha256(answer) } : {}),
             complete,
             counts,
             pending,

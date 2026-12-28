@@ -125,7 +125,7 @@ test('repository-only reviewer has no tools, code discovery, raw artifacts or hi
         lines: [...file.lines],
         raw: 'never-leak',
     };
-    const input = reviewInput('q', 'a', check.findings, [excerpt], 0);
+    const { prompt: input } = reviewInput('q', 'a', check.findings, [excerpt], 0);
     const [{ blocks }] = JSON.parse(input).repositories;
     assert.equal(blocks[0].id, 'E1');
     assert.deepEqual(

@@ -172,9 +172,9 @@ export async function reviewMcp(
         ? gitLookup(scope.root, repositories, files, withheld, reader, evidence.verification)
         : undefined;
     const receipt = {
-        semanticVersion: 2 as const,
+        semanticVersion: 3 as const,
         auditSha256,
-        inputSha256: sha256(input),
+        inputSha256: sha256(input.prompt),
         omitted: evidence.omitted,
         git: evidence.verification,
         ...(lookup ? { limits: lookupLimits } : {}),
@@ -186,7 +186,7 @@ export async function reviewMcp(
         ? await (await import('./mcp-codegraph.ts')).openCodeGraph(scope.root, repositories, files, withheld, git)
         : undefined;
     const response = await runReviewer(
-        input,
+        input.prompt,
         (profileSha256) => {
             if (!publishLocalExclusive(marker, JSON.stringify({ ...receipt, profileSha256 })))
                 throw Error('REVIEW_RESERVED');
@@ -198,7 +198,7 @@ export async function reviewMcp(
     if (!response) throw Error('REVIEW_UNCONFIRMED');
     const proofs = [...receipt.git, ...deliveredGit(response.lookups?.decisions ?? [])];
     const { raw, ...usage } = response;
-    const { markdown, semantic } = semanticReview(raw, JSON.parse(input).answer, proofs, receipt.semanticVersion);
+    const { markdown, semantic } = semanticReview(raw, input.answer, proofs, receipt.semanticVersion);
     const saved = {
         ...receipt,
         ...usage,

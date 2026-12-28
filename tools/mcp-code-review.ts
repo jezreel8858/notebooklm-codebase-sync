@@ -8,6 +8,7 @@ import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process
 import { sha256 } from '../src/shared/identity.ts';
 import type { Excerpt } from './mcp-repository-evidence.ts';
 import { identifiedExcerpts } from './mcp-evidence-ids.ts';
+import { identifyClaims } from './mcp-claim-ids.ts';
 import { lookupName, lookupLimits, lookupParams, type GitLookup } from './mcp-git-lookup.ts';
 import {
     graphNames,
@@ -103,15 +104,16 @@ export function reviewInput(
 ) {
     if (!excerpts.length || !question.trim() || !answer.trim()) throw Error('MISSING_EVIDENCE');
     const sanitize = createDiagnosticSanitizer();
+    const sanitizedAnswer = sanitize(answer);
     const prompt = JSON.stringify({
         question: sanitize(question),
-        answer: sanitize(answer),
+        answer: identifyClaims(sanitizedAnswer).passages,
         coordinates: notes.map(({ row, status, reasons }) => ({ row, status, reasons })),
         repositories: identifiedExcerpts(excerpts),
         omitted,
     });
     if (Buffer.byteLength(prompt) > 128 * 1024) throw Error('REVIEW_INPUT_LIMIT');
-    return prompt;
+    return { prompt, answer: sanitizedAnswer };
 }
 
 export async function runReviewer(

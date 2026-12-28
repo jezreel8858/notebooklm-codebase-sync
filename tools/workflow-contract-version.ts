@@ -73,6 +73,7 @@ const files = [
     'tools/mcp-citations.ts',
     'tools/mcp-repository-evidence.ts',
     'tools/mcp-evidence-ids.ts',
+    'tools/mcp-claim-ids.ts',
     'tools/mcp-git-lookup.ts',
     'src/infrastructure/git/snapshot.ts',
     'tools/mcp-graph-lookup.ts',
