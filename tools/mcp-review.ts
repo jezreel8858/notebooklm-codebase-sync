@@ -8,6 +8,7 @@ import { checkCitations } from './mcp-citations.ts';
 import { citationIndex, pinnedScope, publishedScope, type ReviewScope } from './mcp-citation-scope.ts';
 import { repositoryEvidence } from './mcp-repository-evidence.ts';
 import { gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
+import { graphLimits, graphNames } from './mcp-graph-lookup.ts';
 import { createGitReader } from './lt-evidence-core.ts';
 import { parseRequest, type ConsultationResult, type ConsultationRequest } from './consultation-client.ts';
 import {
@@ -42,7 +43,7 @@ export function bindManualQuestion(directory: string, name: string, request: Con
     });
 }
 
-type ReviewOptions = { withMai?: boolean | 'git'; scope?: string };
+type ReviewOptions = { withMai?: boolean | 'git' | 'graph'; scope?: string };
 export async function reviewMcp(
     directory: string,
     name: string,
@@ -121,8 +122,10 @@ export async function reviewMcp(
     if (!current && !options.scope) return { ...summary, status: 'ARCHIVE_REQUIRES_PIN' };
     if (result.truncated || result.status !== 'OK' || result.terminationUnconfirmed || audit.truncated)
         return { ...summary, status: 'INCOMPLETE_INPUT' };
-    const onDemand = options.withMai === 'git';
-    const reviewBase = base + (onDemand ? '.git' : '');
+    const withGraph = options.withMai === 'graph';
+    const onDemand = options.withMai === 'git' || withGraph;
+    const expected = withGraph ? [lookupName, ...graphNames] : onDemand ? [lookupName] : [];
+    const reviewBase = base + (withGraph ? '.graph' : onDemand ? '.git' : '');
     const final = reviewBase + '.review.json';
     const marker = reviewBase + '.review.started';
     if (fs.existsSync(final)) {
@@ -134,9 +137,10 @@ export async function reviewMcp(
             old.auditSha256 !== reservation.auditSha256 ||
             old.inputSha256 !== reservation.inputSha256 ||
             !Array.isArray(old.tools) ||
-            (onDemand
-                ? old.tools.length !== 1 || old.tools[0] !== lookupName || !isRecord(old.lookups) || !reservation.limits
-                : old.tools.length !== 0) ||
+            old.tools.length !== expected.length ||
+            expected.some((name) => !(old.tools as unknown[]).includes(name)) ||
+            (onDemand && (!isRecord(old.lookups) || !reservation.limits)) ||
+            (withGraph && (!isRecord(old.graph) || old.graph.server !== 'codegraph' || !reservation.graphLimits)) ||
             typeof old.markdown !== 'string' ||
             sha256(old.markdown) !== old.markdownSha256
         )
@@ -163,9 +167,13 @@ export async function reviewMcp(
         omitted: evidence.omitted,
         git: evidence.verification,
         ...(lookup ? { limits: lookupLimits } : {}),
+        ...(withGraph ? { graphLimits } : {}),
     };
     // Exclusive per request and authorized mode even across processes. A timeout or interruption
     // after this point never authorizes a second paid request.
+    const native = withGraph
+        ? await (await import('./mcp-codegraph.ts')).openCodeGraph(scope.root, repositories, files, withheld, git)
+        : undefined;
     const response = await runReviewer(
         input,
         (profileSha256) => {
@@ -174,7 +182,8 @@ export async function reviewMcp(
         },
         false,
         lookup,
-    );
+        native?.graph,
+    ).finally(() => native?.close());
     if (!response) throw Error('REVIEW_UNCONFIRMED');
     const saved = { ...receipt, ...response, markdownSha256: sha256(response.markdown) };
     publishOrMatch(final, saved);
@@ -186,6 +195,9 @@ export async function reviewMcp(
         model: response.model,
         modelUsageVerified: response.modelUsageVerified,
         ...(lookup ? { queries: lookup.receipt().decisions.length, gitBytes: lookup.receipt().bytes } : {}),
+        ...(native
+            ? { graphQueries: native.graph.receipt().decisions.length, graphBytes: native.graph.receipt().bytes }
+            : {}),
     };
 }
 
@@ -211,6 +223,9 @@ export function reviewFailure(error: unknown) {
         'LOCAL_ARTIFACT_INTEGRITY',
         'REVIEW_RESERVED',
         'REVIEW_UNCONFIRMED',
+        'CODEGRAPH_UNAVAILABLE',
+        'CODEGRAPH_EMPTY',
+        'CODEGRAPH_MCP_INCOMPATIBLE',
         'REVIEW_INPUT_LIMIT',
     ];
     return { status: error instanceof Error && allowed.includes(error.message) ? error.message : 'REVIEW_UNAVAILABLE' };

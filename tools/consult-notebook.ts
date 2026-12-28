@@ -126,6 +126,10 @@ async function execute(
 }
 
 function reviewMode(args: string[]) {
+    if (args.at(-1) === '--with-mai-graph') {
+        args.pop();
+        return 'graph' as const;
+    }
     if (args.at(-1) === '--with-mai-git') {
         args.pop();
         return 'git' as const;
@@ -145,8 +149,8 @@ async function main(): Promise<void> {
                 'Descoberta local: resolve-context <hash-fontes> com sinais JSON via stdin. Em REFINE_PROMPT durável acrescente --workflow-id <uuid> --handoff-id <id> ao lote, list-sources e descoberta.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
-                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai|--with-mai-git]',
-                'Revisão sem consultar o notebook: consult -- review-mcp <pedido> [--scope <lote>] [--with-mai|--with-mai-git]',
+                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai|--with-mai-git|--with-mai-graph]',
+                'Revisão sem consultar o notebook: consult -- review-mcp <pedido> [--scope <lote>] [--with-mai|--with-mai-git|--with-mai-graph]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',

@@ -8,6 +8,14 @@ import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process
 import { sha256 } from '../src/shared/identity.ts';
 import type { Excerpt } from './mcp-repository-evidence.ts';
 import { lookupName, lookupLimits, lookupParams, type GitLookup } from './mcp-git-lookup.ts';
+import {
+    graphNames,
+    graphDescriptions,
+    graphParams,
+    graphLimits,
+    graphInstructions,
+    type GraphLookup,
+} from './mcp-graph-lookup.ts';
 
 export function reviewerProfile() {
     const file = fs
@@ -30,8 +38,10 @@ export function restrictedSession(
     workingDirectory: string,
     agent = reviewerProfile(),
     git?: GitLookup,
+    graph?: GraphLookup,
 ): CreateSessionOptions {
-    const definitions = git
+    if (graph && !git) throw Error('SESSION_NOT_RESTRICTED');
+    const gitTools = git
         ? [
               defineTool(lookupName, {
                   description: `Leia apenas o Git congelado por arquivo e linha ou texto literal. Até ${lookupLimits.queries} consultas de ${lookupLimits.lines} linhas, ${lookupLimits.bytes} bytes no total. Não há acesso ao sistema de arquivos.`,
@@ -42,18 +52,33 @@ export function restrictedSession(
               }),
           ]
         : [];
+    const graphTools = graph
+        ? graphNames.map((name) =>
+              defineTool(name, {
+                  description: graphDescriptions[name],
+                  parameters: graphParams,
+                  defer: 'never',
+                  skipPermission: true,
+                  handler: (args) => graph.lookup(name, args),
+              }),
+          )
+        : [];
+    const definitions = [...gitTools, ...graphTools];
+    const names = definitions.map((d) => d.name);
     return {
         model: agent.model,
         workingDirectory,
         enableConfigDiscovery: false,
         tools: {
             definitions,
-            availableTools: git ? ['custom:' + lookupName] : [],
+            availableTools: names.map((name) => 'custom:' + name),
             excludedTools: ['builtin:*', 'mcp:*', ...(git ? [] : ['custom:*'])],
         },
         agents: {
             selected: agent.name,
-            definitions: [{ ...agent, tools: git ? [lookupName] : [] }],
+            definitions: [
+                { ...agent, tools: names, prompt: graph ? agent.prompt + '\n\n' + graphInstructions : agent.prompt },
+            ],
             includedBuiltinAgents: [],
         },
         skills: { enabled: false },
@@ -93,6 +118,7 @@ export async function runReviewer(
     reserve: (profileHash: string) => void,
     checkOnly = false,
     git?: GitLookup,
+    graph?: GraphLookup,
 ) {
     const agent = reviewerProfile();
     const base = fs.realpathSync.native(os.tmpdir());
@@ -115,8 +141,10 @@ export async function runReviewer(
             (m) => m.id === agent.model && m.policy?.state === 'enabled',
         );
         if (matches.length !== 1) throw Error('MODEL_UNAVAILABLE');
+        const options = restrictedSession(sandbox, agent, git, graph);
+        const expected = options.tools!.definitions!.map((t) => t.name);
         const session = await client.createSession({
-            ...restrictedSession(sandbox, agent, git),
+            ...options,
             events: {
                 onEvent: (e) => {
                     if (e.type === 'assistant.usage')
@@ -128,7 +156,7 @@ export async function runReviewer(
                         });
                     if (
                         e.type === 'tool.execution_start' &&
-                        (!git || e.data.toolName !== lookupName || e.data.mcpServerName)
+                        (!expected.includes(e.data.toolName) || e.data.mcpServerName)
                     )
                         unexpectedTool = true;
                 },
@@ -143,16 +171,28 @@ export async function runReviewer(
                 model.modelId !== agent.model ||
                 model.providerId !== 'copilot' ||
                 !tools ||
-                (git
-                    ? tools.length !== 1 || tools[0]?.name !== lookupName || tools[0].mcpServerName
-                    : tools.length !== 0)
+                tools.length !== expected.length ||
+                tools.some((t) => t.mcpServerName) ||
+                expected.some((name) => !tools.some((t) => t.name === name))
             )
                 throw Error('SESSION_NOT_RESTRICTED');
             if (checkOnly) return;
-            reserve(sha256(JSON.stringify(git ? { agent, tool: lookupName, limits: lookupLimits } : agent)));
+            const profile = git ? { agent, tool: lookupName, limits: lookupLimits } : agent;
+            reserve(
+                sha256(
+                    JSON.stringify(
+                        graph
+                            ? { profile, graphInstructions, graphNames, graphLimits, version: graph.receipt().version }
+                            : profile,
+                    ),
+                ),
+            );
             const start = Date.now();
             const response = await session.sendAndWait(
-                { prompt, ...(git ? { maxToolTurns: lookupLimits.queries + 1 } : {}) },
+                {
+                    prompt,
+                    ...(git ? { maxToolTurns: lookupLimits.queries + (graph ? graphLimits.queries : 0) + 1 } : {}),
+                },
                 300000,
             );
             const text = response?.data.content?.trim();
@@ -164,6 +204,7 @@ export async function runReviewer(
                 provider: model.providerId,
                 tools: tools.map((t) => t.name),
                 ...(git ? { lookups: git.receipt() } : {}),
+                ...(graph ? { graph: graph.receipt() } : {}),
                 usage,
                 elapsedMs: Date.now() - start,
                 modelUsageVerified: usage.length > 0,

@@ -72,6 +72,29 @@ O modelo dispõe somente de [git_evidence](../tools/mcp-git-lookup.ts). Ele pode
 
 Cada revisão admite até oito consultas adicionais, com até 40 linhas por consulta e 24 KiB de resultados com código no conjunto. Tentativas inválidas, ambíguas ou repetidas também gastam uma consulta. A sessão limita os turnos do modelo a nove, incluindo a resposta. O consumo de créditos varia com os turnos e o volume processado. A primeira submissão em cada modo é independente e paga. Repetir o mesmo modo recupera a revisão gravada ou indica a reserva pendente. Trocar de modo autoriza uma nova submissão.
 
+### Revisão com o MCP nativo do CodeGraph
+
+O modo `--with-mai-graph` acrescenta consultas estruturais às leituras do Git. Requer o pacote `@optave/codegraph` 3.17.0 instalado pelo setup ou disponível no PATH via npm, além de autorização para enviar ao Copilot os nomes e as posições dos símbolos encontrados. O primeiro uso deste modo para o pedido gera uma revisão paga independente. Para um par arquivado, use o comando abaixo.
+
+```sh
+npm run --silent consult -- review-mcp smoke-01 --with-mai-graph
+```
+
+O helper inicia `codegraph mcp` por stdio com um registro temporário restrito aos repositórios autorizados. Confere o servidor, a versão e as operações antes de enviar a pergunta ao MAI. A sessão do modelo recebe apenas `git_evidence` e quatro ferramentas que encaminham solicitações específicas ao servidor local.
+
+| Ferramenta do MAI | Operação nativa | Resultado |
+| --- | --- | --- |
+| `graph_find_symbol` | `where` | Definições do símbolo |
+| `graph_callers` | `query` | Chamadores diretos |
+| `graph_callees` | `query` | Chamadas diretas |
+| `graph_impact` | `fn_impact` | Dependentes em até dois níveis |
+
+As quatro ferramentas compartilham oito consultas e 16 KiB de respostas com coordenadas. Cada consulta seleciona até cinco definições e seis vizinhos por lista ou nível. O orçamento do Git continua separado, com oito consultas e 24 KiB. Há até 17 turnos do modelo. Recusas e buscas sem resultado também gastam tentativas. O recibo permite verificar quais operações retornaram coordenadas e o tempo de construção de cada índice utilizado.
+
+Na primeira busca por repositório, o helper cria uma projeção temporária dos objetos Git autorizados. Ele verifica origem e árvore, aplica as máscaras antes de indexar e preserva a numeração original. O índice local é independente do grafo compacto enviado ao notebook. Ele fica disponível durante a revisão e é descartado ao encerrar a sessão. A ferramenta só retorna coordenadas do escopo permitido. A construção do índice sob demanda pode aumentar a duração da revisão.
+
+Chamadas indiretas, injeção de dependências, fronteiras HTTP e mensageria podem deixar relações incompletas. Ausência de uma aresta não exclui um chamador. Confirme as pistas no código e confira as duas pontas das integrações. Se o servidor estiver indisponível, confira a instalação antes de iniciar uma revisão. Uma falha durante a busca deixa uma lacuna na evidência.
+
 Os arquivos permanecem em `.pipeline-runtime/consultations/`.
 
 | Arquivo do pedido | Conteúdo |
@@ -81,6 +104,7 @@ Os arquivos permanecem em `.pipeline-runtime/consultations/`.
 | `<id>.review.started` | Reserva exclusiva da revisão com trechos iniciais, com hashes e intervalos Git |
 | `<id>.review.json` e `<id>.review.md` | Recibo, uso informado pelo SDK e consolidação separada da resposta original |
 | `<id>.git.review.started`, `<id>.git.review.json` e `<id>.git.review.md` | Reserva, recibo e parecer do modo com consultas. O recibo inclui limites, decisões, bytes, coordenadas e hashes das leituras adicionais |
+| `<id>.graph.review.started`, `<id>.graph.review.json` e `<id>.graph.review.md` | Reserva, recibo e parecer da revisão com Git e CodeGraph. O recibo separa as operações nativas e as leituras de código |
 
 `LOCATED` exige repositório, commit compatível, caminho, intervalo original coberto e símbolo indexado presente. `PARTIAL` indica uma localização com ressalvas. `AMBIGUOUS` conserva candidatos. `UNRESOLVED` indica dados insuficientes, caminho indisponível ou restrito. `INVALID` aponta conflito verificável como intervalo invertido. O detector reconhece referências textuais com linhas, como `lib/file.ts L10–L15`, `file.py:7` ou `linhas 4 a 8`. Ignora blocos de código e índices de citações da interface. Contagens de coordenadas não medem a correção de uma resposta.
 
@@ -88,7 +112,7 @@ Sem publicação compatível, confira o escopo antes de prosseguir. Uma ausênci
 
 ### Lote congelado
 
-Para pedidos antigos sem vínculo prévio da pergunta, confira os hashes do pedido e da resposta no arquivo de controle do ensaio. Use `review-mcp <id> --scope <lote>` e acrescente `--with-mai` ou `--with-mai-git` conforme o envio autorizado. O operador fornece `<lote>.scope.json` no mesmo diretório das consultas. Ele deve vir do controle local confiável do ensaio. A resposta nunca seleciona o escopo.
+Para pedidos antigos sem vínculo prévio da pergunta, confira os hashes do pedido e da resposta no arquivo de controle do ensaio. Use `review-mcp <id> --scope <lote>` e acrescente `--with-mai`, `--with-mai-git` ou `--with-mai-graph` conforme o envio autorizado. O operador fornece `<lote>.scope.json` no mesmo diretório das consultas. Ele deve vir do controle local confiável do ensaio. A resposta nunca seleciona o escopo.
 
 - `notebookId` é o UUID do pedido. `root` é a raiz absoluta da geração que contém `repos/`.
 - `projects` contém um registro por projeto. Use `territory` e `generation` de `repos/.artifacts/<territory>/<generation>/`, `manifest` igual ao SHA-256 de `JSON.stringify(JSON.parse(conteudoManifesto))`, `clone` igual ao nome da pasta do clone gerenciado e `source` e `identity` iguais a `source` e `repo_identity` do manifesto.

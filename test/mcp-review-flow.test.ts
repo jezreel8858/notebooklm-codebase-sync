@@ -93,6 +93,10 @@ test('hybrid + compact can audit a frozen manual response without calling either
     assert.equal((await reviewArchived(root, 'sample', withGit)).status, 'NO_GIT_EVIDENCE');
     fs.writeFileSync(path.join(root, 'sample.git.review.started'), 'interrupted');
     assert.equal((await reviewArchived(root, 'sample', withGit)).status, 'REVIEW_RESERVED');
+    const withGraph = { ...options, withMai: 'graph' as const };
+    assert.equal((await reviewArchived(root, 'sample', withGraph)).status, 'NO_GIT_EVIDENCE');
+    fs.writeFileSync(path.join(root, 'sample.graph.review.started'), 'interrupted');
+    assert.equal((await reviewArchived(root, 'sample', withGraph)).status, 'REVIEW_RESERVED');
     write('sample.result', { ...result, answer: 'modified' });
     await assert.rejects(reviewArchived(root, 'sample', options), /BINDING_MISMATCH/);
     write('partial', request);

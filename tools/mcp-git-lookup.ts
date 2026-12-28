@@ -26,7 +26,7 @@ type Decision = {
     git?: ReturnType<typeof verifyExcerpt>;
 };
 
-function eligible(file: string) {
+export function eligible(file: string) {
     try {
         return (
             safeSourcePath(file) === file &&

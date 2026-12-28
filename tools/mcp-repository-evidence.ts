@@ -9,7 +9,7 @@ import type { Finding, Location } from './mcp-citations.ts';
 import type { RepositoryPin } from './mcp-citation-scope.ts';
 
 const oid = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
-function checkedClone(root: string, pin: RepositoryPin, git: GitRead) {
+export function checkedClone(root: string, pin: RepositoryPin, git: GitRead) {
     if (!oid.test(pin.commit) || !oid.test(pin.tree) || !/^repo-[\w.-]+$/.test(pin.clone)) return;
     const dir = contained(root, 'repos/' + pin.clone);
     if (!dir || !fs.lstatSync(path.join(dir, '.git'), { throwIfNoEntry: false })?.isDirectory()) return;
@@ -35,7 +35,11 @@ function readSource(dir: string, target: Location, git: GitRead) {
         listing && /^100(?:644|755) blob ([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)\0$/.exec(listing.toString('utf8'));
     if (!match || match[2] !== file) return;
     const bytes = git(dir, ['cat-file', 'blob', match[1]!]);
-    if (!bytes || bytes.length > 2 * 1024 * 1024) return;
+    return bytes && sourceRows(bytes);
+}
+
+export function sourceRows(bytes: Buffer) {
+    if (bytes.length > 2 * 1024 * 1024) return;
     const rows = physicalLines(bytes);
     if (
         rows.some((l) =>
@@ -50,11 +54,21 @@ function readSource(dir: string, target: Location, git: GitRead) {
 
 export type Excerpt = Location & { lines: [number, string][] };
 
-// Both passes must apply the same restrictions, including lines removed by
-// the operator. Search may only match text that may itself be disclosed.
+// Graph indexing, literal search and excerpts all respect the same masks.
+export function lineFilter(withheld: Set<string>) {
+    const sanitize = createDiagnosticSanitizer();
+    return (target: Location, n: number, line: string) =>
+        !withheld.has(JSON.stringify([target.repository, target.path, n])) &&
+        line.length <= 480 &&
+        sanitize(line) === line &&
+        !/(?:password|passwd|api[_-]?key|client[_-]?secret|access[_-]?token|secret|token|authorization)["']?\s*[:=]\s*["']?[^\s]{4,}|bearer\s+[\w.-]{12,}/i.test(
+            line,
+        );
+}
+
 export function gitSources(root: string, pins: RepositoryPin[], withheld: Set<string>, git: GitRead) {
     const clones = new Map<RepositoryPin, string | undefined>();
-    const sanitize = createDiagnosticSanitizer();
+    const permitted = lineFilter(withheld);
     return (target: Location) => {
         const pin = pins.find((p) => p.source === target.repository && p.commit === target.commit);
         if (!pin) return;
@@ -62,13 +76,7 @@ export function gitSources(root: string, pins: RepositoryPin[], withheld: Set<st
         const directory = clones.get(pin);
         const rows = directory && readSource(directory, target, git);
         if (!rows) return;
-        const visible = (n: number, line: string) =>
-            !withheld.has(JSON.stringify([target.repository, target.path, n])) &&
-            line.length <= 480 &&
-            sanitize(line) === line &&
-            !/(?:password|passwd|api[_-]?key|client[_-]?secret|access[_-]?token|secret|token|authorization)["']?\s*[:=]\s*["']?[^\s]{4,}|bearer\s+[\w.-]{12,}/i.test(
-                line,
-            );
+        const visible = (n: number, line: string) => permitted(target, n, line);
         return { rows, visible };
     };
 }
