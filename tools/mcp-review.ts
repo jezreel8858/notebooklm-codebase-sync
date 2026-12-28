@@ -9,6 +9,7 @@ import { citationIndex, pinnedScope, publishedScope, type ReviewScope } from './
 import { repositoryEvidence } from './mcp-repository-evidence.ts';
 import { gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
 import { graphLimits, graphNames } from './mcp-graph-lookup.ts';
+import { semanticReview } from './mcp-semantic-review.ts';
 import { createGitReader } from './lt-evidence-core.ts';
 import { parseRequest, type ConsultationResult, type ConsultationRequest } from './consultation-client.ts';
 import {
@@ -141,6 +142,11 @@ export async function reviewMcp(
             expected.some((name) => !(old.tools as unknown[]).includes(name)) ||
             (onDemand && (!isRecord(old.lookups) || !reservation.limits)) ||
             (withGraph && (!isRecord(old.graph) || old.graph.server !== 'codegraph' || !reservation.graphLimits)) ||
+            (old.semantic !== undefined &&
+                (!isRecord(old.semantic) ||
+                    typeof old.semantic.raw !== 'string' ||
+                    old.semantic.rawSha256 !== sha256(old.semantic.raw) ||
+                    old.semanticSha256 !== hashIdentity(old.semantic))) ||
             typeof old.markdown !== 'string' ||
             sha256(old.markdown) !== old.markdownSha256
         )
@@ -185,13 +191,27 @@ export async function reviewMcp(
         native?.graph,
     ).finally(() => native?.close());
     if (!response) throw Error('REVIEW_UNCONFIRMED');
-    const saved = { ...receipt, ...response, markdownSha256: sha256(response.markdown) };
+    const proofs = [
+        ...receipt.git,
+        ...(response.lookups?.decisions.flatMap((d) => (d.status === 'OK' && d.git ? [d.git] : [])) ?? []),
+    ];
+    const { raw, ...usage } = response;
+    const { markdown, semantic } = semanticReview(raw, JSON.parse(input).answer, proofs);
+    const saved = {
+        ...receipt,
+        ...usage,
+        semantic,
+        semanticSha256: hashIdentity(semantic),
+        markdown,
+        markdownSha256: sha256(markdown),
+    };
     publishOrMatch(final, saved);
     return {
         ...summary,
         status: 'REVIEWED',
         review: path.basename(final),
-        markdown: publishMarkdown(reviewBase, response.markdown),
+        markdown: publishMarkdown(reviewBase, markdown),
+        semantic: { complete: semantic.complete, counts: semantic.counts, pending: semantic.pending.length },
         model: response.model,
         modelUsageVerified: response.modelUsageVerified,
         ...(lookup ? { queries: lookup.receipt().decisions.length, gitBytes: lookup.receipt().bytes } : {}),

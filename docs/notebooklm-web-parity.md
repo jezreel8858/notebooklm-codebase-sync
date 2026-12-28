@@ -59,6 +59,24 @@ npm run --silent consult -- review-mcp smoke-01 --with-mai
 
 O [perfil de revisão](../tools/mcp-code-review.agent.md) é um agente customizado do SDK do Copilot. A sessão é isolada, sem instruções do workspace ou memória compartilhada. O helper confere agente, provedor, modelo e ferramentas antes do envio. O agente recebe apenas os dados da revisão e linhas lidas diretamente dos objetos Git depois de verificar origem, commit, árvore e tipo do arquivo. O processo exclui caminhos restritos e linhas mascaradas. Os Markdown gerados, o grafo, os manifestos, as credenciais e o histórico de transporte ficam fora da revisão. A ausência de evidência em um recorte pode explicar uma dúvida ou uma classificação incorreta.
 
+### Como interpretar o parecer
+
+As três modalidades usam o mesmo perfil. O parecer começa pela resposta consolidada, com as condições demonstradas, referências ao código e limites de execução. O revisor analisa a resposta anterior por afirmação.
+
+| Seção | Quando usar |
+| --- | --- |
+| Erros | Uma passagem literal e a evidência Git são incompatíveis nas mesmas condições. O parecer explica o conflito e a correção. |
+| Informações complementares | O código acrescenta um detalhe compatível com a resposta, por exemplo uma condição que delimita o alcance de uma regra. |
+| Afirmações não verificadas e lacunas | Faltam elementos para decidir. O parecer indica qual trecho, configuração ou observação resolveria a dúvida. |
+
+O agente devolve um objeto JSON por parágrafo. O [helper local](../tools/mcp-semantic-review.ts) monta o Markdown. Ele exige passagem original para registrar um erro e confere as citações literais na resposta que o agente recebeu. Cada parágrafo técnico, correção ou complemento precisa de referências resolvidas sem ambiguidade em linhas efetivamente enviadas pelo Git. O nome de um arquivo no grafo é insuficiente. Uma referência não pode atravessar linhas omitidas.
+
+O recibo conserva a saída sanitizada do modelo em `semantic.raw`, seu hash, as contagens por seção e a lista `semantic.pending`. Os motivos `FORMAT`, `QUOTE` e `EVIDENCE` indicam formato inválido, passagem ausente ou divergente e coordenadas insuficientes, respectivamente. Sem conclusão aceita ou com algum item retido, o parecer informa que é parcial. Quando um parágrafo da resposta cita os dois extremos de um intervalo com omissões, a seção de pendências mostra o texto e separa os intervalos disponíveis. Ele não conta como conclusão validada. Erros, complementos e demais itens rejeitados ficam somente no recibo.
+
+A conferência local comprova a presença do texto e das linhas. A interpretação semântica ainda pode estar errada, mesmo com `semantic.complete` verdadeiro.
+
+O mesmo pedido e modalidade reutilizam a revisão anterior, inclusive as geradas com o perfil antigo. Uma mudança de perfil não desencadeia cobrança automática.
+
 ### Revisão com consultas ao Git
 
 O modo `--with-mai` mantém a sessão sem ferramentas. Se a autorização incluir leituras adicionais pelo modelo, escolha `--with-mai-git` no lugar dele. Para uma resposta arquivada, execute apenas a primeira linha. A segunda é um exemplo para uma consulta manual nova.

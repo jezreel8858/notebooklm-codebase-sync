@@ -10,6 +10,7 @@ test('migration policy fails closed on a different target, missing or malformed 
     const current = workflowContractHash();
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade(previous, current), true);
+    assert.equal(reviewedUpgrade('d7e8ec61cf19abc42121b78e14e6c96c4c2d72e8dd50964892eb548515b0a24f', current), true);
     assert.equal(reviewedUpgrade('3f242d29a1b4ea2dce71eddc45535b348db88edd204884f828c3655183350b16', current), true);
     assert.equal(reviewedUpgrade('58e09851baee203499eeca971fd436430d52eeadb397d408127ab165f28ddb40', current), true);
     assert.equal(reviewedUpgrade('493c0961fa2c7c5b9700cba4661815b06404b5c027b90b5fd8c01ac2081c47cc', current), true);

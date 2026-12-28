@@ -8,6 +8,7 @@ import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { integrationFixture } from './helpers/integration-fixture.ts';
 import { citationIndex, pinnedScope } from '../tools/mcp-citation-scope.ts';
 import { reviewArchived, bindManualQuestion } from '../tools/mcp-review.ts';
+import { semanticReview } from '../tools/mcp-semantic-review.ts';
 import { checkCitations } from '../tools/mcp-citations.ts';
 import { repositoryEvidence } from '../tools/mcp-repository-evidence.ts';
 import { gitLookup } from '../tools/mcp-git-lookup.ts';
@@ -97,6 +98,23 @@ test('hybrid + compact can audit a frozen manual response without calling either
     assert.equal((await reviewArchived(root, 'sample', withGraph)).status, 'NO_GIT_EVIDENCE');
     fs.writeFileSync(path.join(root, 'sample.graph.review.started'), 'interrupted');
     assert.equal((await reviewArchived(root, 'sample', withGraph)).status, 'REVIEW_RESERVED');
+    const reservation = {
+        auditSha256: hashIdentity(JSON.parse(fs.readFileSync(path.join(root, 'sample.citations.json'), 'utf8'))),
+        inputSha256: sha256('input'),
+    };
+    const { markdown, semantic } = semanticReview('invalid response', answer, []);
+    const legacy = { ...reservation, tools: [], markdown, markdownSha256: sha256(markdown) };
+    const saved = { ...legacy, semantic, semanticSha256: hashIdentity(semantic) };
+    const reuse = () => reviewArchived(root, 'sample', { ...options, withMai: true });
+    fs.writeFileSync(path.join(root, 'sample.review.started'), JSON.stringify(reservation));
+    write('sample.review', legacy);
+    assert.equal((await reuse()).status, 'REVIEW_REUSED');
+    write('sample.review', saved);
+    assert.equal((await reuse()).status, 'REVIEW_REUSED');
+    write('sample.review', { ...saved, semantic: { ...semantic, raw: 'changed' } });
+    await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
+    write('sample.review', { ...saved, semantic: { ...semantic, complete: true } });
+    await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
     write('sample.result', { ...result, answer: 'modified' });
     await assert.rejects(reviewArchived(root, 'sample', options), /BINDING_MISMATCH/);
     write('partial', request);

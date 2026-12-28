@@ -208,7 +208,7 @@ export async function runReviewer(
                 usage,
                 elapsedMs: Date.now() - start,
                 modelUsageVerified: usage.length > 0,
-                markdown: createDiagnosticSanitizer()(text),
+                raw: createDiagnosticSanitizer()(text),
             };
         } finally {
             await session.disconnect();

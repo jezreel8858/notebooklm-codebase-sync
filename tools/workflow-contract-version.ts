@@ -77,6 +77,7 @@ const files = [
     'tools/mcp-graph-lookup.ts',
     'tools/mcp-codegraph.ts',
     'tools/mcp-review.ts',
+    'tools/mcp-semantic-review.ts',
     'tools/mcp-code-review.ts',
     'tools/mcp-code-review.agent.md',
     'tools/consultation-catalog.ts',
