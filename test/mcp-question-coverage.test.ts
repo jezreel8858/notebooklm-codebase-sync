@@ -45,9 +45,9 @@ test('question IDs preserve sanitized text, repeated requests, headings and fenc
     assert.throws(() => reviewInput('Why? '.repeat(4000), answer, [], [excerpt], 0), /REVIEW_INPUT_LIMIT/);
 });
 
-test('v5 traces accepted rows and explicit gaps to the question and uses the v3 error format', () => {
+test('trace accepted rows and explicit gaps to the question using the v3 error format', () => {
     const { semantic, markdown } = run(response, gap, context, error);
-    assert.equal(semantic.version, 5);
+    assert.equal(semantic.version, 6);
     assert.equal(semantic.questionSha256, sha256(question));
     assert.equal(semantic.complete, true);
     assert.equal(semantic.counts.erro, 1);
@@ -114,11 +114,48 @@ test('a rejected paragraph, correction or extra detail cannot silently answer a 
     });
     assert.deepEqual(semantic.pending, [
         { row: 1, reason: 'EVIDENCE' },
-        { row: 5, reason: 'REQUIREMENT' },
         { requirement: 'R1', reason: 'COVERAGE' },
     ]);
     assert.equal(semantic.counts.resposta, 0);
+    assert.equal(semantic.counts.complemento, 1);
     assert.match(markdown, /Sem vínculo — R1/);
     assert.match(markdown, /Conferência pendente/);
     assert.doesNotMatch(markdown, /A taxa é zero/);
+});
+
+test('ancillary references must resolve but cannot answer a missing question or change its status', () => {
+    for (const tipo of ['erro', 'complemento']) {
+        const extra = { ...error, tipo, requisitos: ['R1', 'R2', 'R2'] };
+        const { semantic, markdown } = run(response, gap, context, extra);
+        assert.equal(semantic.complete, true);
+        assert.match(markdown, /Relacionado a R1, R2/);
+        assert.deepEqual(semantic.coverage, run(response, gap, context).semantic.coverage);
+        const original = semanticReview(semantic.raw, answer, proofs, 5, question);
+        assert.deepEqual(original.semantic.pending, [{ row: 4, reason: 'REQUIREMENT' }]);
+        assert.deepEqual(semantic.coverage, original.semantic.coverage);
+        assert.deepEqual(run(response, gap, context, { ...extra, requisitos: ['R1', 'R8'] }).semantic.pending, [
+            { row: 4, reason: 'REQUIREMENT' },
+        ]);
+        assert.deepEqual(run(response, gap, context, { ...extra, refs: ['E2'] }).semantic.pending, [
+            { row: 4, reason: 'EVIDENCE' },
+        ]);
+        assert.deepEqual(run(response, gap, context, { ...extra, claims: ['A3'] }).semantic.pending, [
+            { row: 4, reason: 'QUOTE' },
+        ]);
+    }
+});
+
+test('annotations on context stay out of the answer and cannot hide conflicts or invalid IDs', () => {
+    const note = { ...context, texto: 'Unsupported claim.' };
+    const { semantic, markdown } = run(response, gap, note);
+    assert.equal(semantic.complete, true);
+    assert.doesNotMatch(markdown, /Unsupported/);
+    assert.match(semantic.raw, /Unsupported/);
+    assert.equal(semanticReview(semantic.raw, answer, proofs, 5, question).semantic.complete, false);
+    assert.deepEqual(run(response, gap, { ...note, requisitos: ['R2', 'R3'] }).semantic.pending, [
+        { requirement: 'R2', reason: 'COVERAGE' },
+    ]);
+    assert.equal(run(response, gap, { ...note, requisitos: ['R4'] }).semantic.pending[0]?.reason, 'REQUIREMENT');
+    assert.equal(run(response, gap, { ...note, refs: ['E1'] }).semantic.pending[0]?.reason, 'FORMAT');
+    assert.equal(run(response, { ...gap, refs: undefined }, note).semantic.pending[0]?.reason, 'FORMAT');
 });

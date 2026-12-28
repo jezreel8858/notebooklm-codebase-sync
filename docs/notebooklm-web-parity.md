@@ -89,6 +89,8 @@ O helper divide a pergunta sanitizada em trechos numerados `R1`, `R2` e assim po
 
 Em `resposta`, o campo `requisitos` lista os IDs atendidos pelo parágrafo. Em `nao_verificada`, ele associa uma lacuna ao pedido correspondente. A mesma passagem pode receber vários parágrafos. O revisor separa em `contexto` as passagens que fornecem apenas cenário, formato ou instruções. O parecer mostra essa decisão e o texto sanitizado de cada trecho para permitir conferência. O helper vincula somente itens aceitos. Erros e complementos não contam como resposta.
 
+A versão 6 mantém o perfil e a entrada usados na versão 5. Se o modelo também indicar `requisitos` em um erro ou complemento, o helper verifica todos os IDs e identifica a relação no parecer. Esses itens continuam fora da contagem de respostas e lacunas. Comentários em texto numa linha de contexto ficam apenas em `semantic.raw`. O helper verifica os IDs e sinaliza qualquer conflito com uma resposta ou lacuna. A versão 5 retinha esses itens por inteiro. Os recibos originais permanecem vinculados à versão que os gerou.
+
 | Estado em `semantic.coverage` | O que foi registrado |
 | --- | --- |
 | `ANSWERED` | Pelo menos um parágrafo de resposta com evidência identificada. |
@@ -100,7 +102,7 @@ Em `resposta`, o campo `requisitos` lista os IDs atendidos pelo parágrafo. Em `
 
 O recibo registra em `semantic.questionSha256` o hash da pergunta sanitizada. Cada entrada de `semantic.coverage` contém o ID, a linha, os mesmos tipos de posição UTF-16 usados em `semantic.claims` e os números das linhas em `semantic.raw` associados a cada decisão. O modelo recebe os mesmos limites de leitura, sem uma segunda chamada automática.
 
-O recibo conserva a saída sanitizada do modelo em `semantic.raw`, seu hash, as contagens por seção e a lista `semantic.pending`. Os motivos `FORMAT`, `QUOTE` e `EVIDENCE` indicam formato inválido, passagem ausente ou divergente e evidência insuficiente, respectivamente. `REQUIREMENT` identifica a linha do modelo com um vínculo ausente ou inválido. `COVERAGE` indica o ID do trecho sem vínculo ou com classificações conflitantes. `CONTRADICTION` é específico da versão 4 e indica demonstração ausente ou repetida. O reprocessamento local das versões 1 a 4 preserva suas regras originais.
+O recibo conserva a saída sanitizada do modelo em `semantic.raw`, seu hash, as contagens por seção e a lista `semantic.pending`. Os motivos `FORMAT`, `QUOTE` e `EVIDENCE` indicam formato inválido, passagem ausente ou divergente e evidência insuficiente, respectivamente. `REQUIREMENT` identifica a linha do modelo com um vínculo ausente ou inválido. `COVERAGE` indica o ID do trecho sem vínculo ou com classificações conflitantes. `CONTRADICTION` é específico da versão 4 e indica demonstração ausente ou repetida. O reprocessamento local das versões 1 a 5 preserva suas regras originais.
 
 Sem conclusão aceita ou com pendências, o parecer informa que é parcial. `semantic.complete` indica uma resposta estruturalmente válida e pode coexistir com lacunas declaradas. Os vínculos permitem verificar omissões e a classificação de contexto. A avaliação da correção e da cobertura de cada pedido dentro da frase continua sendo semântica.
 

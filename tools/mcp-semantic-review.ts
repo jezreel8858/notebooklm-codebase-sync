@@ -3,10 +3,10 @@ import { sha256 } from '../src/shared/identity.ts';
 import type { verifyExcerpt } from './mcp-repository-evidence.ts';
 import { evidenceIndex } from './mcp-evidence-ids.ts';
 import { identifyClaims } from './mcp-claim-ids.ts';
-import { contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
+import { annotatedContext, contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 5;
+export const semanticVersion = 6;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -81,14 +81,19 @@ export function semanticReview(
     raw: string,
     answer: string,
     proofs: Proof[],
-    ...protocol: [version: 1 | 2 | 3 | 4] | [version: 5, question: string]
+    ...protocol: [version: 1 | 2 | 3 | 4] | [version: 5 | 6, question: string]
 ) {
     const [version, question] = protocol;
-    const requirements = version === 5 ? questionCoverage(question) : undefined;
+    const requirements = version === 5 || version === 6 ? questionCoverage(question) : undefined;
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
     const claims = version >= 3 ? identifyClaims(answer).index : undefined;
-    const schema =
-        version === 5 ? coverageFinding : version === 4 ? contradictionFinding : claims ? finding : legacyFinding;
+    const schema = requirements
+        ? coverageFinding
+        : version === 4
+          ? contradictionFinding
+          : claims
+            ? finding
+            : legacyFinding;
     function resolve(ref: string) {
         if (!index) return legacyReference(ref, proofs);
         const block = index.get(ref);
@@ -119,7 +124,7 @@ export function semanticReview(
             pending.push({ row, reason: 'FORMAT' });
             continue;
         }
-        const context = requirements && contextItem.safeParse(value);
+        const context = requirements && (version === 5 ? contextItem : annotatedContext).safeParse(value);
         if (requirements && context?.success) {
             if (!requirements.link('contexto', context.data.requisitos, row))
                 pending.push({ row, reason: 'REQUIREMENT' });
@@ -179,11 +184,12 @@ export function semanticReview(
         }
         const { requisitos: ids }: z.infer<typeof coverageFinding> = item.data;
         if (requirements && (tipo === 'resposta' || ids)) {
-            if (!ids || (tipo !== 'resposta' && tipo !== 'nao_verificada') || !requirements.link(tipo, ids, row)) {
+            const related = tipo === 'erro' || tipo === 'complemento';
+            if (!ids || (version === 5 && related) || !requirements.link(tipo, ids, row)) {
                 pending.push({ row, reason: 'REQUIREMENT' });
                 continue;
             }
-            body += ' **[' + [...new Set(ids)].join(', ') + ']**';
+            body += (related ? ' **[Relacionado a ' : ' **[') + [...new Set(ids)].join(', ') + ']**';
         }
         sections[tipo].push(quote + body + evidence);
     }
