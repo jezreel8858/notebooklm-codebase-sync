@@ -1,5 +1,5 @@
 import { commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
-import { parseBrowserHeadless, parseBrowserHistory } from './consultation-browser-core.ts';
+import { parseBrowserHeadless } from './consultation-browser-core.ts';
 import { PreparationError } from './consultation-paths.ts';
 import { isConsultationNotebookId } from './consultation-client.ts';
 
@@ -11,18 +11,13 @@ export function clearHistoryEnabled(env: NodeJS.ProcessEnv, notebook: string) {
     return !!ids && ids.every(isConsultationNotebookId) && ids.includes(notebook.toLowerCase());
 }
 
-/** The manual preference must never determine the conversation used by a prepared request. */
+/** MCP fresh can delete history. Only the prepared worker supports guarded fresh conversations. */
 export function browserSettings(env: NodeJS.ProcessEnv, mode: 'manual' | 'prepared') {
-    let headless: boolean;
+    if (mode === 'manual') return { headless: true, history: 'continue' as const };
     try {
-        headless = parseBrowserHeadless(env.CONSULT_BROWSER_HEADLESS);
+        return { headless: parseBrowserHeadless(env.CONSULT_BROWSER_HEADLESS), history: 'fresh' as const };
     } catch {
         throw new PreparationError('INVALID_BROWSER_MODE', 'CONSULT_BROWSER_HEADLESS deve ser true ou false.');
-    }
-    try {
-        return { headless, history: parseBrowserHistory(mode === 'prepared' ? 'fresh' : env.CONSULT_BROWSER_HISTORY) };
-    } catch {
-        throw new PreparationError('INVALID_BROWSER_HISTORY', 'CONSULT_BROWSER_HISTORY deve ser fresh ou continue.');
     }
 }
 

@@ -1,9 +1,8 @@
 import { recommendSources } from './consultation-discovery.ts';
 import path from 'node:path';
 import { workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
-import { hasSourceOwner } from './evidence-storage.ts';
 import { catalogCommand, catalogCommands, prepareContext, suggestNotebookPolicy } from './consultation-catalog.ts';
-import { consultationNlm, isolated } from './evidence-sources.ts';
+import { consultationNlm } from './evidence-sources.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
@@ -29,7 +28,8 @@ import {
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
-import { browserSettings, browserWorkerEnvironment, type BrowserSettings } from './consultation-browser-settings.ts';
+import { browserWorkerEnvironment, type BrowserSettings } from './consultation-browser-settings.ts';
+import { queryManualMcp } from './consultation-mcp.ts';
 import { preflightBrowser } from './consultation-browser-preflight.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
@@ -85,17 +85,15 @@ async function execute(input: () => unknown, prepared?: BrowserSettings): Promis
                 submission: 'not_sent',
             });
         }
-        if (
-            !prepared &&
-            (isolated(request.notebookId, process.env) ||
-                hasSourceOwner(path.join(projectRoot, '.pipeline-runtime', 'consultations'), request.notebookId))
-        ) {
-            return blocked('EVIDENCE_SESSION', 'Destino reservado para fontes de investigação.', {
-                phase: 'preparation',
-                submission: 'not_sent',
-            });
+        if (!prepared) {
+            const result = await queryManualMcp(
+                request,
+                controller.signal,
+                createDiagnosticSanitizer(envResult.secrets),
+            );
+            return { ...result, provider: 'mcp' };
         }
-        const env = browserWorkerEnvironment(prepared ?? browserSettings(process.env, 'manual'));
+        const env = browserWorkerEnvironment(prepared);
         transportInvoked = true;
         const result = await consultNotebook(request, {
             executable: process.execPath,
@@ -129,7 +127,7 @@ async function main(): Promise<void> {
                 'Descoberta local: resolve-context <hash-fontes> com sinais JSON via stdin. Em REFINE_PROMPT durável acrescente --workflow-id <uuid> --handoff-id <id> ao lote, list-sources e descoberta.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
-                'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
+                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',

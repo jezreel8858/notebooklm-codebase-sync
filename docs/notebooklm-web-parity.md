@@ -1,12 +1,24 @@
 # Consultas NotebookLM com Chrome e Playwright
 
-O helper de terminal usa um worker local para consultar o NotebookLM pelo Chrome. Cada pedido tem uma reserva vinculada, uma tentativa de submissão e um resultado recuperável por referência. O worker confere a identidade do notebook, a política de histórico, a seleção de fontes e a correlação entre pergunta e resposta. A captura aguarda sinais de conclusão e preserva o texto renderizado, os blocos de código e os marcadores de citação.
+O helper de terminal reserva o pedido antes de consultar e permite recuperar o resultado pelo mesmo identificador. Há dois caminhos que compartilham o perfil e o bloqueio local do Chrome.
+
+| Operação | Integração | Histórico |
+| --- | --- | --- |
+| `check` sem UUID | MCP local, `notebook_check` em `NOTEBOOK_ID` | Somente leitura |
+| `consult -- <pedido>` manual | MCP local, `notebook_query` | `continue`, preserva a conversa |
+| `check <uuid>`, `list-sources ... --preflight` | Worker Playwright e inventário do projeto | Diagnóstico para `fresh`, sem envio |
+| `prepared` | Worker Playwright com plano de fontes, reserva e autorização de limpeza | `fresh` |
+
+O MCP da versão 0.1.1 não aceita `sourcePlan` e seu padrão `fresh` pode excluir o histórico. O projeto envia `continue` explicitamente nas duas chamadas MCP. O fluxo preparado mantém seleção, restauração, inspeção e recuperação pelo worker. A publicação de fontes continua usando a CLI `nlm`.
 
 ## Instalação para consultas
 
 Use somente se permitido pelas políticas do Google e do ambiente. Não use perfil pessoal principal, não automatize senha/MFA, não contorne CAPTCHA, acesso ou limites. Se o navegador/conta recusar a operação, pare. Instale o Chrome por canal aprovado da organização.
 
+O `npm ci` da raiz instala o servidor `notebooklm-browser-mcp-cli@0.1.1`, o SDK cliente e o Zod fixados no lockfile. O processo local usa Node.js e stdio, sem instalação global ou download durante a consulta. A instalação de Playwright no prefixo separado continua necessária para o login e o worker preparado.
+
 ```sh
+npm ci
 npm install --prefix .pipeline-tools/notebooklm-browser --no-save --no-package-lock --ignore-scripts playwright@1.66.0
 node tools/consultation-browser-worker.ts login
 ```
@@ -28,23 +40,34 @@ $chromeNotebook = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.
 
 Entre na conta autorizada, abra o notebook de destino e use o menu **Sair** do Chrome dedicado. O fechamento da última janela pode deixar o processo ativo em segundo plano. Depois da saída, execute o `check` em headless para confirmar o acesso e o destino antes da consulta.
 
-No diagnóstico legado sem UUID, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige conversa vazia antes do envio. O helper prefere abrir uma conversa nova quando há um controle reconhecido. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. A consulta manual preserva o histórico e a seleção. Os seletores do compositor e das fontes ficam em `consultation-browser-ui.ts`; as raízes de mensagem ficam em `consultation-browser-dom.ts`.
+## Diagnóstico e consulta manual por MCP
 
-Edite **apenas como operador** o .env local:
+Use o `NOTEBOOK_ID` configurado pelo operador. Para permitir outros destinos manuais, acrescente os UUIDs em `CONSULT_ALLOWED_NOTEBOOK_IDS`. O servidor recebe apenas o UUID autorizado da operação. O helper mantém o perfil dedicado, mesmo que existam variáveis globais `NOTEBOOKLM_BROWSER_HOME` ou `NOTEBOOKLM_BROWSER_IDS`. Destinos isolados ou reservados para evidências ficam fora do envio manual.
 
-```dotenv
-CONSULT_BROWSER_HEADLESS=true
-# Teste manual sem prepared_ref e diagnóstico check sem UUID
-CONSULT_BROWSER_HISTORY=continue
-```
-
-Antes de iniciar uma consulta real, faça um diagnóstico sem enviar pergunta (carrega NOTEBOOK_ID e configuração headless):
+Antes de consultar, faça o diagnóstico somente leitura do notebook padrão.
 
 ```sh
 node tools/consultation-browser-worker.ts check
 ```
 
-O JSON mostra estado do compositor, contagem de fontes selecionadas, turnos anteriores e controles de nova conversa/histórico. `source_selection` projeta somente contagens, estado do seletor global e motivo da validação, sem nomes/conteúdo de fontes; não prova que a geração funciona. `CONSULT_BROWSER_HEADLESS=false` abre janela somente para diagnóstico explícito; o login sempre é visível. Use o mesmo comando de consulta existente. O perfil fica sob controle do operador. Para teste manual, crie um ID independente e o pedido local conforme [guia](copilot-notebook-support.md). Variáveis antigas de seleção de provedor podem ser removidas da configuração local. O helper recupera os IDs anteriores pela reserva original.
+Confira `provider: "mcp"`, `query_submitted: false`, `selected_sources`, `source_selection.reason`, `history_stable` e `composer_idle`. A consulta manual precisa de todas as fontes selecionadas. O diagnóstico verifica a prontidão e não comprova a qualidade da resposta.
+
+Para um teste autorizado, salve um pedido com nome inédito, por exemplo `.pipeline-runtime/consultations/smoke-01.json`.
+
+```json
+{
+    "question": "Quais projetos e revisões estão disponíveis nas fontes? Cite evidências e indique limitações.",
+    "timeoutSeconds": 300
+}
+```
+
+```sh
+npm run --silent consult -- smoke-01
+```
+
+O campo opcional `notebookId` escolhe outro UUID permitido. O histórico pode influenciar a resposta. Configurações antigas de `CONSULT_BROWSER_HISTORY` são ignoradas. O MCP usa Chrome sem janela, desativa pesquisa na Web e Google Drive e mantém o tamanho de resposta salvo. `CONSULT_BROWSER_HEADLESS` continua valendo para o worker preparado.
+
+Reutilizar o mesmo nome recupera o registro local, inclusive se a tentativa terminou com efeito incerto. Em `MCP_TRANSPORT` ou `MCP_PROTOCOL`, preserve a reserva e confira a conversa antes de decidir como prosseguir. Em `MCP_START` ou `MCP_VERSION`, verifique a instalação com `npm ci`. Não há reenvio automático nem troca de provedor. O resultado manual indica `provider: "mcp"` e conserva as referências sanitizadas. A captura pode ser parcial se a cópia nativa divergir do conteúdo visível.
 
 ## Limpeza automática do chat
 

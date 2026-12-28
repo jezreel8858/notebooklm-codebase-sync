@@ -68,6 +68,7 @@ const files = [
     'tools/consult-notebook.ts',
     'tools/consultation-arguments.ts',
     'tools/consultation-client.ts',
+    'tools/consultation-mcp.ts',
     'tools/consultation-catalog.ts',
     'src/domain/notebook.ts',
     'tools/consultation-target.ts',
