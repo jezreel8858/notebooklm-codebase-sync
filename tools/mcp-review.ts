@@ -7,7 +7,7 @@ import { isRecord } from '../src/shared/validation.ts';
 import { checkCitations } from './mcp-citations.ts';
 import { citationIndex, pinnedScope, publishedScope, type ReviewScope } from './mcp-citation-scope.ts';
 import { repositoryEvidence } from './mcp-repository-evidence.ts';
-import { gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
+import { deliveredGit, gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
 import { graphLimits, graphNames } from './mcp-graph-lookup.ts';
 import { semanticReview } from './mcp-semantic-review.ts';
 import { createGitReader } from './lt-evidence-core.ts';
@@ -137,6 +137,8 @@ export async function reviewMcp(
             !isRecord(reservation) ||
             old.auditSha256 !== reservation.auditSha256 ||
             old.inputSha256 !== reservation.inputSha256 ||
+            (reservation.semanticVersion !== undefined &&
+                (!isRecord(old.semantic) || old.semantic.version !== reservation.semanticVersion)) ||
             !Array.isArray(old.tools) ||
             old.tools.length !== expected.length ||
             expected.some((name) => !(old.tools as unknown[]).includes(name)) ||
@@ -166,8 +168,11 @@ export async function reviewMcp(
     if (!evidence.excerpts.length) return { ...summary, status: 'NO_GIT_EVIDENCE' };
     const { reviewInput, runReviewer } = await import('./mcp-code-review.ts');
     const input = reviewInput(request.question, answer, audit.findings, evidence.excerpts, evidence.omitted);
-    const lookup = onDemand ? gitLookup(scope.root, repositories, files, withheld, reader) : undefined;
+    const lookup = onDemand
+        ? gitLookup(scope.root, repositories, files, withheld, reader, evidence.verification)
+        : undefined;
     const receipt = {
+        semanticVersion: 2 as const,
         auditSha256,
         inputSha256: sha256(input),
         omitted: evidence.omitted,
@@ -191,12 +196,9 @@ export async function reviewMcp(
         native?.graph,
     ).finally(() => native?.close());
     if (!response) throw Error('REVIEW_UNCONFIRMED');
-    const proofs = [
-        ...receipt.git,
-        ...(response.lookups?.decisions.flatMap((d) => (d.status === 'OK' && d.git ? [d.git] : [])) ?? []),
-    ];
+    const proofs = [...receipt.git, ...deliveredGit(response.lookups?.decisions ?? [])];
     const { raw, ...usage } = response;
-    const { markdown, semantic } = semanticReview(raw, JSON.parse(input).answer, proofs);
+    const { markdown, semantic } = semanticReview(raw, JSON.parse(input).answer, proofs, receipt.semanticVersion);
     const saved = {
         ...receipt,
         ...usage,

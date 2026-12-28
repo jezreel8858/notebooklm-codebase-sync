@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { sha256 } from '../src/shared/identity.ts';
 import type { verifyExcerpt } from './mcp-repository-evidence.ts';
+import { evidenceIndex } from './mcp-evidence-ids.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
 const finding = z.strictObject({
@@ -18,7 +19,7 @@ const headings = {
 
 // Only resolve coordinates against the rows actually sent. A graph hit, a
 // citation in the input or a masked gap must never grant access to more code.
-function resolveReference(ref: string, proofs: Proof[]) {
+function legacyReference(ref: string, proofs: Proof[]) {
     const match = /^([a-f0-9]{7,64}):([^:\r\n]+):L?(\d{1,7})(?:[-–]L?(\d{1,7}))?$/i.exec(ref);
     if (!match) return;
     const [, commit, file, start, end = start] = match;
@@ -62,7 +63,18 @@ const normalized = (text: string) =>
         .trim();
 const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
-export function semanticReview(raw: string, answer: string, proofs: Proof[]) {
+// Version 1 is only for offline replay. Never fall back to parsing free-form
+// coordinates when an ID is missing or does not belong to this review.
+export function semanticReview(raw: string, answer: string, proofs: Proof[], version: 1 | 2 = 2) {
+    const index = version === 2 ? evidenceIndex(proofs).byId : undefined;
+    function resolve(ref: string) {
+        if (!index) return legacyReference(ref, proofs);
+        const block = index.get(ref);
+        if (!block) return;
+        const { id, repository, commit, path, first, last } = block;
+        const range = first === last ? 'L' + first : `L${first}–L${last}`;
+        return { partial: false, label: `${id} · ${repository}@${commit.slice(0, 8)} ${path} ${range}` };
+    }
     const source = normalized(answer);
     const sections: Record<keyof typeof headings, string[]> = {
         resposta: [],
@@ -92,7 +104,7 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[]) {
             pending.push({ row, reason: 'QUOTE' });
             continue;
         }
-        const cited = refs.map((ref) => resolveReference(ref, proofs));
+        const cited = refs.map(resolve);
         if ((!cited.length && tipo !== 'nao_verificada') || !cited.every((ref) => ref !== undefined)) {
             pending.push({ row, reason: 'EVIDENCE' });
             continue;
@@ -129,7 +141,8 @@ export function semanticReview(raw: string, answer: string, proofs: Proof[]) {
     return {
         markdown: parts.join('\n\n'),
         semantic: {
-            version: 1,
+            version,
+            ...(index ? { evidence: [...index.values()] } : {}),
             complete,
             counts,
             pending,

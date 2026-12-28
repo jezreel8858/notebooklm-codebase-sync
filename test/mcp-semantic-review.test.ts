@@ -2,11 +2,13 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { semanticReview } from '../tools/mcp-semantic-review.ts';
 import { reviewerProfile, restrictedSession } from '../tools/mcp-code-review.ts';
+import { evidenceIndex, identifiedExcerpts } from '../tools/mcp-evidence-ids.ts';
+import { verifyExcerpt, type Excerpt } from '../tools/mcp-repository-evidence.ts';
 import { sha256 } from '../src/shared/identity.ts';
 
 const proof = { repository: 'sample', commit: 'a'.repeat(40), path: 'lib/Rate.ts', lines: [7, 8, 10], sha256: 'x' };
 const answer = 'A taxa é `fixa` por item.\nO prazo não foi verificado.';
-const intro = { tipo: 'resposta', texto: 'Rate.calculate aplica a taxa por pacote.', refs: ['aaaaaaa:Rate.ts:7-8'] };
+const intro = { tipo: 'resposta', texto: 'Rate.calculate aplica a taxa por pacote.', refs: ['E1'] };
 const correction = { ...intro, tipo: 'erro', original: 'A taxa é fixa por item.' };
 const serialize = (...items: unknown[]) => items.map((x) => JSON.stringify(x)).join('\n');
 
@@ -15,7 +17,7 @@ test('the MAI profile and the renderer distinguish corrections, additions and mi
     const raw = serialize(
         intro,
         correction,
-        { tipo: 'complemento', texto: 'Pacotes vazios são isentos.', refs: ['aaaaaaa:Rate.ts:10'] },
+        { tipo: 'complemento', texto: 'Pacotes vazios são isentos.', refs: ['E2'] },
         {
             tipo: 'nao_verificada',
             original: 'O prazo não foi verificado.',
@@ -30,6 +32,9 @@ test('the MAI profile and the renderer distinguish corrections, additions and mi
     assert.equal(restrictedSession('empty', agent).agents?.definitions?.[0]?.prompt, agent.prompt);
     assert.match(markdown, /## Erros\n\n> A taxa é fixa por item\./);
     assert.match(markdown, /sample@aaaaaaaa lib\/Rate.ts L7–L8/);
+    assert.match(markdown, /E2 · sample@aaaaaaaa lib\/Rate.ts L10/);
+    assert.equal(semantic.version, 2);
+    assert.equal(semantic.evidence?.length, 2);
     assert.match(markdown, /## Informações complementares\n\nPacotes/);
     assert.match(markdown, /## Afirmações não verificadas e lacunas\n\n> O prazo não/);
     assert.doesNotMatch(markdown, /alucinações/i);
@@ -56,7 +61,63 @@ test('a fabricated quote, dropped negation or missing quote cannot become an err
     assert.match(markdown, /Conferência pendente/);
 });
 
-test('unknown commits, graph-only hits, unsupported additions, omitted and reversed ranges are withheld', () => {
+test('IDs must be issued in this review, even with a real coordinate or another valid ID alongside', () => {
+    const bad = ['E3', 'E01', 'e1', 'E1-E2', ' E2', 'E1:7', 'aaaaaaa:Rate.ts:7-8', '__proto__'];
+    const items = bad.map((ref) => ({ ...correction, refs: ['E1', ref] }));
+    const { semantic, markdown } = semanticReview(serialize(...items), answer + ' E3', [proof]);
+    assert.equal(semantic.pending.length, bad.length);
+    assert.ok(semantic.pending.every((x) => x.reason === 'EVIDENCE'));
+    assert.doesNotMatch(markdown, /Rate.calculate/);
+    assert.equal(semanticReview(serialize(intro), answer, []).semantic.complete, false);
+});
+
+test('delivery and replay split on omissions, cap spans and identify homonyms and duplicate Git blocks', () => {
+    const first: Excerpt = {
+        ...proof,
+        lines: [
+            [7, 'one'],
+            [8, 'two'],
+            [10, 'three'],
+        ],
+    };
+    const more: Excerpt[] = [
+        { ...first, path: 'app/Rate.ts' },
+        { ...first, repository: 'fork' },
+        { ...first, commit: 'b'.repeat(40) },
+        first,
+        { ...first, lines: Array.from({ length: 13 }, (_, i) => [11 + i, 'row']) },
+    ];
+    const [initial] = identifiedExcerpts([first]);
+    assert.deepEqual(initial?.blocks, [
+        { id: 'E1', lines: first.lines.slice(0, 2) },
+        { id: 'E2', lines: first.lines.slice(2) },
+    ]);
+    const delivery = identifiedExcerpts(more, [verifyExcerpt(first)]);
+    assert.deepEqual(
+        delivery.map((x) => x.blocks.map((b) => b.id)),
+        [
+            ['E3', 'E4'],
+            ['E5', 'E6'],
+            ['E7', 'E8'],
+            ['E1', 'E2'],
+            ['E9', 'E10'],
+        ],
+    );
+    const proofs = [first, ...more].map(verifyExcerpt);
+    const refs = ['E2', 'E3', 'E5', 'E7', 'E9', 'E10', 'E2'];
+    const { semantic, markdown } = semanticReview(serialize({ ...intro, refs }), answer, proofs);
+    assert.deepEqual(semantic.evidence, [...evidenceIndex(proofs).byId.values()]);
+    assert.equal(semantic.complete, true);
+    assert.equal(markdown.match(/E2 ·/g)?.length, 1);
+    assert.match(markdown, /E3 · sample@aaaaaaaa app\/Rate.ts L7–L8/);
+    assert.match(markdown, /E5 · fork@aaaaaaaa lib\/Rate.ts L7–L8/);
+    assert.match(markdown, /E7 · sample@bbbbbbbb lib\/Rate.ts L7–L8/);
+    assert.match(markdown, /E9 · sample@aaaaaaaa lib\/Rate.ts L11–L22/);
+    assert.match(markdown, /E10 · sample@aaaaaaaa lib\/Rate.ts L23/);
+    assert.doesNotMatch(JSON.stringify(semantic.evidence), /three|one|two|row/);
+});
+
+test('legacy replay with unknown commits, graph-only hits, unsupported additions and omitted ranges', () => {
     const raw = serialize(
         ...[
             'bbbbbbb:Rate.ts:7',
@@ -67,11 +128,11 @@ test('unknown commits, graph-only hits, unsupported additions, omitted and rever
             'aaaaaaa:Rate.ts:1-9999999',
         ].map((ref) => ({
             ...correction,
-            refs: [intro.refs[0], ref],
+            refs: ['aaaaaaa:Rate.ts:7-8', ref],
         })),
         { ...intro, tipo: 'complemento', refs: [] },
     );
-    const { semantic } = semanticReview(raw, answer, [proof]);
+    const { semantic } = semanticReview(raw, answer, [proof], 1);
     assert.equal(semantic.pending.length, 7);
     assert.ok(semantic.pending.every((x) => x.reason === 'EVIDENCE'));
     assert.equal(semantic.counts.erro, 0);
@@ -81,12 +142,14 @@ test('unknown commits, graph-only hits, unsupported additions, omitted and rever
 test('homonyms require an unambiguous path and only the supplied Git rows can bridge an interval', () => {
     const other = { ...proof, path: 'server/Rate.ts' };
     const extra = { ...proof, lines: [9] };
-    const raw = serialize(intro, { ...correction, refs: ['aaaaaaa:lib/Rate.ts:8-10'] });
-    const { semantic, markdown } = semanticReview(raw, answer, [proof, other, extra]);
+    const legacy = { ...intro, refs: ['aaaaaaa:Rate.ts:7-8'] };
+    const raw = serialize(legacy, { ...correction, refs: ['aaaaaaa:lib/Rate.ts:8-10'] });
+    const { semantic, markdown } = semanticReview(raw, answer, [proof, other, extra], 1);
     assert.deepEqual(semantic.pending, [{ row: 1, reason: 'EVIDENCE' }]);
     assert.match(markdown, /lib\/Rate.ts L8–L10/);
     assert.equal(
-        semanticReview(serialize(intro), answer, [proof, { ...proof, repository: 'fork' }]).semantic.counts.resposta,
+        semanticReview(serialize(legacy), answer, [proof, { ...proof, repository: 'fork' }], 1).semantic.counts
+            .resposta,
         0,
     );
 });
@@ -105,12 +168,12 @@ test('invalid output is preserved for inspection without presenting it as a veri
 test('a gap is explicit and only the visible spans of a pending paragraph are shown', () => {
     const refs = ['aaaaaaa:Rate.ts:7-10'];
     const raw = serialize(
-        intro,
+        { ...intro, refs: ['aaaaaaa:Rate.ts:7-8'] },
         { ...intro, refs, texto: 'Conclusão a conferir.' },
         { ...correction, refs, texto: 'Acusação sem prova.' },
         { ...intro, refs: ['aaaaaaa:Rate.ts:7-11'], texto: 'Extremo não recebido.' },
     );
-    const { markdown, semantic } = semanticReview(raw, answer, [proof]);
+    const { markdown, semantic } = semanticReview(raw, answer, [proof], 1);
     const [accepted, pending] = markdown.split('## Conferência pendente');
     assert.equal(semantic.complete, false);
     assert.equal(semantic.counts.resposta, 1);

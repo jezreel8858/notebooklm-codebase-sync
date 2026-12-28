@@ -115,6 +115,13 @@ test('hybrid + compact can audit a frozen manual response without calling either
     await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
     write('sample.review', { ...saved, semantic: { ...semantic, complete: true } });
     await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
+    fs.writeFileSync(path.join(root, 'sample.review.started'), JSON.stringify({ ...reservation, semanticVersion: 2 }));
+    write('sample.review', legacy);
+    await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
+    write('sample.review', { ...saved, semantic: { ...semantic, evidence: [{ id: 'E1' }] } });
+    await assert.rejects(reuse(), /REVIEW_BINDING_MISMATCH/);
+    write('sample.review', { ...saved, semanticVersion: 2 });
+    assert.equal((await reuse()).status, 'REVIEW_REUSED');
     write('sample.result', { ...result, answer: 'modified' });
     await assert.rejects(reviewArchived(root, 'sample', options), /BINDING_MISMATCH/);
     write('partial', request);

@@ -4,6 +4,7 @@ import { safeSourcePath, type GitRead } from './lt-evidence-core.ts';
 import type { Location } from './mcp-citations.ts';
 import type { RepositoryPin } from './mcp-citation-scope.ts';
 import { gitSources, verifyExcerpt, type Excerpt } from './mcp-repository-evidence.ts';
+import { identifiedExcerpts } from './mcp-evidence-ids.ts';
 
 export const lookupLimits = { queries: 8, lines: 40, bytes: 24 * 1024 } as const;
 export const lookupName = 'git_evidence';
@@ -26,6 +27,10 @@ type Decision = {
     git?: ReturnType<typeof verifyExcerpt>;
 };
 
+export function deliveredGit(decisions: Decision[]) {
+    return decisions.flatMap((d) => (d.status === 'OK' && d.git ? [d.git] : []));
+}
+
 export function eligible(file: string) {
     try {
         return (
@@ -46,6 +51,7 @@ export function gitLookup(
     locations: Location[],
     withheld: Set<string>,
     git: GitRead,
+    initial: ReturnType<typeof verifyExcerpt>[] = [],
 ) {
     const allowed = locations
         .filter((x) => eligible(x.path))
@@ -104,7 +110,8 @@ export function gitLookup(
             }
             if (!lines.length) return reply('NO_MATCH');
             const excerpt = { ...target, lines };
-            const result = reply('OK', excerpt);
+            const [delivery] = identifiedExcerpts([excerpt], [...initial, ...deliveredGit(decisions)]);
+            const result = reply('OK', delivery);
             const size = Buffer.byteLength(result);
             if (bytes + size > lookupLimits.bytes) {
                 exhausted = true;

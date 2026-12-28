@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { sha256 } from '../src/shared/identity.ts';
 import type { Excerpt } from './mcp-repository-evidence.ts';
+import { identifiedExcerpts } from './mcp-evidence-ids.ts';
 import { lookupName, lookupLimits, lookupParams, type GitLookup } from './mcp-git-lookup.ts';
 import {
     graphNames,
@@ -106,7 +107,7 @@ export function reviewInput(
         question: sanitize(question),
         answer: sanitize(answer),
         coordinates: notes.map(({ row, status, reasons }) => ({ row, status, reasons })),
-        repositories: excerpts.map(({ repository, commit, path, lines }) => ({ repository, commit, path, lines })),
+        repositories: identifiedExcerpts(excerpts),
         omitted,
     });
     if (Buffer.byteLength(prompt) > 128 * 1024) throw Error('REVIEW_INPUT_LIMIT');
