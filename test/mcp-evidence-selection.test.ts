@@ -416,7 +416,7 @@ test('v9 restores only unambiguous prose emphasis with offsets into the original
         const text = '🪙 ' + charge.replace('cliente', marker + 'cliente' + marker) + '.';
         const { semantic, markdown } = verifyCurrent(grounded, text);
         const check = semantic.claimChecks?.[0];
-        assert.equal(semantic.version, 9);
+        assert.equal(semantic.version, 10);
         assert.ok(check?.status === 'CONTRADICTION' && check.restoredEmphasis);
         assert.equal(text.slice(check.start, check.end), text.slice(3, -1));
         assert.ok(markdown.includes('**Proposição** — ' + text.slice(3, -1)));
@@ -590,4 +590,99 @@ test('a short continuation after initial evidence is bound to the repository and
         reader.delivered()[0]!.lines.map(([n]) => n),
         [41, 42, 43, 44, 45],
     );
+});
+
+test('v10 shows one independently located expression without publishing a grouped accusation', () => {
+    const grouped = { ...grounded, claims: ['A2', 'A1'], texto: 'Both are wrong. `return 0`.' };
+    const text = '🪙 ' + answer;
+    const { semantic, markdown } = verifyCurrent(grouped, text, 'return 0; // opaque');
+    assert.equal(semantic.counts.erro, 0);
+    assert.equal(semantic.complete, false);
+    assert.deepEqual(semantic.pending, [{ row: 2, reason: 'CONTRADICTION' }]);
+    assert.equal(semantic.raw, wire(intro, grouped));
+    const checks = semantic.claimChecks!;
+    assert.deepEqual(
+        checks.map((x) => [x.claim, x.status === 'PENDING' && x.reason]),
+        [
+            ['A2', 'GROUP'],
+            ['A1', 'GROUP'],
+        ],
+    );
+    assert.ok(checks[0]?.status === 'PENDING' && !checks[0].link);
+    const match = checks[1];
+    assert.ok(match?.status === 'PENDING' && match.link);
+    assert.deepEqual(match.link, { start: 3, end: 3 + charge.length, ref: 'E1', line: 1 });
+    assert.equal(text.slice(match.link.start, match.link.end), charge);
+    assert.match(markdown, /A1 .*Confira `return 0` em E1 L1/);
+    assert.doesNotMatch(markdown, /A2 .*Confira|Both are wrong|opaque/);
+    assert.doesNotMatch(JSON.stringify(checks), /return 0/);
+    const old = semanticReview(wire(intro, grouped), text, sample.map(verifyExcerpt), 9, 'Qual a tarifa?', {
+        excerpts: sample,
+        findings: [],
+    });
+    assert.doesNotMatch(old.markdown, /Confira `return 0`/);
+    assert.deepEqual(old.semantic.coverage, semantic.coverage);
+    assert.deepEqual(old.semantic.counts, semantic.counts);
+    assert.deepEqual(old.semantic.pending, semantic.pending);
+    assert.deepEqual(
+        old.semantic.claimChecks,
+        checks.map((x) => {
+            assert.ok(x.status === 'PENDING');
+            return { row: x.row, claim: x.claim, status: x.status, reason: x.reason, refs: x.refs };
+        }),
+    );
+});
+
+test('v10 keeps unproven, ambiguous and mismatched groups fully withheld', () => {
+    const group = { ...grounded, claims: ['A1', 'A2'] };
+    const other = charge.replace('cliente', '*cliente*');
+    const ambiguous = charge + '. ' + other + '.';
+    for (const check of [
+        verifyCurrent(group, charge + '. ' + charge + '.'),
+        verifyCurrent(group, ambiguous),
+        verifyCurrent(group, other + '. A tarifa varia.'),
+        verifyCurrent(group, 'Outra frase. Mais uma. ' + charge + '.'),
+        verifyCurrent({ ...group, claims: ['A1', 'A1'] }),
+        verifyCurrent({ ...group, claims: ['A1', 'A2', 'A2'] }),
+        verifyCurrent({ ...group, texto: 'Nada a mostrar.' }),
+        verifyCurrent({ ...group, confronto: { ...comparison, git: { ...gitSide, caso: 'Outro caso' } } }),
+        verifyCurrent({ ...group, confronto: { ...comparison, git: { ...gitSide, resultado: 'sempre' } } }),
+        verifyCurrent({ ...group, confronto: { ...comparison, git: { ...gitSide, linha: 2 } } }),
+        verifyCurrent(group, answer, 'return 0;', 'return 1;'),
+        verifyCurrent({ ...group, texto: '`return\u202e 0`' }, answer, 'return\u202e 0;'),
+    ]) {
+        assert.equal(check.semantic.counts.erro, 0);
+        assert.doesNotMatch(check.markdown, /Citação isolada|Nada a mostrar/);
+        assert.ok(check.semantic.claimChecks!.every((x) => x.status === 'PENDING' && x.reason === 'GROUP' && !x.link));
+    }
+});
+
+test('v10 does not choose between competing expressions in a group or quote another named claim', () => {
+    const code = 'if (free) fee = 0; else fee = 10;';
+    const check = (texto: string) =>
+        verifyCurrent(
+            {
+                ...grounded,
+                texto,
+                claims: ['A1', 'A2'],
+                confronto: { ...comparison, git: { ...gitSide, ancora: 'fee' } },
+            },
+            answer,
+            code,
+        );
+    for (const text of [
+        '`fee = 0` e `fee = 10`.',
+        '`fee = 10` e `fee = 0`.',
+        'Em A2, `fee = 10`.',
+        'Em _A2_, `fee = 10`.',
+        'Em __A2__, `fee = 10`.',
+        'Em a**2**, `fee = 10`.',
+        'Em A\u200b2, `fee = 10`.',
+        'Para A2, `fee = 10`. Para A1, `fee = 0`.',
+    ]) {
+        const { semantic, markdown } = check(text);
+        assert.doesNotMatch(markdown, /Citação isolada/);
+        assert.ok(semantic.claimChecks!.every((x) => x.status === 'PENDING' && !x.link));
+    }
+    assert.match(check('Em A1, `fee = 0`. Outra vez, `fee = 0`.').markdown, /Confira `fee = 0` em E1 L1/);
 });

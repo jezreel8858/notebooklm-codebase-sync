@@ -7,7 +7,7 @@ import { identifyClaims } from './mcp-claim-ids.ts';
 import { annotatedContext, contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 9;
+export const semanticVersion = 10;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -133,16 +133,18 @@ export function semanticReview(
     ...protocol:
         | [version: 1 | 2 | 3 | 4]
         | [version: 5 | 6 | 7, question: string]
-        | [version: 8 | 9, question: string, material?: ReviewMaterial]
+        | [version: 8 | 9 | 10, question: string, material?: ReviewMaterial]
 ) {
     const [version, question] = protocol;
     const requirements = question !== undefined ? questionCoverage(question) : undefined;
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
     const claims = version >= 3 ? identifyClaims(answer).index : undefined;
     const review =
-        version === 8 || version === 9 ? claimReview(answer, claims!, proofs, protocol[2], version) : undefined;
+        version === 8 || version === 9 || version === 10
+            ? claimReview(answer, claims!, proofs, protocol[2], version)
+            : undefined;
     const schema =
-        version === 9
+        version >= 9
             ? groundedFinding
             : review
               ? checkedFinding

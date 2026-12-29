@@ -67,7 +67,7 @@ const reasons = {
 };
 type Reason = keyof typeof reasons;
 type Check = { row: number; claim: string; refs: string[] } & (
-    | { status: 'PENDING'; reason: Reason }
+    | { status: 'PENDING'; reason: Reason; link?: { start: number; end: number; ref: string; line: number } }
     | { status: 'CONTRADICTION'; start: number; end: number; ref: string; line: number; restoredEmphasis?: true }
 );
 
@@ -246,13 +246,18 @@ function lex(text: string) {
 
 // Require the reviewer to connect the correction to a literal operation
 // or value in its cited line. This cannot establish semantic entailment.
-function showsEvidence(text: string, source: ReturnType<typeof lex>, anchor: string) {
+function evidenceExpression(text: string, source: ReturnType<typeof lex>, anchor: string, unique: boolean) {
+    let result: string | undefined;
     for (const [, candidate] of text.matchAll(/`([^`\r\n]{1,160})`/gu)) {
         const fragment = candidate!.trim();
         const proof = lex(fragment);
-        if (proof.count >= 2 && proof.identifier && proof.contains(anchor) && source.contains(fragment)) return true;
+        if (proof.count >= 2 && proof.identifier && proof.contains(anchor) && source.contains(fragment)) {
+            if (!unique) return fragment;
+            if (result !== undefined && fragment !== result) return;
+            result = fragment;
+        }
     }
-    return false;
+    return result;
 }
 
 export function claimReview(
@@ -260,33 +265,82 @@ export function claimReview(
     claims: Claims,
     proofs: Proof[],
     material?: ReviewMaterial,
-    version: 8 | 9 = 8,
+    version: 8 | 9 | 10 = 8,
 ) {
-    const protectedRows = version === 9 ? fencedRows(answer) : undefined;
+    const protectedRows = version >= 9 ? fencedRows(answer) : undefined;
     const bound = bind(proofs, material?.excerpts ?? []);
     const { hints, truncated } = locations(answer, claims, material?.findings ?? [], bound);
     const checks: Check[] = [];
+    // Grouped objections stay pending. A unique literal can help a human
+    // compare one passage with one verified expression, never the whole group.
+    const expressions = new Map<number, string>();
+    function isolated(ids: string[], quote: string) {
+        if (version !== 10 || ids.length < 2 || ids.length > 32 || new Set(ids).size !== ids.length) return;
+        const location = span(answer, quote, false);
+        if (!location) return;
+        const visible = visiblePassage(quote)?.visible ?? quote;
+        let match: string | undefined;
+        for (const id of ids) {
+            const part = claims.get(id)!;
+            const text = answer.slice(part.start, part.end);
+            if (part.start <= location.start && location.end <= part.end) {
+                const normalized = visiblePassage(text)?.visible ?? text;
+                if (!span(normalized, visible, false)) return;
+                match = id;
+            } else if ((visiblePassage(text)?.visible ?? text).includes(visible)) return;
+        }
+        return match;
+    }
     function check(row: number, ids: string[], refs: string[], test?: Comparison, correction = '') {
-        const defer = (reason: Reason) => {
-            for (const claim of new Set(ids)) checks.push({ row, claim, refs, status: 'PENDING', reason });
+        const grouped = ids.length !== 1;
+        const defer = (
+            reason: Reason,
+            hint?: { id: string; start: number; end: number; ref: string; line: number },
+        ) => {
+            for (const claim of new Set(ids)) {
+                const link =
+                    hint && hint.id === claim
+                        ? { start: hint.start, end: hint.end, ref: hint.ref, line: hint.line }
+                        : undefined;
+                checks.push({
+                    row,
+                    claim,
+                    refs,
+                    status: 'PENDING',
+                    reason: grouped ? 'GROUP' : reason,
+                    ...(link ? { link } : {}),
+                });
+            }
             return false;
         };
-        if (ids.length !== 1) return defer('GROUP');
         if (!test) return defer('NO_COMPARISON');
-        const claim = ids[0]!;
+        const claim = grouped ? isolated(ids, test.trecho) : ids[0];
+        if (!claim) return defer('GROUP');
         const c = claims.get(claim)!;
         const passage = answer.slice(c.start, c.end);
-        const found = span(passage, test.trecho, !!protectedRows && !protectedRows.has(c.row));
+        const found = span(passage, test.trecho, !grouped && !!protectedRows && !protectedRows.has(c.row));
         if (!found) return defer('SPAN');
         const reason = mismatch(test);
         if (reason) return defer(reason);
         const { ref, linha: line, ancora } = test.git;
         const source = bound.lines.get(ref)?.get(line);
         if (!refs.includes(ref) || !source) return defer('ANCHOR');
-        if (version === 9) {
+        if (version >= 9) {
             const lineTokens = lex(source);
             if (!lineTokens.contains(ancora)) return defer('ANCHOR');
-            if (!showsEvidence(correction, lineTokens, ancora)) return defer('PROOF');
+            const expression = evidenceExpression(correction, lineTokens, ancora, grouped);
+            if (!expression) return defer('PROOF');
+            if (grouped) {
+                if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(expression)) return defer('GROUP');
+                // Treat ambiguous ID-like text conservatively, even inside emphasis.
+                const named = correction
+                    .normalize('NFKC')
+                    .replace(/[\p{Cf}*_`]/gu, '')
+                    .match(/[Aa][0-9]+/gu);
+                if (named?.some((id) => id.toUpperCase() !== claim)) return defer('GROUP');
+                expressions.set(row, expression);
+                return defer('GROUP', { id: claim, start: c.start + found.start, end: c.start + found.end, ref, line });
+            }
         } else if (!source.match(/[\p{L}\p{N}_$]+/gu)?.includes(ancora)) return defer('ANCHOR');
         const start = c.start + found.start;
         const end = c.start + found.end;
@@ -306,7 +360,26 @@ export function claimReview(
     function append(parts: string[]) {
         const pending = checks.flatMap((x) =>
             x.status === 'PENDING'
-                ? ['- Linha ' + x.row + ' · ' + x.claim + ' — ' + reasons[x.reason] + ' (' + x.refs.join(', ') + ')']
+                ? [
+                      '- Linha ' +
+                          x.row +
+                          ' · ' +
+                          x.claim +
+                          ' — ' +
+                          reasons[x.reason] +
+                          ' (' +
+                          x.refs.join(', ') +
+                          ')' +
+                          (x.link
+                              ? ' · Citação isolada nesta passagem. Confira `' +
+                                expressions.get(x.row) +
+                                '` em ' +
+                                x.link.ref +
+                                ' L' +
+                                x.link.line +
+                                ' antes de concluir.'
+                              : ''),
+                  ]
                 : [],
         );
         if (pending.length) parts.push('## Objeções pendentes por afirmação\n\n' + pending.join('\n'));
