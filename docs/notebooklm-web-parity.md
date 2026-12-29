@@ -1,12 +1,24 @@
 # Consultas NotebookLM com Chrome e Playwright
 
-O helper de terminal usa um worker local para consultar o NotebookLM pelo Chrome. Cada pedido tem uma reserva vinculada, uma tentativa de submissão e um resultado recuperável por referência. O worker confere a identidade do notebook, a política de histórico, a seleção de fontes e a correlação entre pergunta e resposta. A captura aguarda sinais de conclusão e preserva o texto renderizado, os blocos de código e os marcadores de citação.
+O helper de terminal reserva o pedido antes de consultar e permite recuperar o resultado pelo mesmo identificador. Há dois caminhos que compartilham o perfil e o bloqueio local do Chrome.
+
+| Operação | Integração | Histórico |
+| --- | --- | --- |
+| `check` sem UUID | MCP local, `notebook_check` em `NOTEBOOK_ID` | Somente leitura |
+| `consult -- <pedido>` manual | MCP local, `notebook_query` | `continue`, preserva a conversa |
+| `check <uuid>`, `list-sources ... --preflight` | Worker Playwright e inventário do projeto | Diagnóstico para `fresh`, sem envio |
+| `prepared` | Worker Playwright com plano de fontes, reserva e autorização de limpeza | `fresh` |
+
+O MCP da versão 0.1.1 não aceita `sourcePlan` e seu padrão `fresh` pode excluir o histórico. O projeto envia `continue` explicitamente nas duas chamadas MCP. O fluxo preparado mantém seleção, restauração, inspeção e recuperação pelo worker. A publicação de fontes continua usando a CLI `nlm`.
 
 ## Instalação para consultas
 
 Use somente se permitido pelas políticas do Google e do ambiente. Não use perfil pessoal principal, não automatize senha/MFA, não contorne CAPTCHA, acesso ou limites. Se o navegador/conta recusar a operação, pare. Instale o Chrome por canal aprovado da organização.
 
+O `npm ci` da raiz instala o servidor `notebooklm-browser-mcp-cli@0.1.1`, o SDK cliente e o Zod fixados no lockfile. O processo local usa Node.js e stdio, sem instalação global ou download durante a consulta. A instalação de Playwright no prefixo separado continua necessária para o login e o worker preparado.
+
 ```sh
+npm ci
 npm install --prefix .pipeline-tools/notebooklm-browser --no-save --no-package-lock --ignore-scripts playwright@1.66.0
 node tools/consultation-browser-worker.ts login
 ```
@@ -28,23 +40,161 @@ $chromeNotebook = Join-Path $env:ProgramFiles 'Google\Chrome\Application\chrome.
 
 Entre na conta autorizada, abra o notebook de destino e use o menu **Sair** do Chrome dedicado. O fechamento da última janela pode deixar o processo ativo em segundo plano. Depois da saída, execute o `check` em headless para confirmar o acesso e o destino antes da consulta.
 
-No diagnóstico legado sem UUID, confirme que todas as fontes estão selecionadas e que o botão de copiar aparece somente no fim de uma resposta. O [Google documenta histórico persistente e sua exclusão](https://support.google.com/gemininotebook/answer/16179559), não um controle universal de nova conversa. O padrão `fresh` exige conversa vazia antes do envio. O helper prefere abrir uma conversa nova quando há um controle reconhecido. O operador pode optar por `continue` para o primeiro teste no notebook já utilizado; ele conserva o histórico remoto, correlaciona somente o novo par de mensagens e registra que respostas anteriores podem influenciar a nova consulta. Não é isolamento semântico e não deve ser usado em benchmark de conversas novas. A consulta manual preserva o histórico e a seleção. Os seletores do compositor e das fontes ficam em `consultation-browser-ui.ts`; as raízes de mensagem ficam em `consultation-browser-dom.ts`.
+## Revisão da resposta manual
 
-Edite **apenas como operador** o .env local:
+Depois de gravar a resposta manual do MCP, o helper confere as citações localmente. Ele usa os manifestos das publicações concluídas do notebook e as partes verificadas por SHA-256. A seleção e o conteúdo remoto não são certificados por esse vínculo local. O empacotamento continua `hybrid` e o grafo continua `compact`. As consultas preparadas mantêm seu fluxo e a decisão do desenvolvedor.
 
-```dotenv
-CONSULT_BROWSER_HEADLESS=true
-# Teste manual sem prepared_ref e diagnóstico check sem UUID
-CONSULT_BROWSER_HISTORY=continue
+O uso do MAI Code 2 requer autorização para enviar a pergunta, a resposta, os diagnósticos das coordenadas e trechos de código ao GitHub Copilot. Consome créditos. Configure uma conta autenticada com acesso ao modelo `mai-code-2`. O fluxo em duas etapas pode ser autorizado para um pedido manual novo.
+
+```sh
+npm run --silent consult -- smoke-01 --with-mai
 ```
 
-Antes de iniciar uma consulta real, faça um diagnóstico sem enviar pergunta (carrega NOTEBOOK_ID e configuração headless):
+Para conferir um pedido já respondido, use o subcomando de revisão. A primeira linha só confere as citações. A segunda também pede a consolidação ao agente. Ambas preservam a conversa e dispensam uma nova chamada ao NotebookLM.
+
+```sh
+npm run --silent consult -- review-mcp smoke-01
+npm run --silent consult -- review-mcp smoke-01 --with-mai
+```
+
+O [perfil de revisão](../tools/mcp-code-review.agent.md) é um agente customizado do SDK do Copilot. A sessão é isolada, sem instruções do workspace ou memória compartilhada. O helper confere agente, provedor, modelo e ferramentas antes do envio. O agente recebe apenas os dados da revisão e linhas lidas diretamente dos objetos Git depois de verificar origem, commit, árvore e tipo do arquivo. O processo exclui caminhos restritos e linhas mascaradas. Os Markdown gerados, o grafo, os manifestos, as credenciais e o histórico de transporte ficam fora da revisão. A ausência de evidência em um recorte pode explicar uma dúvida ou uma classificação incorreta.
+
+### Como interpretar o parecer
+
+As três modalidades usam o mesmo perfil. O parecer começa pela resposta consolidada, com as condições demonstradas, referências ao código e limites de execução. O revisor analisa a resposta anterior por afirmação.
+
+| Seção | Quando usar |
+| --- | --- |
+| Erros | Uma passagem literal e a evidência Git são incompatíveis nas mesmas condições. O parecer explica o conflito e a correção. |
+| Informações complementares | O código acrescenta um detalhe compatível com a resposta, por exemplo uma condição que delimita o alcance de uma regra. |
+| Afirmações não verificadas e lacunas | Faltam elementos para decidir. O parecer indica qual trecho, configuração ou observação resolveria a dúvida. |
+
+O agente devolve um objeto JSON por parágrafo. O [helper local](../tools/mcp-semantic-review.ts) monta o Markdown. Ele exige passagem original para registrar um erro e confere as citações literais na resposta que o agente recebeu. Cada parágrafo técnico, correção ou complemento precisa de referências resolvidas sem ambiguidade em linhas efetivamente enviadas pelo Git. O nome de um arquivo no grafo é insuficiente. Uma referência não pode atravessar linhas omitidas.
+
+Desde a versão 3, o helper [identifica as afirmações](../tools/mcp-claim-ids.ts) na resposta sanitizada antes do envio. Cada passagem citável tem um ID como `A1` e a linha em que aparece. Frases repetidas recebem IDs distintos. As linhas de tabelas e blocos de código ficam inteiras. A divisão usa pontuação e quebras de linha, portanto uma passagem pode conter mais de uma afirmação. O revisor recebe o texto completo em ordem, inclusive o contexto sem ID.
+
+Para apontar um erro, o agente indica as passagens em `claims`, por exemplo `["A1","A2"]`, e as evidências Git em `refs`. O helper recupera as citações literais na ordem da resposta. Usa o mesmo procedimento para alegações não verificadas. Uma lacuna sem afirmação anterior dispensa `claims`. O perfil pede até oito passagens por item para manter a concisão. O validador aceita grupos maiores se todos os IDs forem válidos e exibe uma única vez cada passagem do grupo. O formato atual rejeita o campo de transcrição livre `original`, IDs desconhecidos e IDs usados no campo errado.
+
+O recibo contém o SHA-256 da resposta sanitizada em `semantic.answerSha256` e o índice em `semantic.claims`. Cada entrada guarda ID, linha a partir de 1 e posições `start` e `end` em unidades UTF-16, com início em zero e fim exclusivo. Os intervalos excluem espaços nas extremidades. Um ID localiza a passagem, e o leitor ainda precisa avaliar se ela foi interpretada em contexto.
+
+Desde a versão 2, cada trecho contínuo de até 12 linhas recebe um identificador local à revisão, como `E1`. Os [blocos de evidência](../tools/mcp-evidence-ids.ts) chegam em `repositories[].blocks` e nas respostas bem-sucedidas de `git_evidence`. O mesmo repositório, commit, caminho e intervalo exato reutilizam o mesmo ID. Uma omissão inicia outro bloco. Consultas recusadas e pistas do grafo não criam IDs. A numeração segue a ordem de entrega e pode mudar entre revisões.
+
+O agente copia os IDs para `refs`, por exemplo `["E1","E3"]`. O helper resolve cada ID no índice da revisão e mostra a origem e as linhas no parecer. Um ID desconhecido ou uma coordenada livre retém o parágrafo inteiro, mesmo junto de outro ID válido. O mapa `semantic.evidence` contém as coordenadas completas, sem duplicar o código no recibo. É possível reconstruí-lo com as provas iniciais de `git` e as decisões bem-sucedidas de `lookups` em ordem. As etiquetas e o agrupamento contam para os limites de bytes.
+
+### Cobertura da pergunta
+
+A versão 5 usa o formato de erros da versão 3. Para cada erro, o revisor indica as afirmações em `claims`, as evidências em `refs` e explica em `texto` o conflito e a correção. A versão 4 permanece disponível para reproduzir recibos antigos com os campos adicionais `condicao` e `contradicao`.
+
+O helper divide a pergunta sanitizada em trechos numerados `R1`, `R2` e assim por diante. A divisão segue frases e linhas, inclusive títulos. Blocos de código cercados ficam disponíveis como contexto sem receber um ID por linha. O perfil pede ao revisor que confira todos os pedidos de cada trecho, inclusive os que a resposta anterior omitiu. Uma frase pode conter vários pedidos. Cada ID se refere ao trecho inteiro.
+
+Em `resposta`, o campo `requisitos` lista os IDs atendidos pelo parágrafo. Em `nao_verificada`, ele associa uma lacuna ao pedido correspondente. A mesma passagem pode receber vários parágrafos. O revisor separa em `contexto` as passagens que fornecem apenas cenário, formato ou instruções. O parecer mostra essa decisão e o texto sanitizado de cada trecho para permitir conferência. O helper vincula somente itens aceitos. Erros e complementos não contam como resposta.
+
+A versão 6 mantém o perfil e a entrada usados na versão 5. Se o modelo também indicar `requisitos` em um erro ou complemento, o helper verifica todos os IDs e identifica a relação no parecer. Esses itens continuam fora da contagem de respostas e lacunas. Comentários em texto numa linha de contexto ficam apenas em `semantic.raw`. O helper verifica os IDs e sinaliza qualquer conflito com uma resposta ou lacuna. A versão 5 retinha esses itens por inteiro. Os recibos originais permanecem vinculados à versão que os gerou.
+
+| Estado em `semantic.coverage` | O que foi registrado |
+| --- | --- |
+| `ANSWERED` | Pelo menos um parágrafo de resposta com evidência identificada. |
+| `PARTIAL` | Resposta e lacuna para o mesmo trecho. |
+| `GAP` | Apenas uma lacuna explícita. |
+| `CONTEXT` | O modelo classificou o trecho como contexto. |
+| `MISSING` | Nenhum vínculo aceito para o trecho. |
+| `CONFLICT` | O modelo classificou o trecho como contexto e também como pedido. |
+
+O recibo registra em `semantic.questionSha256` o hash da pergunta sanitizada. Cada entrada de `semantic.coverage` contém o ID, a linha, os mesmos tipos de posição UTF-16 usados em `semantic.claims` e os números das linhas em `semantic.raw` associados a cada decisão. O modelo recebe os mesmos limites de leitura, sem uma segunda chamada automática.
+
+O recibo conserva a saída sanitizada do modelo em `semantic.raw`, seu hash, as contagens por seção e a lista `semantic.pending`. Os motivos `FORMAT`, `QUOTE` e `EVIDENCE` indicam formato inválido, passagem ausente ou divergente e evidência insuficiente, respectivamente. `REQUIREMENT` identifica a linha do modelo com um vínculo ausente ou inválido. `COVERAGE` indica o ID do trecho sem vínculo ou com classificações conflitantes. `CONTRADICTION` é específico da versão 4 e indica demonstração ausente ou repetida. O reprocessamento local das versões 1 a 5 preserva suas regras originais.
+
+Sem conclusão aceita ou com pendências, o parecer informa que é parcial. `semantic.complete` indica uma resposta estruturalmente válida e pode coexistir com lacunas declaradas. Os vínculos permitem verificar omissões e a classificação de contexto. A avaliação da correção e da cobertura de cada pedido dentro da frase continua sendo semântica.
+
+O mesmo pedido e modalidade reutilizam a revisão anterior, inclusive as geradas com o perfil antigo. Uma mudança de perfil não desencadeia cobrança automática.
+
+### Revisão com consultas ao Git
+
+O modo `--with-mai` mantém a sessão sem ferramentas. Se a autorização incluir leituras adicionais pelo modelo, escolha `--with-mai-git` no lugar dele. Para uma resposta arquivada, execute apenas a primeira linha. A segunda é um exemplo para uma consulta manual nova.
+
+```sh
+npm run --silent consult -- review-mcp smoke-01 --with-mai-git
+npm run --silent consult -- smoke-02 --with-mai-git
+```
+
+O modelo dispõe somente de [git_evidence](../tools/mcp-git-lookup.ts). Ele pode indicar um arquivo pelo caminho relativo ou nome, uma linha ou trecho literal e o repositório para distinguir homônimos. Só são elegíveis os caminhos de código e configuração autorizados no lote. O helper resolve as coordenadas, lê os objetos dos commits congelados e conserva os números de linha originais. Não há terminal, busca remota, leitura da árvore de trabalho nem escolha de revisão pelo modelo. Os clones locais podem estar offline.
+
+Cada revisão admite até oito consultas adicionais, com até 40 linhas por consulta e 24 KiB de resultados com código no conjunto. Tentativas inválidas, ambíguas ou repetidas também gastam uma consulta. A sessão limita os turnos do modelo a nove, incluindo a resposta. O consumo de créditos varia com os turnos e o volume processado. A primeira submissão em cada modo é independente e paga. Repetir o mesmo modo recupera a revisão gravada ou indica a reserva pendente. Trocar de modo autoriza uma nova submissão.
+
+### Revisão com o MCP nativo do CodeGraph
+
+O modo `--with-mai-graph` acrescenta consultas estruturais às leituras do Git. Requer o pacote `@optave/codegraph` 3.17.0 instalado pelo setup ou disponível no PATH via npm, além de autorização para enviar ao Copilot os nomes e as posições dos símbolos encontrados. O primeiro uso deste modo para o pedido gera uma revisão paga independente. Para um par arquivado, use o comando abaixo.
+
+```sh
+npm run --silent consult -- review-mcp smoke-01 --with-mai-graph
+```
+
+O helper inicia `codegraph mcp` por stdio com um registro temporário restrito aos repositórios autorizados. Confere o servidor, a versão e as operações antes de enviar a pergunta ao MAI. A sessão do modelo recebe apenas `git_evidence` e quatro ferramentas que encaminham solicitações específicas ao servidor local.
+
+| Ferramenta do MAI | Operação nativa | Resultado |
+| --- | --- | --- |
+| `graph_find_symbol` | `where` | Definições do símbolo |
+| `graph_callers` | `query` | Chamadores diretos |
+| `graph_callees` | `query` | Chamadas diretas |
+| `graph_impact` | `fn_impact` | Dependentes em até dois níveis |
+
+As quatro ferramentas compartilham oito consultas e 16 KiB de respostas com coordenadas. Cada consulta seleciona até cinco definições e seis vizinhos por lista ou nível. O orçamento do Git continua separado, com oito consultas e 24 KiB. Há até 17 turnos do modelo. Recusas e buscas sem resultado também gastam tentativas. O recibo permite verificar quais operações retornaram coordenadas e o tempo de construção de cada índice utilizado.
+
+Na primeira busca por repositório, o helper cria uma projeção temporária dos objetos Git autorizados. Ele verifica origem e árvore, aplica as máscaras antes de indexar e preserva a numeração original. O índice local é independente do grafo compacto enviado ao notebook. Ele fica disponível durante a revisão e é descartado ao encerrar a sessão. A ferramenta só retorna coordenadas do escopo permitido. A construção do índice sob demanda pode aumentar a duração da revisão.
+
+Chamadas indiretas, injeção de dependências, fronteiras HTTP e mensageria podem deixar relações incompletas. Ausência de uma aresta não exclui um chamador. Confirme as pistas no código e confira as duas pontas das integrações. Se o servidor estiver indisponível, confira a instalação antes de iniciar uma revisão. Uma falha durante a busca deixa uma lacuna na evidência.
+
+Os arquivos permanecem em `.pipeline-runtime/consultations/`.
+
+| Arquivo do pedido | Conteúdo |
+| --- | --- |
+| `<id>.question.json` | Vínculo da pergunta antes de consultar o MCP |
+| `<id>.citations.json` | Coordenadas por linha da resposta, motivos, contagens e hashes. Uma nova análise com resultados diferentes mantém a primeira e acrescenta o hash ao nome |
+| `<id>.review.started` | Reserva exclusiva da revisão com trechos iniciais, com hashes e intervalos Git |
+| `<id>.review.json` e `<id>.review.md` | Recibo, uso informado pelo SDK e consolidação separada da resposta original |
+| `<id>.git.review.started`, `<id>.git.review.json` e `<id>.git.review.md` | Reserva, recibo e parecer do modo com consultas. O recibo inclui limites, decisões, bytes, coordenadas e hashes das leituras adicionais |
+| `<id>.graph.review.started`, `<id>.graph.review.json` e `<id>.graph.review.md` | Reserva, recibo e parecer da revisão com Git e CodeGraph. O recibo separa as operações nativas e as leituras de código |
+
+`LOCATED` exige repositório, commit compatível, caminho, intervalo original coberto e símbolo indexado presente. `PARTIAL` indica uma localização com ressalvas. `AMBIGUOUS` conserva candidatos. `UNRESOLVED` indica dados insuficientes, caminho indisponível ou restrito. `INVALID` aponta conflito verificável como intervalo invertido. O detector reconhece referências textuais com linhas, como `lib/file.ts L10–L15`, `file.py:7` ou `linhas 4 a 8`. Ignora blocos de código e índices de citações da interface. Contagens de coordenadas não medem a correção de uma resposta.
+
+Sem publicação compatível, confira o escopo antes de prosseguir. Uma ausência de escopo, evidência Git insuficiente, resposta parcial, entrada excessiva ou configuração de modelo incompatível impede a submissão paga. O resultado original fica preservado. `REVIEW_REUSED` indica recuperação. Em `REVIEW_RESERVED`, preserve a reserva e confira o efeito da tentativa. `PRIOR_AUDIT_ONLY` identifica uma revisão anterior a uma mudança no diagnóstico local.
+
+### Lote congelado
+
+Para pedidos antigos sem vínculo prévio da pergunta, confira os hashes do pedido e da resposta no arquivo de controle do ensaio. Use `review-mcp <id> --scope <lote>` e acrescente `--with-mai`, `--with-mai-git` ou `--with-mai-graph` conforme o envio autorizado. O operador fornece `<lote>.scope.json` no mesmo diretório das consultas. Ele deve vir do controle local confiável do ensaio. A resposta nunca seleciona o escopo.
+
+- `notebookId` é o UUID do pedido. `root` é a raiz absoluta da geração que contém `repos/`.
+- `projects` contém um registro por projeto. Use `territory` e `generation` de `repos/.artifacts/<territory>/<generation>/`, `manifest` igual ao SHA-256 de `JSON.stringify(JSON.parse(conteudoManifesto))`, `clone` igual ao nome da pasta do clone gerenciado e `source` e `identity` iguais a `source` e `repo_identity` do manifesto.
+- Se houve cópias sanitizadas, informe `upload.directory` com o caminho absoluto e `upload.digests` com o mapa de nome de arquivo para SHA-256 de todas as partes enviadas. Diferenças são aceitas apenas no conteúdo de linhas de código numeradas. Essas linhas também são retiradas dos trechos Git.
+
+## Diagnóstico e consulta manual por MCP
+
+Use o `NOTEBOOK_ID` configurado pelo operador. Para permitir outros destinos manuais, acrescente os UUIDs em `CONSULT_ALLOWED_NOTEBOOK_IDS`. O servidor recebe apenas o UUID autorizado da operação. O helper mantém o perfil dedicado, mesmo que existam variáveis globais `NOTEBOOKLM_BROWSER_HOME` ou `NOTEBOOKLM_BROWSER_IDS`. Destinos isolados ou reservados para evidências ficam fora do envio manual.
+
+Antes de consultar, faça o diagnóstico somente leitura do notebook padrão.
 
 ```sh
 node tools/consultation-browser-worker.ts check
 ```
 
-O JSON mostra estado do compositor, contagem de fontes selecionadas, turnos anteriores e controles de nova conversa/histórico. `source_selection` projeta somente contagens, estado do seletor global e motivo da validação, sem nomes/conteúdo de fontes; não prova que a geração funciona. `CONSULT_BROWSER_HEADLESS=false` abre janela somente para diagnóstico explícito; o login sempre é visível. Use o mesmo comando de consulta existente. O perfil fica sob controle do operador. Para teste manual, crie um ID independente e o pedido local conforme [guia](copilot-notebook-support.md). Variáveis antigas de seleção de provedor podem ser removidas da configuração local. O helper recupera os IDs anteriores pela reserva original.
+Confira `provider: "mcp"`, `query_submitted: false`, `selected_sources`, `source_selection.reason`, `history_stable` e `composer_idle`. A consulta manual precisa de todas as fontes selecionadas. O diagnóstico verifica a prontidão e não comprova a qualidade da resposta.
+
+Para um teste autorizado, salve um pedido com nome inédito, por exemplo `.pipeline-runtime/consultations/smoke-01.json`.
+
+```json
+{
+    "question": "Quais projetos e revisões estão disponíveis nas fontes? Cite evidências e indique limitações.",
+    "timeoutSeconds": 300
+}
+```
+
+```sh
+npm run --silent consult -- smoke-01
+```
+
+O campo opcional `notebookId` escolhe outro UUID permitido. O histórico pode influenciar a resposta. Configurações antigas de `CONSULT_BROWSER_HISTORY` são ignoradas. O MCP usa Chrome sem janela, desativa pesquisa na Web e Google Drive e mantém o tamanho de resposta salvo. `CONSULT_BROWSER_HEADLESS` continua valendo para o worker preparado.
+
+Reutilizar o mesmo nome recupera o registro local, inclusive se a tentativa terminou com efeito incerto. Em `MCP_TRANSPORT` ou `MCP_PROTOCOL`, preserve a reserva e confira a conversa antes de decidir como prosseguir. Em `MCP_START` ou `MCP_VERSION`, verifique a instalação com `npm ci`. Não há reenvio automático nem troca de provedor. O resultado manual indica `provider: "mcp"` e conserva as referências sanitizadas. A captura pode ser parcial se a cópia nativa divergir do conteúdo visível.
 
 ## Limpeza automática do chat
 

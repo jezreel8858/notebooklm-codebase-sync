@@ -152,11 +152,15 @@ test('prepared worker always starts fresh independently of the manual history se
         assert.equal(child.CONSULT_BROWSER_HEADLESS, 'false');
         assert.equal(env.CONSULT_BROWSER_HISTORY, history);
     }
-    const manual = browserWorkerEnvironment(browserSettings({ CONSULT_BROWSER_HISTORY: 'continue' }, 'manual'));
-    assert.equal(manual.CONSULT_BROWSER_HISTORY, 'continue');
-    assert.throws(() => browserSettings({ CONSULT_BROWSER_HISTORY: '' }, 'manual'), {
-        code: 'INVALID_BROWSER_HISTORY',
-    });
+    for (const history of [undefined, 'fresh', 'continue', '', 'invalid']) {
+        assert.deepEqual(
+            browserSettings({ CONSULT_BROWSER_HISTORY: history, CONSULT_BROWSER_HEADLESS: 'false' }, 'manual'),
+            {
+                history: 'continue',
+                headless: true,
+            },
+        );
+    }
     assert.throws(() => browserSettings({ CONSULT_BROWSER_HEADLESS: '1' }, 'prepared'), {
         code: 'INVALID_BROWSER_MODE',
     });

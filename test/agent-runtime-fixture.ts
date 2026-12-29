@@ -25,7 +25,7 @@ export function copyAgentRuntime(root: string) {
         fs.cpSync(source, path.join(root, file), {
             recursive: true,
             // Keep the JS copy path for Unicode destinations on Node 22.18/Windows.
-            filter: (name) => file !== 'tools' || name === source || name.endsWith('.ts'),
+            filter: (name) => file !== 'tools' || name === source || name.endsWith('.ts') || name.endsWith('.agent.md'),
         });
     }
 }

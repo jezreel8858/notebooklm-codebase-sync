@@ -220,6 +220,8 @@ NotebookLM continua padrão. A escolha do provedor consultivo não controla uplo
 
 ## Integração com o NotebookLM
 
+As consultas manuais por MCP conferem as citações no lote local vinculado. A [revisão pelo MAI Code 2](docs/notebooklm-web-parity.md#revisão-da-resposta-manual) é opcional e consome créditos do Copilot. Com autorização, use `--with-mai` para enviar os trechos iniciais dos commits, `--with-mai-git` para permitir também leituras restritas do Git ou [`--with-mai-graph`](docs/notebooklm-web-parity.md#revisão-com-o-mcp-nativo-do-codegraph) para combinar o Git com o MCP nativo do CodeGraph. A conferência local funciona sem essa autorização.
+
 A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
 
 Execute estes comandos na pasta do projeto. Eles funcionam em Bash, Git Bash, CMD e PowerShell, inclusive quando `.pipeline-tools/bin` não está no `PATH`:
@@ -831,7 +833,7 @@ Antes de retomar uma base SQLite anterior ao schema 6, siga a [migração local]
 
 O workspace oferece `agent-root` como entrada consultiva padrão, `agent-router` para triagem sem discovery, `source-discovery` para coleta focal de fontes externas (Jira atualmente), `prompt-engineer` para refinamento e publicação local validada antes de nova consulta e `notebooklm-consultant` para submissão/recuperação por referência (ID, SHA-256 e recibo de origem). O [catálogo](.github/agents/catalog.yaml) define as rotas; a raiz executa delegações planas e recebe recibos compactos. As regras globais ficam em [AGENTS.md](AGENTS.md); cada perfil define Pre-fetch essencial e condicional, com referências carregadas por papel/fase. A descoberta externa só integra a rota quando necessária. Consulte [papéis e roteamento](docs/agent-orchestration.md). O helper aguarda a resposta do NotebookLM com prazo limitado e reserva local. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Drafts, preparações, reservas e resultados ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
 
-As consultas usam Chrome com Playwright e perfil dedicado. A instalação e o login da consulta seguem o [guia de operação do navegador](docs/notebooklm-web-parity.md).
+As consultas manuais e o diagnóstico sem UUID usam o MCP local de `notebooklm-browser-mcp-cli@0.1.1` via stdio e preservam o histórico (`continue`). As consultas preparadas, o diagnóstico com UUID e o preflight continuam no worker Playwright com seleção vinculada e política `fresh`. Ambos usam o mesmo perfil dedicado do Chrome. Veja a [instalação e os exemplos](docs/notebooklm-web-parity.md).
 
 
 ## Liderança técnica com Copilot
