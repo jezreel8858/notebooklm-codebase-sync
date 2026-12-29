@@ -9,36 +9,53 @@ export const annotatedContext = contextItem.extend({ texto: z.string().trim().mi
 
 // The model decides which passages are technical. Keep its exclusions visible.
 // Only accepted answer and gap rows can account for a technical passage.
-export function questionCoverage(question: string) {
+type Position = { row: number; part?: number };
+type Support = Position & { refs: string[]; claims: string[] };
+type Unit = (Support & { status: 'ANSWER' | 'GAP' }) | (Position & { status: 'WITHHELD' });
+
+export function questionCoverage(question: string, trace = false) {
     const { index } = identifyRequirements(question);
     if (!index.size) throw Error('MISSING_EVIDENCE');
     type Links = { resposta: number[]; nao_verificada: number[]; contexto: number[] };
     const links = new Map<string, Links>();
     for (const id of index.keys()) links.set(id, { resposta: [], nao_verificada: [], contexto: [] });
 
-    function link(kind: keyof Links | 'erro' | 'complemento', ids: string[], row: number) {
-        const targets = [...new Set(ids)].map((id) => links.get(id));
+    const units = new Map<string, Unit[]>();
+    if (trace) for (const id of index.keys()) units.set(id, []);
+    function withhold(ids: string[], at: Position) {
+        for (const id of ids) units.get(id)?.push({ ...at, status: 'WITHHELD' });
+    }
+
+    function link(kind: keyof Links | 'erro' | 'complemento', ids: string[], row: number, support?: Support) {
+        const unique = [...new Set(ids)];
+        const targets = unique.map((id) => links.get(id));
         if (!targets.length || !targets.every((item) => item !== undefined)) return false;
         // Ancillary IDs provide cross-references, never an answer or a gap.
         if (kind === 'erro' || kind === 'complemento') return true;
-        for (const item of targets) item[kind].push(row);
+        for (const item of targets) if (item[kind].at(-1) !== row) item[kind].push(row);
+        if (support && kind !== 'contexto') {
+            for (const id of unique)
+                units.get(id)?.push({ ...support, status: kind === 'resposta' ? 'ANSWER' : 'GAP' });
+        }
         return true;
     }
 
-    function classify({ resposta, nao_verificada, contexto }: Links) {
-        if (contexto.length) return resposta.length || nao_verificada.length ? 'CONFLICT' : 'CONTEXT';
-        if (resposta.length) return nao_verificada.length ? 'PARTIAL' : 'ANSWERED';
+    function classify({ resposta, nao_verificada, contexto }: Links, withheld: boolean) {
+        if (contexto.length) return resposta.length || nao_verificada.length || withheld ? 'CONFLICT' : 'CONTEXT';
+        if (resposta.length) return nao_verificada.length || withheld ? 'PARTIAL' : 'ANSWERED';
         return nao_verificada.length ? 'GAP' : 'MISSING';
     }
 
     function result() {
         const coverage = [...index.values()].map((source) => {
             const rows = links.get(source.id)!;
-            return { ...source, status: classify(rows), ...rows };
+            const items = units.get(source.id);
+            const withheld = items?.some((x) => x.status === 'WITHHELD') ?? false;
+            return { ...source, status: classify(rows, withheld), ...rows, ...(items ? { units: items } : {}) };
         });
         const labels = {
             ANSWERED: 'Com resposta',
-            PARTIAL: 'Com resposta e lacuna',
+            PARTIAL: trace ? 'Com resposta e lacuna ou afirmação retida' : 'Com resposta e lacuna',
             GAP: 'Somente lacuna',
             CONTEXT: 'Contexto indicado pelo revisor',
             MISSING: 'Sem vínculo',
@@ -60,5 +77,11 @@ export function questionCoverage(question: string) {
             passages.join('\n');
         return { coverage, pending, markdown };
     }
-    return { link, result };
+    // A rejected row may mention a real passage. This lookup never creates a link.
+    function mentioned(value: unknown) {
+        if (!value || typeof value !== 'object' || !('requisitos' in value) || !Array.isArray(value.requisitos))
+            return [];
+        return [...new Set(value.requisitos.filter((id): id is string => typeof id === 'string' && index.has(id)))];
+    }
+    return { link, result, mentioned, withhold };
 }

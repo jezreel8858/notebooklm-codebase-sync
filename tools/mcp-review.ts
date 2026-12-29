@@ -7,7 +7,7 @@ import { isRecord } from '../src/shared/validation.ts';
 import { checkCitations } from './mcp-citations.ts';
 import { citationIndex, pinnedScope, publishedScope, type ReviewScope } from './mcp-citation-scope.ts';
 import { repositoryEvidence } from './mcp-repository-evidence.ts';
-import { deliveredGit, gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
+import { deliveredGit, eligible, gitLookup, lookupLimits, lookupName } from './mcp-git-lookup.ts';
 import { graphLimits, graphNames } from './mcp-graph-lookup.ts';
 import { semanticReview, semanticVersion } from './mcp-semantic-review.ts';
 import { createGitReader } from './lt-evidence-core.ts';
@@ -164,7 +164,14 @@ export async function reviewMcp(
     const git = resolvePipelineExecutable('git', 'git', projectRoot);
     if (!git) return { ...summary, status: 'GIT_UNAVAILABLE' };
     const reader = createGitReader(git);
-    const evidence = repositoryEvidence(scope.root, repositories, audit.findings, withheld, reader);
+    const evidence = repositoryEvidence(
+        scope.root,
+        repositories,
+        audit.findings,
+        withheld,
+        reader,
+        files.filter((f) => eligible(f.path)).map(({ repository, commit, path }) => ({ repository, commit, path })),
+    );
     if (!evidence.excerpts.length) return { ...summary, status: 'NO_GIT_EVIDENCE' };
     const { reviewInput, runReviewer } = await import('./mcp-code-review.ts');
     const input = reviewInput(request.question, answer, audit.findings, evidence.excerpts, evidence.omitted);
@@ -172,6 +179,7 @@ export async function reviewMcp(
         ? gitLookup(scope.root, repositories, files, withheld, reader, evidence.verification)
         : undefined;
     const receipt = {
+        selectionVersion: 1,
         semanticVersion,
         auditSha256,
         inputSha256: sha256(input.prompt),
@@ -198,7 +206,10 @@ export async function reviewMcp(
     if (!response) throw Error('REVIEW_UNCONFIRMED');
     const proofs = [...receipt.git, ...deliveredGit(response.lookups?.decisions ?? [])];
     const { raw, ...usage } = response;
-    const { markdown, semantic } = semanticReview(raw, input.answer, proofs, semanticVersion, input.question);
+    const { markdown, semantic } = semanticReview(raw, input.answer, proofs, semanticVersion, input.question, {
+        excerpts: [...evidence.excerpts, ...(lookup?.delivered() ?? [])],
+        findings: audit.findings,
+    });
     const saved = {
         ...receipt,
         ...usage,

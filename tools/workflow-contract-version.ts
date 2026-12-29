@@ -74,6 +74,8 @@ const files = [
     'tools/mcp-repository-evidence.ts',
     'tools/mcp-evidence-ids.ts',
     'tools/mcp-claim-ids.ts',
+    'tools/mcp-claim-check.ts',
+    'tools/mcp-evidence-scope.ts',
     'tools/mcp-question-coverage.ts',
     'tools/mcp-git-lookup.ts',
     'src/infrastructure/git/snapshot.ts',
