@@ -126,7 +126,10 @@ export function parseRequest(value: unknown, defaultNotebookId?: string): Consul
 }
 
 export const browserErrors: Readonly<Record<string, readonly [string, string]>> = {
-    browser_start: ['BROWSER_START', 'Chrome ou Playwright local indisponível. Confira o guia do navegador.'],
+    browser_start: [
+        'BROWSER_START',
+        'Pacote notebooklm-browser-mcp-cli ausente ou incompatível, Chrome ou Playwright indisponível. Confira o guia do navegador.',
+    ],
     browser_busy: ['BROWSER_BUSY', 'Perfil web em uso por outra operação. Preserve o pedido; não reenvie.'],
     browser_auth: ['BROWSER_AUTH_REQUIRED', 'Faça login manual no perfil isolado do navegador.'],
     browser_target: ['BROWSER_TARGET', 'Destino web divergente; preserve a reserva.'],

@@ -8,6 +8,8 @@ import { reviewedUpgrade } from '../tools/workflow-upgrades.ts';
 
 test('migration policy fails closed on a different target, missing or malformed release manifest', (t) => {
     const current = workflowContractHash();
+    assert.equal(reviewedUpgrade('e5bd6fd4deed219a9dd42116e7d3b8b025d9c5fc938950724ba5593bdc156309', current), true);
+    assert.equal(reviewedUpgrade('2400780a35d1b0cabcabace748f5ebb2f77edcf9fb3f61d9bbfb5256d091ff5b', current), true);
     assert.equal(reviewedUpgrade('394f9259c8664a261c31746b285c3191211028647f03235c811c9be8c587c228', current), true);
     assert.equal(reviewedUpgrade('66cf2044dd1e8e793813f0f6ac14b85c4296e905fedb9895fe267064407c382f', current), true);
     assert.equal(reviewedUpgrade('ea1138771b8f8facfa679ace89006b97931abbeb8b7776e03397950463828f16', current), true);
@@ -56,9 +58,10 @@ for (const [file, before, after] of [
     ['src/application/local/retrieval.ts', 'LOCAL_READ_BUDGET', 'WEAK_BUDGET'],
     ['tools/local-contract.ts', 'CONSULT_LOCAL_ALLOWED_SCOPES', 'UNTRUSTED_OVERRIDE'],
     ['tools/evidence-jira.ts', '{1,48}', '{0,48}'],
-    ['tools/consultation-browser-sources.ts', '!sameIds(selected, plan.selected)', 'false'],
-    ['tools/consultation-browser-ui.ts', '!isNotebookTarget(url, notebookId)', 'false'],
-    ['tools/consultation-browser-worker.ts', 'verified: true', 'verified: false'],
+    ['tools/consultation-browser-adapter.ts', 'verifyBrowserInstallation(root)', 'skipVerification(root)'],
+    ['tools/consultation-browser-package.json', '"ui.js"', '"unknown.js"'],
+    ['tools/consultation-browser-worker.ts', 'canClearNotebookHistory(', 'alwaysAllow('],
+    ['tools/consultation-browser-settings.ts', "history: 'continue' as const", "history: 'fresh' as const"],
     ['tools/consultation-mcp.ts', 'webSearch: false', 'webSearch: true'],
     ['tools/consultation-catalog.ts', '!policy.allowedNotebookIds.includes(id)', 'false'],
     ['tools/consultation-paths.ts', 'preparedIdPattern.test(id)', 'true'],

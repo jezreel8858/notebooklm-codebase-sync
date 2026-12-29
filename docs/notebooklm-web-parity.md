@@ -15,15 +15,17 @@ O MCP da versão 0.1.1 não aceita `sourcePlan` e seu padrão `fresh` pode exclu
 
 Use somente se permitido pelas políticas do Google e do ambiente. Não use perfil pessoal principal, não automatize senha/MFA, não contorne CAPTCHA, acesso ou limites. Se o navegador/conta recusar a operação, pare. Instale o Chrome por canal aprovado da organização.
 
-O `npm ci` da raiz instala o servidor `notebooklm-browser-mcp-cli@0.1.1`, o SDK cliente e o Zod fixados no lockfile. O processo local usa Node.js e stdio, sem instalação global ou download durante a consulta. A instalação de Playwright no prefixo separado continua necessária para o login e o worker preparado.
+O `npm ci` da raiz instala `notebooklm-browser-mcp-cli@0.1.1`, Playwright e o SDK cliente nas versões fixadas pelo lockfile. O MCP manual usa stdio. O worker preparado chama a API JavaScript do mesmo pacote para passar o plano de fontes e a autorização de limpeza vinculada à reserva. Nenhum dos caminhos baixa dependências durante a consulta.
 
 ```sh
 npm ci
-npm install --prefix .pipeline-tools/notebooklm-browser --no-save --no-package-lock --ignore-scripts playwright@1.66.0
+node tools/consultation-browser-worker.ts check-package
 node tools/consultation-browser-worker.ts login
 ```
 
-Entre manualmente na conta correta na janela aberta; pressione Enter para fechar. O perfil persiste em `.pipeline-runtime/notebooklm-browser/profile`, ignorado pelo Git. Proteja esse diretório como credencial, não sincronize, copie ou envie seu conteúdo. O lock local por perfil rejeita operação simultânea (BROWSER_BUSY), sem fila/reenvio; o Chrome mantém seu próprio controle do perfil. Não apague locks, cookies ou reservas para contornar erro. O operador instala o Playwright localmente para habilitar a consulta. Os procedimentos de publicação de fontes estão no [README](../README.md).
+O comando `check-package` valida a versão, a API e os hashes dos módulos, sem abrir o Chrome. O worker bloqueia uma instalação ausente, alterada ou incompatível antes do envio. O arquivo `tools/consultation-browser-package.json` integra o contrato do workflow. Atualize-o somente após revisar uma nova distribuição. Instalar o pacote não migra nem apaga reservas ou o perfil anterior. A CLI independente usa outro perfil. Use o worker deste checkout para manter o histórico e as proteções das consultas preparadas.
+
+Entre manualmente na conta correta na janela aberta; pressione Enter para fechar. O perfil persiste em `.pipeline-runtime/notebooklm-browser/profile`, ignorado pelo Git. Proteja esse diretório como credencial, não sincronize, copie ou envie seu conteúdo. O lock local por perfil rejeita operação simultânea (BROWSER_BUSY), sem fila/reenvio; o Chrome mantém seu próprio controle do perfil. Não apague locks, cookies ou reservas para contornar erro. Os procedimentos de publicação de fontes estão no [README](../README.md).
 
 ### Login manual no Windows
 
@@ -318,13 +320,9 @@ O diagnóstico por ID usa a preparação publicada no SQLite ou o armazenamento 
 
 O comparador verifica a pergunta integral em variantes de apresentação: texto visível/original, texto sem controles conhecidos da interface e reconstrução estrutural de parágrafos, cabeçalhos e marcação Markdown básica do DOM. Nenhum prefixo, substring ou similaridade aproximada autoriza correlação. `inspect-turn` também aceita somente o request_id como argumento do operador: resolve o artefato local exato, calcula o digest, valida referência e reserva original e reconfere o notebook autorizado. Exemplo: `node tools/consultation-browser-worker.ts inspect-turn prep-UUID`. `inspected_turn.question_comparison` apresenta somente tamanhos, correspondências e comprimentos de prefixo/sufixo comuns; `question_structure` indica presença do corpo, quantidade de controles e possível expansão da mensagem. Os metadados da resposta subsequente são informados mesmo quando a pergunta não corresponde, sem atribuir aquela resposta à tentativa. Na observação normal, somente os papéis e os booleanos de correspondência saem do renderer; as variantes textuais da última mensagem são comparadas em memória no worker apenas no diagnóstico explícito, sem persistência ou impressão. Não imprime o conteúdo, não escreve resultado e não submete. A homologação exige verificar esses dados antes de nova consulta paga; as variantes são candidatos, não prova de compatibilidade com o DOM autenticado.
 
-### Compatibilidade com cartões de mensagem (DevTools)
+### Compatibilidade da interface
 
-A camada DOM utiliza uma raiz por turno (wrapper legado ou cartão/inner-content Material) e prioriza o corpo `data-testid="chat-message-text"` observado na interface. Na homologação local foram observados os cartões `.from-user-message-card-content` e `.to-user-message-card-content`, com um corpo por turno. `chat_layout` informa contagens por seletor, corpos sem classificação (com hints limitados de tags/classes ancestrais, sem conteúdo) e turnos ambíguos; `chat_layout_known` impede tratar esses casos como chat vazio. Em `inspect-turn`, a ausência de mensagens é observada por até 12 s antes de retornar; não prova que a pergunta não chegou ao servidor nem que o histórico foi apagado. O corpo final exclui `thinking-chain-view`, inclusive seus controles, código e citações. O texto de `pre > code` preserva as quebras e a indentação do Mermaid. O controle de copiar deve pertencer à resposta, não ao bloco de código ou pensamentos. A correlação integral, a autorização, o envio único, a reserva e a política de histórico não mudam. `previous_answer` e `inspected_turn` incluem contagem de Mermaid; nenhum resultado anterior é adotado automaticamente.
-
-Na resposta, o adaptador separa marcadores numéricos do texto adjacente, por exemplo `TEST-123 [2]`, e preserva o rótulo acessível da citação. O botão de mostrar mais citações não conta como referência. Esses marcadores podem se repetir e não comprovam a identidade de cada fonte.
-
-O teste `node --test tools/test-browser-dom-smoke.ts` usa Chrome local e Playwright opcional já instalado. Carrega apenas HTML sintético, sem login, fontes corporativas ou rede do Google. O CI o executa uma vez em Ubuntu/Node 24. O teste verifica a correlação de uma pergunta com evidências, a recusa de divergências e a preservação de código e citações nos layouts representados. A homologação no DOM autenticado continua necessária.
+O pacote externo mantém os seletores, a correlação de turnos e o teste em Chrome com HTML sintético. Consulte `docs/captura.md` e execute `npm run test:dom` no repositório do pacote. A validação offline do Mermaid permanece aqui, separada da sessão do Google.
 
 ## Homologação local do transporte no Windows
 
@@ -348,9 +346,10 @@ Após retorno utilizável, o consultor usa project-prepared para obter um índic
 
 ### Instalação opcional do parser Mermaid (operador)
 
-Com Playwright e Chrome já instalados para o provedor browser, instale o bundle oficial fixado, conforme política local:
+O parser usa uma instalação separada de Playwright e Mermaid. Com Chrome instalado, execute os comandos abaixo conforme a política local.
 
 ```sh
+npm install --prefix .pipeline-tools/notebooklm-browser --no-save --no-package-lock --ignore-scripts playwright@1.66.0
 npm install --prefix .pipeline-tools/notebooklm-validation --no-save --no-package-lock --ignore-scripts mermaid@12.4.1
 ```
 

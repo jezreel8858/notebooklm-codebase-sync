@@ -1,78 +1,16 @@
-import { BrowserFailure, type BrowserFailureCode } from './consultation-browser-core.ts';
+import { browserApi, browserSession, failureCode, type Readiness } from './consultation-browser-adapter.ts';
 import { browserSettings, clearHistoryEnabled, type BrowserSettings } from './consultation-browser-settings.ts';
 import { canClearNotebookHistory, consultationsDirectory } from './consultation-preparation.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
-import { browserPage, checkBrowserNotebook, openBrowser } from './consultation-browser-ui.ts';
 import { browserErrors } from './consultation-client.ts';
 import { PreparationError } from './consultation-paths.ts';
 
-type Observation = Pick<
-    Awaited<ReturnType<typeof checkBrowserNotebook>>,
-    | 'history_stable'
-    | 'chat_layout_known'
-    | 'draft_present'
-    | 'composer_idle'
-    | 'prior_user_turns'
-    | 'prior_answers'
-    | 'history_control'
-    | 'fresh_chat_control'
-    | 'selected_sources'
-    | 'source_identity'
-    | 'previous_answer'
-> & { clear_history_control?: boolean };
-
-/** A history menu is only a possible route. Submission still has to prove an empty chat. */
-export function browserReadiness(
-    result: Observation,
-    history: BrowserSettings['history'],
-    linked: boolean,
-    clear?: () => boolean,
-) {
-    const empty = result.prior_user_turns === 0 && result.prior_answers === 0;
-    const mayClear =
-        linked &&
-        clear &&
-        result.clear_history_control &&
-        result.prior_user_turns === result.prior_answers &&
-        result.previous_answer?.complete;
-    const fresh = empty
-        ? 'empty'
-        : result.fresh_chat_control
-          ? 'new_chat'
-          : result.history_control
-            ? 'menu'
-            : mayClear
-              ? 'clear_history'
-              : null;
-    let failure: BrowserFailureCode | undefined;
-    if (!result.chat_layout_known) failure = 'browser_chat_layout';
-    else if (!result.history_stable) failure = 'browser_history_unstable';
-    else if (result.draft_present) failure = 'browser_draft_present';
-    else if ((linked && history !== 'fresh') || (history === 'fresh' && !fresh)) failure = 'browser_fresh_chat';
-    else if (linked ? !result.source_identity?.matched : !result.selected_sources) failure = 'browser_sources';
-    else if (!result.composer_idle || result.previous_answer?.complete === false) failure = 'browser_ui';
-    else if (fresh === 'clear_history' && !clear?.()) failure = 'browser_history_protected';
-    return { fresh: failure ? null : fresh, failure, source_identity: result.source_identity };
-}
-
 export async function inspectBrowser(notebook: string, settings: BrowserSettings, ids?: string[]) {
-    const context = await openBrowser(settings.headless);
-    try {
-        const observation = await checkBrowserNotebook(
-            await browserPage(context),
-            notebook,
-            settings.history,
-            undefined,
-            ids,
-        );
-        const clear =
-            ids && clearHistoryEnabled(process.env, notebook)
-                ? () => canClearNotebookHistory(consultationsDirectory(projectRoot, false), notebook)
-                : undefined;
-        return { observation, ...browserReadiness(observation, settings.history, ids !== undefined, clear) };
-    } finally {
-        await context.close();
-    }
+    const clear =
+        ids && clearHistoryEnabled(process.env, notebook)
+            ? () => canClearNotebookHistory(consultationsDirectory(projectRoot, false), notebook)
+            : undefined;
+    return (await browserApi()).check(notebook, browserSession(settings), ids, clear);
 }
 
 const sourceHints = {
@@ -94,19 +32,15 @@ const sourceHints = {
 export async function preflightBrowser(
     notebook: string,
     ids: string[],
-    inspect: (
-        id: string,
-        settings: BrowserSettings,
-        ids: string[],
-    ) => Promise<ReturnType<typeof browserReadiness>> = inspectBrowser,
+    inspect: (id: string, settings: BrowserSettings, ids: string[]) => Promise<Readiness> = inspectBrowser,
 ) {
     const settings = browserSettings(process.env, 'prepared');
-    let readiness: ReturnType<typeof browserReadiness>;
+    let readiness: Readiness;
     try {
         readiness = await inspect(notebook, settings, ids);
     } catch (error) {
         readiness = {
-            failure: error instanceof BrowserFailure ? error.category : 'browser_ui',
+            failure: failureCode(error),
             fresh: null,
             source_identity: undefined,
         };
@@ -126,7 +60,7 @@ export async function preflightBrowser(
                 : '';
         throw new PreparationError(
             'BROWSER_SOURCES',
-            `Fontes da CLI = ${ids.length}, inventário web = ${count} (${reason}). Grupos abertos pelo adaptador = ${source_identity.groups_opened ?? 'indeterminado'}. ${missing}${sourceHints[reason]}`,
+            `Fontes da CLI = ${ids.length}, inventário web = ${count} (${reason}). Grupos abertos pelo adaptador = ${source_identity.groups_opened ?? 'indeterminado'}. ${missing}${sourceHints[reason as keyof typeof sourceHints]}`,
         );
     }
     if (failure) {
