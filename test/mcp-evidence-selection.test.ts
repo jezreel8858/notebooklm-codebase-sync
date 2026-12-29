@@ -419,7 +419,7 @@ test('v9 restores only unambiguous prose emphasis with offsets into the original
         const text = '🪙 ' + charge.replace('cliente', marker + 'cliente' + marker) + '.';
         const { semantic, markdown } = verifyCurrent(grounded, text);
         const check = semantic.claimChecks?.[0];
-        assert.equal(semantic.version, 11);
+        assert.equal(semantic.version, 12);
         assert.ok(check?.status === 'CONTRADICTION' && check.restoredEmphasis);
         assert.equal(text.slice(check.start, check.end), text.slice(3, -1));
         assert.ok(markdown.includes('**Proposição** — ' + text.slice(3, -1)));
@@ -624,7 +624,13 @@ test('v10 shows one independently located expression without publishing a groupe
         findings: [],
     });
     assert.doesNotMatch(old.markdown, /Confira `return 0`/);
-    assert.deepEqual(old.semantic.coverage, semantic.coverage);
+    assert.deepEqual(
+        semantic.coverage,
+        old.semantic.coverage?.map((entry) => ({
+            ...entry,
+            units: [{ row: 1, status: 'ANSWER', refs: intro.refs, claims: [] }],
+        })),
+    );
     assert.deepEqual(old.semantic.counts, semantic.counts);
     assert.deepEqual(old.semantic.pending, semantic.pending);
     assert.deepEqual(
@@ -695,7 +701,7 @@ function scopedReview(
     opts: {
         body?: string;
         items?: unknown[];
-        version?: 10 | 11;
+        version?: 10 | 11 | 12;
         findings?: Finding[];
         caller?: string;
         other?: Partial<Location>;
@@ -824,4 +830,84 @@ test('an HTTP client and a receiver sharing a basename are not necessarily the s
     );
     assert.equal(res.semantic.counts.resposta, 1);
     assert.equal(res.semantic.scopeChecks?.[0]?.reason, 'UNRESOLVED');
+});
+
+const groupOf = (...afirmacoes: unknown[]) => ({ tipo: 'resposta', requisitos: ['R1'], afirmacoes });
+const perUnit = (...items: unknown[]) => scopedReview([], { version: 12, items });
+const cart = { texto: 'Taxa da compra.', refs: ['E1', 'E3'], claims: ['A1'] };
+const invoice = { texto: 'Taxa da fatura.', refs: ['E4', 'E2'] };
+const swapped = { texto: 'Origem trocada.', refs: ['E1', 'E2'] };
+
+test('v12 a conflicting homonym withholds only its assertion, even when siblings could supply both callers', () => {
+    const item = groupOf(cart, swapped, invoice);
+    const { semantic, markdown } = perUnit(item);
+    assert.equal(semantic.raw, wire(item));
+    assert.equal(semantic.complete, false);
+    assert.equal(semantic.counts.resposta, 2);
+    assert.deepEqual(semantic.pending, [{ row: 1, part: 2, reason: 'EVIDENCE' }]);
+    assert.deepEqual(semantic.scopeChecks, [{ row: 1, part: 2, ref: 'E2', reason: 'CALLER', witnesses: ['E1'] }]);
+    assert.deepEqual(semantic.rejections, [{ row: 1, part: 2, code: 'EVIDENCE_SCOPE', mentioned: ['R1'] }]);
+    const entry = semantic.coverage![0]!;
+    assert.deepEqual(entry.resposta, [1]);
+    assert.equal(entry.status, 'PARTIAL');
+    assert.deepEqual(entry.units, [
+        { row: 1, part: 1, status: 'ANSWER', refs: cart.refs, claims: cart.claims },
+        { row: 1, part: 2, status: 'WITHHELD' },
+        { row: 1, part: 3, status: 'ANSWER', refs: invoice.refs, claims: [] },
+    ]);
+    assert.match(markdown, /Taxa da compra/);
+    assert.match(markdown, /Taxa da fatura/);
+    assert.match(markdown, /Linha 1\.2/);
+    assert.doesNotMatch(markdown, /Origem trocada/);
+});
+
+test('v12 never reassigns pooled evidence or lets a rejected answer close a question', () => {
+    const flat = { ...intro, ...swapped };
+    const { semantic } = perUnit(flat);
+    assert.equal(semantic.counts.resposta, 0);
+    assert.equal(semantic.coverage![0]!.status, 'MISSING');
+    assert.equal(perUnit(groupOf(cart), flat).semantic.coverage![0]!.status, 'PARTIAL');
+    assert.equal(perUnit({ tipo: 'contexto', requisitos: ['R1'] }, flat).semantic.coverage![0]!.status, 'CONFLICT');
+    const gap = { tipo: 'nao_verificada', requisitos: ['R1'], texto: 'Falta a moeda.' };
+    const info = perUnit(groupOf(cart, invoice), gap).semantic;
+    assert.equal(info.complete, true);
+    assert.equal(info.coverage![0]!.status, 'PARTIAL');
+    assert.deepEqual(info.coverage![0]!.units?.at(-1), { row: 2, status: 'GAP', refs: [], claims: [] });
+    assert.equal(perUnit(groupOf(cart, invoice)).semantic.coverage![0]!.status, 'ANSWERED');
+    assert.equal(perUnit(groupOf(cart, invoice)).semantic.complete, true);
+    const old = scopedReview([], { version: 11, items: [intro, flat] }).semantic;
+    assert.equal(old.coverage![0]!.status, 'ANSWERED');
+    assert.ok(!('units' in old.coverage![0]!));
+    assert.equal(scopedReview([], { version: 11, items: [groupOf(cart)] }).semantic.counts.resposta, 0);
+});
+
+test('v12 untrusted units cannot inject a verdict, change the requirement or borrow an original passage', () => {
+    for (const invalid of [
+        null,
+        [],
+        3,
+        { ...cart, refs: [] },
+        { ...cart, refs: ['E404'] },
+        { ...cart, claims: ['A99'] },
+        { ...cart, claims: ['A1', 'A2'] },
+        { ...cart, tipo: 'erro' },
+        { ...cart, requisitos: ['R1'] },
+        { ...cart, confronto: {} },
+    ]) {
+        const { semantic } = perUnit(groupOf(invalid, invoice));
+        assert.equal(semantic.complete, false);
+        assert.equal(semantic.counts.resposta, 1);
+        assert.equal(semantic.counts.erro, 0);
+        assert.equal(semantic.coverage![0]!.status, 'PARTIAL');
+        assert.equal(semantic.rejections![0]!.part, 1);
+    }
+    for (const invalid of [
+        groupOf(),
+        groupOf(...Array(33).fill(cart)),
+        { ...groupOf(cart), refs: ['E3'] },
+        { ...groupOf(cart), requisitos: ['R1', 'R2'] },
+        { ...intro, requisitos: ['R1', 'R1'] },
+    ]) {
+        assert.equal(perUnit(invalid).semantic.counts.resposta, 0);
+    }
 });

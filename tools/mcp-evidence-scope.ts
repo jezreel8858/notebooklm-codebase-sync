@@ -6,7 +6,7 @@ type Block = ReturnType<typeof evidenceIndex>['groups'][number][number];
 type Bound = { byId: Map<string, Block>; lines: Map<string, Map<number, string>> };
 type Claims = ReturnType<typeof identifyClaims>['index'];
 type Reason = 'UNBOUND' | 'CLAIM' | 'CALLER' | 'UNRESOLVED' | 'AMBIGUOUS_PROOF';
-type Check = { row: number; ref: string; reason: Reason; witnesses: string[] };
+type Check = { row: number; part?: number; ref: string; reason: Reason; witnesses: string[] };
 
 const name = (file: Location) => file.path.split('/').at(-1)!;
 const sameRevision = (a: Location, b: Location) => a.repository === b.repository && a.commit === b.commit;
@@ -67,13 +67,13 @@ export function evidenceScope(bound: Bound, claims: Claims, findings: Finding[])
         cited.set(f.row, targets);
     }
 
-    function check(row: number, refs: string[], ids: string[], decisive?: string) {
+    function check(row: number, refs: string[], ids: string[], decisive?: string, part?: number) {
         const blocks = [...new Set(refs)].map((id) => bound.byId.get(id)!);
         const anchors = ids.flatMap((id) => cited.get(claims.get(id)!.row) ?? []);
         let ok = true;
         for (const b of blocks) {
             function record(reason: Reason, witnesses: string[] = []) {
-                checks.push({ row, ref: b.id, reason, witnesses });
+                checks.push({ row, ...(part ? { part } : {}), ref: b.id, reason, witnesses });
                 if (reason !== 'UNRESOLVED') ok = false;
             }
             if (!bound.lines.has(b.id)) {
@@ -129,6 +129,7 @@ export function evidenceScope(bound: Bound, claims: Claims, findings: Finding[])
             const label =
                 'Linha ' +
                 x.row +
+                (x.part ? '.' + x.part : '') +
                 ' — ' +
                 reasons[x.reason] +
                 (x.witnesses.length ? ' (' + x.witnesses.join(', ') + ')' : '');

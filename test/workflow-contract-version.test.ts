@@ -44,6 +44,7 @@ test('migration policy fails closed on a different target, missing or malformed 
 // Select guards independently of the fingerprint manifest. Only the reads made by
 // the verifier see the changed bytes, leaving the checkout and other tests intact.
 for (const [file, before, after] of [
+    ['tools/mcp-question-coverage.ts', "x.status === 'WITHHELD'", "x.status === 'GAP'"],
     ['tools/mcp-evidence-scope.ts', 'sameRevision(a, b)', 'false'],
     ['tools/mcp-claim-check.ts', "return 'OBSERVER'", "return 'CASE'"],
     ['tools/mcp-repository-evidence.ts', 'const maxSources = 40;', 'const maxSources = 50;'],

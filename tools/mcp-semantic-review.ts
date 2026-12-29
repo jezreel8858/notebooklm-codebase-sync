@@ -8,7 +8,7 @@ import { identifyClaims } from './mcp-claim-ids.ts';
 import { annotatedContext, contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 11;
+export const semanticVersion = 12;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -56,6 +56,7 @@ function adjustRefs(value: unknown): Adjustment | undefined {
 
 const rejectionLabels = {
     INVALID_JSON: 'JSON inválido',
+    AMBIGUOUS_UNIT: 'a afirmação exige um requisito e no máximo uma passagem original',
     INVALID_ROW: 'estrutura ou campo inválido',
     INVALID_REFS: 'campo refs inválido',
     CONTEXT_REFS: 'contexto com campo refs inválido',
@@ -128,6 +129,46 @@ const oneLine = (text: string) => text.replace(/\s+/g, ' ').trim();
 
 // Historical formats are only for offline replay. Never fall back to a
 // free-form quote or coordinate when an ID does not belong to this review.
+
+// Git references belong to a single assertion. Never infer that boundary
+// from punctuation or redistribute a shared list across multiple assertions.
+const group = z.strictObject({
+    tipo: z.literal('resposta'),
+    requisitos: requirementIds.length(1),
+    afirmacoes: z.array(z.unknown()).min(1).max(32),
+});
+type Position = { row: number; part?: number };
+function* units(raw: string, grouped: boolean): Generator<Position & { value?: unknown }> {
+    for (const [i, line] of raw.split(/\r?\n/).entries()) {
+        const row = i + 1;
+        if (!line.trim() || /^```(?:jsonl?)?$/i.test(line.trim())) continue;
+        let value: unknown;
+        try {
+            value = JSON.parse(line);
+        } catch {
+            yield { row };
+            continue;
+        }
+        const parsed = grouped && group.safeParse(value);
+        if (!parsed || !parsed.success) {
+            yield { row, value };
+            continue;
+        }
+        const { tipo, requisitos, afirmacoes } = parsed.data;
+        for (const [j, item] of afirmacoes.entries()) {
+            const valid =
+                item &&
+                typeof item === 'object' &&
+                Object.keys(item).every((k) => k === 'texto' || k === 'refs' || k === 'claims');
+            yield {
+                row,
+                part: j + 1,
+                value: valid ? { tipo, requisitos, ...item } : { tipo, requisitos, invalid: true },
+            };
+        }
+    }
+}
+
 export function semanticReview(
     raw: string,
     answer: string,
@@ -135,17 +176,17 @@ export function semanticReview(
     ...protocol:
         | [version: 1 | 2 | 3 | 4]
         | [version: 5 | 6 | 7, question: string]
-        | [version: 8 | 9 | 10 | 11, question: string, material?: ReviewMaterial]
+        | [version: 8 | 9 | 10 | 11 | 12, question: string, material?: ReviewMaterial]
 ) {
     const [version, question] = protocol;
-    const requirements = question !== undefined ? questionCoverage(question) : undefined;
+    const requirements = question !== undefined ? questionCoverage(question, version >= 12) : undefined;
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
     const claims = version >= 3 ? identifyClaims(answer).index : undefined;
     const review =
-        version === 8 || version === 9 || version === 10 || version === 11
-            ? claimReview(answer, claims!, proofs, protocol[2], version === 11 ? 10 : version)
+        version >= 8
+            ? claimReview(answer, claims!, proofs, protocol[2], version === 8 || version === 9 ? version : 10)
             : undefined;
-    const scope = version === 11 ? evidenceScope(review!.bound, claims!, protocol[2]?.findings ?? []) : undefined;
+    const scope = version >= 11 ? evidenceScope(review!.bound, claims!, protocol[2]?.findings ?? []) : undefined;
     const schema =
         version >= 9
             ? groundedFinding
@@ -174,23 +215,29 @@ export function semanticReview(
         nao_verificada: [],
     };
     const pending: (
-        | { row: number; reason: 'FORMAT' | 'QUOTE' | 'EVIDENCE' | 'CONTRADICTION' | 'REQUIREMENT' }
+        | (Position & { reason: 'FORMAT' | 'QUOTE' | 'EVIDENCE' | 'CONTRADICTION' | 'REQUIREMENT' })
         | { requirement: string; reason: 'COVERAGE' }
     )[] = [];
     const normalizations: { row: number; code: Adjustment }[] = [];
-    const rejections: { row: number; code: keyof typeof rejectionLabels; mentioned: string[] }[] = [];
+    const rejections: (Position & { code: keyof typeof rejectionLabels; mentioned: string[] })[] = [];
     const partial: string[] = [];
-    for (const [i, line] of raw.split(/\r?\n/).entries()) {
-        const row = i + 1;
-        if (!line.trim() || /^```(?:jsonl?)?$/i.test(line.trim())) continue;
-        let value: unknown;
+    for (const { value, ...at } of units(raw, version >= 12)) {
+        const { row, part } = at;
         function reject(reason: 'FORMAT' | 'REQUIREMENT' | 'QUOTE' | 'EVIDENCE', code: keyof typeof rejectionLabels) {
-            pending.push({ row, reason });
-            if (version >= 7 && requirements) rejections.push({ row, code, mentioned: requirements.mentioned(value) });
+            pending.push({ ...at, reason });
+            if (version >= 7 && requirements) {
+                const mentioned = requirements.mentioned(value);
+                rejections.push({ ...at, code, mentioned });
+                if (
+                    value &&
+                    typeof value === 'object' &&
+                    'tipo' in value &&
+                    (value.tipo === 'resposta' || value.tipo === 'nao_verificada')
+                )
+                    requirements.withhold(mentioned, at);
+            }
         }
-        try {
-            value = JSON.parse(line);
-        } catch {
+        if (value === undefined) {
             reject('FORMAT', 'INVALID_JSON');
             continue;
         }
@@ -208,6 +255,13 @@ export function semanticReview(
             continue;
         }
         const { tipo, texto, refs } = item.data;
+        if (version >= 12 && tipo === 'resposta') {
+            const { requisitos, claims: targets }: z.infer<typeof coverageFinding> = item.data;
+            if ((requisitos && requisitos.length !== 1) || (targets && targets.length > 1)) {
+                reject('REQUIREMENT', 'AMBIGUOUS_UNIT');
+                continue;
+            }
+        }
         let quote = '';
         if (claims) {
             const ids = new Set('claims' in item.data ? item.data.claims : []);
@@ -234,7 +288,7 @@ export function semanticReview(
         }
         if (scope) {
             const { claims: attached, confronto }: z.infer<typeof checkedFinding> = item.data;
-            if (!scope.check(row, refs, attached ?? [], confronto?.git.ref)) {
+            if (!scope.check(row, refs, attached ?? [], confronto?.git.ref, part)) {
                 reject('EVIDENCE', 'EVIDENCE_SCOPE');
                 continue;
             }
@@ -261,10 +315,14 @@ export function semanticReview(
             pending.push({ row, reason: 'FORMAT' });
             continue;
         }
-        const { requisitos: ids }: z.infer<typeof coverageFinding> = item.data;
+        const { requisitos: ids, claims: targets }: z.infer<typeof coverageFinding> = item.data;
         if (requirements && (tipo === 'resposta' || ids)) {
             const related = tipo === 'erro' || tipo === 'complemento';
-            if (!ids || (version === 5 && related) || !requirements.link(tipo, ids, row)) {
+            if (
+                !ids ||
+                (version === 5 && related) ||
+                !requirements.link(tipo, ids, row, { ...at, refs, claims: targets ?? [] })
+            ) {
                 reject('REQUIREMENT', ids ? 'UNKNOWN_REQUIREMENT' : 'MISSING_REQUIREMENT');
                 continue;
             }
@@ -306,10 +364,10 @@ export function semanticReview(
     if (mapping) parts.push(mapping.markdown);
     if (rejections.length && mapping) {
         const missing = new Set(mapping.coverage.filter((c) => c.status === 'MISSING').map((c) => c.id));
-        const reasons = rejections.map(({ row, code, mentioned }) => {
+        const reasons = rejections.map(({ row, part, code, mentioned }) => {
             const ids = mentioned.filter((id) => missing.has(id));
             const note = ids.length ? ' · menciona trechos sem vínculo aceito — ' + ids.join(', ') : '';
-            return `- Linha ${row} — ${rejectionLabels[code]}${note}`;
+            return `- Linha ${row}${part ? '.' + part : ''} — ${rejectionLabels[code]}${note}`;
         });
         parts.push('## Linhas rejeitadas pelo validador\n\n' + reasons.join('\n'));
     }
