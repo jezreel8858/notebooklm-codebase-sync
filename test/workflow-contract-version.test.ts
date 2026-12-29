@@ -8,6 +8,7 @@ import { reviewedUpgrade } from '../tools/workflow-upgrades.ts';
 
 test('migration policy fails closed on a different target, missing or malformed release manifest', (t) => {
     const current = workflowContractHash();
+    assert.equal(reviewedUpgrade('e8e4cbd8e9e710a15d6576240370aa2a8fdcd4a3efb3dacc78e75a65badc7d1d', current), true);
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade('d1d7fd040af9738daea9405a56c7f60fe2bc5fcfc2b0ef34712e3d22641b474b', current), true);
     assert.equal(reviewedUpgrade(previous, current), true);
@@ -40,6 +41,7 @@ test('migration policy fails closed on a different target, missing or malformed 
 // Select guards independently of the fingerprint manifest. Only the reads made by
 // the verifier see the changed bytes, leaving the checkout and other tests intact.
 for (const [file, before, after] of [
+    ['tools/mcp-claim-check.ts', "return 'OBSERVER'", "return 'CASE'"],
     ['tools/mcp-repository-evidence.ts', 'const maxSources = 40;', 'const maxSources = 50;'],
     ['tools/local-review.ts', "a.status='RESERVED'", "a.status='UNCERTAIN'"],
     ['tools/lt-evidence.ts', '--implementation-workflow', '--unbound'],

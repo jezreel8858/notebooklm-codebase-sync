@@ -2,11 +2,12 @@ import { z } from 'zod';
 import { sha256 } from '../src/shared/identity.ts';
 import type { verifyExcerpt } from './mcp-repository-evidence.ts';
 import { evidenceIndex } from './mcp-evidence-ids.ts';
+import { claimReview, comparison, type ReviewMaterial } from './mcp-claim-check.ts';
 import { identifyClaims } from './mcp-claim-ids.ts';
 import { annotatedContext, contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 7;
+export const semanticVersion = 8;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -22,6 +23,9 @@ const finding = legacyFinding.omit({ original: true }).extend({
 const explanation = z.string().trim().max(5000).optional();
 const contradictionFinding = finding.extend({ condicao: explanation, contradicao: explanation });
 const coverageFinding = finding.extend({ requisitos: requirementIds.optional() });
+const checkedFinding = coverageFinding
+    .extend({ confronto: comparison.optional() })
+    .refine((item) => !item.confronto || item.tipo === 'erro');
 const headings = {
     resposta: 'Resposta consolidada',
     erro: 'Erros',
@@ -123,19 +127,25 @@ export function semanticReview(
     raw: string,
     answer: string,
     proofs: Proof[],
-    ...protocol: [version: 1 | 2 | 3 | 4] | [version: 5 | 6 | 7, question: string]
+    ...protocol:
+        | [version: 1 | 2 | 3 | 4]
+        | [version: 5 | 6 | 7, question: string]
+        | [version: 8, question: string, material?: ReviewMaterial]
 ) {
     const [version, question] = protocol;
-    const requirements = version === 5 || version === 6 || version === 7 ? questionCoverage(question) : undefined;
+    const requirements = question !== undefined ? questionCoverage(question) : undefined;
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
     const claims = version >= 3 ? identifyClaims(answer).index : undefined;
-    const schema = requirements
-        ? coverageFinding
-        : version === 4
-          ? contradictionFinding
-          : claims
-            ? finding
-            : legacyFinding;
+    const review = version === 8 ? claimReview(answer, claims!, proofs, protocol[2]) : undefined;
+    const schema = review
+        ? checkedFinding
+        : requirements
+          ? coverageFinding
+          : version === 4
+            ? contradictionFinding
+            : claims
+              ? finding
+              : legacyFinding;
     function resolve(ref: string) {
         if (!index) return legacyReference(ref, proofs);
         const block = index.get(ref);
@@ -164,7 +174,7 @@ export function semanticReview(
         let value: unknown;
         function reject(reason: 'FORMAT' | 'REQUIREMENT' | 'QUOTE' | 'EVIDENCE', code: keyof typeof rejectionLabels) {
             pending.push({ row, reason });
-            if (version === 7 && requirements) rejections.push({ row, code, mentioned: requirements.mentioned(value) });
+            if (version >= 7 && requirements) rejections.push({ row, code, mentioned: requirements.mentioned(value) });
         }
         try {
             value = JSON.parse(line);
@@ -172,7 +182,7 @@ export function semanticReview(
             reject('FORMAT', 'INVALID_JSON');
             continue;
         }
-        const adjustment = version === 7 ? adjustRefs(value) : undefined;
+        const adjustment = version >= 7 ? adjustRefs(value) : undefined;
         const context = requirements && (version === 5 ? contextItem : annotatedContext).safeParse(value);
         if (requirements && context?.success) {
             if (!requirements.link('contexto', context.data.requisitos, row))
@@ -241,6 +251,18 @@ export function semanticReview(
             }
             body += (related ? ' **[Relacionado a ' : ' **[') + [...new Set(ids)].join(', ') + ']**';
         }
+        if (review && tipo === 'erro') {
+            const { confronto: test, claims: targets }: z.infer<typeof checkedFinding> = item.data;
+            if (!review.check(row, targets!, refs, test) || !test) {
+                pending.push({ row, reason: 'CONTRADICTION' });
+                continue;
+            }
+            const { caso, observador, efeito, resultado, ref, linha } = test.git;
+            body =
+                `**Proposição** — ${oneLine(test.trecho)}\n\n` +
+                `**Caso** — ${oneLine(caso)} · ${oneLine(observador)} · ${oneLine(efeito)}\n\n` +
+                `**Confronto** — ${test.alegacao.resultado} → ${resultado} (${ref} L${linha})\n\n${body}`;
+        }
         if (adjustment) normalizations.push({ row, code: adjustment });
         sections[tipo].push(quote + body + evidence);
     }
@@ -255,6 +277,7 @@ export function semanticReview(
             (key === 'resposta' ? 'Sem conclusão verificável.' : 'Nenhum item registrado.');
         return `## ${headings[key]}\n\n${body}`;
     });
+    review?.append(parts);
     if (mapping) parts.push(mapping.markdown);
     if (rejections.length && mapping) {
         const missing = new Set(mapping.coverage.filter((c) => c.status === 'MISSING').map((c) => c.id));
@@ -284,7 +307,10 @@ export function semanticReview(
             complete,
             counts,
             pending,
-            ...(version === 7 ? { normalizations, rejections } : {}),
+            ...(version >= 7 ? { normalizations, rejections } : {}),
+            ...(review
+                ? { claimChecks: review.checks, locationHints: review.hints, locationHintsTruncated: review.truncated }
+                : {}),
             partialParagraphs: partial.length,
             raw,
             rawSha256: sha256(raw),

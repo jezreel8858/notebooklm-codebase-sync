@@ -4,7 +4,7 @@ import { sha256 } from '../src/shared/identity.ts';
 import { identifyRequirements } from '../tools/mcp-claim-ids.ts';
 import { reviewerProfile, reviewInput } from '../tools/mcp-code-review.ts';
 import { verifyExcerpt, type Excerpt } from '../tools/mcp-repository-evidence.ts';
-import { semanticReview, semanticVersion } from '../tools/mcp-semantic-review.ts';
+import { semanticReview } from '../tools/mcp-semantic-review.ts';
 
 const excerpt: Excerpt = { repository: 'sample', commit: 'a'.repeat(40), path: 'rates.ts', lines: [[8, 'return 0']] };
 const proofs = [verifyExcerpt(excerpt)];
@@ -15,7 +15,7 @@ const gap = { tipo: 'nao_verificada', texto: 'Falta a política de prazos.', req
 const context = { tipo: 'contexto', requisitos: ['R3'] };
 const error = { tipo: 'erro', claims: ['A1'], texto: 'A função devolve zero.', refs: ['E1'] };
 const run = (...items: unknown[]) =>
-    semanticReview(items.map((i) => JSON.stringify(i)).join('\n'), answer, proofs, semanticVersion, question);
+    semanticReview(items.map((i) => JSON.stringify(i)).join('\n'), answer, proofs, 7, question);
 
 test('question IDs preserve sanitized text, repeated requests, headings and fenced examples', () => {
     const input = reviewInput(
@@ -45,7 +45,7 @@ test('question IDs preserve sanitized text, repeated requests, headings and fenc
     assert.throws(() => reviewInput('Why? '.repeat(4000), answer, [], [excerpt], 0), /REVIEW_INPUT_LIMIT/);
 });
 
-test('trace accepted rows and explicit gaps to the question using the v3 error format', () => {
+test('v7 traces accepted rows and explicit gaps to the question using the v3 error format', () => {
     const { semantic, markdown } = run(response, gap, context, error);
     assert.equal(semantic.version, 7);
     assert.equal(semantic.questionSha256, sha256(question));
@@ -63,7 +63,7 @@ test('trace accepted rows and explicit gaps to the question using the v3 error f
     assert.match(markdown, /Somente lacuna — R2/);
     assert.ok(markdown.includes('    R2  E o prazo?'));
     assert.match(reviewerProfile().prompt, /"requisitos"/);
-    assert.doesNotMatch(reviewerProfile().prompt, /"condicao"|"contradicao"/);
+    assert.match(reviewerProfile().prompt, /"confronto"/);
     assert.deepEqual(run(response, gap, context, { ...error, condicao: 'x', contradicao: 'y' }).semantic.pending, [
         { row: 4, reason: 'FORMAT' },
     ]);

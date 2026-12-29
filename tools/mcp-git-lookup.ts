@@ -58,6 +58,7 @@ export function gitLookup(
         .map(({ repository, commit, path }) => ({ repository, commit, path }));
     const load = gitSources(root, pins, withheld, git);
     const decisions: Decision[] = [];
+    const delivered: Excerpt[] = [];
     let bytes = 0;
     let refused = 0;
     let exhausted = false;
@@ -120,12 +121,18 @@ export function gitLookup(
             bytes += size;
             decision.bytes = size;
             decision.git = verifyExcerpt(excerpt);
+            delivered.push(excerpt);
             return result;
         } catch {
             return reply('DENIED');
         }
     }
-    return { lookup, receipt: () => ({ limits: lookupLimits, bytes, refused, decisions }) };
+    // Ephemeral, for the local verifier only. Never include source text in receipt().
+    return {
+        lookup,
+        delivered: () => delivered.slice(),
+        receipt: () => ({ limits: lookupLimits, bytes, refused, decisions }),
+    };
 }
 
 export type GitLookup = ReturnType<typeof gitLookup>;
