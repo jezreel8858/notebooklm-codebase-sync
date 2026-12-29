@@ -95,6 +95,10 @@ Em `resposta`, o campo `requisitos` lista os IDs atendidos pelo parágrafo. Em `
 
 A versão 6 mantém o perfil e a entrada usados na versão 5. Se o modelo também indicar `requisitos` em um erro ou complemento, o helper verifica todos os IDs e identifica a relação no parecer. Esses itens continuam fora da contagem de respostas e lacunas. Comentários em texto numa linha de contexto ficam apenas em `semantic.raw`. O helper verifica os IDs e sinaliza qualquer conflito com uma resposta ou lacuna. A versão 5 retinha esses itens por inteiro. Os recibos originais permanecem vinculados à versão que os gerou.
 
+A versão 7 conserva as regras de evidência e o perfil. Para uma lacuna (`nao_verificada`), a ausência de `refs` equivale a `[]`. Em `contexto` admite-se o campo adicional `refs` apenas como lista vazia. Os demais campos e identificadores continuam sujeitos à validação. Só as linhas aceitas registram esses ajustes em `semantic.normalizations`, com linha e código. O texto original permanece em `semantic.raw`. Uma ressalva aceita pode tornar parcial um trecho antes classificado como respondido.
+
+Em `semantic.rejections`, cada rejeição registra a linha, o código específico e os IDs reconhecidos em `mentioned`. O parecer destaca quais desses trechos ficaram sem vínculo aceito. Essa associação serve para investigar a falta de cobertura. Uma menção rejeitada nunca conta como resposta, contexto ou lacuna. Se o JSON for inválido, o validador isola a linha, sem tentar repará-la ou atribuir IDs ao conteúdo. Conte rejeições e pendências de cobertura separadamente.
+
 | Estado em `semantic.coverage` | O que foi registrado |
 | --- | --- |
 | `ANSWERED` | Pelo menos um parágrafo de resposta com evidência identificada. |
@@ -106,7 +110,7 @@ A versão 6 mantém o perfil e a entrada usados na versão 5. Se o modelo també
 
 O recibo registra em `semantic.questionSha256` o hash da pergunta sanitizada. Cada entrada de `semantic.coverage` contém o ID, a linha, os mesmos tipos de posição UTF-16 usados em `semantic.claims` e os números das linhas em `semantic.raw` associados a cada decisão. O modelo recebe os mesmos limites de leitura, sem uma segunda chamada automática.
 
-O recibo conserva a saída sanitizada do modelo em `semantic.raw`, seu hash, as contagens por seção e a lista `semantic.pending`. Os motivos `FORMAT`, `QUOTE` e `EVIDENCE` indicam formato inválido, passagem ausente ou divergente e evidência insuficiente, respectivamente. `REQUIREMENT` identifica a linha do modelo com um vínculo ausente ou inválido. `COVERAGE` indica o ID do trecho sem vínculo ou com classificações conflitantes. `CONTRADICTION` é específico da versão 4 e indica demonstração ausente ou repetida. O reprocessamento local das versões 1 a 5 preserva suas regras originais.
+O recibo conserva a saída sanitizada do modelo em `semantic.raw`, seu hash, as contagens por seção e a lista `semantic.pending`. Os motivos `FORMAT`, `QUOTE` e `EVIDENCE` indicam formato inválido, passagem ausente ou divergente e evidência insuficiente, respectivamente. `REQUIREMENT` identifica a linha do modelo com um vínculo ausente ou inválido. `COVERAGE` indica o ID do trecho sem vínculo ou com classificações conflitantes. `CONTRADICTION` é específico da versão 4 e indica demonstração ausente ou repetida. O reprocessamento local das versões 1 a 6 preserva suas regras originais.
 
 Sem conclusão aceita ou com pendências, o parecer informa que é parcial. `semantic.complete` indica uma resposta estruturalmente válida e pode coexistir com lacunas declaradas. Os vínculos permitem verificar omissões e a classificação de contexto. A avaliação da correção e da cobertura de cada pedido dentro da frase continua sendo semântica.
 

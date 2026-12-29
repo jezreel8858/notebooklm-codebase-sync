@@ -4,6 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test, { type TestContext } from 'node:test';
 import { repositoryEvidence, verifyExcerpt } from '../tools/mcp-repository-evidence.ts';
+import { semanticReview, semanticVersion } from '../tools/mcp-semantic-review.ts';
 import type { Finding, Location } from '../tools/mcp-citations.ts';
 import type { GitRead } from '../tools/lt-evidence-core.ts';
 
@@ -149,4 +150,22 @@ test('limit Git reads and prefer direct coordinates over ambiguous sources', (t)
     assert.equal(result.excerpts.length, 40);
     assert.ok(direct.every((f) => result.excerpts.some((e) => e.path === f.target!.path)));
     assert.deepEqual(result, select([...direct.reverse(), ambiguous]));
+});
+
+test('selected evidence supports a response while a gap without refs keeps the same passage partial', (t) => {
+    const { select } = fixture(t, { 'price.ts': ['return 0;'] });
+    const { verification } = select([cite('price.ts', 1)]);
+    const raw = [
+        { tipo: 'resposta', requisitos: ['R1'], texto: 'Zero.', refs: ['E1'] },
+        { tipo: 'nao_verificada', requisitos: ['R1'], texto: 'Currency unknown.' },
+        { tipo: 'resposta', requisitos: ['R1'], texto: 'Dollars.', refs: ['E2'] },
+    ]
+        .map((x) => JSON.stringify(x))
+        .join('\n');
+    const { semantic, markdown } = semanticReview(raw, 'Free.', verification, semanticVersion, 'Price and currency?');
+    assert.equal(semantic.coverage?.[0]?.status, 'PARTIAL');
+    assert.equal(semantic.counts.resposta, 1);
+    assert.deepEqual(semantic.rejections, [{ row: 3, code: 'UNKNOWN_EVIDENCE', mentioned: ['R1'] }]);
+    assert.match(markdown, /Currency unknown/);
+    assert.doesNotMatch(markdown, /Dollars|menciona trechos/);
 });

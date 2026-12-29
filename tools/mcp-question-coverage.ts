@@ -60,5 +60,11 @@ export function questionCoverage(question: string) {
             passages.join('\n');
         return { coverage, pending, markdown };
     }
-    return { link, result };
+    // A rejected row may mention a real passage. This lookup never creates a link.
+    function mentioned(value: unknown) {
+        if (!value || typeof value !== 'object' || !('requisitos' in value) || !Array.isArray(value.requisitos))
+            return [];
+        return [...new Set(value.requisitos.filter((id): id is string => typeof id === 'string' && index.has(id)))];
+    }
+    return { link, result, mentioned };
 }
