@@ -3,16 +3,19 @@ import { registry, type Stage } from './agent-registry.ts';
 import { workflow } from './workflow-rules.ts';
 import { taskContracts } from './task-contracts.ts';
 
-export function composition(route: unknown, delivery: unknown) {
+export function composition(route: unknown, delivery: unknown, provider: unknown = 'notebooklm') {
     if (route === '') return [registry.stages[registry.entry_stage]!];
-    const plan = workflow(route, delivery);
+    const stages = provider === 'local' ? registry.localStages : registry.stages;
+    const plan = workflow(route, delivery, stages);
     if (!plan) throw new Error('Invalid workflow composition');
-    return [...plan.stage_ids, ...plan.after_review_ids].map((id) => registry.stages[id]!);
+    return [...plan.stage_ids, ...plan.after_review_ids].map((id) => stages[id]!);
 }
 
 export function pinnedStages(db: DatabaseSync, id: string) {
-    const flow = db.prepare('SELECT route_id,delivery_mode,composition FROM investigations WHERE id=?').get(id)!;
-    const stages = composition(flow.route_id, flow.delivery_mode);
+    const flow = db
+        .prepare('SELECT route_id,delivery_mode,composition,provider FROM investigations WHERE id=?')
+        .get(id)!;
+    const stages = composition(flow.route_id, flow.delivery_mode, flow.provider);
     if (JSON.stringify(stages) !== flow.composition) throw new Error('Workflow composition changed');
     return stages;
 }

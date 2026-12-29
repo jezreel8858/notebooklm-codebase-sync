@@ -6,7 +6,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { acquireLock } from '../runtime/runtime.ts';
 import { isProcessAlive } from '../../shared/time.ts';
 
-const version = 3;
+const version = 6;
 const session = new AsyncLocalStorage<{ root: string; db: DatabaseSync }>();
 
 function check(ok: unknown): asserts ok {
@@ -125,7 +125,7 @@ export function openWorkflowDb(root: string): DatabaseSync | undefined {
     try {
         verify(db, id);
         const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-        if (schema === 1 || schema === 2)
+        if (schema === 1 || schema === 2 || schema === 3 || schema === 4 || schema === 5)
             throw new Error(
                 `Base SQLite v${schema}: pare os processos e execute node tools/workflow-storage.ts migrate.`,
             );
@@ -252,7 +252,7 @@ export function upgradeWorkflowDb<T>(root: string, upgrade: (db: DatabaseSync, p
         try {
             verify(db, current.id);
             const schema = db.prepare('PRAGMA user_version').get()?.user_version;
-            check(schema === 1 || schema === 2 || schema === version);
+            check(schema === 1 || schema === 2 || schema === 3 || schema === 4 || schema === 5 || schema === version);
             if (schema === version) return { upgraded: false as const, schema: version };
             integrity(db);
             const backup = snapshotWorkflowDb(root, db);

@@ -547,9 +547,26 @@ test('every profile has exactly its authorized tools; new capabilities require a
             'workflow-contract/prepare_workflow',
             'workflow-contract/record_workflow',
             'workflow-contract/resume_workflow',
+            'workflow-contract/recover_local_report',
         ],
         'agent-router': ['read_file'],
-        'prompt-engineer': ['ask_questions', 'context-mode/ctx_execute', 'create_file', 'read_file', 'run_in_terminal'],
+        'prompt-engineer': [
+            'ask_questions',
+            'context-mode/ctx_execute',
+            'create_file',
+            'read_file',
+            'run_in_terminal',
+            'workflow-contract/resolve_local_context',
+            'workflow-contract/prepare_local_consultation',
+        ],
+        'artifact-consultant': [
+            'read_file',
+            'workflow-contract/prepare_local_consultation',
+            'workflow-contract/search_local_evidence',
+            'workflow-contract/read_local_evidence',
+            'workflow-contract/finalize_local_report',
+            'workflow-contract/recover_local_report',
+        ],
         'notebooklm-consultant': ['context-mode/ctx_execute', 'read_file', 'run_in_terminal'],
         'source-discovery': [
             'mcp-atlassian/jira_download_attachments',
@@ -648,6 +665,7 @@ test('routes dispatch only compatible specialists once and keep independent LT v
 test('review policy interrupts the single root after consultation or recovery before any validation or delivery', () => {
     const policy = catalog.review_policy;
     assert(taskContracts[registry.stages.consultation!.contract]!.review);
+    assert(taskContracts[registry.localStages.consultation!.contract]!.review);
     assert.deepEqual(policy, {
         delivery: { format: 'markdown', self_contained: true, return_to: 'originating_root' },
         status: 'AWAITING_USER_DECISION',
@@ -673,6 +691,18 @@ test('review policy interrupts the single root after consultation or recovery be
                 ),
         );
     }
+});
+
+test('local consultation uses the registered, non-exportable specialist and the existing review consumers', () => {
+    const stage = registry.localStages.consultation!;
+    const agent = registry.agents[stage.executor]!;
+    assert.equal(stage.executor, 'artifact-consultant');
+    assert.deepEqual(tasks[stage.executor], ['CONSULT_ARTIFACTS']);
+    assert.equal(agent.portable, undefined);
+    assert.equal(readProfile(agent.profile).model, 'MAI Code 2');
+    for (const consumer of ['VALIDATE_CODE', 'AUTHOR_DELIVERABLE'])
+        assert(taskContracts[consumer]!.inputs!.includes(stage.contract));
+    for (const id of ['selection', 'preparation']) assert.equal(registry.localStages[id]!.executor, executor(id));
 });
 
 test('every NotebookLM route refines the prompt immediately before its single consultation stage', () => {

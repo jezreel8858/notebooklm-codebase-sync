@@ -394,3 +394,19 @@ test('cached fact decoder validates nested union fields and returns null for cor
     assert.equal(decodeIntegrationProjectFacts({ ...a, settings: { ...a.settings, rabbitmq: {} } }), null);
     assert.equal(decodeIntegrationProjectFacts({ ...a, facts: [a.facts[0], a.facts[0]] }), null);
 });
+
+test('local integration boundaries distinguish empty notebook groups, notebook aliases and environments', () => {
+    const a = project('a', [call('a', 'https://b.example/api/orders')], { notebookId: '', localGroupId: 'front' });
+    const b = project('b', [endpoint('b', '/orders')], { notebookId: '', localGroupId: 'back' });
+    const remote = project('c', [endpoint('c', '/orders')], { notebookId: 'front' });
+    remote.settings.httpBaseUrls = [...b.settings.httpBaseUrls];
+    assert.equal(reconcileIntegrations([a, b, remote]).catalogs.length, 3);
+    const edge = () => reconcileIntegrations([a, b, remote]).projections.get('a')!.relations[0]!;
+    assert.equal(edge().resolution, 'unresolved');
+    b.localGroupId = a.localGroupId!;
+    assert.equal(edge().resolution, 'resolved');
+    b.settings.environment = 'prod';
+    assert.equal(edge().resolution, 'unresolved');
+    delete b.localGroupId;
+    assert.throws(() => edge(), /grupo local/);
+});

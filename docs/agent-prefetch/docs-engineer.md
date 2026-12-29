@@ -8,12 +8,12 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFinicio
 
-- `AGENTS.md` · 1-12, 13-18 · integral · `f3e153fb178ae0e8c087b97138f2522330865c74c4aaab8cb7af4ad434636306`
+- `AGENTS.md` · 1-12, 13-18 · integral · `166aebd70430df1261c628a7b0eaed8ed1f32c059d17f09ebe341f9bbc8431d9`
 - `.github/skills/context-mode-usage/SKILL.md` · 1-19 · integral · `b8926b3d6849e137623cfaba26a957d576fa5e23ac151e4d8397e9cdc8462d3a`
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-16, 51-68 · início / `Identidade e limites` / `Contexto e retorno do especialista` · `dc12392a1da944c20e933b4e5b93650b843a4bb57afc7395634cdbeeb44667d5`
+- `docs/workflow-lifecycle.md` · 1-18, 53-70 · início / `Identidade e limites` / `Contexto e retorno do especialista` · `a19bc330d1d04a82ed1d6d11d510d9d05a2959e398f2f54522ca53f7646015cd`
 
 ## PFcomum
 

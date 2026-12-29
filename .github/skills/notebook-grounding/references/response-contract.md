@@ -96,7 +96,11 @@ recommended_actions:
   - "Verificar a implementação no snapshot correspondente."
 ```
 
-Campos obrigatórios quando existe resposta utilizável: status, transport_status, mode, request_id, scope, conclusion, findings, evidence, limitations. Inclua validation com os indicadores/limitações determinísticos efetivamente observados pelo project-prepared; se indisponível, declare NOT_CHECKED e o motivo, sem inventar valores. Notebook informado apenas se conhecido. Campos por modo, omitidos quando irrelevantes:
+Campos obrigatórios quando existe resposta utilizável: status, transport_status, mode, request_id, scope, conclusion, findings, evidence, limitations. Inclua validation com os indicadores/limitações determinísticos efetivamente observados pelo project-prepared; se indisponível, declare NOT_CHECKED e o motivo, sem inventar valores. Notebook informado apenas se conhecido.
+## Conteúdo analítico por modo
+
+Nos dois provedores, vincule a conclusão aos achados e às evidências. Registre limitações e verificações efetivamente realizadas. A representação dos campos e das referências segue o contrato do provedor. Preserve os dados pertinentes a cada modo.
+
 - `relationships`: origem, destino/candidatos, protocolo, mecanismo (rota/operação/topologia), grounding, evidence_refs, static_resolution, execution (observed/not_demonstrated).
 - `flow`: passos ordenados, origem/destino, ação/condição, grounding, evidence_refs.
 - `diagram`: quando pedido, format (mermaid), diagram_type (por exemplo sequenceDiagram), code (texto Mermaid sem fences), evidence_refs e limitations. Preserve o diagrama utilizável retornado ou passos ordenados suficientes para a raiz formatá-lo. Se não houver evidência para um elo, não o invente; declare a lacuna. Preserve output_requirements do handoff. O diagrama não comprova execução e não substitui a rastreabilidade dos passos.
@@ -105,6 +109,8 @@ Campos obrigatórios quando existe resposta utilizável: status, transport_statu
 - `business_rules`: condição, resultado, exceções, grounding, evidence_refs.
 - `data_lineage`: campo/dado, origem, transformação, destino, grounding, evidence_refs.
 - `alternatives`, `recommended_actions`: propostas, riscos, validações e evidências de base quando disponíveis; jamais ações executadas.
+
+## Verificações do NotebookLM
 
 Regras de status:
 - `transport_status` copia literalmente o status do helper: OK, PARCIAL, BLOQUEADO ou PENDENTE. Ele descreve transporte/retorno, não validade da análise; OK web significa captura operacional sem perda detectada, não paridade com Markdown nativo; fase/submission pertencem ao diagnostic.observed, não ao status. Se a IDE não entregou resultado, use PENDENTE; se o handoff falhou antes do terminal, omita transport_status e informe INVALID_HANDOFF. Não invente status composto ou diagnóstico do helper.

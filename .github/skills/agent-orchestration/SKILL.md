@@ -15,7 +15,7 @@ Aplique [AGENTS.md](../../../AGENTS.md) e o [handoff comum](references/handoff.m
 
 ## Router First — obrigatório
 
-Router First (G04) vale inclusive para saudação, reapresentação e novo objetivo/efeito. A raiz não classifica; router seleciona DIRECT/CHAT para informações já suficientes. Use NOTEBOOK_CATALOG/CHAT para listar ou escolher destinos e fontes sem consulta. Exceção única: retorno interno/manual autorizado ou resposta humana comprovadamente vinculada à etapa pendente, sem mudança material, conforme continuity.md. Falha ou vínculo incerto: preserve efeito/estado, não faça bypass; siga execution.md/continuidade.
+Router First (G04) vale inclusive para saudação, reapresentação e novo objetivo/efeito. A raiz não classifica; router seleciona DIRECT/CHAT para informações já suficientes. Use NOTEBOOK_CATALOG/CHAT para selecionar contexto sem consulta. Nomes de rotas são lógicos. O serviço fixa o provedor. Só NotebookLM admite legado. Exceção única: retorno interno/manual autorizado ou resposta humana comprovadamente vinculada à etapa pendente, sem mudança material, conforme continuity.md. Falha ou vínculo incerto: preserve efeito/estado, não faça bypass; siga execution.md/continuidade.
 
 ## Briefing de rota
 
@@ -48,7 +48,7 @@ handoff:
     previous_route: null
 ```
 
-Para uma nova intenção sobre uma resposta apresentada, inclua em previous_route a raiz, request_id, SHA-256 do relatório, vínculo observado, recorte e decisão humana. Preserve o conteúdo local. previous_route, quando pertinente, resume rota/modalidade, escopo, estado, pedido/recibo e efeito pendentes, sem histórico integral. Não envie payload bruto de fonte, anexos, segredos ou contratos inteiros. A ausência de classe, endpoint, tabela ou nome exato de repo a descobrir dentro do notebook autorizado não é motivo automático para CLARIFY.
+Para uma nova intenção sobre uma resposta apresentada, inclua em previous_route a raiz, request_id, SHA-256 do relatório, vínculo observado, recorte e decisão humana. Preserve o conteúdo local. previous_route, quando pertinente, resume rota/modalidade, escopo, estado, pedido/recibo e efeito pendentes, sem histórico integral. Não envie payload bruto de fonte, anexos, segredos ou contratos inteiros. A ausência de classe, endpoint, tabela ou nome exato de repo a descobrir no escopo autorizado não é motivo automático para CLARIFY.
 
 ## Recibo de rota
 
@@ -85,6 +85,6 @@ receipt:
     question: null
 ```
 
-READY significa decisão de roteamento válida, não investigação, execução ou autorização. CLARIFY/CHAT também é decisão válida e contém uma pergunta focal; OUTSIDE_SCOPE indica a incompatibilidade. delivery_target identifica tipo/caminho ou instância/projeto/chave/pai/campos solicitados, nunca payload de escrita. scope preserva identidades informadas e pistas separadas: discover_integrations permite investigar relações somente no notebook/território autorizado, não amplia acesso. output_requirements preserva formato solicitado e condições, inclusive Mermaid/sequenceDiagram; nenhum formato cria efeito de escrita por si só.
+READY significa decisão de roteamento válida, não investigação, execução ou autorização. CLARIFY/CHAT também é decisão válida e contém uma pergunta focal; OUTSIDE_SCOPE indica a incompatibilidade. delivery_target identifica tipo/caminho ou instância/projeto/chave/pai/campos solicitados, nunca payload de escrita. scope preserva identidades informadas e pistas separadas: discover_integrations permite investigar relações somente no escopo autorizado, não amplia acesso. output_requirements preserva formato solicitado e condições, inclusive Mermaid/sequenceDiagram; nenhum formato cria efeito de escrita por si só.
 
 A execução respeita review_policy (G11) antes de qualquer etapa subsequente. Com context_ref, salve o recibo e devolva result_ref. No legado, retorne o recibo completo em bloco YAML conforme o handoff comum, com apenas a decisão em result. DIRECT não investiga, mas pode ter entrega. CLARIFY, MAINTENANCE_HANDOFF, NOTEBOOK_CATALOG, OUTSIDE_SCOPE e as rotas do workflow IMPLEMENTATION aceitam apenas CHAT. Não reclassifique na raiz, não aceite recibo divergente nem avance sem resultado válido do router.

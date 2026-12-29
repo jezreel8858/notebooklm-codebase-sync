@@ -2,7 +2,8 @@ export type EnvPlaceholder = `\${${string}}`;
 export type ConfigurableNumber = number | EnvPlaceholder;
 export type ConfigurableBoolean = boolean | EnvPlaceholder;
 export type ConfigurableString<T extends string = string> = T | EnvPlaceholder;
-export type GraphFormat = 'expanded' | 'compact';
+export type Packaging = 'hybrid';
+export type GraphFormat = 'compact';
 
 export interface PipelineBinaryConfig {
     git?: string;
@@ -75,7 +76,9 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     notebookId?: string;
     profile?: ConfigurableString<TProfile>;
     enableCodegraph?: ConfigurableBoolean;
-    /** Formato do grafo no Markdown. O padrão é expanded. */
+    /** Separa fontes de código e contexto. O padrão é hybrid. */
+    packaging?: ConfigurableString<Packaging>;
+    /** Formato do grafo no Markdown. O padrão é compact. */
     graphFormat?: ConfigurableString<GraphFormat>;
     enableRepomix?: ConfigurableBoolean;
     enableUpload?: ConfigurableBoolean;
@@ -89,7 +92,7 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     /** @deprecated Campo legado ignorado. Use limits para controlar a divisão. */
     targetSourceWords?: ConfigurableNumber;
     notebookSourceLimit?: ConfigurableNumber;
-    /** Raízes para títulos internos de código na fonte consolidada. */
+    /** Raízes para títulos internos de código e referências no índice. */
     moduleRoots?: string[];
     integrations?: PipelineIntegrationConfig;
     limits?: PipelineLimitsConfig;

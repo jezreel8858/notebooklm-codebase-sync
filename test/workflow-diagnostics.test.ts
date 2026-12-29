@@ -749,6 +749,9 @@ test('a rejected return identifies the field per task, without authorizing a sec
         ['DISCOVER', discovery, { workflow: discovery.workflow, status: 'PARTIAL' }, 'RECEIPT_OBJECTIVE'],
         ['REFINE_PROMPT', { objective: secret }, { status: 'READY' }, 'SELECTION_REQUIRED'],
         ['RECOVER_PREPARATION', { prepared_ref }, { status: 'READY', source_selection: {} }, 'SELECTION_CATALOG'],
+        ['SELECT_LOCAL_CONTEXT', { objective: secret }, { provider: 'local', status: 'UNKNOWN' }, 'CATALOG_STATUS'],
+        ['REFINE_LOCAL_PROMPT', { objective: secret }, { provider: 'local', status: 'READY' }, 'PREPARED_REF'],
+        ['CONSULT_ARTIFACTS', { prepared_ref }, { provider: 'local', status: 'OK' }, 'PREPARED_REF'],
         ['SELECT_CONTEXT', { objective: secret }, { status: 'CATALOG_READY' }, 'CATALOG_DIGEST'],
         ['CONSULT', { prepared_ref }, { request_id, status: 'OK' }, 'CONSULT_REVIEW'],
         ['RECOVER_CONSULTATION', { prepared_ref }, { request_id: secret }, 'RESULT_REQUEST'],
@@ -1225,9 +1228,22 @@ test('stage IDs must be coherent with the attempted dispatch and may not be mixe
     const next = { ...hand, handoff: handoff('REFINE_PROMPT', { objective: secret }), accepted_stage_ids: ['routing'] };
     assert.equal(checkWorkflow({ ...first, stage_id: 'routing' }), 'HANDOFF');
     assert.equal(checkWorkflow({ ...next, stage_id: 'preparation' }), 'HANDOFF');
+    function wrongStage(input: object) {
+        const result = workflowResult(input);
+        assert.equal(checkWorkflow(input), 'INVALID_HANDOFF');
+        assert.deepEqual(result, {
+            decision: 'INVALID_HANDOFF',
+            ...diagnostic('HANDOFF_STAGE'),
+            field: 'stage_id',
+            expected: 'stage_id é o ID textual da etapa esperada, exclusivo de validate_handoff.',
+            next_step:
+                'Remova stage_id nas demais operações. No fluxo durável siga resume_workflow sem reconstruir etapas.',
+        });
+        assert(!JSON.stringify(result).includes(secret));
+    }
     for (const call of [first, next]) {
-        rejects({ ...call, stage_id: 3 }, 'INVALID_HANDOFF', 'HANDOFF_STAGE');
-        rejects({ ...call, stage_id: 'other' }, 'INVALID_HANDOFF', 'HANDOFF_STAGE');
+        wrongStage({ ...call, stage_id: 3 });
+        wrongStage({ ...call, stage_id: 'other' });
         rejects({ ...call, accepted_stages: [] }, 'INVALID_TRANSITION', 'STAGES_ORDER');
         rejects({ ...call, accepted_stage_ids: ['routing', 0] }, 'INVALID_TRANSITION', 'STAGES_ORDER');
     }
@@ -1236,7 +1252,7 @@ test('stage IDs must be coherent with the attempted dispatch and may not be mixe
         operation: 'evaluate_transition',
         accepted_stage_ids: ['routing', 'preparation', 'consultation'],
     };
-    rejects({ ...transition, stage_id: 'consultation' }, 'INVALID_HANDOFF', 'HANDOFF_STAGE');
+    wrongStage({ ...transition, stage_id: 'consultation' });
     assert.equal(checkWorkflow(transition), 'AWAITING_USER_DECISION');
     assert.equal(checkWorkflow({ ...transition, review_decision: 'DELIVER' }), 'END');
 });

@@ -7,6 +7,8 @@ import { registry, prefetchFile } from '../tools/agent-registry.ts';
 export function copyAgentRuntime(root: string) {
     const files = new Set([
         'tools',
+        // The worker contract includes this pin even when the test never opens a browser.
+        'tools/consultation-browser-package.json',
         'node_modules/yaml',
         '.github/agents/catalog.yaml',
         prefetchFile,
@@ -25,7 +27,7 @@ export function copyAgentRuntime(root: string) {
         fs.cpSync(source, path.join(root, file), {
             recursive: true,
             // Keep the JS copy path for Unicode destinations on Node 22.18/Windows.
-            filter: (name) => file !== 'tools' || name === source || name.endsWith('.ts'),
+            filter: (name) => file !== 'tools' || name === source || name.endsWith('.ts') || name.endsWith('.agent.md'),
         });
     }
 }

@@ -21,8 +21,29 @@ test('workflow mutation and context tools follow the declared root and specialis
         assert.deepEqual(
             workflowTools,
             (agent === 'agent-root'
-                ? ['check_workflow', 'prepare_workflow', 'read_workflow_context', 'record_workflow', 'resume_workflow']
-                : ['read_workflow_context', 'submit_workflow_result']
+                ? [
+                      'check_workflow',
+                      'prepare_workflow',
+                      'read_workflow_context',
+                      'record_workflow',
+                      'resume_workflow',
+                      'recover_local_report',
+                  ]
+                : [
+                      'read_workflow_context',
+                      'submit_workflow_result',
+                      ...(agent === 'prompt-engineer'
+                          ? ['prepare_local_consultation', 'resolve_local_context']
+                          : agent === 'artifact-consultant'
+                            ? [
+                                  'prepare_local_consultation',
+                                  'recover_local_report',
+                                  'search_local_evidence',
+                                  'read_local_evidence',
+                                  'finalize_local_report',
+                              ]
+                            : []),
+                  ]
             )
                 .map((tool) => 'workflow-contract/' + tool)
                 .sort(),

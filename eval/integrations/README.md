@@ -23,7 +23,7 @@ Os gabaritos abaixo correspondem aos testes indicados. Os testes de extração c
 | Somente o destino muda | [pipeline.test.ts](../../test/pipeline.test.ts), primeiro teste `integration pipeline...`; [integration-reconcile.test.ts](../../test/integration-reconcile.test.ts), teste `projection identity tracks referenced revisions...` | Inserir uma linha antes do controller muda seu commit e coordenadas. A publicação do chamador é atualizada embora seu código permaneça igual. Repetir sem mudanças usa cache e não adiciona fontes duplicadas. |
 | Upload parcial e retomada | [pipeline.test.ts](../../test/pipeline.test.ts), teste `integration pipeline keeps remote completeness false...` | A falha simulada de confirmação remota mantém `publication.json.complete=false`; ao retirar a falha, a nova execução conclui sem novas adições duplicadas. O cliente remoto é uma fixture, não uma conta Gemini. |
 | Projeto filtrado | [pipeline.test.ts](../../test/pipeline.test.ts), teste `integration pipeline reports filtered projects...` | O destino não selecionado aparece como `not_selected`, a chamada fica `unresolved` e a publicação conjunta não é declarada completa. |
-| Fontes consolidadas e limites físicos | [integration-artifacts.test.ts](../../test/integration-artifacts.test.ts) | Integrações, código e índice cabem em `frontend-orders.md` quando os limites permitem. A divisão ocorre pelos limites de palavras/bytes, preserva Unicode, evidências e nomes limpos; não há um upload extra por relação. |
+| Fontes híbridas e limites físicos | [integration-artifacts.test.ts](../../test/integration-artifacts.test.ts) | O código vai para `frontend-orders-code.md` e as integrações e o índice para `frontend-orders-context.md`. Cada categoria respeita os limites, preserva Unicode, evidências e nomes limpos. As relações não exigem um upload individual. |
 
 Para uma alteração focal, execute apenas os arquivos ou testes relevantes. Por exemplo, a orquestração de integração possui um filtro próprio:
 
@@ -105,7 +105,7 @@ Para cada afirmação sobre integração, informe:
   ou depende de um padrão não suportado.
 
 Diferencie código, configuração e declaração de contrato. Use as linhas
-originais identificadas na fonte; não conte linhas do Markdown consolidado.
+originais identificadas na fonte; não conte linhas do Markdown gerado.
 Se um dado estiver ausente ou não puder ser comprovado, diga o que falta.
 Não escolha um destino entre candidatos ambíguos e não presuma execução,
 implantação, entrega de mensagem ou revisão publicada de outro projeto.

@@ -25,6 +25,7 @@ export type Registry = {
     entry_stage: string;
     agents: Record<string, Agent>;
     stages: Record<string, Stage>;
+    localStages: Record<string, Stage>;
     routes: Record<string, { workflow: string; stages: string[]; after_review?: string[] }>;
     deliveries: Record<string, { allowed_routes: string[]; stages: string[] }>;
     prefetch: Prefetch;
@@ -328,7 +329,11 @@ function validateRoutes(config: Row, agents: Record<string, Agent>, stages: Reco
         const consult = path.findIndex((s) => taskContracts[s.contract]!.review);
         // Reserved scopes cannot opt out of required gates or import an effect from another scope.
         check(!id.endsWith('_NOTEBOOK') || consult >= 0, 'MISSING_REVIEW_GATE');
-        check((id === 'NOTEBOOK_CATALOG') === path.some((s) => s.task === 'SELECT_CONTEXT'), 'SELECTION_SCOPE');
+        check(
+            (id === 'NOTEBOOK_CATALOG') ===
+                path.some((s) => ['SELECT_CONTEXT', 'SELECT_LOCAL_CONTEXT'].includes(s.task)),
+            'SELECTION_SCOPE',
+        );
         check((id === 'PULL_REQUEST') === path.some((s) => s.task === 'PUBLISH_PR'), 'PR_SCOPE');
         check((id === 'IMPLEMENTATION') === path.some((s) => s.task === 'IMPLEMENT'), 'IMPLEMENTATION_SCOPE');
         check((id === 'IMPLEMENTATION_FIX') === path.some((s) => s.task === 'FIX_IMPLEMENTATION'), 'FIX_SCOPE');
@@ -344,6 +349,7 @@ function validateRoutes(config: Row, agents: Record<string, Agent>, stages: Reco
         );
         for (const [index, stage] of path.entries()) {
             const { task } = stage;
+            check(task !== 'CONSULT_ARTIFACTS' || path[index - 1]?.task === 'REFINE_LOCAL_PROMPT', 'PREPARATION');
             check(task !== 'CONSULT' || path[index - 1]?.task === 'REFINE_PROMPT', 'PREPARATION');
             check(!['AUTHOR_DELIVERABLE', 'PREPARE'].includes(task), 'DELIVERY_STAGE');
             if (['IMPLEMENT', 'FIX_IMPLEMENTATION'].includes(task)) {
@@ -420,7 +426,7 @@ function validatePolicies(reference: Reference, config: Row, stages: Record<stri
 
 export function loadRegistry(root: string): Registry {
     const config = yaml(readInstruction(root, catalogFile));
-    shape(config, 'version entry_stage agents stages routes deliveries review_policy evidence_policy');
+    shape(config, 'version entry_stage agents stages local_stages routes deliveries review_policy evidence_policy');
     check(config.version === 3 && typeof config.entry_stage === 'string', 'VERSION');
     const tasks = Object.values(taskContracts).flatMap((c) => c.tasks);
     check(new Set(tasks).size === tasks.length, 'DUPLICATE_TASK');
@@ -438,7 +444,35 @@ export function loadRegistry(root: string): Registry {
     const stages = validateStages(config, agents);
     validatePolicies(reference, config, stages);
     const { routes, deliveries } = validateRoutes(config, agents, stages);
-    return { entry_stage: config.entry_stage, agents, stages, routes, deliveries, prefetch };
+    const variants = entries(config.local_stages, slug);
+    const localContracts = new Map([
+        ['CONSULT', 'CONSULT_ARTIFACTS'],
+        ['REFINE_PROMPT', 'REFINE_LOCAL_PROMPT'],
+        ['SELECT_CONTEXT', 'SELECT_LOCAL_CONTEXT'],
+    ]);
+    const localStages = { ...stages };
+    const overrides = validateStages(
+        {
+            ...config,
+            stages: {
+                [config.entry_stage]: (config.stages as Row)[config.entry_stage],
+                ...Object.fromEntries(variants),
+            },
+        },
+        agents,
+    );
+    for (const [id, stage] of Object.entries(stages)) {
+        if (localContracts.has(stage.contract)) {
+            check(overrides[id]?.contract === localContracts.get(stage.contract), 'LOCAL_CONTRACT');
+            localStages[id] = overrides[id]!;
+        }
+    }
+    check(
+        variants.every(([id]) => stages[id] && localContracts.has(stages[id]!.contract)),
+        'LOCAL_STAGE',
+    );
+    validateRoutes(config, agents, localStages);
+    return { entry_stage: config.entry_stage, agents, stages, localStages, routes, deliveries, prefetch };
 }
 
 // A process uses a single snapshot. The MCP checks its global fingerprint before each operation.

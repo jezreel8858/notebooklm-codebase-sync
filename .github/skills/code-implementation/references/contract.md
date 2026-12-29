@@ -11,10 +11,12 @@ A raiz carrega este contrato no workflow IMPLEMENTATION. Encaminhe somente pelos
 
 ## Resolução pelo lt-code-validator
 
-Use os comandos a partir da raiz da pipeline. Identifique o notebook pelo checkpoint íntegro. A política local e a configuração precisam habilitá-lo. Para ler código respeite o [protocolo LT](../../lt-code-validation/references/local-inspection.md).
+Em G12 local siga o [mandato](../../../../docs/local-artifact-intelligence.md#validação-implantação-e-retorno) e acrescente `--implementation-workflow <UUID de IMPLEMENTATION>` ao final de cada comando, também em isolate, resume e inspect. Preserve o UUID original nas revisões. Informe os arquivos novos em targets.new_files e mantenha a ordem do plano.
 
-1. Execute `npm run --silent lt:evidence -- resolve <checkpoint>`. O helper verifica a cadeia da rodada e cruza exclusivamente os IDs permanentes selecionados com publicação confirmada, tarefa, manifesto e clone. Identifique os alvos necessários por contraprova no código. Uma seleção pode conter referências que não devem receber edição. Várias partes do mesmo projeto usam um alvo com um ID confirmado representativo. Sem vínculo não use título aproximado, outra fonte ou diretório digitado. Desambigue apenas a decisão necessária pela raiz.
-2. Use verify para evidências e confronte consumidores, testes e aceites no SHA alvo. Em snapshot local, UNVERIFIED na resolução pode significar que faltam os arquivos relevantes para comparação. Em STALE, AMBIGUOUS ou ausência de vínculo decisivo, explique a necessidade de atualizar a publicação ou selecionar fonte inequívoca e revalidar antes de escrever.
+Use os comandos a partir da raiz da pipeline. Identifique o provedor e o escopo autorizado pelo checkpoint íntegro. Para ler código respeite o [protocolo LT](../../lt-code-validation/references/local-inspection.md).
+
+1. Execute `npm run --silent lt:evidence -- resolve <checkpoint>`. Confira a cadeia, a tarefa, o manifesto e o clone. No NotebookLM exija os IDs permanentes selecionados com publicação confirmada. No provedor local use o ID de projeto fixado devolvido em source_id e exija equivalência comprovada ao commit. Identifique os alvos necessários por contraprova no código. Uma seleção pode conter referências que não devem receber edição. Várias partes do mesmo projeto usam um alvo com um ID confirmado representativo. Sem vínculo não use título aproximado, outra fonte ou diretório digitado. Desambigue apenas a decisão necessária pela raiz.
+2. Use verify para evidências e confronte consumidores, testes e aceites no SHA alvo. Em snapshot local, UNVERIFIED na resolução pode significar que faltam os arquivos relevantes para comparação. Em STALE, AMBIGUOUS ou ausência de vínculo decisivo, explique a necessidade de atualizar a geração ou selecionar fonte inequívoca e revalidar antes de escrever.
 3. Crie um pedido novo em `.pipeline-runtime/lt/<pedido>.json` com o identificador permitido pelo protocolo LT. Inclua todos os alvos e somente os arquivos aprovados. Cada alvo precisa de ao menos um arquivo existente. Liste separadamente os que serão criados. Máximo de 24 caminhos no total. Exemplo fictício:
 
 ```json

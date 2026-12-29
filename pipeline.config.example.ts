@@ -28,10 +28,13 @@ export default defineConfig<ExampleProfile>({
     defaults: {
         branch: '${DEFAULT_BRANCH:-develop}',
         // --publication-target intelligent reutiliza estes projetos. Não duplique grupos.
+        // Sem NOTEBOOK_ID, use --skip-upload. Cada grupo id + ambiente delimita um escopo local.
+        // Com SQLite ativo, --skip-upload registra os artefatos sem exigir destino experimental.
         notebookId: '${NOTEBOOK_ID}',
         profile: 'springboot',
         enableCodegraph: true,
-        graphFormat: 'expanded', // Use 'compact' para reduzir o texto do grafo por grupo ou repositório.
+        packaging: 'hybrid', // Fontes de código e contexto separadas.
+        graphFormat: 'compact', // Definições de símbolos reutilizadas em cada parte do grafo.
         enableRepomix: true,
         enableUpload: true,
         gitAuthFromEnv: true,
@@ -42,7 +45,7 @@ export default defineConfig<ExampleProfile>({
         uploadRetries: '${UPLOAD_RETRIES:-2}',
         uploadRetryDelayMs: '${UPLOAD_RETRY_DELAY_MS:-3000}',
         // Sobrescreva por grupo ou repositório conforme a estrutura das fontes.
-        moduleRoots: [], // Títulos internos de código na fonte consolidada.
+        moduleRoots: [], // Títulos internos de código e referências no índice.
         notebookSourceLimit: 50,
         // Relações entram no mesmo Markdown; não criam uma fonte por protocolo.
         integrations: {

@@ -136,6 +136,7 @@ export function decodeIntegrationProjectFacts(value: unknown): IntegrationProjec
         !name(value.projectKey) ||
         !name(value.sourceName) ||
         !text(value.notebookId) ||
+        !optionalText(value.localGroupId) ||
         !settings(value.settings) ||
         !isRecord(value.snapshot) ||
         !name(value.snapshot.repo_identity) ||

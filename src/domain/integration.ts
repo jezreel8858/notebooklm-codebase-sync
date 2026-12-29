@@ -1,5 +1,16 @@
+import { hashIdentity } from '../shared/identity.ts';
 import type { SelectedFile } from './artifact.ts';
 import type { Snapshot, SnapshotMetadata } from './snapshot.ts';
+
+/** A notebook and a local-only group with the same name are distinct knowledge boundaries. */
+export function integrationScope(notebookId: string, environment: string, groupId?: string) {
+    if (!notebookId && !groupId) throw new Error('Integração sem notebook exige um grupo local.');
+    return hashIdentity([notebookId ? 'notebook' : 'group', notebookId || groupId, environment]);
+}
+
+export function localScope(task: { notebookId: string; groupId: string; integrations: { environment: string } }) {
+    return integrationScope(task.notebookId, task.integrations.environment, task.groupId);
+}
 
 /** Explicit non-secret inputs. No application code or host environment is evaluated. */
 export interface IntegrationSettings {
@@ -183,6 +194,7 @@ export interface IntegrationExtraction {
 }
 
 export interface IntegrationProjectFacts extends IntegrationExtraction {
+    localGroupId?: string;
     projectKey: string;
     sourceName: string;
     notebookId: string;
@@ -217,6 +229,7 @@ export interface IntegrationRelation {
 }
 
 export interface UnavailableIntegrationProject {
+    localGroupId?: string;
     projectKey: string;
     sourceName: string;
     notebookId: string;
@@ -248,6 +261,7 @@ export interface IntegrationProjection {
 }
 
 export interface IntegrationCatalog {
+    localGroupId?: string;
     schemaVersion: 1;
     notebookId: string;
     environment: string;

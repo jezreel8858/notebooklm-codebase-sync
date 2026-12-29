@@ -1,4 +1,5 @@
-import type { Packaging } from './notebook.ts';
+import { DEFAULT_PACKAGING, type Packaging } from './notebook.ts';
+import { isRecord } from '../shared/validation.ts';
 import type { GraphFormat } from './config.ts';
 import type { GraphCoverage, GraphSymbol } from './graph.ts';
 import type { IntegrationProjection } from './integration.ts';
@@ -6,6 +7,19 @@ import type { InventoryEntry, SnapshotMetadata } from './snapshot.ts';
 
 export type ArtifactSection = 'codigo' | 'grafo' | 'indice' | 'integracoes';
 export type CoverageMode = 'code_only' | 'code_and_graph' | 'graph_only';
+
+export const DEFAULT_GRAPH_FORMAT: GraphFormat = 'compact';
+export const COMPACT_GRAPH_VERSION = 'compact-v1';
+
+/** The wire version is present only when the generation includes a graph. */
+export function isSupportedPackaging(packaging: unknown, coverageMode: unknown): boolean {
+    if (!isRecord(packaging) || packaging.policy !== DEFAULT_PACKAGING) return false;
+    if (coverageMode === 'code_only') return packaging.graphFormat === undefined;
+    return (
+        (coverageMode === 'code_and_graph' || coverageMode === 'graph_only') &&
+        packaging.graphFormat === COMPACT_GRAPH_VERSION
+    );
+}
 
 export interface DecodedFile {
     lines: string[];
@@ -48,6 +62,7 @@ export interface ManifestDocument extends Record<string, unknown> {
 }
 
 export interface GeneratedArtifact extends Artifact {
+    category: 'code' | 'context';
     kind: 'projeto';
     sections: ArtifactSection[];
     uploadBytes: number;
@@ -76,7 +91,7 @@ export interface GenerationMetadata extends SnapshotMetadata {
     coverage_mode: CoverageMode;
     packaging: {
         policy: Packaging;
-        graphFormat?: 'compact-v1';
+        graphFormat?: typeof COMPACT_GRAPH_VERSION;
         maxBytes: number;
         maxWords: number;
         moduleRoots?: string[];

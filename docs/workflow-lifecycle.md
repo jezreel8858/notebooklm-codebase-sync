@@ -4,11 +4,13 @@ Este contrato define o caminho com estado no SQLite. O serviço conserva a deman
 
 ## Identidade e limites
 
-`workflow_id` identifica a demanda e permanece na retomada, inclusive em outro chat. `handoff_id` identifica a tentativa reservada pelo serviço. `request_id` continua identificando a preparação e o journal da consulta. `start_key` serve somente para repetir a criação com os mesmos argumentos quando a resposta se perder; não é outra identidade do fluxo.
+`workflow_id` identifica a demanda e permanece na retomada, inclusive em outro chat. `handoff_id` identifica a tentativa reservada pelo serviço. `request_id` identifica a preparação. Apenas o NotebookLM tem journal de transporte. `start_key` serve somente para repetir a criação com os mesmos argumentos quando a resposta se perder; não é outra identidade do fluxo.
 
 Conserve objetivo, escopo, revisão, escolhas e decisões humanas necessárias. Passe resultados por referência dentro da mesma execução; referências de outra demanda não substituem o vínculo. O banco guarda contexto sanitizado suficiente para a próxima etapa, sem transcrição integral, instruções de terceiros, segredos ou cópias de anexos. Os artefatos e journals existentes preservam suas funções.
 
 O serviço verifica correlação, revisão, ordem e conteúdo declarado. Os campos `agent` e `selected_agent` não autenticam o perfil executado nem uma aprovação humana. A seleção e os controles de acesso efetivos pertencem ao host. Só a evidência do executor pertinente comprova um efeito externo. SQLite não torna atômicos um commit local e uma chamada ao Jira, NotebookLM ou host.
+
+O serviço fixa o provedor consultivo na criação. Mudança de configuração afeta só investigações independentes. Repetir a criação ou retomar uma etapa não permite trocar o provedor. A consulta local exige SQLite e autorização atual para recuperação e inferência. Não use o legado, outro provedor ou uma nova tentativa para contornar uma falha.
 
 O fluxo fixa o hash das regras na criação. Se o checkout mudar com o servidor aberto, o MCP confere a revisão em disco e encaminha a chamada ainda não executada a um processo limpo. Uma demanda nova usa as regras atualizadas. Em fluxo existente, `WORKFLOW_CONTRACT_CHANGED` bloqueia alterações. A raiz confere a compatibilidade com `resume_workflow` conforme a seção de retomada. Reiniciar o servidor apenas atualiza as ferramentas disponíveis.
 
@@ -20,11 +22,11 @@ Siga `next_action`. Apenas DISPATCH com `can_dispatch=true` e nova reserva autor
 
 Use este ciclo para uma demanda nova quando as ferramentas duráveis estiverem habilitadas. Um fluxo já iniciado assim exige o mesmo caminho até sua conclusão; erro, indisponibilidade ou perda de contexto não autorizam continuar pelo modo legado.
 
-1. Antes de chamar o router, conserve um `start_key` UUID e chame `prepare_workflow` com `operation: start` e o pedido original sanitizado em `payload.request`. Em `WORKFLOW_INTAKE`, corrija esse campo com a mesma chave. Objetivo, fontes e modalidade não substituem o pedido.
+1. Antes do router, use `prepare_workflow` somente com `operation: start`, `start_key` UUID e `payload` com o pedido original sanitizado em `payload.request`. Omita `task`. Acrescente `parent_workflow_id` apenas em continuidade autorizada. Em `WORKFLOW_INTAKE`, corrija o pedido com a mesma chave.
 2. Somente uma resposta com `can_dispatch: true` e `dispatch` permite o despacho correspondente. Use o perfil observado em `dispatch.agent`, a tarefa em `dispatch.task` e o `context_ref` devolvido, sem remontar o handoff. `REPLAYED`, `resume_workflow` e a repetição de um resultado não liberam novo despacho.
-3. Observe a seleção real no host. Recebido um `result_ref`, chame `record_workflow` com `workflow_id`, `revision`, `selected_agent` observado e essa referência. O serviço lê o resultado salvo, valida e atualiza a etapa e a revisão em uma transação. Um resultado salvo por `submit_workflow_result` ainda não é uma etapa aceita.
+3. Em `RESULT_READY`, registre antes de `next`. Use `record_workflow` só com `workflow_id`, `revision`, `selected_agent` observado no host e `result_ref` original de `submit_workflow_result`. Não misture com `handoff`, `message` ou `summary_redundant` do retorno inline. Em tentativa ativa, consulte `resume_workflow` pelo mesmo UUID. Nunca reconstrua o prefixo aceito. `stage_id` cabe só em `validate_handoff`, nunca em `evaluate_transition`.
 4. Preserve a revisão e a próxima ação devolvidas. Para a etapa seguinte, chame `prepare_workflow` com `operation: next`, `workflow_id` e `revision`. Acrescente apenas os dados de domínio novos em `payload` e os `input_refs` necessários. O contrato seleciona os resultados aceitos pertinentes e a última tentativa da própria etapa quando precisa recuperar. IDs adicionais não ampliam esse conjunto. `task` só pode indicar uma variante válida da etapa, como a recuperação prevista.
-5. Em `AWAITING_USER_DECISION`, apresente o relatório integral conforme G11 e encerre o turno. Após a decisão humana vinculada, registre `checkpoint` e `review_decision` com a revisão atual. O pedido anterior e um resumo de agente não substituem essa decisão.
+5. Em `AWAITING_USER_DECISION`, apresente o relatório integral conforme G11 e encerre o turno. No provedor local siga PFlocal com `presentation` e `markdown` de `recover_local_report`. Só após decisão humana vinculada, registre `review.checkpoint` exato em `checkpoint`, `review_decision`, UUID e revisão atual. Nunca use o ID da tentativa como checkpoint.
 
 Se a triagem aceita indicar `source-discovery` com chamado principal definido e não houver dados novos, envie apenas `{"operation":"next","workflow_id":"<id recebido>","revision":2}`, usando a revisão recebida. O serviço monta o handoff de `DISCOVER` com objetivo, fontes e inventário de anexos. O exemplo de briefing do especialista descreve o handoff resultante.
 
@@ -46,7 +48,7 @@ Exemplo abreviado de criação com UUID ilustrativo de uso único
 }
 ```
 
-Mantenha no contexto da raiz o pedido e as restrições relevantes, `workflow_id`, revisão, tentativa atual, resumo, pendência e decisão humana. Não reconstrua `accepted_stages`, IDs de tentativa ou a fila do catálogo para gravar o fluxo. Use `read_workflow_context` com o ID exato e `agent: agent-root` somente para inspeção focal de contexto ou resultado. Para G11, leia o caminho exato de `review.report` e apresente o Markdown autocontido; uma referência ou resumo curto não substitui a entrega humana.
+Mantenha no contexto da raiz o pedido e as restrições relevantes, `workflow_id`, revisão, tentativa atual, resumo, pendência e decisão humana. Não reconstrua `accepted_stages`, IDs de tentativa ou a fila do catálogo para gravar o fluxo. Use `read_workflow_context` com o ID exato e `agent: agent-root` somente para inspeção focal de contexto ou resultado. Para G11 obtenha o relatório exato com `recover_local_report` da tentativa local ou leia o caminho verificado de `review.report` do NotebookLM. Apresente o Markdown autocontido, pois uma referência ou resumo curto não substitui a entrega humana.
 
 ## Contexto e retorno do especialista
 
@@ -68,6 +70,10 @@ Em repetição da mesma gravação, preserve os mesmos vínculos e conteúdo. Re
 
 ## Retomada e reconciliação
 
+Ao continuar uma consulta encerrada, informe `parent_workflow_id` no novo `start`. A mesma chave e entrada recuperam o estado sem repetir despacho. A primeira reserva após o router em uma rota consultiva vincula o sucessor sob a transação de escrita do SQLite. Outra chave pode passar pelo router, mas recebe `ROUND_ALREADY_LINKED` ao tentar reservar essa etapa. Use o `history.workflow_id` devolvido para retomar o sucessor. Conserve o resultado salvo ou reconcilie o efeito incerto. Um novo aprofundamento parte dele. Vários sucessores históricos bloqueiam a escolha automática com `ROUND_LINK_AMBIGUOUS`. Rotas de validação e implementação têm mandatos próprios.
+
+Para validar ou implementar após suporte local siga o [contrato de continuidade](local-artifact-intelligence.md#validação-implantação-e-retorno). A retomada administrativa local omite resumos livres. Para inspecionar o conteúdo use a referência exata em `read_workflow_context`. Uma tentativa incerta ou encerrada mantém o controle de acesso e não volta a autorizar execução.
+
 Na perda de contexto, a raiz chama `resume_workflow` com o `workflow_id` exato. A projeção contém a etapa, a revisão, a tentativa pendente, referências, resumo e `attention` quando há pergunta, diagnóstico ou revisão humana. Com retorno salvo ainda não aceito, registre o `result_ref`; não repita o especialista. Sem ID confiável, solicite a referência da demanda. Não selecione o fluxo mais recente por suposição.
 
 Ao pedir nova tentativa após atualização, use `resume_workflow` antes de delegar. Se vier `contract_upgrade`, passe esse objeto intacto a `prepare_workflow` (operação `upgrade`). O serviço confere revisão e os dois hashes autorizados. `UPGRADED` preserva etapa, revisão, resultados e decisões. Não despache nessa resposta. Confira `pending_attempt` antes de usar `next`. Registre `RESULT_READY` pela referência já salva. Uma reserva aberta passa a `UNCERTAIN` e requer reconciliação. Se a resposta se perder, confira `resume_workflow` novamente. Se o conflito persistir sem oferta, preserve o fluxo e solicite uma versão compatível.
@@ -77,6 +83,8 @@ Ao pedir nova tentativa após atualização, use `resume_workflow` antes de dele
 Uma tentativa pendente sem resultado não comprova que o host deixou de executar. Use `prepare_workflow` com `operation: reconcile`, revisão, `handoff_id` e `disposition: unknown` para preservar a incerteza. `disposition: not_run` exige `evidence` da não execução; timeout, ausência de resposta ou silêncio não bastam. A reconciliação não apaga nem repete efeitos externos. Preserve a referência e siga o diagnóstico retornado pelo serviço e pelo executor vinculado.
 
 Após `STOP`, `CHECK_GAPS`, `WAIT_FOR_ANSWER` ou `WAIT_FOR_AUTHORIZATION`, `next` exige `resolution` não vazia com a correção ou decisão observada. Em `WAIT_FOR_ANSWER`, envie a resposta humana em `payload.user_answer`. Para `NEEDS_SELECTION`, inclua o mesmo `payload.catalog_sha256` do recibo pendente. Para `NEEDS_CLARIFICATION`, o serviço acrescenta a resposta à pergunta de origem no histórico e incrementa a rodada. Se fornecer o histórico completo, preserve o prefixo e a correlação com o handoff. A justificativa não autentica aprovação nem substitui a validação.
+
+Para o provedor local siga PFlocal. Preserve a tentativa com os IDs originais. Se houver relatório materializado, recupere o mesmo recibo. Não tente os comandos de recuperação do NotebookLM descritos a seguir.
 
 Se `REFINE_PROMPT` publicou a preparação e o retorno se perdeu, confira a `prepared_ref` em `resume_workflow` e reconcilie a tentativa sem resultado com `unknown`. O vínculo local impede `not_run` e permite apenas recuperar a projeção. Em `RECOVER_ONLY` nessa etapa, `next` reserva `RECOVER_PREPARATION` com a referência original. Aceite o READY conferido contra a preparação antes de consultar.
 
@@ -92,6 +100,8 @@ No Jira, preserve a prévia integral, a instância e a estratégia de publicaç�
 
 ## Vínculo nos helpers de consulta
 
+Para tarefas de seleção e preparo locais, siga PFlocal sem usar os comandos de NotebookLM abaixo.
+
 Em REFINE_PROMPT durável, use o mesmo par de IDs em `prepare-context`, `list-sources` e `resolve-context`. O destino comum inteligente fica fixado antes da listagem. No seletor com vários notebooks, a escolha explícita fixa o destino antes da listagem de fontes. Outra tentativa do mesmo fluxo recupera esse vínculo e verifica a autorização atual. A recomendação é consultiva. O workflow continua recebendo o recibo de seleção original e a referência da preparação.
 
 Em `prepare`, `inspect-prepared`, `prepared` e `recover-prepared`, acrescente `--workflow-id <workflow_id> --handoff-id <handoff_id>` da tentativa recebida. O helper confere o vínculo antes de operar; os parâmetros são obrigatórios para referências já ligadas a um fluxo. Não retire essas flags para tratar um bloqueio como consulta manual.
@@ -102,10 +112,10 @@ Acrescente `--retry-not-sent` somente quando o handoff reservado de CONSULT cont
 
 ## Ativação e compatibilidade
 
-Consulte a [decisão arquitetural](agent-architecture.md) e a [migração do schema 3](workflow-storage.md).
+Consulte a [decisão arquitetural](agent-architecture.md) e a [migração do schema 6](workflow-storage.md).
 
 Na manutenção, confira as mudanças de regras, armazenamento, vínculos e efeitos antes de declarar compatibilidade em `tools/workflow-upgrades.json`. O campo `to` é o hash exato devolvido por `workflowContractHash()` no checkout de destino. Inclua em `from` apenas versões revisadas que preservam a interpretação dos dados existentes. Para uma versão incompatível, remova a origem da lista. A transição registra os dois hashes e a revisão em `workflow_upgrades` na mesma transação.
 
-Atualize o checkout, migre o armazenamento e reinicie o MCP conforme [armazenamento local](workflow-storage.md). Habilite `prepare_workflow`, `record_workflow`, `resume_workflow`, `check_workflow` e `read_workflow_context` para a raiz. Especialistas recebem somente `read_workflow_context` e `submit_workflow_result` do serviço, além das ferramentas de domínio já autorizadas.
+Atualize o checkout, migre o armazenamento e reinicie o MCP conforme [armazenamento local](workflow-storage.md). Habilite `prepare_workflow`, `record_workflow`, `resume_workflow`, `check_workflow`, `read_workflow_context` e `recover_local_report` para a raiz. Especialistas recebem somente `read_workflow_context` e `submit_workflow_result` do serviço, além das ferramentas de domínio já autorizadas.
 
-Fluxos anteriores conservam o protocolo legado e o índice existente; a migração não inventa tentativas, resultados ou autorizações ausentes. `check_workflow` continua uma operação de leitura para diagnóstico e modo legado. Ele não substitui uma reserva durável. Sem SQLite, uma demanda nova pode usar o protocolo legado explicitamente; um fluxo durável nunca muda para esse modo após falha.
+Fluxos anteriores conservam o protocolo legado e o índice existente; a migração não inventa tentativas, resultados ou autorizações ausentes. `check_workflow` continua uma operação de leitura para diagnóstico e modo legado. Ele não substitui uma reserva durável. Sem SQLite, uma demanda nova com NotebookLM pode usar o protocolo legado explicitamente; um fluxo durável nunca muda para esse modo após falha.

@@ -35,25 +35,23 @@ const profiles = Object.entries(agents).map(([id, { profile }]) => {
 const keys = new Set(profiles.flatMap((p) => [...p.phases]));
 const sha256 = (s: string) => createHash('sha256').update(s).digest('hex');
 
-test('0a09e19 frontmatter and ordered file, section and phase assignments are preserved', () => {
-    // Independent snapshot of the original ten bindings. Review intentional changes against that revision.
+test('multi-provider frontmatter and ordered file, section and phase assignments are pinned', () => {
+    // Review profile and phase changes independently of the generated fallback maps.
     const risk = '.github/skills/lt-solution-design/references/risk-checklist.md';
     const snapshot = profiles.map(({ id, text, plan }) => {
-        const original = { ...plan };
         if (id === 'lt-code-validator') {
-            assert.deepEqual(Object.entries(original[risk]!), [['', 'PFdesenho']]);
-            delete original[risk];
+            assert.deepEqual(Object.entries(plan[risk]!), [['', 'PFdesenho']]);
         }
-        return [id, sha256(text.split('---\n')[1]!), sha256(JSON.stringify(original))];
+        return [id, sha256(text.split('---\n')[1]!), sha256(JSON.stringify(plan))];
     });
-    assert.equal(snapshot.length, 10);
-    assert.equal(keys.size, 71);
+    assert.equal(snapshot.length, 11);
+    assert.equal(keys.size, 72);
     assert.equal(
         profiles.reduce((n, p) => n + p.phases.size, 0),
-        134,
+        143,
     );
-    assert.equal(new Set(profiles.flatMap((p) => [...p.files])).size, 45);
-    assert.equal(sha256(JSON.stringify(snapshot)), '815e5882cc3639bb0cf6e1258205edbae56e205739da052dc9bf38e9e044849a');
+    assert.equal(new Set(profiles.flatMap((p) => [...p.files])).size, 46);
+    assert.equal(sha256(JSON.stringify(snapshot)), 'e0651026d8ad10acb7eefc8500e76a1e8cc37ab5cb6ea73d8de0cd9f1b888720');
 });
 
 test('mapped Markdown references exist without granting the reader a different role', () => {
@@ -175,6 +173,30 @@ test('activation, triage and the Jira route keep gates while deferring unrelated
     assert.match(rootContext('PFretomar'), /Primeiro reconcilie com RECOVER_CONSULTATION/);
     assert.doesNotMatch(rootContext('PFretomar'), /## Continuidade manual autorizada/);
     assert.match(rootContext('PFprojecao'), /RECOVER_PREPARATION/);
+});
+
+test('local roles share the semantic contract without exposing transport or evidence tools to the root', () => {
+    const id = registry.localStages.consultation!.executor;
+    const prompt = agentContext('prompt-engineer', 'PFlocal');
+    const root = rootContext('PFlocal');
+    const analysis = agentContext(id, 'PFconsulta');
+    const report = agentContext(id, 'PFretorno');
+    const recovery = agentContext(id, 'PFrecuperar');
+    assert.match(prompt, /resolve_local_context[\s\S]*prepare_local_consultation/);
+    assert.match(root, /recover_local_report[\s\S]*AWAITING_USER_DECISION/);
+    assert.match(analysis, /search_local_evidence[\s\S]*read_local_evidence/);
+    assert.match(analysis, /Sustentação por afirmação/);
+    for (const value of [report, agentContext('notebooklm-consultant', 'PFretorno')])
+        assert.match(value, /Conteúdo analítico por modo/);
+    assert.match(report, /finalize_local_report/);
+    assert.match(recovery, /recover_local_report/);
+    assert.doesNotMatch(prompt + root + recovery, /search_local_evidence|read_local_evidence|finalize_local_report/);
+    assert.doesNotMatch(
+        analysis + report + recovery,
+        /consult-notebook\.ts|notebook-terminal|capture_integrity|transport_status/,
+    );
+    assert.throws(() => agentContext(id, 'PFselecao'));
+    assert.throws(() => agentContext('notebooklm-consultant', 'PFlocal'));
 });
 
 test('same keys return only the permitted side of each contract', () => {
@@ -663,7 +685,7 @@ test('generation is deterministic, check is read-only and maps never replace a r
             .sort()
             .map((name) => [name, fs.readFileSync(path.join(folder, name), 'utf8')]);
     const baseline = snapshot();
-    assert.equal(baseline.length, 10);
+    assert.equal(baseline.length, 11);
     const original = fs.readFileSync(file, 'utf8');
     assert.equal(original, verifiedPrefetchMap('agent-root').content);
     for (const name of ['AGENTS.md', prefetchFile])

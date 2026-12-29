@@ -1,5 +1,7 @@
 # Contrato de preparação da consulta
 
+Este procedimento rege o NotebookLM. Para SELECT_LOCAL_CONTEXT ou REFINE_LOCAL_PROMPT siga [PFlocal](../../artifact-grounding/SKILL.md) pelo ciclo durável.
+
 No fluxo orquestrado, use o [handoff comum](../../agent-orchestration/references/handoff.md): task SELECT_CONTEXT, REFINE_PROMPT ou RECOVER_PREPARATION, entrada em handoff.payload e recibo deste domínio em receipt.result. Os exemplos e status abaixo descrevem o payload de domínio, não substituem o envelope. Preserve id, destinatário e estado sem duplicar o conteúdo.
 
 Este contrato vincula prompt-engineer à raiz e ao notebooklm-consultant. Aplica-se à seleção de contexto, a toda nova consulta NotebookLM e à recuperação focal da projeção READY. Não é autorização de acesso, investigação ou escrita.

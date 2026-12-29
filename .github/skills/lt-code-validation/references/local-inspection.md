@@ -10,7 +10,7 @@ O helper de leitura reaproveita a configuração local do projeto (incluindo bas
 npm run --silent lt:evidence -- inventory
 ```
 
-Se o consultor informou UUID explícito do notebook, use `inventory <UUID>`. Caso contrário usa NOTEBOOK_ID local. A saída lista somente tarefas habilitadas desse notebook, identidade, source_name, branch configurada, caminho local, HEAD/branch real quando comprovados e gerações registradas no estado local, quando disponíveis. Não interpreta estado local como prova de publicação remota.
+Para relatório local use `inventory <checkpoint>` e inclua `checkpoint` no pedido verify, sem notebookId. Em LT_REVIEW posterior a suporte local, limite-se ao `focus` e aos projetos da reserva. Acrescente `--validation-workflow <workflow_id da validação>` a inventory, resolve e verify. Para NotebookLM, `inventory <UUID>` se explícito ou NOTEBOOK_ID padrão. Confira tarefas habilitadas, identidade, source_name, branch configurada, caminho, HEAD/branch real e gerações quando disponíveis. Estado local não comprova publicação.
 
 ## Conferência mecânica em lote
 
@@ -45,9 +45,9 @@ Crie somente `.pipeline-runtime/lt/<pedido>.json` (pasta local ignorada, crie pe
 npm run --silent lt:evidence -- verify <pedido>
 ```
 
-- Inclua notebookId explícito quando o alvo for diferente do padrão; sourceName apenas para desambiguar tarefas da mesma identidade e branch. Campos repository/branch devem corresponder ao inventário; não use caminhos arbitrários de clone.
+- No NotebookLM inclua notebookId para destino diferente do padrão, sourceName apenas para desambiguar tarefas da mesma identidade e branch. Campos repository/branch devem corresponder ao inventário; não use caminhos arbitrários de clone.
 - Para citação Git use SHA completo, opcionalmente snapshotId para conferir a árvore. Para snapshot local, use snapshotId e generationId, identificados no resultado/manifesto ou estado local. O helper compara o hash do arquivo incluído no manifesto com os bytes locais; não comprova o snapshot inteiro nem o commit. Sem geração/manifesto correspondente, registre UNVERIFIED, não force associação.
-- Use basis: HEAD somente para evidência nova descoberta pelo validador na revisão local-alvo; não substitua uma revisão ausente do Gemini por HEAD. Opcionalmente excerpt contém a transcrição literal **completa** das linhas citadas (sem numeração, LF entre linhas); a comparação é exata. O helper não confere hash de evidência de integração nem a citação nativa.
+- Use basis: HEAD somente para evidência nova descoberta pelo validador na revisão local-alvo; não substitua uma revisão consultiva ausente por HEAD. Opcionalmente excerpt contém a transcrição literal **completa** das linhas citadas (sem numeração, LF entre linhas); a comparação é exata. O helper não confere hash de evidência de integração nem a citação nativa.
 - Até 24 checks, 60 linhas por check, arquivo de fonte de até 2 MiB. Saída por item: MATCHED (coordenadas/trecho se informado), MISMATCH ou UNAVAILABLE (entrada inválida bloqueia o lote); origem git/local_snapshot, commit/snapshot verificados, estado do checkout e trecho limitado para análise semântica. MATCHED **não** significa que a afirmação é verdadeira. Trechos podem estar mascarados/limitados; registre omissões.
 - HEAD diferente do commit citado ou branch atual diferente da desejada: mantenha histórico e alvo separados. Uma confirmação em commit antigo não valida automaticamente o alvo; busque evidências novas no alvo. Bytes locais podem diferir por CRLF ou alterações de trabalho, não equipare working tree a commit. A pipeline pode mudar clones; não execute simultaneamente e reconfira a revisão antes de fechar decisão crítica.
 

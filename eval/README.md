@@ -15,7 +15,7 @@ Use um perfil Repomix com `include: ["**/*.js"]`, respeite `.repomixignore` e ha
 
 ## Comparação de contexto
 
-O [protocolo A–E](context/README.md) cruza os casos deste diretório e as integrações com as estratégias manual, inteligente e híbrida. O comparador roda offline.
+O [protocolo A/B/C/E](context/README.md) compara a seleção de todas as fontes, a seleção manual e a descoberta inteligente com `hybrid` e `compact` nos dois notebooks. O comparador roda offline.
 
 ## Avaliador local
 

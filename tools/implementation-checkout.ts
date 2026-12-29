@@ -6,7 +6,13 @@ import { runtimeDirectory } from './consultation-paths.ts';
 import { publishLocalExclusive, readLocalJson } from './consultation-journal.ts';
 import { fingerprint } from './consultation-selection.ts';
 import { contained } from './lt-evidence-core.ts';
-import { implementationRequest, type Request, type Plan, type ResolvedTarget } from './implementation-resolution.ts';
+import {
+    implementationRequest,
+    type Request,
+    type Plan,
+    type LocalPlanScope,
+    type ResolvedTarget,
+} from './implementation-resolution.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isDeepStrictEqual } from 'node:util';
 
@@ -171,7 +177,7 @@ function verifyCommit(ctx: Context, directory: string, base: string, head: strin
 export function inspectReserved(
     ctx: Context,
     request: Request,
-    notebook: string,
+    identity: string | LocalPlanScope,
     key: string,
     operation: 'resume' | 'inspect',
     currentHash: string | null,
@@ -183,7 +189,12 @@ export function inspectReserved(
         isRecord(record) &&
             isRecord(record.plan) &&
             fingerprint(record.plan) === key &&
-            record.plan.notebook === notebook &&
+            (typeof identity === 'string'
+                ? record.plan.notebook === identity && !('provider' in record.plan)
+                : record.plan.provider === 'local' &&
+                  record.plan.scope === identity.scope &&
+                  record.plan.catalog_id === identity.catalog_id &&
+                  !('notebook' in record.plan)) &&
             Array.isArray(record.plan.targets),
         'INVALID_RESERVATION',
     );

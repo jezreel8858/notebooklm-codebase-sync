@@ -8,6 +8,7 @@ bundles:
   discovery: [delegated]
   prompt: [delegated]
   consultant: [delegated]
+  artifact: [delegated]
   validator: [delegated]
   implementer: [delegated]
   reviewer: [delegated]
@@ -131,6 +132,12 @@ sources:
     "Política local de destino e compatibilidade": {root: PFselecao, prompt: PFcomum}
   .github/skills/prompt-engineering-patterns/SKILL.md:
     "": {prompt: PFrefinar}
+  .github/skills/artifact-grounding/SKILL.md:
+    "": {artifact: PFcomum, prompt: PFlocal, root: PFlocal}
+    "Seleção e preparação": {prompt: PFlocal}
+    "Investigação focal": {artifact: PFconsulta}
+    "Parecer vinculado": {artifact: PFretorno}
+    "Recuperação e avaliação": {artifact: PFrecuperar, root: PFlocal}
   .github/skills/notebook-grounding/SKILL.md:
     "": {prompt: PFsintese}
   .github/skills/notebook-grounding/references/response-contract.md:
@@ -139,10 +146,12 @@ sources:
     "Registros verificáveis por modo": {root: PFresposta, prompt: PFsintese, consultant: PFresposta}
     "Profundidade proporcional (não é rota, campo ou novo estado)": {root: PFresposta, prompt: PFsintese, consultant: PFresposta}
     "Recibo do notebooklm-consultant para agent-root": {root: PFconsulta, consultant: PFretorno}
+    "Conteúdo analítico por modo": {root: PFconsulta, consultant: PFretorno, artifact: PFretorno}
+    "Verificações do NotebookLM": {root: PFconsulta, consultant: PFretorno}
     "Primeira entrega de agent-root": {root: PFresposta}
     "Síntese posterior solicitada à raiz": {root: PFsintese}
   .github/skills/notebook-grounding/references/evidence-policy.md:
-    "": {prompt: PFsintese, consultant: PFresposta, validator: PFinspecao}
+    "": {prompt: PFsintese, consultant: PFresposta, validator: PFinspecao, artifact: PFconsulta}
   .github/skills/notebook-grounding/references/investigation-modes.md:
     "": {prompt: PFsintese}
     "INCIDENT_DIAGNOSIS — diagnóstico de incidentes": {prompt: PFincidente}

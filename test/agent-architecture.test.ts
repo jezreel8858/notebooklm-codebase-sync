@@ -54,7 +54,7 @@ test('the controller, history and transport dispatch by contract without special
         }
         visit(tree);
     }
-    for (const stage of Object.values(registry.stages)) {
+    for (const stage of [...Object.values(registry.stages), ...Object.values(registry.localStages)]) {
         assert.equal(taskContracts[stage.contract]!.tasks[0], stage.task);
         assert(registry.agents[stage.executor]!.contracts.includes(stage.contract));
     }

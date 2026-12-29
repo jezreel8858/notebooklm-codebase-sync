@@ -1,9 +1,8 @@
 import { recommendSources } from './consultation-discovery.ts';
 import path from 'node:path';
 import { workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
-import { hasSourceOwner } from './evidence-storage.ts';
 import { catalogCommand, catalogCommands, prepareContext, suggestNotebookPolicy } from './consultation-catalog.ts';
-import { consultationNlm, isolated } from './evidence-sources.ts';
+import { consultationNlm } from './evidence-sources.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
@@ -29,7 +28,8 @@ import {
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
-import { browserSettings, browserWorkerEnvironment, type BrowserSettings } from './consultation-browser-settings.ts';
+import { browserWorkerEnvironment, type BrowserSettings } from './consultation-browser-settings.ts';
+import { queryManualMcp } from './consultation-mcp.ts';
 import { preflightBrowser } from './consultation-browser-preflight.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
@@ -67,7 +67,11 @@ function sanitizeReportQuestion(text: string) {
 }
 
 /** Only the reserved execution path can send a question to the worker. */
-async function execute(input: () => unknown, prepared?: BrowserSettings): Promise<ConsultationResult> {
+async function execute(
+    input: () => unknown,
+    prepared?: BrowserSettings,
+    manual?: { directory: string; name: string },
+): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const controller = new AbortController();
     const abort = (): void => controller.abort();
@@ -85,17 +89,19 @@ async function execute(input: () => unknown, prepared?: BrowserSettings): Promis
                 submission: 'not_sent',
             });
         }
-        if (
-            !prepared &&
-            (isolated(request.notebookId, process.env) ||
-                hasSourceOwner(path.join(projectRoot, '.pipeline-runtime', 'consultations'), request.notebookId))
-        ) {
-            return blocked('EVIDENCE_SESSION', 'Destino reservado para fontes de investigação.', {
-                phase: 'preparation',
-                submission: 'not_sent',
-            });
+        if (!prepared) {
+            if (manual) {
+                const { bindManualQuestion } = await import('./mcp-review.ts');
+                bindManualQuestion(manual.directory, manual.name, request);
+            }
+            const result = await queryManualMcp(
+                request,
+                controller.signal,
+                createDiagnosticSanitizer(envResult.secrets),
+            );
+            return { ...result, provider: 'mcp' };
         }
-        const env = browserWorkerEnvironment(prepared ?? browserSettings(process.env, 'manual'));
+        const env = browserWorkerEnvironment(prepared);
         transportInvoked = true;
         const result = await consultNotebook(request, {
             executable: process.execPath,
@@ -119,6 +125,20 @@ async function execute(input: () => unknown, prepared?: BrowserSettings): Promis
     }
 }
 
+function reviewMode(args: string[]) {
+    if (args.at(-1) === '--with-mai-graph') {
+        args.pop();
+        return 'graph' as const;
+    }
+    if (args.at(-1) === '--with-mai-git') {
+        args.pop();
+        return 'git' as const;
+    }
+    if (args.at(-1) !== '--with-mai') return false;
+    args.pop();
+    return true;
+}
+
 async function main(): Promise<void> {
     const [name, ...args] = process.argv.slice(2);
     if (name === '--help' && !args.length) {
@@ -129,7 +149,8 @@ async function main(): Promise<void> {
                 'Descoberta local: resolve-context <hash-fontes> com sinais JSON via stdin. Em REFINE_PROMPT durável acrescente --workflow-id <uuid> --handoff-id <id> ao lote, list-sources e descoberta.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
-                'Manual: npm run --silent consult -- <pedido> [--receipt-only]',
+                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai|--with-mai-git|--with-mai-graph]',
+                'Revisão sem consultar o notebook: consult -- review-mcp <pedido> [--scope <lote>] [--with-mai|--with-mai-git|--with-mai-graph]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
                 'Recuperação: recover-prepared não reenvia. --report gera ou confere o Markdown local. inspect-prepared apenas projeta.',
@@ -145,6 +166,19 @@ async function main(): Promise<void> {
                 'Leia docs/prompt-refinement.md e docs/copilot-notebook-support.md.',
             ].join('\n'),
         );
+        return;
+    }
+    if (name === 'review-mcp') {
+        const [id, ...flags] = args;
+        const withMai = reviewMode(flags);
+        if (!id || (flags.length && !(flags.length === 2 && flags[0] === '--scope' && flags[1])))
+            throw Error('INVALID_FLAGS');
+        const { reviewArchived, reviewFailure } = await import('./mcp-review.ts');
+        const review = await reviewArchived(consultationsDirectory(projectRoot, false), id, {
+            withMai,
+            ...(flags[1] ? { scope: flags[1] } : {}),
+        }).catch(reviewFailure);
+        emit(review, (withMai ? ['REVIEWED', 'REVIEW_REUSED'] : ['CITATIONS_READY']).includes(review.status) ? 0 : 1);
         return;
     }
     if (name === 'suggest-notebook-policy') {
@@ -323,6 +357,7 @@ async function main(): Promise<void> {
         output(consultation.result, parsed.receiptOnly, consultation.preparation, consultation.review);
         return;
     }
+    const withMai = reviewMode(args);
     const [flag] = args;
     if (
         !name ||
@@ -336,8 +371,17 @@ async function main(): Promise<void> {
     }
     const directory = consultationsDirectory(projectRoot);
     const result = await runConsultationOnce(directory, name, () =>
-        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024)),
+        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024), undefined, { directory, name }),
     );
+    if ('answer' in result && result.provider === 'mcp') {
+        const { reviewMcp, reviewFailure } = await import('./mcp-review.ts');
+        const review = await reviewMcp(directory, name, result, { withMai }).catch(reviewFailure);
+        emit(
+            { ...consultationOutput(result, flag === '--receipt-only'), review },
+            withMai && !['REVIEWED', 'REVIEW_REUSED'].includes(review?.status ?? '') ? 1 : 0,
+        );
+        return;
+    }
     output(result, flag === '--receipt-only');
 }
 

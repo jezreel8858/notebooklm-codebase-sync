@@ -20,6 +20,7 @@ Se o leitor estiver tecnicamente indisponível, aplique G05 antes da leitura alt
 ## Entrada e delegação
 
 - Selecione agent-root para suporte, liderança técnica e implementação vinculada. Router First obrigatório pelo seletor nativo. Com `prepare_workflow` disponível, siga o [ciclo durável](../docs/workflow-lifecycle.md) antes do primeiro despacho. Respeite G11 e G12. Em manutenção autorizada da pipeline, siga README, código e testes.
+- O provedor local exige ciclo durável e escopos autorizados para leitura e inferência. A recuperação local pode envolver inferência remota. Respeite o provedor fixado pelo serviço e a avaliação humana de cada resposta.
 - Só a raiz despacha. Tente o ID canônico quando a ferramenta nativa permitir mesmo sem inventário. Observe o seletor, sem inventar parâmetros ou inferir modelo pelo relato do filho. Em falha, use o diagnóstico de host do perfil.
 - Se disponível, `ask_questions` permite ao prompt-engineer esclarecer decisões materiais na própria invocação. A raiz medeia indisponibilidade ou mudança material. Nunca infira autorização.
 - Para autoria e publicação use as [integrações dedicadas](../docs/technical-deliverables.md), sem ampliar as ferramentas dos investigadores.

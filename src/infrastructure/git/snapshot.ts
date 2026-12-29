@@ -32,7 +32,7 @@ interface CaptureSnapshotOptions {
 }
 const utf8 = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
 
-function gitTree(output: Uint8Array): InventoryEntry[] {
+export function gitTree(output: Uint8Array): InventoryEntry[] {
     const entries = utf8.decode(output).split('\0');
     if (entries.pop() !== '') throw new Error('Inventário Git sem terminador NUL.');
     return entries.map((entry) => {
@@ -53,18 +53,28 @@ function gitTree(output: Uint8Array): InventoryEntry[] {
 }
 
 // Read binary batch frames without keeping the entire repository in memory.
-async function readBlobs(
+export async function readBlobs(
     executable: string,
     repoPath: string,
     entries: InventoryEntry[],
     consume: (entry: InventoryEntry, bytes: Buffer) => void,
     signal?: AbortSignal,
+    offline = false,
 ): Promise<void> {
     if (!entries.length) return;
-    const invocation = commandInvocation(executable, ['-C', repoPath, 'cat-file', '--batch']);
+    const invocation = commandInvocation(executable, [
+        '-C',
+        repoPath,
+        ...(offline ? ['--no-replace-objects', '-c', 'protocol.allow=never'] : []),
+        'cat-file',
+        '--batch',
+    ]);
     const child = spawn(invocation.executable, invocation.args, {
         ...invocation.options,
-        env: commandEnvironment('git'),
+        env: commandEnvironment(
+            'git',
+            offline ? { GIT_NO_LAZY_FETCH: '1', GIT_OPTIONAL_LOCKS: '0', GIT_TERMINAL_PROMPT: '0' } : {},
+        ),
         stdio: ['pipe', 'pipe', 'ignore'],
         ...(signal ? { signal } : {}),
         windowsHide: true,

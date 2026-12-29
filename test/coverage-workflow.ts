@@ -8,6 +8,7 @@ const workflowModules = 'tools/workflow-*.ts';
 const sharedModules = [
     'src/infrastructure/persistence/workflow-db.ts',
     'tools/agent-communication.ts',
+    'tools/local-review.ts',
     'tools/compare-agent-evals.ts',
     'tools/discovery-receipt.ts',
 ];

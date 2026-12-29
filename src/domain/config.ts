@@ -8,6 +8,8 @@ export type { GraphFormat };
 
 export interface CliOptions {
     publicationTarget?: NotebookMode;
+    localPackaging?: Packaging;
+    adoptLocal?: boolean;
     configPath: string;
     envPath: string;
     force: boolean;

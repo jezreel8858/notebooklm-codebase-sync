@@ -71,13 +71,13 @@ Para homologar a qualidade das respostas reais, use o [roteiro consultivo](../ev
 
 ## Teste operacional
 
-Para testar a CLI manual legada, crie um pedido .pipeline-runtime/consultations/smoke-01.json com a pergunta "Quais projetos e revisões estão disponíveis nas fontes? Cite evidências e indique limitações." e execute:
+Para testar a CLI manual pelo MCP, siga o [diagnóstico e exemplo de pedido](notebooklm-web-parity.md#diagnóstico-e-consulta-manual-por-mcp). Com o pedido `.pipeline-runtime/consultations/smoke-01.json` pronto, execute
 
 ```sh
 npm run --silent consult -- smoke-01
 ```
 
-Repita com o mesmo nome: deve recuperar a resposta, sem nova chamada ao Gemini. Teste também uma sessão expirada, sem permitir login automático, e um notebook vazio: ambos devem retornar um erro, nunca uma resposta inventada. A resposta pode criar uma conversa no notebook; não adiciona, exclui, altera nem publica fontes.
+Repita com o mesmo nome para conferir a recuperação do resultado sem nova chamada ao Gemini. Uma sessão expirada ou um notebook vazio deve bloquear a consulta. O MCP adiciona a pergunta à conversa atual. As fontes permanecem inalteradas.
 
 Os testes automatizados usam um worker de navegador simulado e um smoke de DOM em Chrome para validar transporte, submissão única, limites e erros. A homologação da delegação e da espera no IntelliJ, bem como uma consulta autenticada real, depende do ambiente local. A consulta ao notebook não altera o estado da pipeline. Garanta que a publicação esteja completa antes de depender do mapa do ecossistema.
 

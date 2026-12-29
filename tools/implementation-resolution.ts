@@ -2,6 +2,10 @@ import path from 'node:path';
 import { loadPipelineConfig } from '../src/infrastructure/config/config.ts';
 import { hashIdentity } from '../src/shared/identity.ts';
 import { isRecord } from '../src/shared/validation.ts';
+import { localScope } from '../src/domain/integration.ts';
+import type { LocalProject } from '../src/application/local/catalog.ts';
+import { repoIdentity } from '../src/domain/paths.ts';
+import { privatePath } from '../src/application/local/blocks.ts';
 import type { ResolvedTask } from '../src/domain/config.ts';
 import { validId } from '../src/domain/publication.ts';
 import { fingerprint, publicationIndex } from './consultation-selection.ts';
@@ -23,7 +27,49 @@ export function loadEvidenceConfig(workspace: string, implementation: boolean) {
     });
 }
 
-export type Selection = ReturnType<typeof reviewSources>;
+export type LocalPlanScope = { provider: 'local'; scope: string; catalog_id: string };
+export type LocalSelection = LocalPlanScope & { projects: LocalProject[] };
+type RemoteSelection = ReturnType<typeof reviewSources>;
+export type Selection = RemoteSelection | LocalSelection;
+
+function matchesLocal(task: ResolvedTask, selection: LocalSelection, project: LocalProject, baseDir: string) {
+    return (
+        localScope(task) === selection.scope &&
+        hashIdentity(task.stateKey) === project.task &&
+        task.branch === project.branch &&
+        task.profile === project.profile &&
+        task.sourceName === project.name &&
+        repoIdentity(task.url, baseDir) === project.repo
+    );
+}
+
+export function localTasks(selection: LocalSelection, tasks: ResolvedTask[], baseDir: string) {
+    return tasks.filter((task) =>
+        selection.projects.some((project) => matchesLocal(task, selection, project, baseDir)),
+    );
+}
+
+/** Re-open only manifests for pinned projects, never publication state or unrelated clones. */
+function localManifest(repo: LocalRepository, project: LocalProject) {
+    const manifest = loadManifest(repo, project.generation);
+    return manifest &&
+        hashIdentity(manifest) === project.manifest &&
+        manifest.commit === project.commit &&
+        manifest.snapshot_id === project.snapshot &&
+        manifest.profile_fingerprint === project.profileFingerprint
+        ? manifest
+        : null;
+}
+
+export function reviewManifests(selection: LocalSelection, repositories: LocalRepository[], baseDir: string) {
+    const pins = new Map<string, Record<string, unknown>>();
+    for (const repo of repositories) {
+        const matches = selection.projects.filter((project) => matchesLocal(repo.task, selection, project, baseDir));
+        const manifest = matches.length === 1 && localManifest(repo, matches[0]!);
+        if (manifest) pins.set(repo.task.stateKey, manifest);
+    }
+    return pins;
+}
 export type Target = { source_id: string; head: string; files: string[]; new_files: string[] };
 export type Request = { checkpoint: string; finding_ids: string[]; targets: Target[] };
 
@@ -76,10 +122,17 @@ export function implementationRequest(raw: unknown): Request {
 }
 
 type Status = 'MATCHED_COMMIT' | 'MATCHED_CONTENT' | 'STALE' | 'UNVERIFIED' | 'AMBIGUOUS';
-function revision(repo: LocalRepository, manifest: Record<string, unknown>, git: GitRead, target?: Target): Status {
+function revision(
+    repo: LocalRepository,
+    manifest: Record<string, unknown>,
+    git: GitRead,
+    target?: Target,
+    pinned = false,
+): Status {
     if (!repo.directory || repo.checkout !== 'GIT' || !repo.head) return 'UNVERIFIED';
     if (repo.task.branch !== repo.actualBranch || (target && target.head !== repo.head)) return 'STALE';
     const local = manifest.snapshot_type === 'local';
+    if (pinned && (local || !manifest.commit)) return 'UNVERIFIED';
     if (!local) {
         if (manifest.snapshot_type !== 'git' || typeof manifest.commit !== 'string') return 'UNVERIFIED';
         if (manifest.commit !== repo.head) return 'STALE';
@@ -104,6 +157,7 @@ function revision(repo: LocalRepository, manifest: Record<string, unknown>, git:
             },
             git,
             () => '',
+            pinned ? new Map([[repo.task.stateKey, manifest]]) : undefined,
         );
         if (blob.status !== 'MATCHED' || !blob.targetMatchesCheckout) return 'UNVERIFIED';
         if (local) {
@@ -120,6 +174,7 @@ function revision(repo: LocalRepository, manifest: Record<string, unknown>, git:
         }
     }
     for (const file of target.new_files) {
+        if (pinned && privatePath(file)) return 'UNVERIFIED';
         if (git(repo.directory, ['ls-tree', '-z', target.head, '--', file])?.length !== 0) return 'UNVERIFIED';
     }
     return local ? 'MATCHED_CONTENT' : 'MATCHED_COMMIT';
@@ -134,7 +189,55 @@ export type ResolvedTarget = Target & {
     snapshot: string;
     revision_status: Status;
 };
-export type Plan = { checkpoint: string; finding_ids: string[]; targets: ResolvedTarget[]; notebook: string };
+export type Plan = { checkpoint: string; finding_ids: string[]; targets: ResolvedTarget[] } & (
+    | { notebook: string }
+    | LocalPlanScope
+);
+
+type Binding = {
+    generation: string;
+    snapshot: string;
+    tasks: ResolvedTask[];
+    project?: LocalProject;
+};
+
+/** Both sources converge on the same clone, revision and checkout checks. */
+function bindings(selection: Selection, state: unknown, tasks: ResolvedTask[], baseDir: string) {
+    if ('provider' in selection) {
+        return {
+            ids: selection.projects.map((p) => p.id),
+            resolve(id: string): Binding | Status {
+                const found = selection.projects.filter((p) => p.id === id);
+                if (found.length !== 1) return found.length ? 'AMBIGUOUS' : 'UNVERIFIED';
+                const project = found[0]!;
+                return {
+                    project,
+                    generation: project.generation,
+                    snapshot: project.snapshot,
+                    tasks: tasks.filter((t) => matchesLocal(t, selection, project, baseDir)),
+                };
+            },
+        };
+    }
+    const publications = publicationIndex(state, selection.notebook);
+    return {
+        ids: selection.ids,
+        resolve(id: string): Binding | Status {
+            const item = publications.get(id);
+            if (!selection.ids.includes(id)) return 'UNVERIFIED';
+            if (item === null) return 'AMBIGUOUS';
+            if (!Object.hasOwn(selection.publications, id)) return 'UNVERIFIED';
+            if (!item || selection.publications[id] !== item.pin) return 'STALE';
+            return {
+                generation: item.generation,
+                snapshot: item.snapshot,
+                tasks: tasks.filter(
+                    (t) => t.notebookId === selection.notebook && t.stateKey === item.key && t.enableUpload,
+                ),
+            };
+        },
+    };
+}
 
 export function resolveImplementation(
     selection: Selection,
@@ -144,37 +247,31 @@ export function resolveImplementation(
     git: GitRead,
     request?: Request,
 ) {
-    const publications = publicationIndex(state, selection.notebook);
+    const selected = bindings(selection, state, tasks, baseDir);
     const repositories = new Map<string, LocalRepository>();
     const targets: ResolvedTarget[] = [];
     const projections = new Map<string, { snapshot_type: unknown; revision_status: Status }>();
-    const ids = request ? request.targets.map((t) => t.source_id) : selection.ids;
+    const ids = request ? request.targets.map((t) => t.source_id) : selected.ids;
     const sources = ids.map((source_id, i) => {
         const missing = (revision_status: Status) => ({ source_id, revision_status });
-        const item = publications.get(source_id);
-        if (!selection.ids.includes(source_id)) return missing('UNVERIFIED');
-        if (item === null) return missing('AMBIGUOUS');
-        if (!Object.hasOwn(selection.publications, source_id)) return missing('UNVERIFIED');
-        if (!item || selection.publications[source_id] !== item.pin) return missing('STALE');
-        const matches = tasks.filter(
-            (t) => t.notebookId === selection.notebook && t.stateKey === item.key && t.enableUpload,
-        );
-        if (matches.length !== 1) return missing(matches.length ? 'AMBIGUOUS' : 'UNVERIFIED');
-        const task = matches[0]!;
-        const repo = repositories.get(item.key) ?? inspectRepository(baseDir, task, git);
-        repositories.set(item.key, repo);
+        const item = selected.resolve(source_id);
+        if (typeof item === 'string') return missing(item);
+        if (item.tasks.length !== 1) return missing(item.tasks.length ? 'AMBIGUOUS' : 'UNVERIFIED');
+        const task = item.tasks[0]!;
+        const repo = repositories.get(task.stateKey) ?? inspectRepository(baseDir, task, git);
+        repositories.set(task.stateKey, repo);
         const target = request?.targets[i];
-        let projection = target ? undefined : projections.get(item.key);
+        let projection = target ? undefined : projections.get(task.stateKey);
         if (!projection) {
-            const manifest = loadManifest(repo, item.generation);
+            const manifest = item.project ? localManifest(repo, item.project) : loadManifest(repo, item.generation);
             projection = {
                 snapshot_type: manifest?.snapshot_type ?? null,
                 revision_status:
                     !manifest || manifest.snapshot_id !== item.snapshot
                         ? 'UNVERIFIED'
-                        : revision(repo, manifest, git, target),
+                        : revision(repo, manifest, git, target, !!item.project),
             };
-            if (!target) projections.set(item.key, projection);
+            if (!target) projections.set(task.stateKey, projection);
         }
         const { snapshot_type, revision_status } = projection;
         const identity = {
@@ -208,7 +305,9 @@ export function resolveImplementation(
             checkpoint: request.checkpoint,
             finding_ids: request.finding_ids,
             targets,
-            notebook: selection.notebook,
+            ...('provider' in selection
+                ? { provider: selection.provider, scope: selection.scope, catalog_id: selection.catalog_id }
+                : { notebook: selection.notebook }),
         };
     }
     return { sources, plan, plan_sha256: plan ? fingerprint(plan) : null };

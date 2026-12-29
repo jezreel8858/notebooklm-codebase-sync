@@ -30,13 +30,22 @@ agents:
     purpose: Coleta focal de fontes externas e normalização de evidências/requisitos; Jira atualmente.
   prompt-engineer:
     enabled: true
-    contracts: [REFINE_PROMPT, SELECT_CONTEXT]
+    contracts: [REFINE_PROMPT, SELECT_CONTEXT, REFINE_LOCAL_PROMPT, SELECT_LOCAL_CONTEXT]
     prefetch: prompt
     role: specialist
     profile: .github/agents/prompt-engineer.agent.md
     workflows: [SUPPORT, TECHNICAL_LEAD]
     contract: .github/skills/prompt-engineering-patterns/references/prompt-contract.md
     purpose: Refina a intenção e publica preparação validada, com referência para a consulta única.
+  artifact-consultant:
+    enabled: true
+    contracts: [CONSULT_ARTIFACTS]
+    prefetch: artifact
+    role: specialist
+    profile: .github/agents/artifact-consultant.agent.md
+    workflows: [SUPPORT, TECHNICAL_LEAD]
+    contract: .github/skills/artifact-grounding/SKILL.md
+    purpose: Investiga evidências locais autorizadas e devolve relatório verificado por referência.
   notebooklm-consultant:
     enabled: true
     contracts: [CONSULT]
@@ -115,6 +124,11 @@ stages:
   documentation: {task: AUTHOR_DELIVERABLE, contract: AUTHOR_DELIVERABLE, executor: docs-engineer}
   publication: {task: PREPARE, contract: PREPARE, executor: jira-publisher}
 
+local_stages:
+  preparation: {task: REFINE_LOCAL_PROMPT, contract: REFINE_LOCAL_PROMPT, executor: prompt-engineer}
+  selection: {task: SELECT_LOCAL_CONTEXT, contract: SELECT_LOCAL_CONTEXT, executor: prompt-engineer}
+  consultation: {task: CONSULT_ARTIFACTS, contract: CONSULT_ARTIFACTS, executor: artifact-consultant}
+
 evidence_policy:
   contract: .github/skills/evidence-preparation/SKILL.md
   origins: [chat, jira]
@@ -152,7 +166,7 @@ routes:
   NOTEBOOK_CATALOG:
     workflow: SUPPORT
     stages: [selection]
-    purpose: Listar, filtrar ou escolher notebooks e fontes no chat, sem preparar ou enviar pergunta.
+    purpose: Listar, filtrar ou escolher contexto disponível no chat, sem preparar ou enviar pergunta.
   SUPPORT_EXTERNAL:
     workflow: SUPPORT
     stages: [discovery]

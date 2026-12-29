@@ -15,6 +15,8 @@ O sufixo de `repo-<slug>__<hash>` vem da identidade da tarefa. O helper lê a ta
 
 A confirmação operacional começa em `resolve` e termina no plano de arquivos. Consulte o [contrato e o exemplo de pedido](../.github/skills/code-implementation/references/contract.md). Os comandos abaixo são executados pelos especialistas a partir da raiz da pipeline.
 
+Em G12 local, registre o [mandato da nova investigação](local-artifact-intelligence.md#validação-implantação-e-retorno) e acrescente `--implementation-workflow <UUID de IMPLEMENTATION>` ao final dos comandos. Na reserva de VALIDATE_CODE com intenção IMPLEMENT, use `resolve`, `inventory`, `verify` e `plan`. O parecer completo deve identificar o pedido e os alvos exatos do plano, incluindo arquivos novos. O serviço vincula os campos à etapa IMPLEMENT, que exige `unchanged` e `implementation_authorized` verdadeiros. Somente nessa reserva ativa use `isolate`. Para recuperar ou revisar o checkout, mantenha o UUID da implementação original em `resume` e `inspect`, inclusive em correções posteriores. Incerteza exige reconciliação. Publicação exige autorização própria.
+
 | Sufixo de `npm run --silent lt:evidence --` | Uso |
 | --- | --- |
 | `resolve <checkpoint>` | Projeta fontes permanentes selecionadas, candidatos, revisão e estado. |

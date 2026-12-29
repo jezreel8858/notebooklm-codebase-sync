@@ -1,4 +1,5 @@
-import { publicationTarget } from '../../domain/notebook.ts';
+import { DEFAULT_PACKAGING, publicationTarget, type Packaging } from '../../domain/notebook.ts';
+import { DEFAULT_GRAPH_FORMAT } from '../../domain/artifact.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -27,6 +28,7 @@ interface RawScope extends Record<string, unknown> {
     branch?: string | null;
     notebookId?: string | null;
     profile?: string | null;
+    packaging?: Packaging;
     graphFormat?: GraphFormat;
     limits?: Record<string, unknown> | null;
 }
@@ -63,8 +65,11 @@ function assertOptionalStrings(record: Record<string, unknown>, fields: readonly
 function assertScope(value: unknown, location: string): asserts value is RawScope {
     if (!isRecord(value)) throw new Error(`${location} deve ser um objeto.`);
     assertOptionalStrings(value, ['branch', 'notebookId', 'profile'], location);
-    if ('graphFormat' in value && value.graphFormat !== 'expanded' && value.graphFormat !== 'compact') {
-        throw new Error(`${location}.graphFormat deve ser "expanded" ou "compact".`);
+    if ('packaging' in value && value.packaging !== DEFAULT_PACKAGING) {
+        throw new Error(`${location}.packaging deve ser "hybrid".`);
+    }
+    if ('graphFormat' in value && value.graphFormat !== DEFAULT_GRAPH_FORMAT) {
+        throw new Error(`${location}.graphFormat deve ser "compact".`);
     }
     if (value.limits !== undefined && value.limits !== null && !isRecord(value.limits)) {
         throw new Error(`${location}.limits deve ser um objeto.`);
@@ -318,6 +323,10 @@ export async function loadPipelineConfig(
     }
     const cfg = decodeConfig(interpolateDeep(rawConfig, process.env));
 
+    if (cli.localPackaging !== undefined && cli.localPackaging !== DEFAULT_PACKAGING)
+        throw new Error('--local-packaging deve ser hybrid.');
+    if (cli.localPackaging && (!cli.skipUpload || cli.publicationTarget))
+        throw new Error('--local-packaging exige --skip-upload sem --publication-target.');
     const target = cli.publicationTarget && publicationTarget(cli.publicationTarget, process.env);
     const configDir = path.dirname(resolvedConfigPath);
     const baseDir = path.resolve(configDir, cfg.baseDir || '.');
@@ -328,7 +337,8 @@ export async function loadPipelineConfig(
         notebookId: (cfg.defaults?.notebookId || '').trim(),
         profile: (cfg.defaults?.profile || 'springboot').trim(),
         enableCodegraph: parseBool(cfg.defaults?.enableCodegraph, true),
-        graphFormat: cfg.defaults?.graphFormat ?? 'expanded',
+        packaging: cfg.defaults?.packaging ?? DEFAULT_PACKAGING,
+        graphFormat: cfg.defaults?.graphFormat ?? DEFAULT_GRAPH_FORMAT,
         enableRepomix: parseBool(cfg.defaults?.enableRepomix, true),
         enableUpload: parseBool(cfg.defaults?.enableUpload, true),
         gitAuthFromEnv: parseBool(cfg.defaults?.gitAuthFromEnv, true),
@@ -353,7 +363,7 @@ export async function loadPipelineConfig(
         uploadConcurrency: Math.max(1, parseIntSafe(cli.uploadConcurrency ?? cfg.runtime?.uploadConcurrency, 3)),
         maxLogFiles: Math.max(1, parseIntSafe(cfg.runtime?.maxLogFiles, 30)),
         stateFile: path.resolve(baseDir, cfg.runtime?.stateFile || '.pipeline-state.json'),
-        nlm: nlmReadPolicy(cfg.runtime?.nlm),
+        nlm: cli.skipUpload ? nlmReadPolicy(undefined, {}) : nlmReadPolicy(cfg.runtime?.nlm),
         binaries: {
             git: cfg.runtime?.binaries?.git || 'git',
             nlm: cfg.runtime?.binaries?.nlm || 'nlm',
@@ -381,6 +391,7 @@ export async function loadPipelineConfig(
         warnings.push('targetSourceWords é legado e foi ignorado. Os campos limits controlam a divisão das fontes.');
     }
     const expanded: ResolvedTask[] = [];
+    const localGroups = new Map<string, number>();
     // Preserve disambiguated source and clone names even when the other branch belongs to another notebook.
     const slugCount = new Map<string, number>();
 
@@ -426,7 +437,18 @@ export async function loadPipelineConfig(
             slugCount.set(slug, (slugCount.get(slug) ?? 0) + 1);
             const configured = (entry.notebookId || groupNotebookId).trim();
             if (target && configured.toLowerCase() !== target.baseline) continue;
-            const notebookId = target && cli.publicationTarget === 'intelligent' ? target.notebookId : configured;
+            const notebookId =
+                target && cli.publicationTarget === 'intelligent'
+                    ? target.notebookId
+                    : cli.skipUpload && !validNotebookTarget(configured)
+                      ? ''
+                      : configured;
+            if (!notebookId) {
+                const prior = localGroups.get(groupId);
+                if (prior !== undefined && prior !== gIdx)
+                    throw new Error(`Identidade de grupo local duplicada: ${groupId}.`);
+                localGroups.set(groupId, gIdx);
+            }
             const enableCodegraph = cli.skipCodegraph ? false : parseBool(entry.enableCodegraph, groupEnableCg);
             const enableRepomix = cli.skipRepomix ? false : parseBool(entry.enableRepomix, groupEnableRm);
             const enableUpload = cli.skipUpload ? false : parseBool(entry.enableUpload, groupEnableUp);
@@ -441,7 +463,8 @@ export async function loadPipelineConfig(
                 branch,
                 profile,
                 notebookId,
-                ...(target && { packaging: target.packaging }),
+                packaging:
+                    cli.localPackaging ?? target?.packaging ?? entry.packaging ?? group.packaging ?? defaults.packaging,
                 enableCodegraph,
                 enableRepomix,
                 enableUpload,
@@ -463,10 +486,12 @@ export async function loadPipelineConfig(
                 ),
                 limits: normalizeLimits(entry.limits, groupLimits),
                 graphFormat: entry.graphFormat ?? group.graphFormat ?? defaults.graphFormat,
-                notebookSourceLimit: sourceLimit(
-                    entry.notebookSourceLimit ?? group.notebookSourceLimit ?? defaults.notebookSourceLimit,
-                    `${groupId}/${repoSlug}`,
-                ),
+                notebookSourceLimit: cli.skipUpload
+                    ? 50
+                    : sourceLimit(
+                          entry.notebookSourceLimit ?? group.notebookSourceLimit ?? defaults.notebookSourceLimit,
+                          `${groupId}/${repoSlug}`,
+                      ),
                 moduleRoots: moduleRoots(entry.moduleRoots ?? group.moduleRoots ?? defaults.moduleRoots),
                 integrations: integrationSettings(repoSlug, [
                     cfg.defaults?.integrations,
@@ -488,7 +513,7 @@ export async function loadPipelineConfig(
     const localDirectories = new Set<string>();
     const legacyDirectories = new Map<string, number>();
     for (const task of expanded) {
-        if (task.notebookId) {
+        if (!cli.skipUpload && task.notebookId) {
             const existingLimit = notebookLimits.get(task.notebookId);
             if (existingLimit !== undefined && existingLimit !== task.notebookSourceLimit) {
                 throw new Error(`Capacidades notebookSourceLimit conflitantes para o notebook ${task.notebookId}.`);

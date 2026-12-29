@@ -21,6 +21,7 @@ import type {
     SoapSignature,
     UnavailableIntegrationProject,
 } from '../../domain/integration.ts';
+import { integrationScope } from '../../domain/integration.ts';
 import { hashIdentity } from '../../shared/identity.ts';
 import { isRecord } from '../../shared/validation.ts';
 
@@ -722,8 +723,8 @@ export function reconcileIntegrations(
         string,
         { projects: IntegrationProjectFacts[]; unavailable: UnavailableIntegrationProject[] }
     >();
-    function scope(notebookId: string, environment: string) {
-        const key = identity([notebookId, environment]);
+    function scope(notebookId: string, environment: string, groupId?: string) {
+        const key = integrationScope(notebookId, environment, groupId);
         if (!scopes.has(key)) scopes.set(key, { projects: [], unavailable: [] });
         return scopes.get(key)!;
     }
@@ -734,9 +735,10 @@ export function reconcileIntegrations(
         for (const fact of project.facts)
             if (!fact.evidence.length || !fact.evidence.some((span) => span.kind === fact.basis))
                 throw new Error(`Fato de integração sem evidência ${fact.basis}: ${project.sourceName}/${fact.id}.`);
-        scope(project.notebookId, project.settings.environment).projects.push(project);
+        scope(project.notebookId, project.settings.environment, project.localGroupId).projects.push(project);
     }
-    for (const project of unavailable) scope(project.notebookId, project.environment).unavailable.push(project);
+    for (const project of unavailable)
+        scope(project.notebookId, project.environment, project.localGroupId).unavailable.push(project);
     const catalogs: IntegrationCatalog[] = [];
     const projections = new Map<string, IntegrationProjection>();
     for (const group of scopes.values()) {
@@ -754,8 +756,10 @@ export function reconcileIntegrations(
             }
         }
         const ordered = distinct(relations);
+        const localGroupId = first?.localGroupId ?? missingFirst?.localGroupId;
         const body = {
             schemaVersion: 1 as const,
+            ...(localGroupId ? { localGroupId } : {}),
             notebookId: first?.notebookId ?? missingFirst!.notebookId,
             environment: first?.settings.environment ?? missingFirst!.environment,
             projects: scopedProjects.map(dependency),

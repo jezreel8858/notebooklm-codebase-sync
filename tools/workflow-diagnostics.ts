@@ -659,8 +659,21 @@ export function invalidReceipt(code: Problem) {
     return problem('INVALID_RECEIPT', code);
 }
 
+export type Guidance = {
+    field: string;
+    expected: string;
+    next_step: string;
+    owner?: string;
+    action?: keyof typeof actions;
+};
+
+export function describe<T extends string>(code: T, guide: Guidance) {
+    const { field, expected, next_step, action = 'CORRECT_INPUT', owner = actions[action][0] } = guide;
+    return { version: 1, code, field, expected, owner, action, next_step };
+}
+
 export function diagnostic(code: Problem) {
     const [field, expected, action] = workflowProblems[code];
     const [owner, next_step] = actions[action];
-    return { version: 1, code, field, expected, owner, action, next_step };
+    return describe(code, { field, expected, owner, action, next_step });
 }

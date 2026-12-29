@@ -200,7 +200,7 @@ test('governed export rejects another profile’s map or a trigger outside the p
 test('export rejects unavailable agents, collisions, traversal and redirected parents', async (t) => {
     const parent = temporary(t);
     const dest = path.join(parent, 'package');
-    for (const id of ['constructor', 'agent-root', '../code-reviewer', 'source-discovery']) {
+    for (const id of ['constructor', 'agent-root', '../code-reviewer', 'source-discovery', 'artifact-consultant']) {
         await assert.rejects(exportAgent(id, 'standalone', dest), /UNAVAILABLE/);
     }
     await assert.rejects(exportAgent(reviewer, 'auto', dest), /MODE/);

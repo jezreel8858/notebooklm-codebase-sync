@@ -95,8 +95,12 @@ function setup(
         uploadRetryDelayMs: 0,
     };
     const artifacts = Array.from({ length: count }, (_, index) => {
-        const localPath = artifactTitle(task.sourceName, index, count);
-        const sections = index === count - 1 ? (count === 1 ? ['codigo', 'indice'] : ['indice']) : ['codigo'];
+        // A one-upload fixture isolates the code source. Larger batches add the context index.
+        const context = count > 1 && index === count - 1;
+        const category = context ? 'context' : 'code';
+        const part = context ? 0 : index;
+        const localPath = artifactTitle(`${task.sourceName}-${category}`, part, context ? 1 : Math.max(1, count - 1));
+        const sections = context ? ['indice'] : ['codigo'];
         const code = sections.includes('codigo')
             ? `## Código\n\nL00000${index + 1} | const fixture${index} = true;\n\n`
             : '';
@@ -104,11 +108,12 @@ function setup(
         const payload = '# repo2\n\n' + code + indexText;
         fs.writeFileSync(path.join(directory, localPath), payload);
         return {
-            artifactKey: hashIdentity(['projeto', index]),
+            artifactKey: hashIdentity([category, part]),
             displayTitle: localPath,
             localPath,
             digest: sha256(payload),
             kind: 'projeto',
+            category,
             sections,
         };
     });
@@ -363,7 +368,7 @@ test('clean basename, persist ID before polling, batch readiness 1/5/2 then rena
     assert.equal(commands(f, 'add').length, 3);
     assert.deepEqual(
         commands(f, 'add').map((args) => path.basename(required(args[4]))),
-        ['repo2-parte-a.md', 'repo2-parte-b.md', 'repo2-parte-c.md'],
+        ['repo2-code-parte-a.md', 'repo2-code-parte-b.md', 'repo2-context.md'],
     );
     assert.equal(commands(f, 'rename').length, 3);
     assert.equal(commands(f, 'get').length, 3);
@@ -776,11 +781,11 @@ test('rename exit failure and unchanged title are resumed without repeating add'
         f.hook.rename = () => ({ code, stdout: '' });
         assert.equal((await f.send()).status, 'PARCIAL');
         assert.equal(commands(f, 'add').length, 1);
-        assert.equal(required(f.remote[0]).title, 'repo2');
+        assert.equal(required(f.remote[0]).title, 'repo2-code');
         delete f.hook.rename;
         assert.equal((await f.send()).status, 'OK');
         assert.equal(commands(f, 'add').length, 1);
-        assert.equal(required(f.remote[0]).title, 'repo2.md');
+        assert.equal(required(f.remote[0]).title, 'repo2-code.md');
     }
 });
 
@@ -789,7 +794,7 @@ test('migration deletes only exact namespace and keeps homonyms and unproven leg
     assert.equal((await f.send()).status, 'OK');
     f.remote.push(
         { id: 'manual', title: 'repo2-codigo.md', status: 2 },
-        { id: 'bare', title: 'repo2.md', status: 2, content: 'manual source' },
+        { id: 'bare', title: 'repo2-code.md', status: 2, content: 'manual source' },
         { id: 'other-owner', title: `repo2--sync-${'0'.repeat(16)}-${'a'.repeat(32)}.md`, status: 2 },
         { id: 'wrong-prefix', title: 'other-' + owned(f.task) + '.md', status: 2 },
         { id: 'wrong-extension', title: owned(f.task) + '.txt', status: 2 },
@@ -801,7 +806,7 @@ test('migration deletes only exact namespace and keeps homonyms and unproven leg
         commands(f, 'delete').map(([, , id]) => id),
         ['legacy-code', 'legacy-graph'],
     );
-    assert.equal(f.remote.filter(({ title }) => title === 'repo2.md').length, 2);
+    assert.equal(f.remote.filter(({ title }) => title === 'repo2-code.md').length, 2);
     assert(f.remote.some(({ id, title }) => id === 'manual' && title === 'repo2-codigo.md'));
     assert(f.log.some((message) => message.includes('preservada')));
 });
@@ -814,7 +819,7 @@ test('lost creation response recovers the existing ID by marker after restart', 
     assert.equal((await f.send()).status, 'PARCIAL');
     const intent = required(Object.values(required(f.state().pending).intents)[0]);
     assert.equal(intent.sourceId, undefined);
-    f.remote.push({ id: 'manual', title: 'repo2', status: 2, content: 'arquivo manual' });
+    f.remote.push({ id: 'manual', title: 'repo2-code', status: 2, content: 'arquivo manual' });
     assert.equal((await f.send()).status, 'OK');
     assert.equal(required(Object.values(f.state().active)[0]).sourceId, 'new-1');
     assert.equal(commands(f, 'add').length, 1);
@@ -879,7 +884,7 @@ test('capacity counts the entire new batch and leaves existing sources untouched
     assert.equal(f.remote.length, 1);
 });
 
-test('capacity permits 49 existing plus one consolidated source and blocks at 50 existing', async (t) => {
+test('capacity permits 49 existing plus one new source and blocks at 50 existing', async (t) => {
     for (const existing of [49, 50]) {
         const remote = Array.from({ length: existing }, (_, index) => ({
             id: `old-${index}`,
@@ -968,8 +973,44 @@ test('a lost journal adopts marked sources and removes only proved identical cop
     assert.equal(Object.keys(f.state().active).length, 2);
 });
 
+test('after journal loss, a smaller hybrid batch retires only proven code and context parts', async (t) => {
+    const f = setup(t, { count: 2 });
+    const oldIds = [];
+    for (const category of ['code', 'context']) {
+        for (const part of [0, 1]) {
+            const id = `old-${category}-${part}`;
+            const marker = transportMarker({
+                owner: hashIdentity(f.task.stateKey).slice(0, 16),
+                artifactKey: hashIdentity([category, part]),
+                snapshotId: 'c'.repeat(64),
+                generationId: 'd'.repeat(64),
+                digest: sha256(id),
+                operationId: `10000000-0000-4000-8000-${String(oldIds.length).padStart(12, '0')}`,
+            });
+            const title = artifactTitle(`repo2-${category}`, part, 2);
+            f.remote.push({ id, title, status: 2, content: `${marker}\n\n${id}` });
+            oldIds.push(id);
+        }
+    }
+    const manual = { id: 'manual', title: 'repo2-code-parte-a.md', status: 2, content: 'manual' };
+    const unrelated = { id: 'unrelated', title: 'repo2-contextual-parte-b.md', status: 2 };
+    f.remote.push(manual, unrelated);
+    assert.deepEqual(await f.send({ previous: undefined }), { status: 'OK', uploaded: 2, removed: 4 });
+    assert.deepEqual(
+        commands(f, 'delete')
+            .map(([, , id]) => id)
+            .sort(),
+        oldIds.sort(),
+    );
+    assert(f.remote.includes(manual) && f.remote.includes(unrelated));
+    assert.deepEqual(
+        f.remote.filter(({ id }) => id.startsWith('new-')).map(({ title }) => title),
+        ['repo2-code.md', 'repo2-context.md'],
+    );
+});
+
 test('an unreadable source in the publication namespace prevents a replacement upload', async (t) => {
-    const f = setup(t, { remote: [{ id: 'unreadable', title: 'repo2.md', status: 2 }] });
+    const f = setup(t, { remote: [{ id: 'unreadable', title: 'repo2-code.md', status: 2 }] });
     assert.equal((await f.send()).status, 'PARCIAL');
     assert.equal(commands(f, 'add').length, 0);
     assert.equal(commands(f, 'delete').length, 0);
@@ -977,7 +1018,7 @@ test('an unreadable source in the publication namespace prevents a replacement u
 
 test('an unowned homonym blocks an upload instead of introducing another equal title', async (t) => {
     const f = setup(t, {
-        remote: [{ id: 'manual', title: 'repo2.md', status: 2, content: 'a manually maintained document' }],
+        remote: [{ id: 'manual', title: 'repo2-code.md', status: 2, content: 'a manually maintained document' }],
     });
     assert.equal((await f.send()).status, 'PARCIAL');
     assert.equal(commands(f, 'add').length, 0);

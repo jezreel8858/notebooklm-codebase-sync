@@ -291,7 +291,7 @@ test('serialized SOAP facts validate version and QName fields before reconciliat
     }
 });
 
-test('SOAP relationships retain original code and WSDL lines in one consolidated artifact per project', (t) => {
+test('SOAP relationships retain code and WSDL evidence in each project context', (t) => {
     const client = input('client');
     const server = input('server', ['https://legacy.example.test/services']);
     const projects = [project(client, [caller(client)]), project(server, [contract(server), endpoint(server)])];
@@ -319,9 +319,11 @@ test('SOAP relationships retain original code and WSDL lines in one consolidated
             selected: selected.selected,
             integrations: projection,
         });
-        assert.equal(manifest.artifacts.length, 1);
-        assert.equal(manifest.artifacts[0]?.displayTitle, `${selected.sourceName}.md`);
-        const text = fs.readFileSync(path.join(directory, manifest.artifacts[0]!.localPath), 'utf8');
+        assert.deepEqual(
+            manifest.artifacts.map((part) => part.displayTitle),
+            [`${selected.sourceName}-code.md`, `${selected.sourceName}-context.md`],
+        );
+        const text = fs.readFileSync(path.join(directory, manifest.artifacts[1]!.localPath), 'utf8');
         assert.match(text, /Protocolo: "soap"/);
         assert.match(text, /SOAPAction: "urn:create"/);
         assert.match(text, /L000003 \| {3}@PayloadRoot/);
