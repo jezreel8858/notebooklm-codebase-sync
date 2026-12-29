@@ -419,7 +419,7 @@ test('v9 restores only unambiguous prose emphasis with offsets into the original
         const text = '🪙 ' + charge.replace('cliente', marker + 'cliente' + marker) + '.';
         const { semantic, markdown } = verifyCurrent(grounded, text);
         const check = semantic.claimChecks?.[0];
-        assert.equal(semantic.version, 12);
+        assert.equal(semantic.version, 13);
         assert.ok(check?.status === 'CONTRADICTION' && check.restoredEmphasis);
         assert.equal(text.slice(check.start, check.end), text.slice(3, -1));
         assert.ok(markdown.includes('**Proposição** — ' + text.slice(3, -1)));
@@ -701,7 +701,8 @@ function scopedReview(
     opts: {
         body?: string;
         items?: unknown[];
-        version?: 10 | 11 | 12;
+        version?: 10 | 11 | 12 | 13;
+        answer?: string;
         findings?: Finding[];
         caller?: string;
         other?: Partial<Location>;
@@ -723,10 +724,17 @@ function scopedReview(
     const proofs = excerpts.map(verifyExcerpt);
     if (opts.tamper) excerpts[1]!.lines[0]![1] = 'do not forward this text';
     const base = { ...intro, texto: opts.body ?? 'Calcula a taxa.', refs };
-    return semanticReview(wire(...(opts.items ?? [base])), charge, proofs, opts.version ?? 11, 'Qual taxa?', {
-        excerpts,
-        findings: opts.findings ?? [],
-    });
+    return semanticReview(
+        wire(...(opts.items ?? [base])),
+        opts.answer ?? charge,
+        proofs,
+        opts.version ?? 11,
+        'Qual taxa?',
+        {
+            excerpts,
+            findings: opts.findings ?? [],
+        },
+    );
 }
 
 test('scope rejects a foreign homonym before coverage even if the exact bytes match', () => {
@@ -909,5 +917,51 @@ test('v12 untrusted units cannot inject a verdict, change the requirement or bor
         { ...intro, requisitos: ['R1', 'R1'] },
     ]) {
         assert.equal(perUnit(invalid).semantic.counts.resposta, 0);
+    }
+});
+
+test('v13 verifies the origin of every linked passage independently and retains the v12 verdict on replay', () => {
+    const answer = 'A taxa é calculada na compra.\nA taxa não é fixa.';
+    function located(row: number, repository: string, path: string): Finding {
+        return { row, status: 'LOCATED', first: 1, last: 1, reasons: [], target: { ...target(path), repository } };
+    }
+    const store = located(1, 'store', 'new/TaxServiceImpl.ts');
+    const elsewhere = located(2, 'ledger', 'old/TaxServiceImpl.ts');
+    const unit = { ...cart, claims: ['A1', 'A2'] };
+    const run = (findings: Finding[], version: 12 | 13 = 13) =>
+        scopedReview([], { version, answer, findings, items: [groupOf(unit, invoice)] });
+    const ok = run([store, { ...store, row: 2 }]);
+    assert.equal(ok.semantic.complete, true);
+    assert.equal(ok.semantic.counts.resposta, 2);
+    assert.deepEqual(ok.semantic.coverage![0]!.units?.[0], {
+        row: 1,
+        part: 1,
+        refs: unit.refs,
+        claims: unit.claims,
+        status: 'ANSWER',
+    });
+    assert.equal(run([store]).semantic.complete, true);
+    assert.equal(run([store], 12).semantic.rejections![0]!.code, 'AMBIGUOUS_UNIT');
+    const conflict = run([store, elsewhere]);
+    assert.deepEqual(conflict.semantic.scopeChecks, [
+        { row: 1, part: 1, ref: 'E3', reason: 'CLAIM', witnesses: ['A2'] },
+    ]);
+    assert.equal(conflict.semantic.coverage![0]!.status, 'PARTIAL');
+    assert.equal(conflict.semantic.counts.resposta, 1);
+    assert.doesNotMatch(conflict.markdown, /Taxa da compra/);
+    assert.match(conflict.markdown, /Taxa da fatura/);
+});
+
+test('v13 linked passages cannot supply a missing proof, change the caller or bypass bounds', () => {
+    for (const [item, code] of [
+        [{ ...cart, claims: ['A1', 'A99'] }, 'UNKNOWN_CLAIM'],
+        [{ ...cart, claims: ['A1', 'A2'], refs: [] }, 'MISSING_EVIDENCE'],
+        [{ ...swapped, claims: ['A1', 'A2'] }, 'EVIDENCE_SCOPE'],
+        [{ ...cart, claims: Array(33).fill('A1') }, 'INVALID_LINKS'],
+    ] as const) {
+        const { semantic } = scopedReview([], { version: 13, answer: 'Checkout. Invoice.', items: [groupOf(item)] });
+        assert.equal(semantic.complete, false);
+        assert.equal(semantic.counts.resposta, 0);
+        assert.equal(semantic.rejections![0]!.code, code);
     }
 });

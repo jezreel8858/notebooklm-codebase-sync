@@ -67,9 +67,10 @@ export function evidenceScope(bound: Bound, claims: Claims, findings: Finding[])
         cited.set(f.row, targets);
     }
 
-    function check(row: number, refs: string[], ids: string[], decisive?: string, part?: number) {
+    function check(row: number, refs: string[], ids: string[], decisive?: string, part?: number, individual = false) {
         const blocks = [...new Set(refs)].map((id) => bound.byId.get(id)!);
-        const anchors = ids.flatMap((id) => cited.get(claims.get(id)!.row) ?? []);
+        const origins = (id: string) => cited.get(claims.get(id)!.row) ?? [];
+        const anchors = ids.flatMap(origins);
         let ok = true;
         for (const b of blocks) {
             function record(reason: Reason, witnesses: string[] = []) {
@@ -83,9 +84,21 @@ export function evidenceScope(bound: Bound, claims: Claims, findings: Finding[])
             const anchorsForFile = anchors.filter((a) => name(a) === name(b));
             const decisiveRef = b.id === decisive;
             const linked = anchorsForFile.some((a) => sameFile(a, b));
-            if (anchorsForFile.length && (!decisive || decisiveRef) && !linked) {
-                record('CLAIM', ids);
-                continue;
+            if (anchorsForFile.length && (!decisive || decisiveRef)) {
+                // A match for one passage must never excuse a conflicting origin
+                // for a different passage attached to the same conclusion.
+                const conflicts = individual
+                    ? [...new Set(ids)].filter((id) => {
+                          const own = origins(id).filter((a) => name(a) === name(b));
+                          return own.length > 0 && !own.some((a) => sameFile(a, b));
+                      })
+                    : linked
+                      ? []
+                      : ids;
+                if (conflicts.length) {
+                    record('CLAIM', conflicts);
+                    continue;
+                }
             }
             const group = files.get(name(b))!;
             if (group.size < 2) continue;

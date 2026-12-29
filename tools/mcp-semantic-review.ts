@@ -8,7 +8,7 @@ import { identifyClaims } from './mcp-claim-ids.ts';
 import { annotatedContext, contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 12;
+export const semanticVersion = 13;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -56,6 +56,7 @@ function adjustRefs(value: unknown): Adjustment | undefined {
 
 const rejectionLabels = {
     INVALID_JSON: 'JSON inválido',
+    INVALID_LINKS: 'uma afirmação deve tratar um requisito e apontar até 32 passagens originais',
     AMBIGUOUS_UNIT: 'a afirmação exige um requisito e no máximo uma passagem original',
     INVALID_ROW: 'estrutura ou campo inválido',
     INVALID_REFS: 'campo refs inválido',
@@ -176,7 +177,7 @@ export function semanticReview(
     ...protocol:
         | [version: 1 | 2 | 3 | 4]
         | [version: 5 | 6 | 7, question: string]
-        | [version: 8 | 9 | 10 | 11 | 12, question: string, material?: ReviewMaterial]
+        | [version: 8 | 9 | 10 | 11 | 12 | 13, question: string, material?: ReviewMaterial]
 ) {
     const [version, question] = protocol;
     const requirements = question !== undefined ? questionCoverage(question, version >= 12) : undefined;
@@ -257,8 +258,8 @@ export function semanticReview(
         const { tipo, texto, refs } = item.data;
         if (version >= 12 && tipo === 'resposta') {
             const { requisitos, claims: targets }: z.infer<typeof coverageFinding> = item.data;
-            if ((requisitos && requisitos.length !== 1) || (targets && targets.length > 1)) {
-                reject('REQUIREMENT', 'AMBIGUOUS_UNIT');
+            if ((requisitos && requisitos.length !== 1) || (targets && targets.length > (version === 12 ? 1 : 32))) {
+                reject('REQUIREMENT', version === 12 ? 'AMBIGUOUS_UNIT' : 'INVALID_LINKS');
                 continue;
             }
         }
@@ -288,7 +289,9 @@ export function semanticReview(
         }
         if (scope) {
             const { claims: attached, confronto }: z.infer<typeof checkedFinding> = item.data;
-            if (!scope.check(row, refs, attached ?? [], confronto?.git.ref, part)) {
+            if (
+                !scope.check(row, refs, attached ?? [], confronto?.git.ref, part, version >= 13 && tipo === 'resposta')
+            ) {
                 reject('EVIDENCE', 'EVIDENCE_SCOPE');
                 continue;
             }
