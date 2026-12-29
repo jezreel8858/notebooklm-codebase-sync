@@ -102,8 +102,23 @@ export function gitLookup(
                     if (!line) break;
                 }
             }
-            if (!center || center > rows.length) return reply('NO_MATCH');
+            if (!center) return reply('NO_MATCH');
             const start = Math.max(1, center - 15);
+            if (center > rows.length) {
+                // A requested continuation can have fewer than 16 lines left.
+                // Only allow an adjacent window for this exact prior delivery.
+                const continuation =
+                    !text &&
+                    start <= rows.length &&
+                    [...initial, ...deliveredGit(decisions)].some(
+                        (prev) =>
+                            prev.repository === target.repository &&
+                            prev.commit === target.commit &&
+                            prev.path === target.path &&
+                            prev.lines.at(-1) === start - 1,
+                    );
+                if (!continuation) return reply('NO_MATCH');
+            }
             const lines: Excerpt['lines'] = [];
             for (let i = start; i < start + lookupLimits.lines && i <= rows.length; i++) {
                 const row = rows[i - 1]!;

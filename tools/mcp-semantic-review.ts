@@ -2,12 +2,12 @@ import { z } from 'zod';
 import { sha256 } from '../src/shared/identity.ts';
 import type { verifyExcerpt } from './mcp-repository-evidence.ts';
 import { evidenceIndex } from './mcp-evidence-ids.ts';
-import { claimReview, comparison, type ReviewMaterial } from './mcp-claim-check.ts';
+import { claimReview, comparison, evidenceComparison, type ReviewMaterial } from './mcp-claim-check.ts';
 import { identifyClaims } from './mcp-claim-ids.ts';
 import { annotatedContext, contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 8;
+export const semanticVersion = 9;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -25,6 +25,9 @@ const contradictionFinding = finding.extend({ condicao: explanation, contradicao
 const coverageFinding = finding.extend({ requisitos: requirementIds.optional() });
 const checkedFinding = coverageFinding
     .extend({ confronto: comparison.optional() })
+    .refine((item) => !item.confronto || item.tipo === 'erro');
+const groundedFinding = coverageFinding
+    .extend({ confronto: evidenceComparison.optional() })
     .refine((item) => !item.confronto || item.tipo === 'erro');
 const headings = {
     resposta: 'Resposta consolidada',
@@ -130,22 +133,26 @@ export function semanticReview(
     ...protocol:
         | [version: 1 | 2 | 3 | 4]
         | [version: 5 | 6 | 7, question: string]
-        | [version: 8, question: string, material?: ReviewMaterial]
+        | [version: 8 | 9, question: string, material?: ReviewMaterial]
 ) {
     const [version, question] = protocol;
     const requirements = question !== undefined ? questionCoverage(question) : undefined;
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
     const claims = version >= 3 ? identifyClaims(answer).index : undefined;
-    const review = version === 8 ? claimReview(answer, claims!, proofs, protocol[2]) : undefined;
-    const schema = review
-        ? checkedFinding
-        : requirements
-          ? coverageFinding
-          : version === 4
-            ? contradictionFinding
-            : claims
-              ? finding
-              : legacyFinding;
+    const review =
+        version === 8 || version === 9 ? claimReview(answer, claims!, proofs, protocol[2], version) : undefined;
+    const schema =
+        version === 9
+            ? groundedFinding
+            : review
+              ? checkedFinding
+              : requirements
+                ? coverageFinding
+                : version === 4
+                  ? contradictionFinding
+                  : claims
+                    ? finding
+                    : legacyFinding;
     function resolve(ref: string) {
         if (!index) return legacyReference(ref, proofs);
         const block = index.get(ref);
@@ -253,13 +260,18 @@ export function semanticReview(
         }
         if (review && tipo === 'erro') {
             const { confronto: test, claims: targets }: z.infer<typeof checkedFinding> = item.data;
-            if (!review.check(row, targets!, refs, test) || !test) {
+            if (!review.check(row, targets!, refs, test, texto) || !test) {
                 pending.push({ row, reason: 'CONTRADICTION' });
                 continue;
             }
             const { caso, observador, efeito, resultado, ref, linha } = test.git;
+            const check = review.checks.at(-1);
+            const original =
+                check?.status === 'CONTRADICTION' && check.restoredEmphasis
+                    ? answer.slice(check.start, check.end)
+                    : test.trecho;
             body =
-                `**Proposição** — ${oneLine(test.trecho)}\n\n` +
+                `**Proposição** — ${oneLine(original)}\n\n` +
                 `**Caso** — ${oneLine(caso)} · ${oneLine(observador)} · ${oneLine(efeito)}\n\n` +
                 `**Confronto** — ${test.alegacao.resultado} → ${resultado} (${ref} L${linha})\n\n${body}`;
         }

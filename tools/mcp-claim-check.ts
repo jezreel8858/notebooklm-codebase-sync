@@ -33,6 +33,14 @@ export const comparison = z.strictObject({
             .regex(/^[\p{L}\p{N}_$]+$/u),
     }),
 });
+export const evidenceComparison = comparison.extend({
+    git: comparison.shape.git.extend({
+        ancora: z
+            .string()
+            .max(128)
+            .regex(/^(?:[\p{L}\p{N}_$]+|[\p{L}_$][\p{L}\p{N}_$]*(?:\.[\p{L}_$][\p{L}\p{N}_$]*)+)$/u),
+    }),
+});
 type Comparison = z.infer<typeof comparison>;
 type Outcome = Comparison['git']['resultado'];
 
@@ -54,12 +62,13 @@ const reasons = {
     EFFECT: 'efeitos diferentes',
     UNKNOWN: 'resultado incerto',
     COMPATIBLE: 'os resultados podem coexistir',
+    PROOF: 'a correção não mostra a expressão decisiva da linha citada',
     ANCHOR: 'âncora ausente da linha Git citada e verificada',
 };
 type Reason = keyof typeof reasons;
 type Check = { row: number; claim: string; refs: string[] } & (
     | { status: 'PENDING'; reason: Reason }
-    | { status: 'CONTRADICTION'; start: number; end: number; ref: string; line: number }
+    | { status: 'CONTRADICTION'; start: number; end: number; ref: string; line: number; restoredEmphasis?: true }
 );
 
 // The receipt contains hashes and coordinates only. Never infer code from a
@@ -150,11 +159,114 @@ function locations(answer: string, claims: Claims, findings: Finding[], bound: R
     return { hints, truncated };
 }
 
-export function claimReview(answer: string, claims: Claims, proofs: Proof[], material?: ReviewMaterial) {
+// Only simple, balanced prose emphasis may be missing in a copied quote.
+// Map each visible UTF-16 unit back to the original, including its wrappers.
+function visiblePassage(text: string) {
+    const starts: number[] = [];
+    const ends: number[] = [];
+    let visible = '';
+    let cursor = 0;
+    let ticks = 0;
+    const copy = (until: number) => {
+        visible += text.slice(cursor, until);
+        while (cursor < until) {
+            starts.push(cursor);
+            ends.push(++cursor);
+        }
+    };
+    for (const m of text.matchAll(
+        /`+|(?<![\p{L}\p{M}\p{N}_*\\])(\*{1,2}|_{1,2})([\p{L}\p{N}][\p{L}\p{M}\p{N} -]{0,298}[\p{L}\p{M}\p{N}]|[\p{L}\p{N}])\1(?![\p{L}\p{M}\p{N}_*])/gu,
+    )) {
+        if (m[0].startsWith('`')) {
+            if (!ticks || m[0].length === ticks) ticks = ticks ? 0 : m[0].length;
+            continue;
+        }
+        if (ticks) continue;
+        copy(m.index);
+        const first = starts.length;
+        cursor += m[1]!.length;
+        copy(cursor + m[2]!.length);
+        starts[first] = m.index;
+        cursor += m[1]!.length;
+        ends[ends.length - 1] = cursor;
+    }
+    if (!starts.length || ticks) return;
+    copy(text.length);
+    return { visible, starts, ends };
+}
+
+function fencedRows(text: string) {
+    const rows = new Set<number>();
+    let fence = '';
+    for (const [i, line] of text.split('\n').entries()) {
+        const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
+        if (fence || marker || /^(?: {4}|\t)/.test(line)) rows.add(i + 1);
+        if (!marker) continue;
+        if (!fence) fence = marker;
+        else if (marker.startsWith(fence) && line.trim() === marker) fence = '';
+    }
+    return rows;
+}
+
+function span(passage: string, quote: string, allowEmphasis: boolean) {
+    const formatted = allowEmphasis ? visiblePassage(passage) : undefined;
+    const view = formatted?.visible.includes(quote) ? formatted : undefined;
+    const text = view?.visible ?? passage;
+    const at = text.indexOf(quote);
+    const end = at + quote.length;
+    const splitsWord = (position: number) =>
+        /[\p{L}\p{N}\p{M}_$]$/u.test(text.slice(0, position)) && /^[\p{L}\p{N}\p{M}_$]/u.test(text.slice(position));
+    if (at < 0 || at !== text.lastIndexOf(quote) || splitsWord(at) || splitsWord(end)) return;
+    return { start: view?.starts[at] ?? at, end: view?.ends[end - 1] ?? end };
+}
+
+// Preserve numeric literals as single tokens, including the optional
+// fractional part and signed exponent. Never match a token prefix, suffix
+// or the exponent marker by itself. This is a lexical check, not a parser.
+function lex(text: string) {
+    const inside = new Uint8Array(text.length + 1);
+    let count = 0,
+        identifier = false;
+    const tokens =
+        /[\p{L}\p{M}_$][\p{L}\p{M}\p{N}_$]*|(?:[0-9][0-9_]*(?:\.[0-9_]*)?|\.[0-9][0-9_]*)(?:[eE][+-]?[0-9][0-9_]*)?[\p{L}\p{M}\p{N}_$]*|\p{N}+/gu;
+    for (const token of text.matchAll(tokens)) {
+        inside.fill(1, token.index + 1, token.index + token[0].length);
+        count++;
+        if (/^[\p{L}_$]/u.test(token[0]) && /\p{L}/u.test(token[0])) identifier = true;
+    }
+    function contains(part: string) {
+        if (!part) return false;
+        for (let at = text.indexOf(part); at >= 0; at = text.indexOf(part, at + 1)) {
+            if (!inside[at] && !inside[at + part.length]) return true;
+        }
+        return false;
+    }
+    return { contains, count, identifier };
+}
+
+// Require the reviewer to connect the correction to a literal operation
+// or value in its cited line. This cannot establish semantic entailment.
+function showsEvidence(text: string, source: ReturnType<typeof lex>, anchor: string) {
+    for (const [, candidate] of text.matchAll(/`([^`\r\n]{1,160})`/gu)) {
+        const fragment = candidate!.trim();
+        const proof = lex(fragment);
+        if (proof.count >= 2 && proof.identifier && proof.contains(anchor) && source.contains(fragment)) return true;
+    }
+    return false;
+}
+
+export function claimReview(
+    answer: string,
+    claims: Claims,
+    proofs: Proof[],
+    material?: ReviewMaterial,
+    version: 8 | 9 = 8,
+) {
+    const protectedRows = version === 9 ? fencedRows(answer) : undefined;
     const bound = bind(proofs, material?.excerpts ?? []);
     const { hints, truncated } = locations(answer, claims, material?.findings ?? [], bound);
     const checks: Check[] = [];
-    function check(row: number, ids: string[], refs: string[], test?: Comparison) {
+    function check(row: number, ids: string[], refs: string[], test?: Comparison, correction = '') {
         const defer = (reason: Reason) => {
             for (const claim of new Set(ids)) checks.push({ row, claim, refs, status: 'PENDING', reason });
             return false;
@@ -164,20 +276,31 @@ export function claimReview(answer: string, claims: Claims, proofs: Proof[], mat
         const claim = ids[0]!;
         const c = claims.get(claim)!;
         const passage = answer.slice(c.start, c.end);
-        const at = passage.indexOf(test.trecho);
-        const end = at + test.trecho.length;
-        const splitsWord = (position: number) =>
-            /[\p{L}\p{N}\p{M}_$]$/u.test(passage.slice(0, position)) &&
-            /^[\p{L}\p{N}\p{M}_$]/u.test(passage.slice(position));
-        if (at < 0 || at !== passage.lastIndexOf(test.trecho) || splitsWord(at) || splitsWord(end))
-            return defer('SPAN');
+        const found = span(passage, test.trecho, !!protectedRows && !protectedRows.has(c.row));
+        if (!found) return defer('SPAN');
         const reason = mismatch(test);
         if (reason) return defer(reason);
         const { ref, linha: line, ancora } = test.git;
         const source = bound.lines.get(ref)?.get(line);
-        if (!refs.includes(ref) || !source?.match(/[\p{L}\p{N}_$]+/gu)?.includes(ancora)) return defer('ANCHOR');
-        const start = c.start + at;
-        checks.push({ row, claim, refs, status: 'CONTRADICTION', start, end: start + test.trecho.length, ref, line });
+        if (!refs.includes(ref) || !source) return defer('ANCHOR');
+        if (version === 9) {
+            const lineTokens = lex(source);
+            if (!lineTokens.contains(ancora)) return defer('ANCHOR');
+            if (!showsEvidence(correction, lineTokens, ancora)) return defer('PROOF');
+        } else if (!source.match(/[\p{L}\p{N}_$]+/gu)?.includes(ancora)) return defer('ANCHOR');
+        const start = c.start + found.start;
+        const end = c.start + found.end;
+        checks.push({
+            row,
+            claim,
+            refs,
+            status: 'CONTRADICTION',
+            start,
+            end,
+            ref,
+            line,
+            ...(answer.slice(start, end) !== test.trecho ? { restoredEmphasis: true as const } : {}),
+        });
         return true;
     }
     function append(parts: string[]) {

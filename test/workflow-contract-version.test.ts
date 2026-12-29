@@ -8,6 +8,7 @@ import { reviewedUpgrade } from '../tools/workflow-upgrades.ts';
 
 test('migration policy fails closed on a different target, missing or malformed release manifest', (t) => {
     const current = workflowContractHash();
+    assert.equal(reviewedUpgrade('ea1138771b8f8facfa679ace89006b97931abbeb8b7776e03397950463828f16', current), true);
     assert.equal(reviewedUpgrade('e8e4cbd8e9e710a15d6576240370aa2a8fdcd4a3efb3dacc78e75a65badc7d1d', current), true);
     const previous = '65d618ea249e0454f4e39dec5290698394ba4390c10a06c15ea92ac1916fe209';
     assert.equal(reviewedUpgrade('d1d7fd040af9738daea9405a56c7f60fe2bc5fcfc2b0ef34712e3d22641b474b', current), true);

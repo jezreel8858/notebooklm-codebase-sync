@@ -55,7 +55,12 @@ function fixture(t: TestContext, content: Record<string, string[]>, hidden: [str
     const withheld = new Set(hidden.map(([file, n]) => JSON.stringify([pin.source, file, n])));
     const select = (findings: Finding[], catalog = files.map(target)) =>
         repositoryEvidence(root, [pin], findings, withheld, git, catalog);
-    return { select, reads, lookup: () => gitLookup(root, [pin], files.map(target), withheld, git) };
+    return {
+        select,
+        reads,
+        lookup: (initial: ReturnType<typeof verifyExcerpt>[] = []) =>
+            gitLookup(root, [pin], files.map(target), withheld, git, initial),
+    };
 }
 const lines = (length: number) => Array.from({ length }, (_, i) => 'item ' + (i + 1));
 
@@ -195,7 +200,7 @@ const sample = [
 ];
 const answer = charge + ' e recebe um aviso. O processamento é imediato.';
 const compare = (item: unknown, text = answer, excerpts = sample) =>
-    semanticReview(wire(intro, item), text, sample.map(verifyExcerpt), semanticVersion, 'Qual a tarifa?', {
+    semanticReview(wire(intro, item), text, sample.map(verifyExcerpt), 8, 'Qual a tarifa?', {
         excerpts,
         findings: [],
     });
@@ -392,4 +397,197 @@ test('repeated location alerts cannot multiply Git rows beyond the review read l
     const data = JSON.stringify(receipt, null, 2);
     assert.ok(Buffer.byteLength(data) < 4 * 1024 * 1024);
     assert.deepEqual(JSON.parse(data), receipt);
+});
+
+const grounded = {
+    ...objection,
+    texto: 'A regra de isenção usa `return 0`. A tarifa fica zerada.',
+};
+function verifyCurrent(item: typeof grounded, text = answer, line = 'return 0;', excerpt = line) {
+    const rows = (s: string) => [{ ...target('fee.ts'), lines: [[1, s]] as [number, string][] }];
+    return semanticReview(wire(intro, item), text, rows(line).map(verifyExcerpt), semanticVersion, 'Qual a tarifa?', {
+        excerpts: rows(excerpt),
+        findings: [],
+    });
+}
+
+test('v9 restores only unambiguous prose emphasis with offsets into the original and retains v8 replay', () => {
+    for (const marker of ['*', '**', '_', '__']) {
+        const text = '🪙 ' + charge.replace('cliente', marker + 'cliente' + marker) + '.';
+        const { semantic, markdown } = verifyCurrent(grounded, text);
+        const check = semantic.claimChecks?.[0];
+        assert.equal(semantic.version, 9);
+        assert.ok(check?.status === 'CONTRADICTION' && check.restoredEmphasis);
+        assert.equal(text.slice(check.start, check.end), text.slice(3, -1));
+        assert.ok(markdown.includes('**Proposição** — ' + text.slice(3, -1)));
+        assert.equal(semantic.raw, wire(intro, grounded));
+        assert.equal(compare(grounded, text).semantic.counts.erro, 0);
+    }
+    const exact = verifyCurrent(grounded).semantic.claimChecks?.[0];
+    assert.ok(exact?.status === 'CONTRADICTION' && !('restoredEmphasis' in exact));
+});
+
+test('v9 keeps ambiguous quotations, code, operators, identifiers and edits out of errors', () => {
+    for (const [text, quote] of [
+        ['taxa *fixa* ou taxa fixa', 'taxa fixa'],
+        ['`taxa *fixa*`', 'taxa fixa'],
+        ['~~~ts\nlet x = a *b* c\n~~~', 'a b c'],
+        ['    x *y* z', 'x y z'],
+        ['a * b * c', 'a b c'],
+        ['x_y_z', 'xyz'],
+        ['a \\*taxa* fixa', 'a taxa fixa'],
+        ['O cartão é *inativo*', 'ativo'],
+        ['O *preço* é 2', 'O preço é 3'],
+        ['O *preço* é 2', 'O preco é 2'],
+    ] as const) {
+        const result = verifyCurrent({ ...grounded, confronto: { ...comparison, trecho: quote } }, text);
+        assert.equal(result.semantic.counts.erro, 0, text);
+        assert.equal(result.semantic.complete, false);
+    }
+});
+
+test('v9 requires an expression from the exact cited Git line in the explanation, not a token alone', () => {
+    const pending = verifyCurrent(objection);
+    assert.deepEqual(pending.semantic.claimChecks, [
+        { row: 2, claim: 'A1', refs: ['E1'], status: 'PENDING', reason: 'PROOF' },
+    ]);
+    assert.equal(pending.semantic.counts.erro, 0);
+    assert.equal(pending.semantic.counts.resposta, 1);
+    assert.equal(pending.semantic.coverage?.[0]?.status, 'ANSWERED');
+    assert.ok(!pending.markdown.includes(objection.texto));
+    assert.equal(compare(objection).semantic.counts.erro, 1);
+    for (const line of ['return 0.25;', 'return 01;', 'counter = 0;', 'return -0;', 'pre_return 0;']) {
+        assert.equal(verifyCurrent(grounded, answer, line).semantic.counts.erro, 0, line);
+    }
+    for (const texto of ['Valor 0', 'Use `0`', '`valor = 0`', '`return 5` e `0`']) {
+        assert.equal(verifyCurrent({ ...grounded, texto }).semantic.counts.erro, 0, texto);
+    }
+    assert.equal(verifyCurrent(grounded, answer, 'return 1;', 'return 0;').semantic.counts.erro, 0);
+});
+
+test('v9 matches a complete qualified name without substituting a nearby identifier or relaxing the case', () => {
+    const qualified = {
+        ...grounded,
+        texto: '`fees.isExempt` dispensa a cobrança.',
+        confronto: { ...comparison, git: { ...gitSide, ancora: 'fees.isExempt' } },
+    };
+    const source = 'if (fees.isExempt(id)) return 0;';
+    assert.equal(verifyCurrent(qualified, answer, source).semantic.counts.erro, 1);
+    assert.equal(
+        compare(qualified, answer, [
+            {
+                ...target('fee.ts'),
+                lines: [
+                    [1, source],
+                    [3, 'return 10;'],
+                ],
+            },
+        ]).semantic.rejections?.[0]?.code,
+        'INVALID_ROW',
+    );
+    for (const word of ['pre_fees.isExempt', 'feesxisExempt', 'fees.isExemption', 'fees.IsExempt']) {
+        assert.equal(verifyCurrent(qualified, answer, source.replace('fees.isExempt', word)).semantic.counts.erro, 0);
+    }
+    const other = {
+        ...qualified,
+        confronto: { ...comparison, git: { ...qualified.confronto.git, caso: 'outro pedido' } },
+    };
+    assert.equal(verifyCurrent(other, answer, source).semantic.claimChecks?.[0]?.status, 'PENDING');
+    for (const ancora of ['.isExempt', 'fees..isExempt', 'fees.isExempt()', 'fees|isExempt', '0.25']) {
+        const item = { ...qualified, confronto: { ...comparison, git: { ...qualified.confronto.git, ancora } } };
+        assert.equal(verifyCurrent(item, answer, source).semantic.rejections?.[0]?.code, 'INVALID_ROW');
+    }
+});
+
+test('v9 cannot use a decimal prefix, fractional digits or a signed exponent as integer evidence', () => {
+    for (const [line, ancora, expression] of [
+        ['return 25.e-3;', '25', 'return 25'],
+        ['return 25.e-3;', 'e', '25.e-3'],
+        ['return 25.e-3;', '3', 'return 25.e-3'],
+        ['return 25.;', '25', 'return 25'],
+        ['return .25;', '25', 'return .25'],
+        ['const cost = 1e-6;', '6', '1e-6'],
+        ['const cost = 9.1E+6;', '6', 'cost = 9.1E+6'],
+    ] as const) {
+        const item = {
+            ...grounded,
+            texto: 'Valor `' + expression + '`.',
+            confronto: { ...comparison, git: { ...gitSide, ancora } },
+        };
+        const result = verifyCurrent(item, answer, line).semantic;
+        assert.equal(result.counts.erro, 0, line);
+        const check = result.claimChecks?.[0];
+        assert.ok(check?.status === 'PENDING' && check.reason === 'ANCHOR');
+    }
+    const item = {
+        ...grounded,
+        texto: 'Valor `return 25`.',
+        confronto: { ...comparison, git: { ...gitSide, ancora: '25' } },
+    };
+    assert.equal(verifyCurrent(item, answer, 'return 25;').semantic.counts.erro, 1);
+});
+
+test('v9 requires the complete literal even when the anchor itself is a valid identifier', () => {
+    const claim = (expression: string) => ({
+        ...grounded,
+        texto: 'Valor `' + expression + '`.',
+        confronto: { ...comparison, git: { ...gitSide, ancora: 'cost' } },
+    });
+    for (const value of ['1e-6', '3E+4', '.1e-2', '25.e-3', '10_000.52', '2.10', '42n']) {
+        const statement = 'cost = ' + value;
+        const source = 'const ' + statement + ';';
+        assert.equal(verifyCurrent(claim(statement), answer, source).semantic.counts.erro, 1, value);
+        for (let end = 1; end < value.length; end++) {
+            const prefix = value.slice(0, end);
+            assert.equal(verifyCurrent(claim('cost = ' + prefix), answer, source).semantic.counts.erro, 0, prefix);
+        }
+    }
+});
+
+test('an adjacent Git window returns a short tail only after delivery in the same file', (t) => {
+    const reader = fixture(t, { 'a.ts': lines(50), 'b.ts': lines(50) }, [['a.ts', 44]]).lookup();
+    const status = (file: string, line: number) => JSON.parse(reader.lookup({ file, line })).status;
+    assert.equal(status('a.ts', 56), 'NO_MATCH');
+    assert.equal(status('a.ts', 1), 'OK');
+    assert.equal(status('b.ts', 56), 'NO_MATCH');
+    assert.equal(status('a.ts', 55), 'NO_MATCH');
+    assert.equal(status('a.ts', 56), 'OK');
+    const tail = reader.delivered().at(-1)!;
+    assert.deepEqual(
+        tail.lines.map(([n]) => n),
+        [41, 42, 43, 45, 46, 47, 48, 49, 50],
+    );
+    assert.deepEqual(reader.receipt().decisions.at(-1)?.git, verifyExcerpt(tail));
+    assert.equal(status('a.ts', 66), 'NO_MATCH');
+    assert.equal(reader.receipt().decisions.length, 6);
+    assert.doesNotMatch(JSON.stringify(reader.receipt()), /item 50/);
+});
+
+test('Git continuation respects a masked tail and the end of a complete window', (t) => {
+    const reader = fixture(t, { 'a.ts': lines(41), 'b.ts': lines(40) }, [['a.ts', 41]]).lookup();
+    for (const file of ['a.ts', 'b.ts']) {
+        assert.equal(JSON.parse(reader.lookup({ file, line: 1 })).status, 'OK');
+        assert.equal(JSON.parse(reader.lookup({ file, line: 56 })).status, 'NO_MATCH');
+    }
+    assert.equal(reader.delivered().length, 2);
+});
+
+test('a short continuation after initial evidence is bound to the repository and commit', (t) => {
+    const { lookup } = fixture(t, { 'unit.ts': lines(45) });
+    const proof = verifyExcerpt({ ...target('unit.ts'), lines: [[40, 'item 40']] });
+    const request = { file: 'unit.ts', line: 56 };
+    for (const unbound of [
+        { ...proof, repository: 'other' },
+        { ...proof, commit: 'b'.repeat(40) },
+    ]) {
+        const restricted = lookup([unbound]);
+        assert.equal(JSON.parse(restricted.lookup(request)).status, 'NO_MATCH');
+        assert.equal(restricted.delivered().length, 0);
+    }
+    const reader = lookup([proof]);
+    assert.equal(JSON.parse(reader.lookup(request)).status, 'OK');
+    assert.deepEqual(
+        reader.delivered()[0]!.lines.map(([n]) => n),
+        [41, 42, 43, 44, 45],
+    );
 });
