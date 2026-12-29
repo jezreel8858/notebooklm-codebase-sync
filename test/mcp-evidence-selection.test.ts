@@ -160,7 +160,7 @@ test('limit Git reads and prefer direct coordinates over ambiguous sources', (t)
 
 test('selected evidence supports a response while a gap without refs keeps the same passage partial', (t) => {
     const { select } = fixture(t, { 'price.ts': ['return 0;'] });
-    const { verification } = select([cite('price.ts', 1)]);
+    const { verification, excerpts } = select([cite('price.ts', 1)]);
     const raw = [
         { tipo: 'resposta', requisitos: ['R1'], texto: 'Zero.', refs: ['E1'] },
         { tipo: 'nao_verificada', requisitos: ['R1'], texto: 'Currency unknown.' },
@@ -168,7 +168,10 @@ test('selected evidence supports a response while a gap without refs keeps the s
     ]
         .map((x) => JSON.stringify(x))
         .join('\n');
-    const { semantic, markdown } = semanticReview(raw, 'Free.', verification, semanticVersion, 'Price and currency?');
+    const { semantic, markdown } = semanticReview(raw, 'Free.', verification, semanticVersion, 'Price and currency?', {
+        excerpts,
+        findings: [],
+    });
     assert.equal(semantic.coverage?.[0]?.status, 'PARTIAL');
     assert.equal(semantic.counts.resposta, 1);
     assert.deepEqual(semantic.rejections, [{ row: 3, code: 'UNKNOWN_EVIDENCE', mentioned: ['R1'] }]);
@@ -416,7 +419,7 @@ test('v9 restores only unambiguous prose emphasis with offsets into the original
         const text = '🪙 ' + charge.replace('cliente', marker + 'cliente' + marker) + '.';
         const { semantic, markdown } = verifyCurrent(grounded, text);
         const check = semantic.claimChecks?.[0];
-        assert.equal(semantic.version, 10);
+        assert.equal(semantic.version, 11);
         assert.ok(check?.status === 'CONTRADICTION' && check.restoredEmphasis);
         assert.equal(text.slice(check.start, check.end), text.slice(3, -1));
         assert.ok(markdown.includes('**Proposição** — ' + text.slice(3, -1)));
@@ -685,4 +688,140 @@ test('v10 does not choose between competing expressions in a group or quote anot
         assert.ok(semantic.claimChecks!.every((x) => x.status === 'PENDING' && !x.link));
     }
     assert.match(check('Em A1, `fee = 0`. Outra vez, `fee = 0`.').markdown, /Confira `fee = 0` em E1 L1/);
+});
+
+function scopedReview(
+    refs: string[],
+    opts: {
+        body?: string;
+        items?: unknown[];
+        version?: 10 | 11;
+        findings?: Finding[];
+        caller?: string;
+        other?: Partial<Location>;
+        tamper?: boolean;
+    } = {},
+) {
+    const delivery = (repo: string, file: string, text: string, more: Partial<Location> = {}) => ({
+        ...target(file),
+        repository: repo,
+        ...more,
+        lines: [[1, text]] as [number, string][],
+    });
+    const excerpts = [
+        delivery('store', 'Cart.ts', opts.caller ?? 'this.taxService.estimate(cart);'),
+        delivery('ledger', 'old/TaxServiceImpl.ts', 'return rate * 2;', opts.other),
+        delivery('store', 'new/TaxServiceImpl.ts', 'return rate * 2;'),
+        delivery('ledger', 'Invoice.ts', 'taxService.estimate(total);'),
+    ];
+    const proofs = excerpts.map(verifyExcerpt);
+    if (opts.tamper) excerpts[1]!.lines[0]![1] = 'do not forward this text';
+    const base = { ...intro, texto: opts.body ?? 'Calcula a taxa.', refs };
+    return semanticReview(wire(...(opts.items ?? [base])), charge, proofs, opts.version ?? 11, 'Qual taxa?', {
+        excerpts,
+        findings: opts.findings ?? [],
+    });
+}
+
+test('scope rejects a foreign homonym before coverage even if the exact bytes match', () => {
+    const { semantic, markdown } = scopedReview(['E1', 'E2']);
+    assert.equal(semantic.complete, false);
+    assert.equal(semantic.counts.resposta, 0);
+    assert.equal(semantic.coverage?.[0]?.status, 'MISSING');
+    assert.deepEqual(semantic.scopeChecks, [{ row: 1, ref: 'E2', reason: 'CALLER', witnesses: ['E1'] }]);
+    assert.equal(semantic.rejections?.[0]?.code, 'EVIDENCE_SCOPE');
+    assert.doesNotMatch(markdown, /Calcula a taxa|return rate/);
+    assert.equal(scopedReview(['E1', 'E3']).semantic.complete, true);
+    const legacy = scopedReview(['E1', 'E2'], { version: 10 });
+    assert.equal(legacy.semantic.complete, true);
+    assert(!('scopeChecks' in legacy.semantic));
+});
+test('scope keeps authorized cross-project comparisons and flags uncertainty without guessing', () => {
+    const mixed = scopedReview(['E1', 'E2', 'E3', 'E4']);
+    assert.equal(mixed.semantic.counts.resposta, 1);
+    assert(mixed.semantic.scopeChecks?.every((x) => x.reason === 'UNRESOLVED'));
+    for (const caller of [
+        '// taxService.estimate(cart)',
+        'log("taxService.estimate(cart)");',
+        'notTaxService.estimate(cart)',
+    ]) {
+        const q = scopedReview(['E1', 'E2'], { caller });
+        assert.equal(q.semantic.scopeChecks?.[0]?.reason, 'UNRESOLVED');
+        assert.equal(q.semantic.counts.resposta, 1);
+    }
+});
+test('scope checks a revision and exact path, retaining unrelated gaps and a supported paragraph', () => {
+    const other = { repository: 'store', commit: 'c'.repeat(40) };
+    assert.equal(scopedReview(['E1', 'E2'], { other }).semantic.scopeChecks?.[0]?.reason, 'CALLER');
+    const f: Finding = {
+        row: 1,
+        first: 1,
+        last: 1,
+        status: 'LOCATED',
+        reasons: [],
+        target: { ...target('new/TaxServiceImpl.ts'), repository: 'store' },
+    };
+    const items = [
+        { ...intro, claims: ['A1'], refs: ['E2'], texto: 'Foreign.' },
+        { ...intro, refs: ['E1', 'E3'] },
+        { tipo: 'nao_verificada', requisitos: ['R1'], texto: 'Dados pendentes.', refs: [] },
+    ];
+    const res = scopedReview([], { items, other: { repository: 'store' }, findings: [f] });
+    assert.equal(res.semantic.counts.resposta, 1);
+    assert.equal(res.semantic.coverage?.[0]?.status, 'PARTIAL');
+    assert.match(res.markdown, /Dados pendentes/);
+    assert.doesNotMatch(res.markdown, /Foreign/);
+    assert.equal(res.semantic.scopeChecks?.[0]?.reason, 'CLAIM');
+});
+test('scope will not publish a changed source or use it as caller evidence', () => {
+    const res = scopedReview(['E2'], { tamper: true });
+    assert.equal(res.semantic.scopeChecks?.[0]?.reason, 'UNBOUND');
+    assert.equal(res.semantic.counts.resposta, 0);
+    assert.doesNotMatch(JSON.stringify(res), /do not forward/);
+});
+test('a located claim cannot overrule conflicting Git callers, and comparison is not an accusation', () => {
+    const f: Finding = {
+        row: 1,
+        first: 1,
+        last: 1,
+        status: 'LOCATED',
+        reasons: [],
+        target: { ...target('old/TaxServiceImpl.ts'), repository: 'ledger' },
+    };
+    const r = scopedReview([], { items: [{ ...intro, claims: ['A1'], refs: ['E1', 'E2'] }], findings: [f] });
+    assert.equal(r.semantic.scopeChecks?.[0]?.reason, 'CALLER');
+    const both = scopedReview(['E1', 'E2', 'E3']);
+    assert.equal(both.semantic.counts.resposta, 1);
+    assert.equal(both.semantic.scopeChecks?.[0]?.reason, 'UNRESOLVED');
+});
+test('homonymous proof alone cannot establish a contradiction or be rescued by a second target', () => {
+    const item = {
+        ...grounded,
+        refs: ['E2'],
+        texto: 'A linha usa ' + String.fromCharCode(96) + 'return rate * 2' + String.fromCharCode(96) + '.',
+        confronto: { ...comparison, git: { ...gitSide, ref: 'E2', ancora: 'rate' } },
+    };
+    const res = scopedReview([], { items: [item] });
+    assert.equal(res.semantic.scopeChecks?.[0]?.reason, 'AMBIGUOUS_PROOF');
+    assert.equal(res.semantic.counts.erro, 0);
+    assert.equal(res.semantic.claimChecks?.length, 0);
+    const mixed = scopedReview([], { items: [{ ...item, refs: ['E1', 'E2', 'E3'] }] });
+    assert.equal(mixed.semantic.scopeChecks?.[0]?.reason, 'CALLER');
+});
+test('an HTTP client and a receiver sharing a basename are not necessarily the same flow', () => {
+    const rows = [
+        { ...target('router.ts'), lines: [[1, 'billing.add(order);']] },
+        { ...target('Billing.ts'), lines: [[1, 'return save(order);']] },
+        { ...target('Billing.ts'), repository: 'ui', lines: [[1, '.path("/orders")']] },
+    ] as Parameters<typeof verifyExcerpt>[0][];
+    const res = semanticReview(
+        wire({ ...intro, refs: ['E1', 'E3'] }),
+        charge,
+        rows.map(verifyExcerpt),
+        11,
+        'Question?',
+        { excerpts: rows, findings: [] },
+    );
+    assert.equal(res.semantic.counts.resposta, 1);
+    assert.equal(res.semantic.scopeChecks?.[0]?.reason, 'UNRESOLVED');
 });

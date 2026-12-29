@@ -401,5 +401,5 @@ export function claimReview(
             );
         if (truncated) parts.push('Há outras ocorrências. Limite de oito sugestões por localização e 128 no parecer.');
     }
-    return { check, append, checks, hints, truncated };
+    return { check, append, checks, hints, truncated, bound };
 }

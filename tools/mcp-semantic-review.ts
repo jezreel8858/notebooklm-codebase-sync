@@ -3,11 +3,12 @@ import { sha256 } from '../src/shared/identity.ts';
 import type { verifyExcerpt } from './mcp-repository-evidence.ts';
 import { evidenceIndex } from './mcp-evidence-ids.ts';
 import { claimReview, comparison, evidenceComparison, type ReviewMaterial } from './mcp-claim-check.ts';
+import { evidenceScope } from './mcp-evidence-scope.ts';
 import { identifyClaims } from './mcp-claim-ids.ts';
 import { annotatedContext, contextItem, questionCoverage, requirementIds } from './mcp-question-coverage.ts';
 
 type Proof = ReturnType<typeof verifyExcerpt>;
-export const semanticVersion = 10;
+export const semanticVersion = 11;
 const legacyFinding = z.strictObject({
     tipo: z.enum(['resposta', 'erro', 'complemento', 'nao_verificada']),
     texto: z.string().trim().min(1).max(5000),
@@ -62,6 +63,7 @@ const rejectionLabels = {
     MISSING_CLAIM: 'erro sem afirmação identificada',
     UNKNOWN_EVIDENCE: 'evidência fora dos blocos fornecidos',
     MISSING_EVIDENCE: 'falta evidência obrigatória',
+    EVIDENCE_SCOPE: 'origem da evidência não confirmada para este fluxo',
     UNKNOWN_REQUIREMENT: 'requisito desconhecido',
     MISSING_REQUIREMENT: 'falta requisito obrigatório',
 };
@@ -133,16 +135,17 @@ export function semanticReview(
     ...protocol:
         | [version: 1 | 2 | 3 | 4]
         | [version: 5 | 6 | 7, question: string]
-        | [version: 8 | 9 | 10, question: string, material?: ReviewMaterial]
+        | [version: 8 | 9 | 10 | 11, question: string, material?: ReviewMaterial]
 ) {
     const [version, question] = protocol;
     const requirements = question !== undefined ? questionCoverage(question) : undefined;
     const index = version === 1 ? undefined : evidenceIndex(proofs).byId;
     const claims = version >= 3 ? identifyClaims(answer).index : undefined;
     const review =
-        version === 8 || version === 9 || version === 10
-            ? claimReview(answer, claims!, proofs, protocol[2], version)
+        version === 8 || version === 9 || version === 10 || version === 11
+            ? claimReview(answer, claims!, proofs, protocol[2], version === 11 ? 10 : version)
             : undefined;
+    const scope = version === 11 ? evidenceScope(review!.bound, claims!, protocol[2]?.findings ?? []) : undefined;
     const schema =
         version >= 9
             ? groundedFinding
@@ -229,6 +232,13 @@ export function semanticReview(
             reject('EVIDENCE', cited.length ? 'UNKNOWN_EVIDENCE' : 'MISSING_EVIDENCE');
             continue;
         }
+        if (scope) {
+            const { claims: attached, confronto }: z.infer<typeof checkedFinding> = item.data;
+            if (!scope.check(row, refs, attached ?? [], confronto?.git.ref)) {
+                reject('EVIDENCE', 'EVIDENCE_SCOPE');
+                continue;
+            }
+        }
         const labels = [...new Set(cited.map((ref) => ref.label))];
         const evidence = labels.length ? '\n\n' + labels.map((s) => '`' + s + '`').join(' · ') : '';
         if (cited.some((ref) => ref.partial)) {
@@ -292,6 +302,7 @@ export function semanticReview(
         return `## ${headings[key]}\n\n${body}`;
     });
     review?.append(parts);
+    scope?.append(parts);
     if (mapping) parts.push(mapping.markdown);
     if (rejections.length && mapping) {
         const missing = new Set(mapping.coverage.filter((c) => c.status === 'MISSING').map((c) => c.id));
@@ -325,6 +336,7 @@ export function semanticReview(
             ...(review
                 ? { claimChecks: review.checks, locationHints: review.hints, locationHintsTruncated: review.truncated }
                 : {}),
+            ...(scope ? { scopeChecks: scope.checks } : {}),
             partialParagraphs: partial.length,
             raw,
             rawSha256: sha256(raw),
