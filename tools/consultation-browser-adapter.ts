@@ -77,7 +77,7 @@ export function browserSession(settings: Pick<BrowserSettings, 'headless' | 'his
 const name = 'notebooklm-browser-mcp-cli';
 const lockFile = path.join(projectRoot, 'tools', 'consultation-browser-package.json');
 
-// The lock is part of the workflow fingerprint. Installation is optional, verification is mandatory on use.
+// The lock is part of the workflow fingerprint. The worker verifies the same npm installation as the manual MCP.
 export function verifyBrowserInstallation(directory: string) {
     const lock = JSON.parse(fs.readFileSync(lockFile, 'utf8'));
     const manifest = JSON.parse(fs.readFileSync(path.join(directory, 'package.json'), 'utf8'));
@@ -100,7 +100,7 @@ export function verifyBrowserInstallation(directory: string) {
     for (const [file, digest] of Object.entries(lock.files)) {
         const target = path.join(dist, file);
         if (
-            !/^[a-z]+\.js$/.test(file) ||
+            !/^[a-z]+(?:-[a-z]+)*\.js$/.test(file) ||
             !fs.lstatSync(target).isFile() ||
             createHash('sha256').update(fs.readFileSync(target)).digest('hex') !== digest
         )
@@ -113,7 +113,7 @@ export async function browserApi(): Promise<BrowserApi> {
     try {
         const runtime = path.join(projectRoot, '.pipeline-runtime');
         if (fs.existsSync(runtime) && fs.lstatSync(runtime).isSymbolicLink()) throw new BrowserFailure('browser_start');
-        const root = path.join(projectRoot, '.pipeline-tools', 'notebooklm-browser', 'node_modules', name);
+        const root = path.join(projectRoot, 'node_modules', name);
         const entry = verifyBrowserInstallation(root);
         const resolved = createRequire(entry).resolve('playwright/package.json');
         const playwright = JSON.parse(fs.readFileSync(resolved, 'utf8'));

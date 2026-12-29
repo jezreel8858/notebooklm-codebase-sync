@@ -11,15 +11,13 @@ export function clearHistoryEnabled(env: NodeJS.ProcessEnv, notebook: string) {
     return !!ids && ids.every(isConsultationNotebookId) && ids.includes(notebook.toLowerCase());
 }
 
-/** The manual preference must never determine the conversation used by a prepared request. */
+/** The MCP preserves history. Only the prepared worker can request a guarded fresh conversation. */
 export function browserSettings(env: NodeJS.ProcessEnv, mode: 'manual' | 'prepared') {
+    if (mode === 'manual') return { headless: true, history: 'continue' as const };
     const headless = env.CONSULT_BROWSER_HEADLESS ?? 'true';
     if (headless !== 'true' && headless !== 'false')
         throw new PreparationError('INVALID_BROWSER_MODE', 'CONSULT_BROWSER_HEADLESS deve ser true ou false.');
-    const history = mode === 'prepared' ? 'fresh' : (env.CONSULT_BROWSER_HISTORY ?? 'fresh');
-    if (history !== 'fresh' && history !== 'continue')
-        throw new PreparationError('INVALID_BROWSER_HISTORY', 'CONSULT_BROWSER_HISTORY deve ser fresh ou continue.');
-    return { headless: headless === 'true', history: history as 'fresh' | 'continue' };
+    return { headless: headless === 'true', history: 'fresh' as const };
 }
 
 export type BrowserSettings = ReturnType<typeof browserSettings> & {

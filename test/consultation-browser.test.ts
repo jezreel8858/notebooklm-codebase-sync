@@ -7,6 +7,7 @@ import { createHash } from 'node:crypto';
 import { projectRoot } from '../src/shared/project-root.ts';
 import { preflightBrowser } from '../tools/consultation-browser-preflight.ts';
 import {
+    browserApi,
     browserSession,
     verifyBrowserInstallation,
     failureCode,
@@ -27,11 +28,15 @@ test('prepared worker always starts fresh independently of the manual history se
         assert.equal(child.CONSULT_BROWSER_HEADLESS, 'false');
         assert.equal(env.CONSULT_BROWSER_HISTORY, history);
     }
-    const manual = browserWorkerEnvironment(browserSettings({ CONSULT_BROWSER_HISTORY: 'continue' }, 'manual'));
-    assert.equal(manual.CONSULT_BROWSER_HISTORY, 'continue');
-    assert.throws(() => browserSettings({ CONSULT_BROWSER_HISTORY: '' }, 'manual'), {
-        code: 'INVALID_BROWSER_HISTORY',
-    });
+    for (const history of [undefined, 'fresh', 'continue', '', 'invalid']) {
+        assert.deepEqual(
+            browserSettings({ CONSULT_BROWSER_HISTORY: history, CONSULT_BROWSER_HEADLESS: 'false' }, 'manual'),
+            {
+                history: 'continue',
+                headless: true,
+            },
+        );
+    }
     assert.throws(() => browserSettings({ CONSULT_BROWSER_HEADLESS: '1' }, 'prepared'), {
         code: 'INVALID_BROWSER_MODE',
     });
@@ -154,6 +159,28 @@ test('host supplies the existing profile path and only known failure codes', () 
     assert.equal(failureCode({ category: 'private' }), 'browser_ui');
     assert.equal(failureCode({ category: 'browser_target' }), 'browser_target');
 });
+test('the locked browser package receives a prepared source plan without submitting a turn', async (t) => {
+    const home = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-plan-'));
+    t.after(() => fs.rmSync(home, { recursive: true, force: true }));
+    const owner = 'PID=' + process.pid + '\n';
+    const lock = path.join(home, 'profile.lock');
+    fs.writeFileSync(lock, owner, { flag: 'wx' });
+    const api = await browserApi();
+    const request = {
+        notebookId: '11111111-2222-3333-4444-555555555555',
+        timeoutSeconds: 30,
+        question: 'synthetic',
+        sourcePlan: { available: ['a', 'b'], selected: ['b'], temporary: [] },
+    };
+    const prepared = { ...browserSession(browserSettings({ CONSULT_BROWSER_HISTORY: 'continue' }, 'prepared')), home };
+    const denied = await api.query(request, { ...prepared, history: 'continue' });
+    assert.equal(failureCode(denied), 'browser_fresh_chat');
+    const busy = await api.query(request, prepared);
+    assert.equal(failureCode(busy), 'browser_busy');
+    assert.ok('before_submit' in busy && busy.before_submit === true);
+    assert.equal(fs.readFileSync(lock, 'utf8'), owner);
+});
+
 test('Pin rejects partial installs, replaced modules and incompatible versions', (t) => {
     const pkg = fs.mkdtempSync(path.join(os.tmpdir(), 'browser-package-'));
     t.after(() => fs.rmSync(pkg, { recursive: true, force: true }));

@@ -5,6 +5,7 @@ import { evidenceClient } from './evidence-sources.ts';
 import { BrowserFailure, browserApi, browserSession, failureCode } from './consultation-browser-adapter.ts';
 import { browserSettings } from './consultation-browser-settings.ts';
 import { inspectBrowser } from './consultation-browser-preflight.ts';
+import { checkManualMcp } from './consultation-mcp.ts';
 import { PreparationError } from './consultation-paths.ts';
 import { isConsultationNotebookId, normalizeReply, parseRequest } from './consultation-client.ts';
 import path from 'node:path';
@@ -41,7 +42,7 @@ async function serve(): Promise<void> {
             let settings;
             try {
                 api = await browserApi();
-                settings = browserSettings(process.env, 'manual');
+                settings = browserSettings(process.env, 'prepared');
             } catch (error) {
                 reply({ status: 'error', category: failureCode(error), before_submit: true });
                 return;
@@ -94,13 +95,19 @@ async function login(): Promise<void> {
 async function check(): Promise<void> {
     loadEnvFile(path.join(projectRoot, '.env'));
     const requested = process.argv[3]?.toLowerCase();
-    const notebookId = requested ?? process.env.NOTEBOOK_ID;
-    if (!isConsultationNotebookId(notebookId)) throw new BrowserFailure('browser_target');
-    if (requested && !consultationTargetPolicy(process.env).allowedNotebookIds.includes(requested))
+    const policy = consultationTargetPolicy(process.env);
+    if (requested === undefined) {
+        if (!policy.defaultNotebookId) throw new BrowserFailure('browser_target');
+        const check = await checkManualMcp(policy.defaultNotebookId);
+        console.log(JSON.stringify(check, null, 2));
+        if (check.failure) process.exitCode = 1;
+        return;
+    }
+    if (!isConsultationNotebookId(requested) || !policy.allowedNotebookIds.includes(requested))
         throw new BrowserFailure('browser_target');
-    const settings = browserSettings(process.env, requested ? 'prepared' : 'manual');
-    const ids = requested ? (await evidenceClient().list(requested, 30000)).map((s) => s.id) : undefined;
-    const { observation, fresh, failure } = await inspectBrowser(notebookId, settings, ids);
+    const settings = browserSettings(process.env, 'prepared');
+    const ids = (await evidenceClient().list(requested, 30000)).map((s) => s.id);
+    const { observation, fresh, failure } = await inspectBrowser(requested, settings, ids);
     const { source_identity, source_selection, ...details } = observation;
     console.log(
         JSON.stringify(
