@@ -307,9 +307,11 @@ function reconcilePreparation(
 ) {
     const { result, diagnostic } = r;
     const ref = h.payload.prepared_ref;
+    const nlmPreflight =
+        isRecord(diagnostic) && (diagnostic.code === 'NLM_ARGUMENTS' || diagnostic.code === 'NLM_START');
     if (
         h.task !== 'CONSULT' ||
-        !hasReference(h.payload) ||
+        (nlmPreflight ? consultationProblem(h) : !hasReference(h.payload)) ||
         !isRecord(ref) ||
         !isRecord(result) ||
         result.status !== 'BLOQUEADO' ||
@@ -328,7 +330,7 @@ function reconcilePreparation(
         );
     return (
         result.transport_status === 'BLOQUEADO' &&
-        (diagnostic.code === 'PREPARATION_REPORT_REQUIRED' || diagnostic.code === 'INVALID_BROWSER_MODE') &&
+        (diagnostic.code === 'PREPARATION_REPORT_REQUIRED' || (nlmPreflight && result.code === diagnostic.code)) &&
         text(diagnostic.observed) &&
         diagnostic.observed.startsWith(beforeReservation + '\n')
     );

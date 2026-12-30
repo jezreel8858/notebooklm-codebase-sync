@@ -33,7 +33,7 @@ import {
     saveRecoveredTurn,
 } from '../tools/consultation-journal.ts';
 import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
-import { blocked, type ConsultationResult } from '../tools/consultation-client.ts';
+import { blocked, preparedNlm, type ConsultationResult } from '../tools/consultation-client.ts';
 import type { WorkflowBinding } from '../tools/workflow-binding.ts';
 
 type Fields = Record<string, unknown>;
@@ -863,10 +863,9 @@ test('MCP and real prepared helpers finish a reference-only consultation after c
         directory,
         ref,
         'agent-root',
-        async (prepared, settings) => {
+        async (prepared) => {
             calls++;
             assert.equal(prepared.question, question);
-            assert.equal(settings.history, 'fresh');
             assert.deepEqual(prepared.sourcePlan?.selected, ['test-source-1']);
             return answer;
         },
@@ -1107,7 +1106,7 @@ test('a blocked browser turn survives a failed recovery and release change, then
         receiptFromYaml(blockedConsultationReceipt(unchanged, binding(retry).handoff_id, 'RECOVER_CONSULTATION')),
         'RECOVER_ONLY',
     );
-    assert.match(String(object(object(blockedAgain.history).attention).next_step), /recover-turn/);
+    assert.match(String(object(object(blockedAgain.history).attention).next_step), /preserve a reserva/);
     withWorkflowDb(root, (db) =>
         db
             .prepare('UPDATE investigations SET contract_sha256=? WHERE id=?')
@@ -1501,3 +1500,100 @@ test('intelligent context preserves authorized selection, recovery by reference 
     );
     assert.equal(object(waiting.history).status, 'AWAITING_USER_DECISION');
 });
+
+for (const historical of [false, true]) {
+    test(
+        'durable NLM_ARGUMENTS requires accepted recovery and resolution ' +
+            (historical ? 'with a prior reservation' : 'before any reservation'),
+        async (t) => {
+            const ctx = beforePreparation(t, scope, scope);
+            const { directory, rpc, accept } = ctx;
+            const { consultation, consultant, ref, remote } = reserveConsultation(ctx, ctx.prompt, ctx.publish());
+            const options = {
+                targetPolicy: () => policy,
+                evidenceRemote: remote,
+                sanitizeReportQuestion: (s: string) => s,
+            };
+            let calls = 0;
+            const send = async () => {
+                calls++;
+                return answer;
+            };
+            const preflight = preparedNlm(async () => ({ executable: 'nlm.cmd', args: [] }), 'win32');
+            const first = await runPreparedConsultation(
+                directory,
+                ref,
+                'agent-root',
+                historical
+                    ? async () =>
+                          blocked('NLM_ARGUMENTS', 'Falha anterior.', { phase: 'initialize', submission: 'not_sent' })
+                    : send,
+                {
+                    ...options,
+                    workflow: consultant,
+                    ...(historical ? {} : { preflight }),
+                },
+            );
+            assert('code' in first.result && first.result.code === 'NLM_ARGUMENTS');
+            assert.equal(calls, 0);
+            const record = (step: Fields, result: typeof first, task: 'CONSULT' | 'RECOVER_CONSULTATION') =>
+                accept(
+                    step,
+                    receiptFromYaml(blockedConsultationReceipt(result, binding(step).handoff_id, task)),
+                    'RECOVER_ONLY',
+                );
+            const next = (step: Fields, args: Fields = {}) =>
+                rpc('prepare_workflow', {
+                    operation: 'next',
+                    workflow_id: consultant.workflow_id,
+                    revision: revision(step),
+                    ...args,
+                });
+            const waiting = record(consultation, first, 'CONSULT');
+            const resume = {
+                task: 'CONSULT',
+                resolution: 'Executável corrigido.',
+                ...(historical ? { payload: { retry_not_sent: true } } : {}),
+            };
+            assert.equal(next(waiting, resume).decision, 'INVALID_WORKFLOW');
+            const recovery = next(waiting);
+            const local = await runPreparedConsultation(directory, ref, 'agent-root', send, {
+                ...options,
+                workflow: binding(recovery),
+                recoverOnly: true,
+            });
+            assert(
+                'code' in local.result &&
+                    local.result.code === (historical ? 'NLM_ARGUMENTS' : 'PREPARATION_NOT_SUBMITTED'),
+            );
+            const confirmed = record(recovery, local, 'RECOVER_CONSULTATION');
+            assert.equal(next(confirmed, { ...resume, resolution: '' }).decision, 'INVALID_WORKFLOW');
+            assert.equal(
+                next(confirmed, { ...resume, payload: historical ? {} : { retry_not_sent: true } }).decision,
+                'INVALID_WORKFLOW',
+            );
+            const approved = next(confirmed, resume);
+            assert.equal(approved.decision, 'PREPARED', JSON.stringify(approved));
+            const workflow = binding(approved);
+            const done = await runPreparedConsultation(directory, ref, 'agent-root', send, {
+                ...options,
+                workflow,
+                retryNotSent: historical,
+                preflight: preparedNlm(async () => ({ executable: 'nlm.exe', args: [] }), 'win32'),
+            });
+            assert.deepEqual(done.preparation.prepared_ref, ref);
+            assert.equal(calls, 1);
+            assert(done.review);
+            accept(
+                approved,
+                envelope(workflow, 'notebooklm-consultant', 'CONSULT', {
+                    status: done.result.status,
+                    transport_status: done.result.status,
+                    request_id: ref.request_id,
+                    review: done.review,
+                }),
+                'AWAITING_USER_DECISION',
+            );
+        },
+    );
+}

@@ -54,6 +54,7 @@ export interface ResolvedTask {
     sourcePrefix: string;
     gitAuthFromEnv: boolean;
     gitShallowClone: boolean;
+    sourceEncoding?: string;
     repomixMaxOldSpaceMb: number;
     uploadRetries: number;
     uploadRetryDelayMs: number;

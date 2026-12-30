@@ -460,14 +460,16 @@ async function runCatalogCommand(name: string, args: string[], options: Options 
             if (target && (options.workflow || target.query_mode === 'intelligent' || options.env?.NOTEBOOK_QUERY_MODE))
                 catalog.query_mode = target.query_mode;
             if (args.length === 2) return publish(catalog);
-            if (!options.preflight) return invalid('Verificação do navegador indisponível.');
             const start = performance.now();
             let ok = false;
             try {
-                const preflight = await options.preflight(
-                    id,
-                    sources.map((source) => source.id),
-                );
+                // sourceCatalog already validated the same authorized nlm listing.
+                const preflight = options.preflight
+                    ? await options.preflight(
+                          id,
+                          sources.map((source) => source.id),
+                      )
+                    : { provider: 'nlm', source_count: sources.length, query_submitted: false };
                 ok = true;
                 return { ...publish(catalog, options.projectSources && sources.length > 1), preflight };
             } finally {

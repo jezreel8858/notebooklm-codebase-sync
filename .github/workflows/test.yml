@@ -51,8 +51,7 @@ jobs:
       - name: Validação de Mermaid offline em Chrome
         if: matrix.os == 'ubuntu-latest' && matrix.node == '24'
         run: |
-          npm install --prefix .pipeline-tools/notebooklm-browser --no-save --no-package-lock --ignore-scripts playwright@1.66.0
-          npm install --prefix .pipeline-tools/notebooklm-validation --no-save --no-package-lock --ignore-scripts mermaid@12.4.1
+          npm install --prefix .pipeline-tools/notebooklm-validation --no-save --no-package-lock --ignore-scripts playwright@1.66.0 mermaid@12.4.1
           node --test tools/test-mermaid-validation-smoke.ts
   nlm-storage:
     name: NLM real — armazenamento e update (${{ matrix.os }})

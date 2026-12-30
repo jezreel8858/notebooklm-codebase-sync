@@ -123,7 +123,7 @@ O build confere a identidade e o hash antes de usar o OCR nativo do Windows com 
 
 Entregue ao prompt-engineer o recibo de alocação, o hash de build e os achados permitidos. Ele reutiliza `draft_path` e acrescenta `receipt.result.evidence_sha256` no [draft normal](../.github/skills/prompt-engineering-patterns/references/prompt-contract.md). A preparação sela o apêndice, o modo e o notebook. Para fontes, indique explicitamente notebook_id dedicado, diferente do NOTEBOOK_ID padrão, também em CONSULT_ALLOWED_NOTEBOOK_IDS e EVIDENCE_ISOLATED_NOTEBOOK_IDS. A consulta preparada fixa `fresh` independentemente da configuração manual. Não inclua esse destino nas tarefas de sincronização ou em consultas concorrentes.
 
-No modo inline siga para CONSULT após verificar o escopo. No modo sources use o cliente nlm instalado pelo projeto e o navegador autenticado com acesso ao mesmo notebook. O operador deve conferir a referência completa do READY, inclusive o SHA-256 da **preparação**, diferente do hash do manifesto. Com permissão para publicar e remover as cópias temporárias, execute apenas para essa referência.
+No modo inline siga para CONSULT após verificar o escopo. No modo sources use o cliente nlm instalado pelo projeto com o perfil autorizado para o notebook. O operador deve conferir a referência completa do READY, inclusive o SHA-256 da **preparação**, diferente do hash do manifesto. Com permissão para publicar e remover as cópias temporárias, execute apenas para essa referência.
 
 ```powershell
 npm run --silent evidence -- publish $id $root $sourceReceiptId $preparedSha256 --approve-and-clean
@@ -133,7 +133,7 @@ O lock por notebook e o registro de dono protegem esta instalação. Não coorde
 
 ## 4. Consultar, conferir limpeza e avaliar
 
-Após publicação READY, a raiz despacha o [consultor](../.github/skills/notebook-terminal/SKILL.md) com a referência original. O helper confere o conjunto de fontes e o navegador verifica a seleção. Ao persistir a resposta, o helper tenta remover somente as fontes temporárias com recibo. CLOSED confirma a limpeza. PENDING, ausência de resposta ou CHECK_JOURNAL na recuperação exigem conferir a sessão. Se o operador confirmou o encerramento ou decidiu abortar, finalize com a referência autorizada.
+Após publicação READY, a raiz despacha o [consultor](../.github/skills/notebook-terminal/SKILL.md) com a referência original. O helper confere o conjunto de fontes e passa ao nlm os IDs selecionados e temporários. Ao persistir a resposta, o helper tenta remover somente as fontes temporárias com recibo. CLOSED confirma a limpeza. PENDING, ausência de resposta ou CHECK_JOURNAL na recuperação exigem conferir a sessão. Se o operador confirmou o encerramento ou decidiu abortar, finalize com a referência autorizada.
 
 ```powershell
 npm run --silent evidence -- cleanup $id $root $sourceReceiptId $preparedSha256 --confirm

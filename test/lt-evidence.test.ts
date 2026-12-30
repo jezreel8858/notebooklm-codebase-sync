@@ -98,6 +98,8 @@ test('local snapshot validates selected file bytes but never claims equivalence 
     const configured = task();
     const clone = path.join(base, 'repos', configured.localDirName);
     fs.mkdirSync(clone, { recursive: true });
+    const legacy = Buffer.from('Ação\r\nnão permitida\r\n', 'latin1');
+    fs.writeFileSync(path.join(clone, 'ClienteEJB.java'), legacy);
     const bytes = Buffer.from('\uFEFFfirst\r\nsecond\r\n');
     fs.writeFileSync(path.join(clone, 'service.ts'), bytes);
     const directory = path.join(
@@ -118,7 +120,10 @@ test('local snapshot validates selected file bytes but never claims equivalence 
             repo_identity: repository,
             branch: 'develop',
             source: configured.sourceName,
-            inventory: [{ path: 'service.ts', inclusion: 'included', raw_sha256: sha256(bytes) }],
+            inventory: [
+                { path: 'service.ts', inclusion: 'included', raw_sha256: sha256(bytes) },
+                { path: 'ClienteEJB.java', inclusion: 'included', raw_sha256: sha256(legacy), encoding: 'iso-8859-1' },
+            ],
         }),
     );
     const repo = inspectRepository(base, configured, noGit);
@@ -134,6 +139,11 @@ test('local snapshot validates selected file bytes but never claims equivalence 
     assert.equal(result.commit, null);
     assert.equal(result.targetMatchesCheckout, null);
     assert.equal(result.literalMatches, true);
+    const legacyCheck = { ...check, path: 'ClienteEJB.java', excerpt: 'Ação\nnão permitida' };
+    configured.sourceEncoding = 'utf-8';
+    assert.equal(verifyEvidence([repo], legacyCheck, noGit, identity).status, 'MATCHED');
+    fs.appendFileSync(path.join(clone, 'ClienteEJB.java'), 'changed');
+    assert.equal(verifyEvidence([repo], legacyCheck, noGit, identity).reason, 'LOCAL_FILE_DIGEST_CHANGED');
     fs.appendFileSync(path.join(clone, 'service.ts'), 'changed');
     assert.equal(verifyEvidence([repo], check, noGit, identity).reason, 'LOCAL_FILE_DIGEST_CHANGED');
 });

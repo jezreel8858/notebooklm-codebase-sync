@@ -83,10 +83,11 @@ export function parseJournalResult(value: unknown): ConsultationResult {
         throw new Error('Resultado local inválido; preserve a reserva.');
     }
     const provider = 'provider' in value ? value.provider : undefined;
-    if ('provider' in value && provider !== 'browser' && provider !== 'mcp') {
+    if ('provider' in value && provider !== 'browser' && provider !== 'mcp' && provider !== 'nlm') {
         throw new Error('Provedor local inválido; preserve a reserva.');
     }
-    const provenance = provider === 'browser' || provider === 'mcp' ? ({ provider } as const) : {};
+    const provenance =
+        provider === 'browser' || provider === 'mcp' || provider === 'nlm' ? ({ provider } as const) : {};
     if (
         (value.status === 'OK' || value.status === 'PARCIAL') &&
         'answer' in value &&
@@ -159,7 +160,7 @@ function recoveryDigest(name: string, marker: string, original: string, result: 
 }
 
 // Only the current durable recovery may add an observation. Check before
-// opening the browser and again in the write transaction after confirmation.
+// checking historical records and again in the write transaction after confirmation.
 export function canRecoverTurn(directory: string, name: string, binding: string) {
     return consultationDb(directory, (db) => recoveryOwner(db, name, binding));
 }
@@ -290,7 +291,8 @@ export function retryable(result: ConsultationResult | null) {
     return (
         result?.status === 'BLOQUEADO' &&
         result.diagnostic?.submission === 'not_sent' &&
-        ((result.diagnostic.phase === 'initialize' && ['CANCELLED', 'BROWSER_START'].includes(result.code)) ||
+        ((result.diagnostic.phase === 'initialize' &&
+            ['CANCELLED', 'NLM_START', 'NLM_ARGUMENTS', 'BROWSER_START'].includes(result.code)) ||
             (result.diagnostic.phase === 'query' &&
                 [
                     'BROWSER_AUTH_REQUIRED',

@@ -16,13 +16,21 @@ export interface SnapshotMetadata {
     tree?: string;
 }
 
+export interface SourceProjection {
+    encoding: string;
+    utf8Sha256: string;
+}
+
 export interface Snapshot {
     root: string;
     meta: SnapshotMetadata;
     inventory: Map<string, InventoryEntry>;
+    /** Only changed files and undecodable entries. Raw identity stays in the inventory. */
+    projections?: ReadonlyMap<string, SourceProjection | null>;
 }
 
 export interface SnapshotTask {
+    sourceEncoding?: string;
     url: string;
     branch: string;
 }

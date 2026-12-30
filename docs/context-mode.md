@@ -72,7 +72,7 @@ O cwd do MCP deve identificar o checkout autorizado. Em servidor global com cwd 
 
 ## Validação determinística
 
-Consulte [NotebookLM Web Parity](notebooklm-web-parity.md#validação-determinística-e-projeção) para instalação opcional do parser Mermaid e exemplo de leitura do resultado existente. O índice é computado a partir do journal vinculado, não altera status histórico; métricas desconhecidas são null/NOT_CHECKED. Não é um benchmark de precisão.
+Consulte [Consultas ao NotebookLM pelo nlm](notebooklm-web-parity.md#validação-determinística-e-projeção) para instalação opcional do parser Mermaid e exemplo de leitura do resultado existente. O índice é computado a partir do journal vinculado, não altera status histórico; métricas desconhecidas são null/NOT_CHECKED. Não é um benchmark de precisão.
 
 ## Latência de leitura no host
 

@@ -11,16 +11,16 @@ function experiment() {
         schema_version: 1,
         repetitions: 1,
         cases: [{ case_id: 'flow', conditions_sha256: digest }],
-        observations: ['web-manual', 'cli', 'browser'].map((provider) => ({
+        observations: ['web-manual', 'cli'].map((provider) => ({
             provider,
             case_id: 'flow',
             repetition: 1,
             conditions_sha256: digest,
-            status: provider === 'browser' ? 'PARCIAL' : 'OK',
+            status: provider === 'cli' ? 'PARCIAL' : 'OK',
             latency_ms: 1000,
             answer_sha256: answer,
             integrity: 'pass',
-            review: { ...fullReview, coverage: provider === 'cli' ? 1 : 2 },
+            review: { ...fullReview, coverage: 1 },
         })),
     };
 }
@@ -30,7 +30,7 @@ test('compares the predeclared matrix with weighted scores and observed partial 
     assert.equal(report.comparable, true);
     assert.equal(report.meets_proposed_quality_gate, true);
     assert.equal(report.metrics.find((item) => item.provider === 'cli')?.quality_0_to_100, 87.5);
-    assert.equal(report.metrics.find((item) => item.provider === 'browser')?.partial, 1);
+    assert.equal(report.metrics.find((item) => item.provider === 'cli')?.partial, 1);
 });
 
 test('missing providers and unreviewed results cannot pass the gate', () => {
@@ -38,16 +38,14 @@ test('missing providers and unreviewed results cannot pass the gate', () => {
     incomplete.observations.pop();
     const report = compareNotebookProviders(incomplete);
     assert.equal(report.comparable, false);
-    assert.deepEqual(report.missing, ['flow:1:browser']);
+    assert.deepEqual(report.missing, ['flow:1:cli']);
     assert.equal(report.meets_proposed_quality_gate, false);
     const data = experiment();
     const unreviewed = {
         ...data,
-        observations: data.observations.map((item) =>
-            item.provider === 'browser' ? { ...item, integrity: null } : item,
-        ),
+        observations: data.observations.map((item) => (item.provider === 'cli' ? { ...item, integrity: null } : item)),
     };
-    assert.deepEqual(compareNotebookProviders(unreviewed).unreviewed, ['flow:1:browser']);
+    assert.deepEqual(compareNotebookProviders(unreviewed).unreviewed, ['flow:1:cli']);
 });
 
 test('rejects conditions mismatch and duplicate observations; does not discard blocked trials', () => {
@@ -66,7 +64,7 @@ test('rejects conditions mismatch and duplicate observations; does not discard b
     const blocked = {
         ...data,
         observations: data.observations.map((item) =>
-            item.provider === 'browser'
+            item.provider === 'cli'
                 ? {
                       ...item,
                       status: 'BLOQUEADO',
@@ -79,7 +77,7 @@ test('rejects conditions mismatch and duplicate observations; does not discard b
     };
     const report = compareNotebookProviders(blocked);
     assert.equal(report.comparable, true);
-    assert.equal(report.metrics.find((item) => item.provider === 'browser')?.quality_0_to_100, 0);
+    assert.equal(report.metrics.find((item) => item.provider === 'cli')?.quality_0_to_100, 0);
     assert.equal(report.meets_proposed_quality_gate, false);
 });
 
@@ -98,16 +96,16 @@ test('required Mermaid must be reviewed, syntactically valid and preserved; a fa
     const failed = {
         ...matrix,
         observations: matrix.observations.map((item) =>
-            item.provider === 'browser' ? { ...item, diagram_integrity: 'fail' } : item,
+            item.provider === 'cli' ? { ...item, diagram_integrity: 'fail' } : item,
         ),
     };
     const report = compareNotebookProviders(failed);
-    assert.equal(report.metrics.find((item) => item.provider === 'browser')?.diagram_failures, 1);
+    assert.equal(report.metrics.find((item) => item.provider === 'cli')?.diagram_failures, 1);
     assert.equal(report.meets_proposed_quality_gate, false);
     const missing = {
         ...matrix,
         observations: matrix.observations.map((item) =>
-            item.provider === 'browser' ? { ...item, diagram_integrity: null } : item,
+            item.provider === 'cli' ? { ...item, diagram_integrity: null } : item,
         ),
     };
     assert.equal(compareNotebookProviders(missing).comparable, false);

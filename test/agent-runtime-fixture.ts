@@ -7,9 +7,10 @@ import { registry, prefetchFile } from '../tools/agent-registry.ts';
 export function copyAgentRuntime(root: string) {
     const files = new Set([
         'tools',
-        // The worker contract includes this pin even when the test never opens a browser.
-        'tools/consultation-browser-package.json',
         'node_modules/yaml',
+        'node_modules/chardet',
+        'node_modules/iconv-lite',
+        'node_modules/safer-buffer',
         '.github/agents/catalog.yaml',
         prefetchFile,
         ...Object.keys(registry.prefetch.sources),

@@ -13,7 +13,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFduravel
 
-- `docs/workflow-lifecycle.md` · 1-22, 23-36, 37-52, 71-84, 85-98, 99-100 · início / `Identidade e limites` / `Execução pela raiz` / `Retomada e reconciliação` · `1bfe270ad179cadadef7e85e309f3914f584b320d3920ffa6c77a82b6f8ba012`
+- `docs/workflow-lifecycle.md` · 1-22, 23-36, 37-52, 71-84, 85-100 · início / `Identidade e limites` / `Execução pela raiz` / `Retomada e reconciliação` · `fb1bcb59a56134ace669a9d5d1a554b3cc64ba40850ce9e8e29f120300aa6135`
 
 ## PFcomum
 
@@ -51,7 +51,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 ## PFselecao
 
 - `.github/skills/agent-orchestration/references/execution.md` · 150-153 · `Catálogo` · `1275fc8518652f25942bb4be3c52751e2f5411aa6a3b72cda4d74deda5b31d8a`
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 1-24, 25-35, 36-41, 42-48, 221-223 · início / `Entrada da raiz` / `Seleção de contexto` / `Política local de destino e compatibilidade` · `384812f0e4cc3071ef24f0e1419e144317ff23ea68884047675d71235281c227`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 1-24, 25-35, 36-41, 42-48, 221-223 · início / `Entrada da raiz` / `Seleção de contexto` / `Política local de destino e compatibilidade` · `64315e7f9c15652296371a90268ecab0370179d03a9af598fff673f04ee84167`
 
 ## PFpreparo
 
@@ -60,8 +60,8 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFconsulta
 
-- `.github/skills/agent-orchestration/references/execution.md` · 159-178 · `Consulta` · `ef96f387eaf6f8b1cd8e25b0a7d9ca63e274dbe33bf880bcbd279729d8f2bf78`
-- `.github/skills/notebook-grounding/references/response-contract.md` · 1-6, 39-110, 111-122, 123-128 · início / `Recibo do notebooklm-consultant para agent-root` / `Conteúdo analítico por modo` / `Verificações do NotebookLM` · `0f7dc1b0797d1c6996cfce8a314b119945545a27a1e48048905189aa2a64c98c`
+- `.github/skills/agent-orchestration/references/execution.md` · 159-178 · `Consulta` · `5ea57a467fc9ba16f9313d3680743208ad0cc76e385c336cc4eb30ec55c72a54`
+- `.github/skills/notebook-grounding/references/response-contract.md` · 1-6, 39-110, 111-122, 123-128 · início / `Recibo do notebooklm-consultant para agent-root` / `Conteúdo analítico por modo` / `Verificações do NotebookLM` · `3cf88fdc7c3bde9dd590d5d37f54fa57f0499af669954b46bd6f5da3b55c683e`
 
 ## PFlt
 
@@ -75,7 +75,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFretomar
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 1-6, 34-47, 48-51, 52-57 · início / `Outras continuidades` · `5d35a193920bf3585be12c228c17a6797d84e6ee389d628fcef1760972edba1b`
+- `.github/skills/agent-orchestration/references/continuity.md` · 1-6, 34-47, 48-51, 52-57 · início / `Outras continuidades` · `11188d0f73e793291337786dbea0e4548bbcb9f4fa5406c75336cc07f8a7a250`
 
 ## PFdecisao
 
@@ -97,7 +97,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFcorrecao
 
-- `.github/skills/agent-orchestration/references/continuity.md` · 62-71 · `Correção focal de handoff da consulta` · `48c91bc16ea43b9b3f80f213461d4c95f2125b31014dd8ace8b3e04123606f5f`
+- `.github/skills/agent-orchestration/references/continuity.md` · 62-71 · `Correção focal de handoff da consulta` · `7dde5c2968c8321a2a2d413517d23e5e886040977d1e3abb4db992bf0064c879`
 
 ## PFmanual
 

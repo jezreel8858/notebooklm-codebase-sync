@@ -39,7 +39,7 @@ export function attention(receipt: Fields, workflowId: string) {
         String(result.code).startsWith('BROWSER_TURN_')
     )
         fields.next_step =
-            'Se o operador já confirmou o histórico via recover-turn, use next para RECOVER_CONSULTATION. Caso contrário, oriente a conferência interativa em PFduravel. Não reenvie.';
+            'Se houver uma recuperação histórica gravada, use next para RECOVER_CONSULTATION. Caso contrário, preserve a reserva e o diagnóstico. Não reenvie.';
     return fields;
 }
 function routeResult(db: DatabaseSync, workflowId: string) {

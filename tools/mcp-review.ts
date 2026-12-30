@@ -51,13 +51,15 @@ export async function reviewMcp(
     result: ConsultationResult,
     options: ReviewOptions = {},
 ) {
-    if (!('answer' in result) || result.provider !== 'mcp' || !result.answer.trim()) return;
+    if (!('answer' in result) || (result.provider !== 'nlm' && result.provider !== 'mcp') || !result.answer.trim())
+        return;
     validName(name);
     const base = path.join(directory, name);
     const questionFile = base + '.question.json';
     const current = fs.existsSync(questionFile);
     const { notebookId, answer } = result;
     const request = parseRequest(readLocalJson(base + '.json', 32768), notebookId);
+    if (result.provider === 'nlm') request.notebookId = request.notebookId.toLowerCase();
     if (request.notebookId !== notebookId || request.sourcePlan) throw Error('QUESTION_MISMATCH');
     if (current) bindManualQuestion(directory, name, request);
     let scope: ReviewScope | undefined;
@@ -244,7 +246,7 @@ export async function reviewArchived(directory: string, name: string, options: R
 }
 
 // Keep diagnostics independent from delivery. Never erase or reclassify a
-// successful MCP response because a local snapshot or Copilot is unavailable.
+// successful NotebookLM response because a local snapshot or Copilot is unavailable.
 export function reviewFailure(error: unknown) {
     const allowed = [
         'QUESTION_MISMATCH',

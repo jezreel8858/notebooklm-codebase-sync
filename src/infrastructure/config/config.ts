@@ -20,6 +20,7 @@ import type {
 } from '../../domain/config.ts';
 import type { ProfileConfig } from '../../../pipeline.types.ts';
 import { integrationSettings } from './integrations.ts';
+import { sourceEncoding } from '../filesystem/source-encoding.ts';
 import { nlmReadPolicy } from './nlm.ts';
 
 export { hashIdentity } from '../../shared/identity.ts';
@@ -30,6 +31,7 @@ interface RawScope extends Record<string, unknown> {
     profile?: string | null;
     packaging?: Packaging;
     graphFormat?: GraphFormat;
+    sourceEncoding?: string;
     limits?: Record<string, unknown> | null;
 }
 interface RawGroup extends RawScope {
@@ -65,6 +67,7 @@ function assertOptionalStrings(record: Record<string, unknown>, fields: readonly
 function assertScope(value: unknown, location: string): asserts value is RawScope {
     if (!isRecord(value)) throw new Error(`${location} deve ser um objeto.`);
     assertOptionalStrings(value, ['branch', 'notebookId', 'profile'], location);
+    if ('sourceEncoding' in value) sourceEncoding(value.sourceEncoding);
     if ('packaging' in value && value.packaging !== DEFAULT_PACKAGING) {
         throw new Error(`${location}.packaging deve ser "hybrid".`);
     }
@@ -472,6 +475,9 @@ export async function loadPipelineConfig(
                 sourcePrefix,
                 gitAuthFromEnv: parseBool(entry.gitAuthFromEnv ?? group.gitAuthFromEnv, defaults.gitAuthFromEnv),
                 gitShallowClone: parseBool(entry.gitShallowClone ?? group.gitShallowClone, defaults.gitShallowClone),
+                sourceEncoding: sourceEncoding(
+                    entry.sourceEncoding ?? group.sourceEncoding ?? cfg.defaults?.sourceEncoding,
+                ),
                 repomixMaxOldSpaceMb: parseIntSafe(
                     entry.repomixMaxOldSpaceMb ?? group.repomixMaxOldSpaceMb,
                     defaults.repomixMaxOldSpaceMb,

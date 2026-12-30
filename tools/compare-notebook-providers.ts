@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { pathToFileURL } from 'node:url';
 import { isRecord } from '../src/shared/validation.ts';
 
-const providers = ['web-manual', 'cli', 'browser'] as const;
+const providers = ['web-manual', 'cli'] as const;
 type Provider = (typeof providers)[number];
 const weights = { correctness: 30, coverage: 25, traceability: 20, relationships: 15, depth: 10 } as const;
 type Dimension = keyof typeof weights;
@@ -202,9 +202,9 @@ export function compareNotebookProviders(input: unknown) {
             p95_latency_ms: percentile95(rows.map((item) => item.latency_ms)),
         };
     });
-    const browser = metrics.find((item) => item.provider === 'browser');
+    const cli = metrics.find((item) => item.provider === 'cli');
     const manual = metrics.find((item) => item.provider === 'web-manual');
-    const browserQuality = browser?.quality_0_to_100;
+    const cliQuality = cli?.quality_0_to_100;
     const manualQuality = manual?.quality_0_to_100;
     return {
         planned_per_provider: cases.size * input.repetitions,
@@ -215,12 +215,12 @@ export function compareNotebookProviders(input: unknown) {
         // A candidate only; humans must additionally validate extraction and real account behavior.
         meets_proposed_quality_gate:
             comparable &&
-            browser !== undefined &&
-            typeof browserQuality === 'number' &&
+            cli !== undefined &&
+            typeof cliQuality === 'number' &&
             typeof manualQuality === 'number' &&
-            browser.integrity_failures === 0 &&
-            browser.diagram_failures === 0 &&
-            browserQuality >= manualQuality - 5,
+            cli.integrity_failures === 0 &&
+            cli.diagram_failures === 0 &&
+            cliQuality >= manualQuality - 5,
     };
 }
 

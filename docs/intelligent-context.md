@@ -2,7 +2,7 @@
 
 ## Preparação e reversão
 
-Use um segundo notebook comum, vazio, sob a conta autorizada. O operador obtém os UUIDs e confere a conta da CLI e o perfil do navegador. A pipeline não cria notebooks. Preserve IDs já autorizados ao preencher a lista.
+Use um segundo notebook comum, vazio, sob a conta autorizada. O operador obtém os UUIDs e confere a conta da CLI. A pipeline não cria notebooks. Preserve IDs já autorizados ao preencher a lista.
 
 ```dotenv
 NOTEBOOK_ID=<UUID_BASELINE>
@@ -53,7 +53,7 @@ A política considera um salto nos dois sentidos, até oito projetos. Erros visu
 - Em falta de capacidade, confira o limite incluindo a geração anterior e as novas partes antes de republicar. Não remova fontes para contornar uma pendência.
 - Uma reserva incerta exige recuperação da mesma referência. A decisão humana G11 continua obrigatória.
 
-Veja o [protocolo comparativo A/B/C/E](../eval/context/README.md). A homologação do Gemini real, do navegador e do host do agente cabe ao operador.
+Veja o [protocolo comparativo A/B/C/E](../eval/context/README.md). A homologação do Gemini real e do host do agente cabe ao operador.
 
 ## Contexto do provedor local
 

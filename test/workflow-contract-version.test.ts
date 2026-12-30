@@ -8,6 +8,8 @@ import { reviewedUpgrade } from '../tools/workflow-upgrades.ts';
 
 test('migration policy fails closed on a different target, missing or malformed release manifest', (t) => {
     const current = workflowContractHash();
+    assert.equal(reviewedUpgrade('1b70e48a529aebb4490049d25644372c1be64e8aae04e3da246e9cc325452079', current), true);
+    assert.equal(reviewedUpgrade('454f409c5eb9191be65d954e44082f6e89116a9bf91c37ecbf9fa94de368f913', current), true);
     assert.equal(reviewedUpgrade('e5bd6fd4deed219a9dd42116e7d3b8b025d9c5fc938950724ba5593bdc156309', current), true);
     assert.equal(reviewedUpgrade('2400780a35d1b0cabcabace748f5ebb2f77edcf9fb3f61d9bbfb5256d091ff5b', current), true);
     assert.equal(reviewedUpgrade('394f9259c8664a261c31746b285c3191211028647f03235c811c9be8c587c228', current), true);
@@ -58,17 +60,15 @@ for (const [file, before, after] of [
     ['src/application/local/retrieval.ts', 'LOCAL_READ_BUDGET', 'WEAK_BUDGET'],
     ['tools/local-contract.ts', 'CONSULT_LOCAL_ALLOWED_SCOPES', 'UNTRUSTED_OVERRIDE'],
     ['tools/evidence-jira.ts', '{1,48}', '{0,48}'],
-    ['tools/consultation-browser-adapter.ts', 'verifyBrowserInstallation(root)', 'skipVerification(root)'],
-    ['tools/consultation-browser-package.json', '"ui.js"', '"unknown.js"'],
-    ['tools/consultation-browser-worker.ts', 'canClearNotebookHistory(', 'alwaysAllow('],
-    ['tools/consultation-browser-settings.ts', "history: 'continue' as const", "history: 'fresh' as const"],
-    ['tools/consultation-mcp.ts', 'webSearch: false', 'webSearch: true'],
+    ['tools/consultation-client.ts', "'--source-ids'", "'--all'"],
+    ['tools/consultation-client.ts', "'--new-conversation'", "'--continue'"],
+    ['tools/consult-notebook.ts', 'hasSourceOwner(manual.directory,', 'skipCheck(manual.directory,'],
     ['tools/consultation-catalog.ts', '!policy.allowedNotebookIds.includes(id)', 'false'],
     ['tools/consultation-paths.ts', 'preparedIdPattern.test(id)', 'true'],
     ['tools/consultation-arguments.ts', "values['retry-not-sent'] === true", 'false'],
     ['tools/consultation-output.ts', 'CONSULTATION_MAX_RESULT_BYTES = 32', 'CONSULTATION_MAX_RESULT_BYTES = 16'],
 ] as const) {
-    test('a changed guard in ' + file + ' invalidates live and resumed workflows', async (t) => {
+    test('a changed guard in ' + file + ' invalidates live and resumed workflows ' + before, async (t) => {
         const original = workflowContractHash();
         const target = path.join(projectRoot, file);
         const read = fs.readFileSync;
@@ -83,7 +83,7 @@ for (const [file, before, after] of [
         });
         assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_CHANGED/);
         const url = new URL('../tools/workflow-contract-version.ts', import.meta.url);
-        url.searchParams.set('changed', file);
+        url.searchParams.set('changed', file + ':' + before);
         const restarted = (await import(url.href)) as { workflowContractHash(): string };
         assert.notEqual(restarted.workflowContractHash(), original);
         assert.equal(reviewedUpgrade(original, restarted.workflowContractHash()), false);

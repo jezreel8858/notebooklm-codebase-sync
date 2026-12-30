@@ -6,6 +6,7 @@ import type { ResolvedTask } from '../src/domain/config.ts';
 import { relativePath, repoIdentity } from '../src/domain/paths.ts';
 import { hashIdentity, sha256 } from '../src/shared/identity.ts';
 import { isRecord } from '../src/shared/validation.ts';
+import { sourceBytes, sourceEncoding } from '../src/infrastructure/filesystem/source-encoding.ts';
 import { commandEnvironment, commandInvocation } from '../src/infrastructure/runtime/runtime.ts';
 import { readPipelineState } from '../src/infrastructure/persistence/state-repository.ts';
 
@@ -405,6 +406,7 @@ export function verifyEvidence(
     const review = pins?.get(repo.task.stateKey);
     if (pins && !review) return failure(check, 'UNAVAILABLE', 'REVIEW_MANIFEST_UNVERIFIED');
     let expectedDigest: string | undefined;
+    let encoding: unknown = repo.task.sourceEncoding;
     if (review) {
         if (privatePath(check.path) || !Array.isArray(review.inventory))
             return failure(check, 'UNAVAILABLE', 'FILE_NOT_VERIFIED_IN_MANIFEST');
@@ -418,6 +420,7 @@ export function verifyEvidence(
         )
             return failure(check, 'UNAVAILABLE', 'FILE_NOT_VERIFIED_IN_MANIFEST');
         expectedDigest = entry.raw_sha256;
+        encoding = entry.encoding ?? 'utf-8';
         if (
             review.snapshot_type === 'git'
                 ? basis !== 'git' ||
@@ -486,6 +489,7 @@ export function verifyEvidence(
         bytes = workingBytes(repo, check.path);
         if (!bytes) return failure(check, 'UNAVAILABLE', 'LOCAL_FILE_NOT_AVAILABLE');
         if (sha256(bytes) !== entry.raw_sha256) return failure(check, 'MISMATCH', 'LOCAL_FILE_DIGEST_CHANGED');
+        encoding = entry.encoding ?? 'utf-8';
         verifiedSnapshot = check.snapshotId ?? null;
         worktreeMatches = true;
     }
@@ -494,7 +498,10 @@ export function verifyEvidence(
         return failure(check, 'MISMATCH', 'REVIEW_REVISION_CHANGED');
     let lines: string[];
     try {
-        lines = physicalLines(bytes);
+        // A pinned manifest describes the original bytes, even if configuration has changed.
+        const source = sourceBytes(bytes, sourceEncoding(encoding));
+        if (!source) return failure(check, 'UNAVAILABLE', 'SOURCE_ENCODING_NOT_SUPPORTED');
+        lines = physicalLines(source.utf8);
     } catch {
         return failure(check, 'UNAVAILABLE', 'SOURCE_ENCODING_NOT_SUPPORTED');
     }

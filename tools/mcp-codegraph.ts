@@ -43,7 +43,7 @@ interface Project {
     dbPath: string;
 }
 
-async function buildIndex(
+export async function buildIndex(
     project: Project,
     root: string,
     git: string,
@@ -68,7 +68,7 @@ async function buildIndex(
             clone,
             selected,
             (entry, bytes) => {
-                const rows = sourceRows(bytes);
+                const rows = sourceRows(bytes, pin, entry.path);
                 if (!rows?.length) return;
                 const target = { repository: pin.source, commit: pin.commit, path: entry.path };
                 // Keep physical line numbers even when a mask removes a declaration.

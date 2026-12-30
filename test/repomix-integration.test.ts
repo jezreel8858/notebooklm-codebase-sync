@@ -45,13 +45,16 @@ test('real Repomix preserves target ignores under an ignored host directory', as
         'src/nested/repomix.ts': 'excludedByRepomixignore',
         'src/nested/dot.ts': 'excludedByDotIgnore',
         'src/custom.ts': 'excludedByCustomPattern',
+        'src/Ação.ts': 'excludedByUtf8Gitignore',
+        'src/nested/Café.ts': 'excludedByUtf8Repomixignore',
+        'src/nested/Serviço.ts': 'excludedByUtf8DotIgnore',
     };
     const keep = '\n\nexport const keep = true;\n';
     const files = {
-        '.gitignore': '/src/gitignored.ts\n',
+        '.gitignore': '/src/gitignored.ts\n/src/Ação.ts\n',
         'src/nested/.gitignore': 'gitignored.ts\n',
-        'src/nested/.repomixignore': 'repomix.ts\n',
-        'src/nested/.ignore': 'dot.ts\n',
+        'src/nested/.repomixignore': 'repomix.ts\nCafé.ts\n',
+        'src/nested/.ignore': 'dot.ts\nServiço.ts\n',
         'src/keep.ts': keep,
         ...Object.fromEntries(
             Object.entries(ignored).map(([name, symbol]) => [name, `export const ${symbol} = true;\n`]),
@@ -160,6 +163,7 @@ test('real Repomix preserves target ignores under an ignored host directory', as
         const localCopy = path.join(host, 'repos', task.localDirName);
         const localKeep = '\n\nexport const keep = false;\n';
         fs.writeFileSync(path.join(localCopy, 'src', 'keep.ts'), localKeep);
+        config.defaults = { ...config.defaults, sourceEncoding: 'ISO-8859-1' };
         config.runtime = { binaries: { git: path.join(directory, 'missing-git') } };
         writeConfig();
         assert.match(pipeline('--skip-git'), /LOCAL_OK/);

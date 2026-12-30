@@ -230,6 +230,7 @@ export function analyzeNativeEvidence(evidence: string) {
         conflicting,
         unavailable,
         capture,
+        nlmSelection: isRecord(value.nlm_selection) ? value.nlm_selection : null,
     } as const;
 }
 

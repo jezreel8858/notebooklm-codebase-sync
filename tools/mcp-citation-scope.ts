@@ -41,7 +41,15 @@ const scopeSchema = z.strictObject({
         .max(100),
 });
 export type ReviewScope = z.infer<typeof scopeSchema>;
-export type RepositoryPin = { source: string; identity: string; clone: string; commit: string; tree: string };
+type PinnedFile = { encoding: string | undefined; raw_sha256: string; line_count: number };
+export type RepositoryPin = {
+    source: string;
+    identity: string;
+    clone: string;
+    commit: string;
+    tree: string;
+    sources?: ReadonlyMap<string, PinnedFile>;
+};
 
 // Only the operator can bind a frozen batch. The answer and the request cannot
 // supply directories, generation IDs or instructions for selecting a checkout.
@@ -94,7 +102,15 @@ export function citationIndex(scope: ReviewScope) {
                 m.tree &&
                 hashIdentity(['git-tree', m.tree]) === m.snapshot_id,
         );
-        repositories.push({ source: p.source, identity: p.identity, clone: p.clone, commit: m.commit, tree: m.tree });
+        const sources = new Map<string, PinnedFile>();
+        repositories.push({
+            source: p.source,
+            identity: p.identity,
+            clone: p.clone,
+            commit: m.commit,
+            tree: m.tree,
+            sources,
+        });
         const index = blockIndex(p.territory, m);
         const bytes = new Map<string, Buffer>();
         for (const a of m.artifacts) {
@@ -127,15 +143,20 @@ export function citationIndex(scope: ReviewScope) {
             if (a.category === 'code') bytes.set(a.artifactKey, body);
             parts++;
         }
-        const inventory = new Map(m.inventory.map((f) => [f.path, f.line_count]));
+        const inventory = new Map(m.inventory.map((f) => [f.path, f]));
+        ensure(inventory.size === m.inventory.length);
         const selected = new Map<string, CitationFile>();
         for (const b of index.finish().blocks) {
             if ((b.kind !== 'configuration' && b.kind !== 'code') || b.original_line !== undefined) continue;
+            const file = inventory.get(b.path);
+            ensure(file?.inclusion === 'included');
+            const { encoding, raw_sha256, line_count } = file;
+            if (raw_sha256 && line_count !== undefined) sources.set(b.path, { encoding, raw_sha256, line_count });
             const entry = selected.get(b.path) ?? {
                 repository: m.source,
                 commit: m.commit,
                 path: b.path,
-                lineCount: inventory.get(b.path) ?? 0,
+                lineCount: line_count ?? 0,
                 lines: new Map<number, string>(),
                 symbols: new Set<string>(),
             };

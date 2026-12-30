@@ -86,6 +86,8 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     gitShallowClone?: ConfigurableBoolean;
     includeBranchInSourceName?: ConfigurableBoolean;
     sourcePrefix?: string;
+    /** Detecção por arquivo (auto) ou nome da codificação dos arquivos sem BOM. */
+    sourceEncoding?: ConfigurableString;
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;
     uploadRetryDelayMs?: ConfigurableNumber;

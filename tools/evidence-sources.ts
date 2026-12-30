@@ -278,12 +278,7 @@ export function sourceSession(binding: SourceBinding, env: NodeJS.ProcessEnv, cl
         consult: (pack: EvidencePack, run: (temporary: string[]) => Promise<ConsultationResult>) =>
             locked(async () => {
                 const j = load();
-                check(
-                    pack.manifest.root === activeRoot &&
-                        j.phase === 'ready' &&
-                        (env.CONSULT_BROWSER_HISTORY ?? 'fresh') === 'fresh',
-                    'Sessão exige fontes prontas e conversa fresh.',
-                );
+                check(pack.manifest.root === activeRoot && j.phase === 'ready', 'Sessão exige fontes prontas.');
                 await verify(j, pack);
                 const result = await run(j.created.map((c) => c.id));
                 // Release sources only after the answer is durable. Unknown effects require operator recovery.

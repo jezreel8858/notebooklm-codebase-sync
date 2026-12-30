@@ -22,7 +22,8 @@ import {
     composeEvidence,
     reportEvidence,
 } from '../tools/evidence-pack.ts';
-import { runConsultationOnce } from '../tools/consultation-journal.ts';
+import { runConsultationOnce, readReservedConsultation } from '../tools/consultation-journal.ts';
+import { nlmQuery, preparedNlm } from '../tools/consultation-client.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
 import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { collectJira, imageRecoveryStatus, jiraConfigured } from '../tools/evidence-jira.ts';
@@ -253,17 +254,8 @@ test('accepted omission of the only image keeps the textual Jira case, selection
             return { ...answer, answer: 'Hipótese baseada apenas no relato.' };
         };
         const api = remote();
-        const opts = { ...options, evidenceRemote: api.api, evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' } };
-        const result = await runPreparedConsultation(
-            base,
-            ref,
-            root,
-            (_, settings) => {
-                assert.equal(settings.history, 'fresh');
-                return submit();
-            },
-            opts,
-        );
+        const opts = { ...options, evidenceRemote: api.api };
+        const result = await runPreparedConsultation(base, ref, root, submit, opts);
         assert.equal(result.review?.status, 'AWAITING_USER_DECISION');
         assert.equal(result.review?.issue_key, 'DEMO-1');
         const replay = await runPreparedConsultation(base, ref, root, submit, { ...opts, recoverOnly: true });
@@ -546,7 +538,6 @@ test('mismatched host, altered asset and missing report block before reservation
     await assert.rejects(
         runPreparedConsultation(base, ref, root, async () => answer, {
             targetPolicy: options.targetPolicy,
-            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
         }),
         { code: 'PREPARATION_REPORT_REQUIRED' },
     );
@@ -566,15 +557,14 @@ test('large pack is verified, sent once and cleaned after durable result, includ
             base,
             ref,
             root,
-            async (request, settings) => {
-                assert.equal(settings.history, 'fresh');
+            async (request) => {
                 assert(request.question.includes(ref.request_id) && request.question.length < 3500);
                 assert.deepEqual(request.sourcePlan?.selected, ['original', 'id0', 'id1']);
                 assert.deepEqual(request.sourcePlan?.temporary, ['id0', 'id1']);
                 assert.equal(all.length, 3);
                 return answer;
             },
-            { ...options, evidenceRemote: api, evidenceEnv: { ...env, CONSULT_BROWSER_HISTORY: 'continue' } },
+            { ...options, evidenceRemote: api, evidenceEnv: env },
         );
     await assert.rejects(run());
     const retired = { ...pack, manifest: { ...pack.manifest, root: 'lt-root' } };
@@ -591,6 +581,28 @@ test('large pack is verified, sent once and cleaned after durable result, includ
     all.push({ id: 'other', title: 'outro', status: 2 });
     await assert.rejects(run());
     all.pop();
+    // Only the two mandatory temporary IDs push this command past the Windows limit.
+    const refused = await runPreparedConsultation(base, ref, root, async () => assert.fail('oversized query'), {
+        ...options,
+        evidenceRemote: api,
+        evidenceEnv: env,
+        preflight: async (request) => {
+            const original = {
+                ...request,
+                sourcePlan: { available: ['original'], selected: ['original'], temporary: [] },
+            };
+            const command = (size: number) => ({ executable: 'nlm.exe', args: ['x'.repeat(size)], prepared: true });
+            let size = 32767;
+            while (size > 28000 && !nlmQuery(original, command(size), 'win32').args) size -= 4;
+            assert(nlmQuery(original, command(size), 'win32').args);
+            assert.deepEqual(request.sourcePlan?.selected, ['original', 'id0', 'id1']);
+            return preparedNlm(async () => command(size), 'win32')(request);
+        },
+    });
+    assert('code' in refused.result && refused.result.code === 'NLM_ARGUMENTS');
+    assert.equal(readReservedConsultation(base, ref.request_id, ref.sha256), null);
+    assert.equal(all.length, 3);
+    assert.equal(removed.length, 0);
     const result = await run();
     assert.equal(result.result.status, 'OK');
     assert.deepEqual(removed, ['id0', 'id1']);
