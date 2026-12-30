@@ -158,7 +158,7 @@ Confira a entrada e o retorno da etapa conforme o contrato indicado no catálogo
 
 ### Consulta
 
-- Legado NotebookLM. Despache o envelope com id, from (agent-root), to (executor da etapa), task e payload. Salvo a retomada retry_not_sent prevista em continuity.md, no payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação; BROWSER_AUTH_REQUIRED orienta o operador a autenticar a conta no perfil do Chrome.
+- Legado NotebookLM. Despache o envelope com id, from (agent-root), to (executor da etapa), task e payload. Salvo a retomada retry_not_sent prevista em continuity.md, no payload encaminhe somente prepared_ref original, completa e correlacionada (request_id, sha256, source_receipt_id) do READY aceito da etapa imediatamente anterior, segundo [contrato de prompt](../../prompt-engineering-patterns/references/prompt-contract.md). O helper valida a referência/destino, submete a question persistida e projeta metadados ao consultor, que não abre o artefato; não repasse question, reconstitua JSON ou procure pedidos. Separe transporte de sustentação. Se a CLI indicar falha de autenticação, oriente o operador a conferir o perfil do nlm.
   Exemplo estrutural fictício (substitua pelos IDs e hash observados; não execute os valores do exemplo):
 
   ```yaml

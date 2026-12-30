@@ -32,6 +32,35 @@ function writeSource(directory: string, name: string, source: string): string {
     return file;
 }
 
+test('sourceEncoding validates the codec and inherits repository, group and default settings', async (t) => {
+    const directory = configurationDirectory(t);
+    const settings = {
+        ...config(),
+        defaults: { ...config().defaults, sourceEncoding: 'ISO-8859-1' },
+        groups: [
+            { id: 'legacy', repos: ['https://example.invalid/legacy.git'] },
+            {
+                id: 'mixed',
+                sourceEncoding: 'windows-1252',
+                repos: [
+                    'https://example.invalid/group.git',
+                    { url: 'https://example.invalid/override.git', sourceEncoding: 'auto' },
+                ],
+            },
+        ],
+    };
+    const file = writeSource(directory, 'encodings.json', JSON.stringify(settings));
+    const { tasks } = await loadPipelineConfig(file);
+    assert.deepEqual(
+        tasks.map((task) => task.sourceEncoding),
+        ['iso-8859-1', 'windows-1252', 'auto'],
+    );
+    for (const sourceEncoding of ['invalid-codec', 'hex', 'base64', '', 42]) {
+        fs.writeFileSync(file, JSON.stringify({ ...settings, defaults: { ...settings.defaults, sourceEncoding } }));
+        await assert.rejects(loadPipelineConfig(file), /sourceEncoding/);
+    }
+});
+
 test('configuration formats preserve the same resolved task under an ESM package', async (t) => {
     const directory = configurationDirectory(t);
     const expected = config();

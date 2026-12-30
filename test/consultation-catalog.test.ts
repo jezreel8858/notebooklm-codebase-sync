@@ -15,7 +15,7 @@ import {
     checkInventory,
     loadCatalog,
 } from '../tools/consultation-selection.ts';
-import { parseRequest, normalizeReply } from '../tools/consultation-client.ts';
+import { parseRequest } from '../tools/consultation-client.ts';
 import { consultationTargetPolicy, PreparationError } from '../tools/consultation-preparation.ts';
 
 const id = '11111111-2222-3333-4444-555555555555';
@@ -95,7 +95,7 @@ test('preflight checks the authorized source inventory once and never runs durin
     const list = await cmd('list-notebooks');
     assert('catalog_sha256' in list);
     let inspected = 0;
-    const check = { history_policy: 'fresh', fresh_chat: 'empty', query_submitted: false };
+    const check = { provider: 'nlm', source_count: rows.length, query_submitted: false };
     const withCheck = {
         ...options,
         preflight: async (target: string, ids: string[]) => {
@@ -124,15 +124,9 @@ test('preflight checks the authorized source inventory once and never runs durin
     assert(!('preflight' in page));
     assert.equal(inspected, 1);
     assert.equal(calls.length, 2);
-    await assert.rejects(
-        catalogCommand('list-sources', args, {
-            ...options,
-            preflight: async () => {
-                throw new PreparationError('BROWSER_FRESH_CHAT', 'Verifique a conversa.');
-            },
-        }),
-        { code: 'BROWSER_FRESH_CHAT' },
-    );
+    const normal = await catalogCommand('list-sources', args, options);
+    assert('preflight' in normal);
+    assert.deepEqual(normal.preflight, check);
     const plain = await catalogCommand('list-sources', args.slice(0, 2), withCheck);
     assert('catalog_sha256' in plain && plain.catalog_sha256 === sources.catalog_sha256);
     assert.equal(inspected, 1);
@@ -153,7 +147,7 @@ function contextInventory(directory: string, item: object = { required: false, o
     return ['--build', request, 'agent-root'];
 }
 
-test('prepare-context combines the text-only receipt and the first project page with one browser check', async (t) => {
+test('prepare-context combines the text-only receipt and the first project page with one nlm check', async (t) => {
     const { options, directory, calls, cmd } = setup(t);
     const args = contextInventory(directory);
     let checks = 0;
@@ -216,12 +210,12 @@ test('prepare-context preserves completed receipts and reports the failed stage 
     const result = await prepareContext(args, {
         ...options,
         preflight: async () => {
-            throw new PreparationError('BROWSER_SOURCES', 'Verifique as fontes.');
+            throw new PreparationError('NLM_SOURCES', 'Verifique as fontes.');
         },
     });
     assert(result.evidence && result.notebooks && result.status === 'BLOQUEADO');
     assert.equal(result.stage, 'list-sources');
-    assert.equal(result.code, 'BROWSER_SOURCES');
+    assert.equal(result.code, 'NLM_SOURCES');
     assert.equal(result.diagnostic.submission, 'not_sent');
     assert.equal(result.sources, undefined);
     loadPack(directory, result.evidence.request_id, 'agent-root', result.evidence.sha256);
@@ -294,7 +288,7 @@ test('resume restores the original draft after a timeout, then skips all reads f
     assert(!fs.existsSync(path.join(directory, request_id + '.draft.json')));
 });
 
-test('resume rejects mismatches, damaged evidence and prior state before catalog or browser access', async (t) => {
+test('resume rejects mismatches, damaged evidence and prior state before catalog or nlm access', async (t) => {
     const { options, directory, calls } = setup(t);
     const { evidence } = await prepareContext(contextInventory(directory, { description: 'Dado privado' }), options);
     assert(evidence);
@@ -541,7 +535,7 @@ test('pagination keeps indices, binds all pages to one hash and rejects changed 
     assert.throws(() => loadCatalog(directory, hash));
 });
 
-test('worker validates subset and mandatory temporary sources before touching the browser', () => {
+test('client validates subset and mandatory temporary sources before calling nlm', () => {
     const request = { notebookId: id, question: 'q' };
     const sourcePlan = { available: ['a', 'b', 'c'], selected: ['a', 'c'], temporary: ['c'] };
     assert.deepEqual(parseRequest({ ...request, sourcePlan }).sourcePlan, sourcePlan);
@@ -713,9 +707,6 @@ test('no eligible notebooks avoids the provider and a failed source list never e
         }),
         (error: Error) => !error.message.includes('private-value') && error.message.includes('Catálogo'),
     );
-    const result = normalizeReply({ status: 'error', category: 'browser_sources', check_sources: true }, id, identity);
-    assert('code' in result && result.code === 'BROWSER_SOURCES');
-    assert.match(result.message, /manualmente/);
 });
 
 test('intelligent context never falls back to a visible baseline when experimental notebook is unavailable', async (t) => {

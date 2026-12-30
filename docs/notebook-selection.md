@@ -15,16 +15,16 @@ No [modo inteligente](intelligent-context.md), o lote comum identifica o noteboo
 - Para continuar, peça “Aprofunde a hipótese A03”. Para ampliar, peça “Inclua também o domínio comum e reavalie A03”. A [pergunta complementar](agent-orchestration.md#perguntas-complementares) mantém o notebook, a revisão e o escopo. Uma mudança de fontes pede nova decisão. Para trocar de notebook, inicie outra investigação. A seleção não vira uma preferência global do chat.
 - Com [anexos](investigation-evidence.md), o modo inline usa o catálogo comum. O modo sources exige destino dedicado, pacote e aprovação separada do operador. As fontes temporárias verificadas entram obrigatoriamente, além das permanentes escolhidas, e seguem a limpeza do pacote. Após limpeza confirmada, uma pergunta complementar pode manter só as fontes permanentes escolhidas no mesmo notebook. O helper revalida a sessão e o inventário antes de reservar. A rodada seguinte não reutiliza seus uploads.
 
-Em uma seleção parcial, “Selecionar tudo” pode ficar vazio ou com um traço. O helper confere os IDs de todas as fontes, os IDs marcados e os contadores disponíveis, inclusive antes do clique de envio. Se houver divergência, a mensagem de `BROWSER_SOURCES` indica qual verificação falhou. Preserve a referência original para a recuperação.
+Na seleção parcial, o helper envia somente os IDs vinculados à preparação e os IDs temporários obrigatórios. A consulta usa `--new-conversation` e preserva o histórico anterior.
 
 ## Configuração pelo operador
 
-1. Autentique a CLI `nlm` do projeto e o [perfil do Chrome](notebooklm-web-parity.md#instalação-para-consultas) com acesso ao mesmo notebook. O helper fixa `fresh` na consulta preparada, independentemente de `CONSULT_BROWSER_HISTORY` no ambiente do operador.
+1. Autentique o perfil autorizado com `npm run nlm:login`.
 2. Mantenha `NOTEBOOK_ID` e, para outros destinos, configure `CONSULT_ALLOWED_NOTEBOOK_IDS` com UUIDs separados por vírgulas. Para montar a linha completa em terminal interativo privado, use `npm run --silent consult -- suggest-notebook-policy`. Confirme a listagem da conta e escolha os números dos destinos adicionais. Revise e aplique a linha no ambiente local. O comando não edita arquivos. Uma vez autorizados, os destinos podem ser alternados pelo chat. Permissões da pipeline de publicação não concedem acesso consultivo.
 3. Para destinos de investigação dedicados, configure também `EVIDENCE_ISOLATED_NOTEBOOK_IDS`. O padrão não pode ser dedicado. Mantenha os títulos adequados para exposição ao chat. A lista do agente só contém destinos permitidos presentes na conta da CLI. O agente não lê nem modifica a configuração.
 4. Opcionalmente use `CONSULT_NOTEBOOK_DESCRIPTIONS` como objeto JSON de UUID em minúsculas para descrição local. Sem descrição, o catálogo mostra uma prévia de IA se o operador tiver solicitado `npm run --silent consult -- describe-notebook <uuid>`. Essa operação chama o provedor e armazena até 280 caracteres sanitizados para uso nas próximas listagens. Renove explicitamente a prévia quando o conteúdo mudar. Na ausência das duas, ficam título e contagem.
 5. A pipeline pode dividir um projeto em várias partes. O agrupamento compara IDs, títulos e publicação confirmada no arquivo `.pipeline-state.json` da raiz. Se necessário, indique o caminho do arquivo de estado em `CONSULT_STATE_FILE`. Sem vínculo verificável, cada fonte vira uma opção avulsa. Listagens incompletas ou fontes ainda em processamento exigem conferência.
-6. Antes de homologar um ambiente, execute `node tools/consultation-browser-worker.ts check <uuid>` em um notebook autorizado de teste. Confira `source_identity.matched` e os demais indicadores do navegador. O diagnóstico não marca fontes nem envia perguntas.
+6. Confira a lista autorizada com `npm run --silent consult -- list-notebooks`.
 
 Não publique configurações, títulos reais, catálogos ou respostas em issues e PRs. Proteja `.pipeline-runtime/consultations/`. Os catálogos locais contêm metadados sanitizados. As preparações publicadas incluem sua própria cópia dos grupos para conferência offline. Para cada ID com publicação confirmada, o catálogo sela a associação à tarefa, geração e snapshot. Só a [implementação vinculada](implementation.md) exige esse vínculo adicional, sem autorizar escrita pela seleção.
 
@@ -36,7 +36,7 @@ Cada listagem de notebooks ou fontes, inclusive em `prepare-context`, admite at�
 
 Em `CATALOG_TIMEOUT`, `origem=processo` indica que o helper atingiu o prazo do último processo. `origem=cli` indica que a própria CLI informou um timeout. `origem=total` indica que o orçamento da listagem se esgotou ou não comportava a espera para tentar de novo. `decorrido_ms` mede a operação até o erro e `limite_ms` é o prazo dado ao último processo. Preserve código, etapa, origem, tentativas e tempos sem compartilhar saída bruta, títulos ou dados da conta.
 
-Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` compara os IDs dessa mesma listagem com os do perfil do Chrome antes de apresentar as opções. Se faltarem linhas, o diagnóstico expande temporariamente grupos de fontes reconhecidos e depois restaura a visualização. Fecha o navegador sem alterar fontes, conversa ou rascunhos. A listagem simples e a paginação local dispensam o navegador. O helper de consulta reconfere o inventário e exige conversa vazia antes do envio.
+Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` valida o inventário retornado pelo `nlm` e informa a quantidade de fontes sem enviar uma pergunta. A paginação é local. O helper reconfere os IDs e títulos antes da reserva.
 
 | Código | Ação do operador |
 |---|---|
@@ -48,11 +48,6 @@ Ao preparar uma pergunta, `list-sources <hash-notebooks> <uuid> --preflight` com
 | `CATALOG_RATE_LIMIT` ou `CATALOG_SERVICE` | Aguarde a normalização do serviço. |
 | `CATALOG_UNAVAILABLE` | Confira os metadados e as permissões dos arquivos do catálogo. |
 | `CATALOG_CANCELLED` | Retome somente a pedido do desenvolvedor. |
-| `INVALID_BROWSER_MODE` | Ajuste `CONSULT_BROWSER_HEADLESS` para `true` ou `false` no ambiente do operador. |
-| `BROWSER_FRESH_CHAT` | Confira o perfil e a [limpeza automática](notebooklm-web-parity.md#limpeza-automática-do-chat). Se precisar, abra uma conversa vazia manualmente e valide com `check <uuid>`. Retome o mesmo fluxo. |
-| `BROWSER_HISTORY_PROTECTED` | Preserve o histórico e reconcilie a consulta anterior antes da retomada. |
-| `BROWSER_SOURCES` | Preserve as contagens e o motivo do [diagnóstico de identidade](notebooklm-web-parity.md#browser_sources-durante-a-homologação). Confira o painel, o perfil ou o layout conforme o motivo. |
-| Demais `BROWSER_*` | Confira o [diagnóstico do navegador](notebooklm-web-parity.md#diagnóstico-e-limites) no perfil dedicado. |
 | `CATALOG_UNKNOWN` | Preserve o código de saída. Confira a instalação com `npm run doctor`. A causa continua indeterminada. |
 
 Após falha antes do draft com `submission: not_sent`, retome na mesma conversa a partir da primeira etapa pendente. Preserve a decisão sobre os anexos e o recibo do build. O campo `evidence.draft_path` acompanha o pacote mesmo quando a listagem falha.
@@ -73,7 +68,7 @@ Na raiz do workspace, o prompt-engineer usa `node tools/consult-notebook.ts` seg
 | `prepare-context --resume <id> agent-root <sha256-do-build> [--list-notebooks]` | Recupera a alocação pré-draft localmente. A opção de listagem retoma o lote somente textual. |
 | `list-notebooks` | Primeira página de destinos comuns com hash |
 | `list-notebooks --isolated` | Destinos dedicados |
-| `list-sources <hash-dos-notebooks> <uuid> [--preflight]` | Novo hash, total de fontes e grupos numerados. A opção verifica o navegador para a consulta preparada. |
+| `list-sources <hash-dos-notebooks> <uuid> [--preflight]` | Novo hash, total de fontes e grupos numerados. A opção inclui o diagnóstico do inventário da CLI. |
 | `catalog-page <hash> <offset> [filtro]` | Página local de até 12 itens, busca por trecho de título |
 | `catalog-page <hash> <offset> [filtro] --projects` | Atalhos por título e grupos originais do catálogo de fontes |
 
@@ -85,8 +80,6 @@ Cada atualização explícita gera uma nova leitura. O filtro de um termo admite
 
 ## Verificação e limites
 
-O helper vincula os grupos e o UUID à preparação. Antes da reserva confere o inventário de IDs e títulos. Uma troca, remoção ou inclusão exige escolha atualizada. Antes de enviar, o navegador verifica a seleção exata, inclusive as temporárias. A recuperação lê o resultado original, sem consultar o catálogo remoto. Preparações históricas sem seleção mantêm as regras anteriores.
+O helper vincula os grupos e o UUID à preparação. Uma mudança no inventário exige escolha atualizada. O relatório confere a lista de IDs passada ao `nlm` contra o hash da seleção e a quantidade de fontes temporárias. Uma citação fora do conjunto limita o resultado. As citações indicam o que a resposta apontou. A seleção por si só não comprova uso efetivo de cada fonte pelo serviço.
 
-A confirmação por IDs depende do DOM autenticado e precisa de [homologação no ambiente de uso](notebooklm-web-parity.md#browser_sources-durante-a-homologação). O helper preserva a resposta mesmo se a restauração da interface não puder ser confirmada. Em `CHECK_REQUIRED`, confira o perfil dedicado antes da próxima operação. O hash comprova integridade e vínculo. A observação de quem respondeu à pergunta depende do host.
-
-O Markdown registra a seleção e os tempos de preparação do navegador e de envio até a captura. Eles excluem a escolha humana, a listagem na CLI, a inicialização do Chrome e a restauração. Para avaliar desempenho, compare a mesma pergunta com todas as fontes e com recortes menores, usando conteúdo e histórico equivalentes. Registre separadamente o tempo total percebido, a correção das citações, as dependências omitidas e a causa raiz verificada no código. A seleção, por si só, não mede qualidade nem garante menor latência.
+A recuperação lê o resultado original sem consultar o catálogo remoto. Preparações históricas sem seleção mantêm as regras anteriores.

@@ -96,7 +96,14 @@ function loadRevision(filename: string, revision: Revision): Corpus {
         }
         const file = relativePath(entry.path);
         const root = revision === 'b' && fs.existsSync(path.join(overlay, file)) ? overlay : baseline;
-        files.set(file, decodeFile({ root }, { path: file, raw_sha256: entry.raw_sha256, reason: null }).lines);
+        files.set(
+            file,
+            decodeFile(
+                { root },
+                { path: file, raw_sha256: entry.raw_sha256, reason: null },
+                typeof entry.encoding === 'string' ? entry.encoding : undefined,
+            ).lines,
+        );
     }
     for (const { citations } of cases.filter((item) => item.revision === revision)) {
         for (const { path: file, last } of citations) {

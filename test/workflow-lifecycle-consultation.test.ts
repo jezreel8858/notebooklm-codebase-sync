@@ -863,10 +863,9 @@ test('MCP and real prepared helpers finish a reference-only consultation after c
         directory,
         ref,
         'agent-root',
-        async (prepared, settings) => {
+        async (prepared) => {
             calls++;
             assert.equal(prepared.question, question);
-            assert.equal(settings.history, 'fresh');
             assert.deepEqual(prepared.sourcePlan?.selected, ['test-source-1']);
             return answer;
         },
@@ -1107,7 +1106,7 @@ test('a blocked browser turn survives a failed recovery and release change, then
         receiptFromYaml(blockedConsultationReceipt(unchanged, binding(retry).handoff_id, 'RECOVER_CONSULTATION')),
         'RECOVER_ONLY',
     );
-    assert.match(String(object(object(blockedAgain.history).attention).next_step), /recover-turn/);
+    assert.match(String(object(object(blockedAgain.history).attention).next_step), /preserve a reserva/);
     withWorkflowDb(root, (db) =>
         db
             .prepare('UPDATE investigations SET contract_sha256=? WHERE id=?')

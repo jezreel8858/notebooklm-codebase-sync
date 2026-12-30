@@ -3,17 +3,24 @@ import path from 'node:path';
 import { sha256 } from '../../shared/identity.ts';
 import type { Snapshot, InventoryEntry } from '../../domain/snapshot.ts';
 import type { DecodedFile } from '../../domain/artifact.ts';
-const decoder = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true });
+import { sourceBytes } from './source-encoding.ts';
 
-export function decodeFile(snapshot: Pick<Snapshot, 'root'>, entry: InventoryEntry): DecodedFile {
+export function decodeFile(
+    snapshot: Pick<Snapshot, 'root' | 'projections'>,
+    entry: InventoryEntry,
+    originalEncoding?: string,
+): DecodedFile {
     const bytes = fs.readFileSync(path.join(snapshot.root, entry.path));
-    if (sha256(bytes) !== entry.raw_sha256) throw new Error(`Bytes do snapshot alterados: ${entry.path}`);
-    let decoded;
-    try {
-        decoded = decoder.decode(bytes);
-    } catch {
-        throw new Error(`Encoding não suportado (esperado UTF-8): ${entry.path}`);
+    const projection = snapshot.projections?.get(entry.path);
+    if (sha256(bytes) !== (projection?.utf8Sha256 ?? entry.raw_sha256)) {
+        throw new Error(`Bytes do snapshot alterados: ${entry.path}`);
     }
+    const source =
+        projection === undefined ? sourceBytes(bytes, originalEncoding) : projection && { ...projection, utf8: bytes };
+    if (!source) {
+        throw new Error(`Encoding não suportado ou conteúdo inválido: ${entry.path}. Confira sourceEncoding.`);
+    }
+    const decoded = source.utf8.toString('utf8');
     const bom = decoded.startsWith('\uFEFF');
     const text = bom ? decoded.slice(1) : decoded;
     const terminal_newline = text.endsWith('\n');
@@ -31,7 +38,7 @@ export function decodeFile(snapshot: Pick<Snapshot, 'root'>, entry: InventoryEnt
     }
     return {
         lines,
-        encoding: 'utf-8',
+        encoding: source.encoding,
         bom,
         newline: crlf && lf ? 'mixed' : crlf ? 'CRLF' : lf ? 'LF' : 'none',
         terminal_newline,

@@ -802,16 +802,7 @@ test('a correlated rejection before reservation permits only recovery, including
         observed: 'phase=preparation submission=not_sent\nFaltou --report',
     };
     assert.equal(assess({ result: rejected, diagnostic: details }), 'RECOVER_ONLY');
-    assert.equal(
-        assess({ result: rejected, diagnostic: { ...details, code: 'INVALID_BROWSER_MODE' } }),
-        'RECOVER_ONLY',
-    );
-    for (const code of [
-        'INVALID_PREPARATION',
-        'PREPARATION_NOT_SUBMITTED',
-        'PREPARATION_INTEGRITY',
-        'BROWSER_FRESH_CHAT',
-    ])
+    for (const code of ['INVALID_PREPARATION', 'PREPARATION_NOT_SUBMITTED', 'PREPARATION_INTEGRITY', 'NLM_START'])
         assert.equal(assess({ result: rejected, diagnostic: { ...details, code } }), 'STOP');
     assert.equal(
         assess(

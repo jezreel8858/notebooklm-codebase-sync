@@ -15,7 +15,7 @@ Pipeline multiplataforma em TypeScript e Node.js para sincronizar repositórios 
 - [Suporte ao ecossistema com Copilot](docs/copilot-notebook-support.md)
 - [Escolher notebooks e fontes pelo chat](docs/notebook-selection.md)
 - [Investigação com anexos do chat e Jira](docs/investigation-evidence.md)
-- [Consulta web experimental e avaliação de paridade](docs/notebooklm-web-parity.md)
+- [Consultas pelo nlm e revisão das respostas](docs/notebooklm-web-parity.md)
 - [Liderança técnica — soluções Jira verificadas no código](docs/technical-lead-workflow.md)
 - [Entregáveis técnicos — Markdown e publicação Jira](docs/technical-deliverables.md)
 - [Referência de Variáveis (`.env`)](#referência-de-variáveis-env)
@@ -220,7 +220,7 @@ NotebookLM continua padrão. A escolha do provedor consultivo não controla uplo
 
 ## Integração com o NotebookLM
 
-As consultas manuais por MCP conferem as citações no lote local vinculado. A [revisão pelo MAI Code 2](docs/notebooklm-web-parity.md#revisão-da-resposta-manual) é opcional e consome créditos do Copilot. Com autorização, use `--with-mai` para enviar os trechos iniciais dos commits, `--with-mai-git` para permitir também leituras restritas do Git ou [`--with-mai-graph`](docs/notebooklm-web-parity.md#revisão-com-o-mcp-nativo-do-codegraph) para combinar o Git com o MCP nativo do CodeGraph. A conferência local funciona sem essa autorização.
+As consultas manuais pelo `nlm` conferem as citações no lote local vinculado. A [revisão pelo MAI Code 2](docs/notebooklm-web-parity.md#revisão-da-resposta-manual) é opcional e consome créditos do Copilot. Com autorização, use `--with-mai` para enviar os trechos iniciais dos commits, `--with-mai-git` para permitir também leituras restritas do Git ou [`--with-mai-graph`](docs/notebooklm-web-parity.md#revisão-com-o-mcp-nativo-do-codegraph) para combinar o Git com o MCP nativo do CodeGraph. A conferência local funciona sem essa autorização.
 
 A pipeline executa o `nlm` do pacote comunitário `notebooklm-mcp-cli`. Para instalar manualmente, use `uv tool install 'notebooklm-mcp-cli==0.16.9'`, coloque o executável no `PATH` ou configure seu caminho absoluto em `NLM_BIN` no `.env` do modelo. [Pacote no PyPI](https://pypi.org/project/notebooklm-mcp-cli/)
 
@@ -587,7 +587,23 @@ O corte de código procura a fronteira de símbolo mais próxima do alvo de 120 
 
 Ao comparar duas versões do gerador, mantenha as revisões, os perfis e as ferramentas fixos. Verifique o SHA-256 de cada arquivo com seu próprio manifesto. Mudanças no produtor podem alterar `generator` e `generation_id` no cabeçalho mesmo quando o conteúdo é equivalente. Para medir essa equivalência, compare os nomes, a divisão em partes e todos os demais bytes, sem modificar os arquivos ou substituir os hashes de integridade.
 
-Arquivos selecionados precisam ser UTF-8. Divergência de conteúdo ou falha de decodificação bloqueia o lote e preserva as fontes anteriores. Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
+### Codificação dos arquivos de origem
+
+O padrão `sourceEncoding: 'auto'` trata cada arquivo separadamente. O gerador reconhece BOM de UTF-8, UTF-16 e UTF-32, aceita UTF-8 válido e usa `chardet` para estimar outras codificações. A detecção pode errar, especialmente em textos curtos. Confira o campo `encoding` no inventário do manifesto e os acentos no Markdown.
+
+Se você conhece a codificação do projeto, defina `sourceEncoding` no repositório em `pipeline.config.ts`. Por exemplo, para um EJB legado, use uma entrada como esta em `repos`.
+
+```ts
+{ url: 'https://example.org/equipe/legado-ejb.git', sourceEncoding: 'ISO-8859-1' }
+```
+
+A opção aceita nomes de codificações de texto do `iconv-lite`, como `windows-1252`, `Shift_JIS`, `GB18030` e `UTF-16LE`. O valor do repositório prevalece sobre o do grupo e o de `defaults`. O BOM tem prioridade. Uma codificação explícita vale para **todos** os arquivos sem BOM daquele escopo, inclusive os que também formariam UTF-8 válido. Prefira `auto` em repositórios mistos.
+
+As regras de exclusão de `.gitignore`, `.ignore` e `.repomixignore` em UTF-8 são preservadas mesmo quando o código usa outro formato. Se o gerador não conseguir ler uma dessas regras por BOM, UTF-8 ou codificação explícita, ele interrompe a geração para evitar a inclusão indevida de arquivos.
+
+O gerador converte apenas a cópia temporária usada pelo Repomix e pelo CodeGraph. Os arquivos de origem permanecem intactos. O SHA-256 no manifesto identifica os bytes originais. A conversão precisa reproduzir esses bytes na volta. Um arquivo selecionado sem leitura válida ou com texto divergente bloqueia o lote e preserva as fontes anteriores. Os caminhos Git continuam em UTF-8.
+
+Symlinks, gitlinks e ponteiros Git LFS ficam fora dos bytes materializados. `enableRepomix` e `enableCodegraph` são independentes. O modo `graph_only` descreve a cobertura do analisador, sem publicar corpos.
 
 Os documentos canônicos e `manifest.json` ficam em `repos/.artifacts/<tarefa>/<geração>/`. O log informa os caminhos, a quantidade de documentos, os limites efetivos e o tamanho de cada parte com o envelope de transporte. Use `npm start -- --skip-upload` para inspecionar a geração no disco sem acessar o NotebookLM. Os `.md` de execuções antigas que ainda estiverem dentro dos clones são arquivos legados. O manifesto fica no disco e associa as evidências e os hashes aos Markdown enviados.
 
@@ -833,7 +849,7 @@ Antes de retomar uma base SQLite anterior ao schema 6, siga a [migração local]
 
 O workspace oferece `agent-root` como entrada consultiva padrão, `agent-router` para triagem sem discovery, `source-discovery` para coleta focal de fontes externas (Jira atualmente), `prompt-engineer` para refinamento e publicação local validada antes de nova consulta e `notebooklm-consultant` para submissão/recuperação por referência (ID, SHA-256 e recibo de origem). O [catálogo](.github/agents/catalog.yaml) define as rotas; a raiz executa delegações planas e recebe recibos compactos. As regras globais ficam em [AGENTS.md](AGENTS.md); cada perfil define Pre-fetch essencial e condicional, com referências carregadas por papel/fase. A descoberta externa só integra a rota quando necessária. Consulte [papéis e roteamento](docs/agent-orchestration.md). O helper aguarda a resposta do NotebookLM com prazo limitado e reserva local. Consulte o [guia de configuração, uso e homologação no IntelliJ](docs/copilot-notebook-support.md). Drafts, preparações, reservas e resultados ficam em `.pipeline-runtime/consultations/` e não alteram as fontes nem o estado de publicação.
 
-As consultas manuais e o diagnóstico sem UUID usam o MCP de `notebooklm-browser-mcp-cli@0.1.1` via stdio e preservam o histórico (`continue`). Para consultas preparadas, diagnóstico com UUID e preflight, o worker chama a API da mesma biblioteca com seleção vinculada e política `fresh`. Ambos usam o mesmo perfil dedicado do Chrome. Veja a [instalação e os exemplos](docs/notebooklm-web-parity.md).
+Todas as consultas ao NotebookLM usam o mesmo `nlm` do pacote `notebooklm-mcp-cli` configurado para a publicação. A consulta manual usa a conversa padrão da CLI. A preparada pede uma conversa nova e envia os IDs selecionados, incluindo fontes temporárias autorizadas. O helper não apaga o histórico. Veja [instalação e exemplos](docs/notebooklm-web-parity.md).
 
 
 ## Liderança técnica com Copilot

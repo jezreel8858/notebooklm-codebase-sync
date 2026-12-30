@@ -253,17 +253,8 @@ test('accepted omission of the only image keeps the textual Jira case, selection
             return { ...answer, answer: 'Hipótese baseada apenas no relato.' };
         };
         const api = remote();
-        const opts = { ...options, evidenceRemote: api.api, evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' } };
-        const result = await runPreparedConsultation(
-            base,
-            ref,
-            root,
-            (_, settings) => {
-                assert.equal(settings.history, 'fresh');
-                return submit();
-            },
-            opts,
-        );
+        const opts = { ...options, evidenceRemote: api.api };
+        const result = await runPreparedConsultation(base, ref, root, submit, opts);
         assert.equal(result.review?.status, 'AWAITING_USER_DECISION');
         assert.equal(result.review?.issue_key, 'DEMO-1');
         const replay = await runPreparedConsultation(base, ref, root, submit, { ...opts, recoverOnly: true });
@@ -546,7 +537,6 @@ test('mismatched host, altered asset and missing report block before reservation
     await assert.rejects(
         runPreparedConsultation(base, ref, root, async () => answer, {
             targetPolicy: options.targetPolicy,
-            evidenceEnv: { CONSULT_BROWSER_HISTORY: 'continue' },
         }),
         { code: 'PREPARATION_REPORT_REQUIRED' },
     );
@@ -566,15 +556,14 @@ test('large pack is verified, sent once and cleaned after durable result, includ
             base,
             ref,
             root,
-            async (request, settings) => {
-                assert.equal(settings.history, 'fresh');
+            async (request) => {
                 assert(request.question.includes(ref.request_id) && request.question.length < 3500);
                 assert.deepEqual(request.sourcePlan?.selected, ['original', 'id0', 'id1']);
                 assert.deepEqual(request.sourcePlan?.temporary, ['id0', 'id1']);
                 assert.equal(all.length, 3);
                 return answer;
             },
-            { ...options, evidenceRemote: api, evidenceEnv: { ...env, CONSULT_BROWSER_HISTORY: 'continue' } },
+            { ...options, evidenceRemote: api, evidenceEnv: env },
         );
     await assert.rejects(run());
     const retired = { ...pack, manifest: { ...pack.manifest, root: 'lt-root' } };

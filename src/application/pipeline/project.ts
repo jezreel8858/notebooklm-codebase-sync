@@ -291,6 +291,8 @@ export function createProjectProcessor(
                 const integrationEnabled = task.integrations.enabled && task.enableRepomix;
                 const effective = {
                     ...profiles,
+                    source_encoding: task.sourceEncoding ?? 'auto',
+                    encoding_tools: [packageMetadata.dependencies.chardet, packageMetadata.dependencies['iconv-lite']],
                     ...(task.enableCodegraph
                         ? { codegraph_environment: commandEnvironment('codegraph').CODEGRAPH_ENGINE ?? 'auto' }
                         : {}),

@@ -11,7 +11,7 @@ Usuário → agent-root
           │                    ← recibo à raiz
           │ raiz → notebooklm-consultant (prepared_ref original)
           │                     → node tools/consult-notebook.ts prepared <id> <sha> --root-agent agent-root --source-receipt-id <recibo> --receipt-yaml <handoff.id> --receipt-only --report
-          │                     → Chrome com Playwright (1 submissão)
+          │                     → nlm notebook query (1 submissão)
           │                     ← recibo compacto
           └→ com resposta, Markdown autocontido e pausa para decisão do usuário
 ```
@@ -28,7 +28,7 @@ O agent-root também coordena soluções de demandas Jira com validação indepe
 2. Em Tools → GitHub Copilot → Edit Settings → Chat, habilite Enable Subagent (ou configuração equivalente da versão instalada). Em Configure Tools, confira as ferramentas do frontmatter de cada perfil, incluindo as de [Context Mode](context-mode.md). Verifique também a disponibilidade nos subagentes.
 3. Selecione agent-root. O agent-root solicita GPT-6.1 Terra para execução da rota e síntese. agent-router solicita Claude Haiku 5.5 para triagem de baixo contexto. prompt-engineer solicita GPT-6.1 Terra para análise de intenção, ambiguidades e síntese crítica da pergunta. source-discovery e notebooklm-consultant solicitam Claude Haiku 5.5 para coleta/normalização e submissão/recibo da consulta, respectivamente. Se a interpretação de mídia ou evidências complexas for insuficiente, o mantenedor pode selecionar GPT-6.1 Terra para source-discovery. Confira a disponibilidade e o modelo efetivamente aplicado pelo IntelliJ; o frontmatter não garante a execução com esse modelo. Se Terra não estiver disponível, escolha um modelo generalista equivalente autorizado, conforme a complexidade da demanda. O Pre-fetch de cada perfil define leituras essenciais e condicionais por fase; a raiz e o router não carregam skills de domínio dos especialistas. Consulte [descoberta progressiva](agent-orchestration.md#instruções-globais-e-descoberta-progressiva).
 4. Configure os [notebooks autorizados](notebook-selection.md#configuração-pelo-operador) e autentique a CLI nlm. Os agentes mostram somente a interseção entre a política local e a conta. Não publique IDs reais ou dados corporativos.
-5. Prepare o Chrome e o Playwright e autentique a conta autorizada no perfil dedicado conforme o [guia do navegador](notebooklm-web-parity.md). A sessão web é necessária para consultar.
+5. Autentique o perfil do projeto com `npm run nlm:login` conforme o [guia do nlm](notebooklm-web-parity.md#instalação-para-consultas).
 6. Solicite: "Investigue o fluxo de autenticação entre frontend e backend e cite as evidências das duas pontas." Escolha o notebook e marque os projetos no seletor de fontes. O prompt-engineer aloca o caminho local, grava o draft READY e publica pelo helper com destino fixado; a raiz repassa o envelope completo, com from = identidade canônica e somente a referência no payload; o consultor executa a preparação validada e usa metadados projetados, sem ler o artefato diretamente. Configure NOTEBOOK_ID e, somente para notebooks adicionais autorizados, CONSULT_ALLOWED_NOTEBOOK_IDS conforme [política de destino](prompt-refinement.md#guardrail-de-destino).
 
 Para manter o contexto do Copilot pequeno, configure o MCP opcional [Context Mode](context-mode.md). A consulta passa pelo helper de terminal. O consultor usa --receipt-only --report e seleciona leitura antes de carregar o resultado: ctx_execute prioritário para volume/incerteza/correlação, via project-prepared, ou o mesmo helper por referência no terminal para unidade curta/fallback técnico autorizado. Não abre journal diretamente.
@@ -43,11 +43,9 @@ Exemplo: "Analise os prints do chamado SQUAD-123, identifique o erro exibido e i
 
 ## Execução da consulta
 
-O operador define o modo headless e a política de histórico do navegador.
+O helper reúne uma pergunta por reserva e chama `nlm notebook query` uma vez. O prazo padrão é 300 segundos, ajustável entre 30 e 600, com margem de 30 segundos para inicialização. Consultas preparadas usam conversa nova e os IDs de fontes vinculados. A reserva fixa o hash da preparação. `recover-prepared` recupera o resultado sanitizado do journal. Uma reserva sem resultado retorna `PENDING_OR_UNKNOWN`. Não apague a reserva nem deduza que a pergunta deixou de chegar ao serviço.
 
-O helper inicia um worker local para uma única submissão pelo navegador, com prazo padrão de 300 segundos (30–600 configuráveis por pedido) e margem de 30 segundos para inicialização. Não faz retries ou polling. Uma reserva exclusiva local evita reenvio do mesmo ID e vincula o hash da preparação. O resultado integral sanitizado (answer e metadados de captura e evidência) é persistido atomicamente em <pedido>.result.json. No fluxo preparado, recover-prepared recupera o resultado existente sem iniciar consulta, mesmo se a reserva não existir; se a reserva existir sem resultado, retorna PENDING_OR_UNKNOWN. Isso inclui uma interrupção antes de confirmar a resposta: não é prova de que o Gemini não recebeu a consulta. Não apague a reserva para repetir automaticamente. Uma nova consulta independente requer um novo identificador e intenção explícita.
-
-Se a consulta preparada falhar antes da reserva, preserve a referência, as fontes e as evidências. `PREPARATION_REPORT_REQUIRED` indica ausência de `--receipt-only --report`. `INVALID_BROWSER_MODE` exige conferir o modo do navegador. A [correção focal](../.github/skills/agent-orchestration/references/continuity.md#correção-focal-de-handoff-da-consulta) distingue uma leitura que devolve `PREPARATION_NOT_SUBMITTED` de uma tentativa já persistida. O primeiro caso dispensa `--retry-not-sent`. Pendência ou efeito incerto impedem reenvio.
+Se a consulta preparada falhar antes da reserva, preserve a referência, as fontes e as evidências. `PREPARATION_REPORT_REQUIRED` indica ausência de `--receipt-only --report`. A [correção focal](../.github/skills/agent-orchestration/references/continuity.md#correção-focal-de-handoff-da-consulta) distingue uma leitura que devolve `PREPARATION_NOT_SUBMITTED` de uma tentativa já persistida. O primeiro caso dispensa `--retry-not-sent`. Pendência ou efeito incerto impedem reenvio.
 
 Não há corte de resposta por quantidade de caracteres ou citações. O teto de transporte é 8 MiB e o de armazenamento é 32 MiB; exceder não produz sucesso parcial. Resultados legados truncados continuam legíveis, sem recuperar dados que já foram descartados. O provedor ou o host ainda podem impor limites próprios. O JSON da CLI é ASCII-safe e restaura Unicode por JSON.parse; a leitura paginada local preserva a continuidade.
 
@@ -71,15 +69,15 @@ Para homologar a qualidade das respostas reais, use o [roteiro consultivo](../ev
 
 ## Teste operacional
 
-Para testar a CLI manual pelo MCP, siga o [diagnóstico e exemplo de pedido](notebooklm-web-parity.md#diagnóstico-e-consulta-manual-por-mcp). Com o pedido `.pipeline-runtime/consultations/smoke-01.json` pronto, execute
+Para testar a consulta manual, siga o [exemplo de pedido](notebooklm-web-parity.md#diagnóstico-e-consulta-manual). Com o pedido `.pipeline-runtime/consultations/smoke-01.json` pronto, execute
 
 ```sh
 npm run --silent consult -- smoke-01
 ```
 
-Repita com o mesmo nome para conferir a recuperação do resultado sem nova chamada ao Gemini. Uma sessão expirada ou um notebook vazio deve bloquear a consulta. O MCP adiciona a pergunta à conversa atual. As fontes permanecem inalteradas.
+Repita com o mesmo nome para conferir a recuperação do resultado sem nova chamada ao Gemini. Uma sessão expirada ou um notebook vazio deve bloquear a consulta. A CLI pode reutilizar a conversa anterior. As fontes permanecem inalteradas.
 
-Os testes automatizados usam um worker de navegador simulado e um smoke de DOM em Chrome para validar transporte, submissão única, limites e erros. A homologação da delegação e da espera no IntelliJ, bem como uma consulta autenticada real, depende do ambiente local. A consulta ao notebook não altera o estado da pipeline. Garanta que a publicação esteja completa antes de depender do mapa do ecossistema.
+Os testes automatizados usam um executável local que simula o nlm para validar transporte, submissão única, limites e erros. A homologação da delegação e da espera no IntelliJ, bem como uma consulta autenticada real, depende do ambiente local. A consulta ao notebook não altera o estado da pipeline. Garanta que a publicação esteja completa antes de depender do mapa do ecossistema.
 
 Os resultados não são prova de leitura direta do checkout atual. Verifique as citações decisivas contra o snapshot/commit quando a decisão exigir. Restrinja acesso aos pedidos locais e remova os arquivos conforme a política de retenção, apenas quando não houver processo em andamento. Não envie segredos ao Gemini e use somente notebooks autorizados para o código corporativo.
 
@@ -90,4 +88,4 @@ Os resultados não são prova de leitura direta do checkout atual. Verifique as 
 
 ## Diagnóstico focal de uma consulta
 
-Em falha, preserve os códigos e o diagnóstico da saída ou do resultado já gravado. A fase identifica preparação, inicialização, consulta, normalização, journal ou falha local. O campo submission registra not_sent (sem despacho ao worker), unknown (efeito incerto) ou reply_received (resposta do worker recebida). BROWSER_WORKER_EXIT indica término sem resposta utilizável. BROWSER_WORKER_PROTOCOL, BROWSER_WORKER_ENCODING e BROWSER_WORKER_IO indicam falhas no transporte local. Os diagnósticos da interface estão no [guia do navegador](notebooklm-web-parity.md). Preserve a referência e a reserva após falha.
+Preserve o código, a referência, a reserva e o diagnóstico. `submission` distingue ausência de despacho (`not_sent`), efeito incerto (`unknown`) e resposta recebida do processo (`reply_received`). Veja os [diagnósticos do nlm](notebooklm-web-parity.md#diagnóstico-e-limites).

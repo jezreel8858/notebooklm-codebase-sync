@@ -18,7 +18,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 ## PFcomum
 
 - `.github/skills/agent-orchestration/references/handoff.md` · 1-50, 51-70, 77-79 · início / `Entrada e retorno` / `Rastreabilidade` / `Diagnóstico do especialista` · `d9326777ef03d68d7f5e942dd6437d9021010a211b0ff1dca949fffbef4e0b38`
-- `.github/skills/notebook-terminal/SKILL.md` · 1-23, 24-28, 35-38, 72-76 · início / `Relatório operacional obrigatório` / `Procedimento (agente)` / `Recibo dos dois comandos` / `Dados e saída` · `cd8d9e18f3d8143b1a2702f4b085f638b5f7ffbe1cf012c7265106c73fc95676`
+- `.github/skills/notebook-terminal/SKILL.md` · 1-24, 25-28, 35-38, 72-76 · início / `Relatório operacional obrigatório` / `Procedimento (agente)` / `Recibo dos dois comandos` / `Dados e saída` · `7a4eebfe86af0fcbb456b9176fd2e9e7d2cd8ed71b9a0fbc61a1185be01a5930`
 
 ## PFretificar
 
@@ -30,8 +30,8 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFretorno
 
-- `.github/skills/notebook-grounding/references/response-contract.md` · 1-6, 39-110, 111-122, 123-128 · início / `Recibo do notebooklm-consultant para agent-root` / `Conteúdo analítico por modo` / `Verificações do NotebookLM` · `0f7dc1b0797d1c6996cfce8a314b119945545a27a1e48048905189aa2a64c98c`
-- `.github/skills/notebook-terminal/SKILL.md` · 43-47, 48-49 · `Conferência do resultado` · `5a8633e1098425177ee8efb2314161ae49e16373e6d3bbf2fc9cbb33d5e7962f`
+- `.github/skills/notebook-grounding/references/response-contract.md` · 1-6, 39-110, 111-122, 123-128 · início / `Recibo do notebooklm-consultant para agent-root` / `Conteúdo analítico por modo` / `Verificações do NotebookLM` · `3cf88fdc7c3bde9dd590d5d37f54fa57f0499af669954b46bd6f5da3b55c683e`
+- `.github/skills/notebook-terminal/SKILL.md` · 43-49 · `Conferência do resultado` · `fa89f9d8da00328871dd7f6f68d0b3e519de6840d83ed4f78c7ff93b83eb44d3`
 
 ## PFresposta
 

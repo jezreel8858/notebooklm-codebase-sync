@@ -2,7 +2,11 @@ import { recommendSources } from './consultation-discovery.ts';
 import path from 'node:path';
 import { workflowSession } from '../src/infrastructure/persistence/workflow-db.ts';
 import { catalogCommand, catalogCommands, prepareContext, suggestNotebookPolicy } from './consultation-catalog.ts';
-import { consultationNlm } from './evidence-sources.ts';
+import { consultationNlm, isolated } from './evidence-sources.ts';
+import { hasSourceOwner } from './evidence-storage.ts';
+import { resolveProjectNlmExecutable } from '../src/application/setup/nlm.ts';
+import { commandEnvironment } from '../src/infrastructure/runtime/runtime.ts';
+import { prepareNlmStorage, resolveNlmStorage } from '../src/infrastructure/runtime/nlm-storage.ts';
 import { loadEnvFile } from '../src/infrastructure/config/environment.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { projectRoot } from '../src/shared/project-root.ts';
@@ -28,9 +32,6 @@ import {
     runPreparedConsultation,
 } from './consultation-preparation.ts';
 import { asciiJson, consultationPage } from './consultation-output.ts';
-import { browserWorkerEnvironment, type BrowserSettings } from './consultation-browser-settings.ts';
-import { queryManualMcp } from './consultation-mcp.ts';
-import { preflightBrowser } from './consultation-browser-preflight.ts';
 import { isPreparedCommand, parsePreparedArguments } from './consultation-arguments.ts';
 import { projectPreparedResult } from './consultation-projection.ts';
 import { blockedConsultationReceipt, preparationReceipt } from './preparation-receipt.ts';
@@ -66,10 +67,10 @@ function sanitizeReportQuestion(text: string) {
     return createDiagnosticSanitizer(env.secrets)(text);
 }
 
-/** Only the reserved execution path can send a question to the worker. */
+/** Only the reserved execution path can send a question to nlm. */
 async function execute(
     input: () => unknown,
-    prepared?: BrowserSettings,
+    prepared = false,
     manual?: { directory: string; name: string },
 ): Promise<ConsultationResult> {
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
@@ -90,34 +91,43 @@ async function execute(
             });
         }
         if (!prepared) {
-            if (manual) {
-                const { bindManualQuestion } = await import('./mcp-review.ts');
-                bindManualQuestion(manual.directory, manual.name, request);
-            }
-            const result = await queryManualMcp(
-                request,
-                controller.signal,
-                createDiagnosticSanitizer(envResult.secrets),
-            );
-            return { ...result, provider: 'mcp' };
+            const notebook = request.notebookId.toLowerCase();
+            if (!consultationTargetPolicy(process.env).allowedNotebookIds.includes(notebook))
+                throw new PreparationError(
+                    'NOTEBOOK_NOT_ALLOWED',
+                    'Confira NOTEBOOK_ID e CONSULT_ALLOWED_NOTEBOOK_IDS.',
+                );
+            if (!manual || isolated(notebook, process.env) || hasSourceOwner(manual.directory, notebook))
+                throw new PreparationError('EVIDENCE_SESSION', 'Destino reservado para fontes de investigação.');
+            const { bindManualQuestion } = await import('./mcp-review.ts');
+            request.notebookId = notebook;
+            bindManualQuestion(manual.directory, manual.name, request);
         }
-        const env = browserWorkerEnvironment(prepared);
+        const executable = await resolveProjectNlmExecutable();
+        prepareNlmStorage(resolveNlmStorage({ projectRoot }));
+        const env = commandEnvironment('nlm');
         transportInvoked = true;
         const result = await consultNotebook(request, {
-            executable: process.execPath,
-            args: [path.join(projectRoot, 'tools', 'consultation-browser-worker.ts'), 'serve'],
+            executable,
+            args: [],
+            prepared,
             cwd: projectRoot,
             env,
             signal: controller.signal,
             sanitize: createDiagnosticSanitizer(envResult.secrets, env),
         });
-        return { ...result, provider: 'browser' };
+        return { ...result, provider: 'nlm' };
     } catch (error) {
         if (!transportInvoked && error instanceof PreparationError)
             return blocked(error.code, error.message, error.diagnostic);
+        if (!transportInvoked)
+            return blocked('NLM_START', 'Confira a instalação e o perfil do nlm.', {
+                phase: 'initialize',
+                submission: 'not_sent',
+            });
         return blocked('LOCAL_FAILURE', 'Falha local na consulta. Confira ambiente e preserve a reserva.', {
             phase: 'local',
-            submission: transportInvoked ? 'unknown' : 'not_sent',
+            submission: 'unknown',
         });
     } finally {
         process.removeListener('SIGINT', abort);
@@ -149,7 +159,7 @@ async function main(): Promise<void> {
                 'Descoberta local: resolve-context <hash-fontes> com sinais JSON via stdin. Em REFINE_PROMPT durável acrescente --workflow-id <uuid> --handoff-id <id> ao lote, list-sources e descoberta.',
                 'Catálogo: list-notebooks [--isolated] | list-sources <hash-notebooks> <uuid> [--preflight] | catalog-page <hash> <offset> [filtro] [--projects]',
                 'Operador: suggest-notebook-policy monta a lista local. describe-notebook <uuid> atualiza a prévia em cache.',
-                'Manual via MCP (histórico preservado): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai|--with-mai-git|--with-mai-graph]',
+                'Manual via nlm (conversa padrão): npm run --silent consult -- <pedido> [--receipt-only] [--with-mai|--with-mai-git|--with-mai-graph]',
                 'Revisão sem consultar o notebook: consult -- review-mcp <pedido> [--scope <lote>] [--with-mai|--with-mai-git|--with-mai-graph]',
                 'Preparação: consult -- allocate; consult -- prepare <id> --root-agent <agent> --source-receipt-id <receipt>',
                 'Consulta: consult -- prepared <id> <sha256> --root-agent <agent> --source-receipt-id <receipt> --receipt-only --report',
@@ -211,7 +221,6 @@ async function main(): Promise<void> {
             sanitize,
             stateFile: path.resolve(projectRoot, process.env.CONSULT_STATE_FILE || '.pipeline-state.json'),
             descriptions: process.env.CONSULT_NOTEBOOK_DESCRIPTIONS,
-            preflight: preflightBrowser,
         };
         if (name === 'resolve-context') {
             if (args.length !== 1)
@@ -339,7 +348,7 @@ async function main(): Promise<void> {
             directory,
             ref,
             rootAgent,
-            (request, settings) => execute(() => request, settings),
+            (request) => execute(() => request, true),
             {
                 targetPolicy,
                 recoverOnly: parsed.command === 'recover-prepared',
@@ -371,9 +380,9 @@ async function main(): Promise<void> {
     }
     const directory = consultationsDirectory(projectRoot);
     const result = await runConsultationOnce(directory, name, () =>
-        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024), undefined, { directory, name }),
+        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024), false, { directory, name }),
     );
-    if ('answer' in result && result.provider === 'mcp') {
+    if ('answer' in result && (result.provider === 'nlm' || result.provider === 'mcp')) {
         const { reviewMcp, reviewFailure } = await import('./mcp-review.ts');
         const review = await reviewMcp(directory, name, result, { withMai }).catch(reviewFailure);
         emit(

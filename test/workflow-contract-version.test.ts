@@ -58,17 +58,15 @@ for (const [file, before, after] of [
     ['src/application/local/retrieval.ts', 'LOCAL_READ_BUDGET', 'WEAK_BUDGET'],
     ['tools/local-contract.ts', 'CONSULT_LOCAL_ALLOWED_SCOPES', 'UNTRUSTED_OVERRIDE'],
     ['tools/evidence-jira.ts', '{1,48}', '{0,48}'],
-    ['tools/consultation-browser-adapter.ts', 'verifyBrowserInstallation(root)', 'skipVerification(root)'],
-    ['tools/consultation-browser-package.json', '"ui.js"', '"unknown.js"'],
-    ['tools/consultation-browser-worker.ts', 'canClearNotebookHistory(', 'alwaysAllow('],
-    ['tools/consultation-browser-settings.ts', "history: 'continue' as const", "history: 'fresh' as const"],
-    ['tools/consultation-mcp.ts', 'webSearch: false', 'webSearch: true'],
+    ['tools/consultation-client.ts', "'--source-ids'", "'--all'"],
+    ['tools/consultation-client.ts', "'--new-conversation'", "'--continue'"],
+    ['tools/consult-notebook.ts', 'hasSourceOwner(manual.directory,', 'skipCheck(manual.directory,'],
     ['tools/consultation-catalog.ts', '!policy.allowedNotebookIds.includes(id)', 'false'],
     ['tools/consultation-paths.ts', 'preparedIdPattern.test(id)', 'true'],
     ['tools/consultation-arguments.ts', "values['retry-not-sent'] === true", 'false'],
     ['tools/consultation-output.ts', 'CONSULTATION_MAX_RESULT_BYTES = 32', 'CONSULTATION_MAX_RESULT_BYTES = 16'],
 ] as const) {
-    test('a changed guard in ' + file + ' invalidates live and resumed workflows', async (t) => {
+    test('a changed guard in ' + file + ' invalidates live and resumed workflows ' + before, async (t) => {
         const original = workflowContractHash();
         const target = path.join(projectRoot, file);
         const read = fs.readFileSync;
@@ -83,7 +81,7 @@ for (const [file, before, after] of [
         });
         assert.throws(workflowContractHash, /WORKFLOW_CONTRACT_CHANGED/);
         const url = new URL('../tools/workflow-contract-version.ts', import.meta.url);
-        url.searchParams.set('changed', file);
+        url.searchParams.set('changed', file + ':' + before);
         const restarted = (await import(url.href)) as { workflowContractHash(): string };
         assert.notEqual(restarted.workflowContractHash(), original);
         assert.equal(reviewedUpgrade(original, restarted.workflowContractHash()), false);

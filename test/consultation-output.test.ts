@@ -109,14 +109,11 @@ test('stdio preserves Unicode across chunk boundaries and rejects malformed UTF-
     fs.writeFileSync(
         fixture,
         [
-            "const readline = require('node:readline');",
-            "readline.createInterface({input:process.stdin}).once('line', () => {",
-            "  const bytes = Buffer.from(JSON.stringify({status:'success',answer:'integrações 🔐'})+'\\n');",
+            "const bytes = Buffer.from(JSON.stringify({question:process.argv.at(-1),answer:'integrações 🔐'})+'\\n');",
             "  const position = bytes.indexOf(Buffer.from('ç'));",
             "  if (process.argv[2] === 'invalid') bytes[position] = 0xff;",
             '  process.stdout.write(bytes.subarray(0, position + 1));',
             '  setTimeout(() => process.stdout.write(bytes.subarray(position + 1)), 30);',
-            '});',
         ].join('\n'),
     );
     for (const mode of ['valid', 'invalid']) {
@@ -136,7 +133,7 @@ test('stdio preserves Unicode across chunk boundaries and rejects malformed UTF-
             assert.equal(result.answer, 'integrações 🔐');
         } else {
             assert('code' in result);
-            assert.equal(result.code, 'BROWSER_WORKER_ENCODING');
+            assert.equal(result.code, 'NLM_ENCODING');
         }
     }
 });

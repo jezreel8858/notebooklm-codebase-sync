@@ -328,7 +328,7 @@ function reconcilePreparation(
         );
     return (
         result.transport_status === 'BLOQUEADO' &&
-        (diagnostic.code === 'PREPARATION_REPORT_REQUIRED' || diagnostic.code === 'INVALID_BROWSER_MODE') &&
+        diagnostic.code === 'PREPARATION_REPORT_REQUIRED' &&
         text(diagnostic.observed) &&
         diagnostic.observed.startsWith(beforeReservation + '\n')
     );

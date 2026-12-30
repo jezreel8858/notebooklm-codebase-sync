@@ -30,7 +30,7 @@ Linhas inclusivas por bloco, na ordem do lote. SHA-256 por origem na fase sobre 
 
 ## PFselecao
 
-- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 19-32, 33-38, 39-48 · `Seleção de contexto` · `7f1e57735e6dd8607e0a37d21f38da052fb0506646095eb887163a3a453ccf8d`
+- `.github/skills/prompt-engineering-patterns/references/prompt-contract.md` · 19-32, 33-38, 39-48 · `Seleção de contexto` · `a57c0cdfae3f71a5e3d4085afbc1224b6a499c61a493f122a86eeed922828f99`
 
 ## PFaprofundar
 

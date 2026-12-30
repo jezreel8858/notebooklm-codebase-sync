@@ -26,7 +26,7 @@ test('consultation validates notebook scope, prompt length and deadline', () => 
     }
 });
 
-test('browser response preserves references and long text', () => {
+test('nlm response preserves references and long text', () => {
     const payload = {
         status: 'success',
         answer: 'evidência',
@@ -63,43 +63,19 @@ test('receipt-only output preserves status and omissions without returning the s
     }
 });
 
-test('browser failures expose only known diagnostics and never fabricate an answer', () => {
-    for (const [category, code] of [
-        ['browser_auth', 'BROWSER_AUTH_REQUIRED'],
-        ['browser_sources_ids', 'BROWSER_SOURCES'],
-        ['browser_sources_master', 'BROWSER_SOURCES'],
-        ['browser_sources_composer', 'BROWSER_SOURCES'],
-        ['browser_sources_total', 'BROWSER_SOURCES'],
-        ['browser_limit', 'OUTPUT_LIMIT'],
-        ['__proto__', 'BROWSER_UI'],
-        ['private-token', 'BROWSER_UI'],
-    ]) {
-        const result = normalizeReply(
-            { status: 'error', category, message: 'private-token' },
-            notebookId,
-            (text) => text,
-        );
-        assert('code' in result);
-        assert.equal(result.code, code);
-        assert.deepEqual(result.diagnostic, { phase: 'query', submission: 'reply_received' });
-        assert.doesNotMatch(JSON.stringify(result), /private-token/);
+test('nlm flags a reply citing sources outside the selected scope', () => {
+    const plan = { available: ['p', 't', 'other'], selected: ['p', 't'], temporary: ['t'] };
+    for (const id of ['p', 't', 'other']) {
+        const result = normalizeReply({ answer: 'ok', references: [{ source_id: id }] }, notebookId, (x) => x, plan);
+        assert('answer' in result);
+        assert.equal(result.status, id === 'other' ? 'PARCIAL' : 'OK');
+        const proof = JSON.parse(result.evidence).nlm_selection;
+        assert.equal(proof.temporary_count, 1);
+        assert.equal(proof.selected_source_count, 2);
+        assert.equal(proof.verified, id !== 'other');
     }
-    for (const check_sources of [true, false]) {
-        const response = normalizeReply(
-            { status: 'error', category: 'browser_auth', before_submit: true, check_sources },
-            notebookId,
-            (v) => v,
-        );
-        assert(response.status === 'BLOQUEADO');
-        assert.equal(response.diagnostic?.submission, check_sources ? 'reply_received' : 'not_sent');
-    }
-    const empty = normalizeReply({ status: 'success' }, notebookId, (value) => value);
-    assert('code' in empty);
-    assert.equal(empty.code, 'EMPTY_ANSWER');
-    assert.deepEqual(empty.diagnostic, { phase: 'normalization', submission: 'reply_received' });
 });
-
-test('terminal client waits for exactly one stdio request and preserves arguments', async (t) => {
+test('nlm receives a single literal question with the default manual history', async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consultação & '));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const fixture = path.join(directory, 'server.cjs');
@@ -108,14 +84,11 @@ test('terminal client waits for exactly one stdio request and preserves argument
         fixture,
         [
             "const fs = require('node:fs');",
-            "const readline = require('node:readline');",
-            "readline.createInterface({input:process.stdin}).on('line', line => {",
-            "  fs.appendFileSync(process.argv[2], line+'\\n');",
-            "  setTimeout(() => console.log(JSON.stringify({status:'success',answer:'resposta'})),25);",
-            '});',
+            "fs.appendFileSync(process.argv[2],JSON.stringify(process.argv.slice(3))+'\\n');",
+            "console.log(JSON.stringify({question:process.argv.at(-1),answer:'resposta'},null,2));",
         ].join('\n'),
     );
-    const question = 'ação "literal" & %PATH% $(ignored)';
+    const question = '--help ação "literal" & %PATH% $(ignored)';
     const result = await consultNotebook(
         { notebookId, question, timeoutSeconds: 30 },
         {
@@ -130,7 +103,38 @@ test('terminal client waits for exactly one stdio request and preserves argument
     assert.equal(result.status, 'OK');
     const lines = fs.readFileSync(calls, 'utf8').trim().split('\n');
     const messages = lines.map((line) => JSON.parse(line));
-    assert.deepEqual(messages, [{ notebookId, question, timeoutSeconds: 30 }]);
+    assert.deepEqual(messages, [['notebook', 'query', '--json', '--timeout', '30', '--', notebookId, question]]);
+    const prepared = await consultNotebook(
+        {
+            notebookId,
+            question,
+            timeoutSeconds: 300,
+            sourcePlan: { available: ['a', 'b', 'temp'], selected: ['b', 'temp'], temporary: ['temp'] },
+        },
+        {
+            executable: process.execPath,
+            args: [fixture, calls],
+            prepared: true,
+            cwd: directory,
+            env: process.env,
+            signal: new AbortController().signal,
+            sanitize: (x) => x,
+        },
+    );
+    assert.equal(prepared.status, 'OK');
+    assert.deepEqual(JSON.parse(fs.readFileSync(calls, 'utf8').trim().split('\n')[1]!), [
+        'notebook',
+        'query',
+        '--json',
+        '--timeout',
+        '300',
+        '--new-conversation',
+        '--source-ids',
+        'b,temp',
+        '--',
+        notebookId,
+        question,
+    ]);
 });
 
 test('reservation prevents concurrent and subsequent submissions and preserves the final result', async (t) => {
@@ -186,24 +190,23 @@ test('lost response and local errors do not permit a replay of the same request'
     assert.deepEqual(replay, failure);
 });
 
-test('stdio distinguishes launch failure, missing result and an observed browser reply', async (t) => {
+test('nlm distinguishes launch failure, uncertain exit, and a mismatched reply', async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consult-diagnostic-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
     const fixture = path.join(directory, 'worker.cjs');
     fs.writeFileSync(
         fixture,
         [
-            "const readline = require('node:readline');",
-            "readline.createInterface({input:process.stdin}).once('line', () => {",
-            "  console.error('private-token');",
-            "  if (process.argv[2] === 'reply') console.log(JSON.stringify({status:'error',category:'browser_target'}));",
-            '});',
+            "console.error('private-token');",
+            "if (process.argv[2] === 'reply') console.log(JSON.stringify({answer:'sample',question:'different'}));",
+            "if (process.argv[2] === 'limit') process.stdout.write('x'.repeat(8*1024*1024+1));",
         ].join('\n'),
     );
     for (const [mode, phase, submission, code] of [
-        ['launch', 'initialize', 'not_sent', 'BROWSER_START'],
-        ['query', 'query', 'unknown', 'BROWSER_WORKER_EXIT'],
-        ['reply', 'query', 'reply_received', 'BROWSER_TARGET'],
+        ['launch', 'initialize', 'not_sent', 'NLM_START'],
+        ['query', 'query', 'unknown', 'NLM_EXIT'],
+        ['reply', 'normalization', 'reply_received', 'NLM_PROTOCOL'],
+        ['limit', 'query', 'unknown', 'OUTPUT_LIMIT'],
     ] as const) {
         const result = await consultNotebook(
             { notebookId, question: 'synthetic', timeoutSeconds: 30 },
@@ -226,7 +229,7 @@ test('stdio distinguishes launch failure, missing result and an observed browser
 test('journal preserves new diagnostics, accepts legacy failures and never replays on recovery', async (t) => {
     const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'consult-diagnostic-journal-'));
     t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
-    const result = normalizeReply({ status: 'error', category: 'browser_target' }, notebookId, (value) => value);
+    const result = normalizeReply({ status: 'error' }, notebookId, (value) => value);
     assert.deepEqual(await runConsultationOnce(directory, 'denied', async () => result), result);
     const fail = async (): Promise<ConsultationResult> => assert.fail('must not submit');
     assert.deepEqual(await runConsultationOnce(directory, 'denied', fail), result);

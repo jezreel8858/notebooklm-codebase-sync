@@ -107,6 +107,7 @@ function selectionReport(
     selection: SourceSelection,
     capture: Record<string, unknown> | null,
     expectedTemporary: number,
+    nlm?: Record<string, unknown> | null,
 ) {
     const { summary, picked } = selection;
     function groupLabel(group: SourceSelection['picked'][number]) {
@@ -116,12 +117,12 @@ function selectionReport(
         const kept = group.ids.filter((id) => selection.previous?.has(id)).length;
         return title + ' — ' + (kept === count ? 'mantida' : kept === 0 ? 'adicionada' : 'parcialmente alterada');
     }
-    const proof = isRecord(capture?.source_selection) ? capture.source_selection : null;
+    const proof = nlm === undefined ? (isRecord(capture?.source_selection) ? capture.source_selection : null) : nlm;
     const verified =
         proof?.verified === true &&
         proof.selected_sha256 === summary.selected_sha256 &&
         proof.temporary_count === expectedTemporary &&
-        capture?.selected_source_count === summary.selected + expectedTemporary;
+        (nlm === undefined ? capture : nlm)?.selected_source_count === summary.selected + expectedTemporary;
     const restoration =
         proof?.restoration === 'RESTORED'
             ? 'restaurada'
@@ -157,13 +158,17 @@ function selectionReport(
             '` · seleção por ID antes do envio — **' +
             (verified ? 'verificada' : 'sem comprovação') +
             '**',
-        '- Seleção anterior no navegador — ' + restoration,
-        '- Preparação no navegador — ' +
-            ms(capture?.preparation_ms) +
-            ' · envio até captura — ' +
-            ms(capture?.response_ms) +
-            ' · total até captura — ' +
-            ms(capture?.total_ms),
+        ...(nlm !== undefined
+            ? ['- A conferência cobre os IDs passados ao nlm. O serviço não confirma o uso de cada fonte.']
+            : [
+                  '- Seleção anterior no navegador — ' + restoration,
+                  '- Preparação no navegador — ' +
+                      ms(capture?.preparation_ms) +
+                      ' · envio até captura — ' +
+                      ms(capture?.response_ms) +
+                      ' · total até captura — ' +
+                      ms(capture?.total_ms),
+              ]),
         '',
         literalBlock(['Notebook — ' + summary.notebook_title, ...picked.map(groupLabel)].join('\n')),
         '',
@@ -178,9 +183,11 @@ function selectionReport(
             verified,
             temporary_count: expectedTemporary,
             restoration:
-                proof?.restoration === 'RESTORED' || proof?.restoration === 'UNCHANGED'
-                    ? proof.restoration
-                    : 'CHECK_REQUIRED',
+                nlm !== undefined
+                    ? 'NOT_APPLICABLE'
+                    : proof?.restoration === 'RESTORED' || proof?.restoration === 'UNCHANGED'
+                      ? proof.restoration
+                      : 'CHECK_REQUIRED',
         },
     };
 }
@@ -198,9 +205,14 @@ export function consultationReport(
     selection?: SourceSelection,
     temporaryCount = 0,
 ) {
-    const { capture, conflicting } = analyzeNativeEvidence(result.evidence);
+    const { capture, conflicting, nlmSelection } = analyzeNativeEvidence(result.evidence);
     const sources = selection
-        ? selectionReport(selection, result.provider === 'browser' ? capture : null, temporaryCount)
+        ? selectionReport(
+              selection,
+              result.provider === 'browser' ? capture : null,
+              temporaryCount,
+              result.provider === 'nlm' ? nlmSelection : undefined,
+          )
         : undefined;
     const integrity = browserCaptureIntegrity(
         result.provider === 'browser' && capture?.capture_version === 1 ? capture : null,
@@ -229,7 +241,9 @@ export function consultationReport(
             : []),
         '- Origem `' + rootAgent + '` · recibo `' + ref.source_receipt_id + '`',
         '- Notebook `' + result.notebookId + '`',
-        '- Transporte `' + result.status + '` · captura `' + integrity + '`',
+        result.provider === 'nlm'
+            ? '- Transporte `nlm` · ' + result.status
+            : '- Transporte `' + result.status + '` · captura `' + integrity + '`',
         ...(capture?.request_attribution === 'OPERATOR_CONFIRMED'
             ? [
                   '- Histórico recuperado sem reenvio. O operador reconheceu o par. O provedor não confirmou o vínculo com a tentativa nem a seleção original de fontes.',
@@ -240,7 +254,9 @@ export function consultationReport(
                   '- A captura web preserva o conteúdo renderizado. O Markdown nativo e o vínculo das citações às fontes dependem do que o provedor disponibilizou.',
               ]
             : []),
-        '- Truncamento informado pelo provedor — ' + (result.truncated ? 'sim' : 'não'),
+        result.provider === 'nlm' && !result.truncated
+            ? '- A CLI não informa se o serviço truncou a resposta.'
+            : '- Truncamento informado pelo provedor — ' + (result.truncated ? 'sim' : 'não'),
         ...(result.terminationUnconfirmed ? ['- Término do processo sem confirmação'] : []),
         '',
         ...(requirements

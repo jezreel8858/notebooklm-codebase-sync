@@ -3,9 +3,16 @@ import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
 import { commandEnvironment, commandInvocation } from '../runtime/runtime.ts';
+import { sourceBytes } from '../filesystem/source-encoding.ts';
 import { hashIdentity, sha256 } from '../../shared/identity.ts';
 import { compare, relativePath, repoIdentity } from '../../domain/paths.ts';
-import type { Snapshot, SnapshotMetadata, SnapshotTask, InventoryEntry } from '../../domain/snapshot.ts';
+import type {
+    Snapshot,
+    SnapshotMetadata,
+    SnapshotTask,
+    InventoryEntry,
+    SourceProjection,
+} from '../../domain/snapshot.ts';
 export { compare, relativePath, repoIdentity, permalink } from '../../domain/paths.ts';
 export { sha256 } from '../../shared/identity.ts';
 
@@ -222,6 +229,7 @@ export async function captureSnapshot({
             locations.set(key, location);
         }
     }
+    const projections = new Map<string, SourceProjection | null>();
     const store = (entry: InventoryEntry, bytes: Buffer) => {
         signal?.throwIfAborted();
         entry.raw_sha256 = sha256(bytes);
@@ -231,7 +239,21 @@ export async function captureSnapshot({
         }
         const target = path.join(root, entry.path);
         fs.mkdirSync(path.dirname(target), { recursive: true });
-        fs.writeFileSync(target, bytes, { flag: 'wx', mode: 0o600 });
+        // Repomix reads these rules as UTF-8 even when the code uses another charset.
+        // Never guess at an exclusion pattern or override one that is already readable.
+        const control = /(?:^|\/)\.(?:gitignore|ignore|repomixignore)$/i.test(entry.path);
+        let source = sourceBytes(bytes, control ? 'utf-8' : task.sourceEncoding);
+        if (control && !source) {
+            if (task.sourceEncoding && task.sourceEncoding !== 'auto') source = sourceBytes(bytes, task.sourceEncoding);
+            if (!source)
+                throw new Error(`Codificação de regras de exclusão inválida: ${entry.path}. Confira sourceEncoding.`);
+        }
+        // Keep unsupported bytes untouched. Reject them only if selected for evidence.
+        if (!source) projections.set(entry.path, null);
+        else if (source.utf8 !== bytes) {
+            projections.set(entry.path, { encoding: source.encoding, utf8Sha256: sha256(source.utf8) });
+        }
+        fs.writeFileSync(target, source?.utf8 ?? bytes, { flag: 'wx', mode: 0o600 });
     };
     const regular = entries.filter(({ reason }) => !reason);
     if (local) {
@@ -247,7 +269,7 @@ export async function captureSnapshot({
         await readBlobs(git ?? 'git', repoPath, regular, store, signal);
     }
     if (local) meta.snapshot_id = hashIdentity(entries);
-    return { meta, root, inventory: new Map(entries.map((entry) => [entry.path, entry])) };
+    return { meta, root, projections, inventory: new Map(entries.map((entry) => [entry.path, entry])) };
 }
 
 export async function withRepomixBoundary<T>(root: string, operation: () => T | Promise<T>): Promise<T> {

@@ -23,7 +23,7 @@ export function isSupportedPackaging(packaging: unknown, coverageMode: unknown):
 
 export interface DecodedFile {
     lines: string[];
-    encoding: 'utf-8';
+    encoding: string;
     bom: boolean;
     newline: 'mixed' | 'CRLF' | 'LF' | 'none';
     terminal_newline: boolean;

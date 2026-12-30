@@ -382,6 +382,8 @@ test('Git captures exact blobs with control files and local capture has independ
     };
     git(['init', '-b', 'develop']);
     git(['config', 'core.autocrlf', 'false']);
+    const legacy = Buffer.from('// Ação\r\n', 'latin1');
+    fs.writeFileSync(path.join(repoPath, 'Servico.java'), legacy);
     fs.writeFileSync(path.join(repoPath, 'sample.js'), '\n\r\nconst a = true;\r\n');
     fs.writeFileSync(path.join(repoPath, '.repomixignore'), 'sensitive.js\n');
     fs.writeFileSync(
@@ -412,6 +414,11 @@ test('Git captures exact blobs with control files and local capture has independ
     });
     assert.equal(fs.readFileSync(path.join(root, 'sample.js'), 'utf8'), '\n\r\nconst a = true;\r\n');
     assert(fs.existsSync(path.join(root, '.repomixignore')));
+    assert.equal(fs.readFileSync(path.join(root, 'Servico.java'), 'utf8'), '// Ação\r\n');
+    assert.deepEqual(fs.readFileSync(path.join(repoPath, 'Servico.java')), legacy);
+    const service = selectCode(frozen, { files: { 'Servico.java': '// Ação' } }).get('Servico.java');
+    assert.equal(service?.raw_sha256, sha256(legacy));
+    assert.equal(service?.encoding, 'iso-8859-1');
     assert.equal(required(frozen.inventory.get('pointer.js')).reason, 'git_lfs_pointer');
     assert(!fs.existsSync(path.join(root, 'pointer.js')));
     assert.equal(required(frozen.inventory.get('outside-link')).reason, 'symlink');

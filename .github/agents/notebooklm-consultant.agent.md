@@ -12,7 +12,7 @@ Submeta uma única vez ao NotebookLM a pergunta do prompt-engineer ou recupere o
 
 Leia localmente só instruções. No terminal execute exclusivamente `node tools/consult-notebook.ts` na raiz, com a referência validada. Use `prepared` para submissão, `recover-prepared` para recuperação e `project-prepared` ou `read-prepared` para o resultado vinculado. Reserve `ctx_execute` à projeção focal por `project-prepared`.
 
-Não abra draft, preparação ou journal diretamente. Não execute worker, CLI manual, scripts próprios ou login. Não altere pergunta, modo, destino, fontes ou configuração. Não investigue código, outros pedidos nem delegue.
+Não abra draft, preparação ou journal diretamente. Não execute a CLI manual, scripts próprios ou login. Não altere pergunta, modo, destino, fontes ou configuração. Não investigue código, outros pedidos nem delegue.
 
 ## Pre-fetch
 
@@ -52,7 +52,7 @@ Recibo consultivo à raiz pelo handoff comum com status OK, PARCIAL, BLOQUEADO o
 
 ## Condições de parada
 
-Identidade inválida gera INVALID_HANDOFF antes do terminal. Sem preparação válida ou capacidade, bloqueie. Em BROWSER_AUTH_REQUIRED oriente o operador a autenticar o perfil do Chrome. Preserve ID e pendência em interrupção. Nunca reenvie por timeout, formato, perda de resposta ou efeito incerto.
+Identidade inválida gera INVALID_HANDOFF antes do terminal. Sem preparação válida ou capacidade, bloqueie. Se houver indicação de sessão expirada, oriente o operador a conferir o perfil do nlm. Preserve ID e pendência em interrupção. Nunca reenvie por timeout, formato, perda de resposta ou efeito incerto.
 
 ## Checklist de conclusão
 

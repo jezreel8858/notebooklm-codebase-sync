@@ -10,7 +10,6 @@ import {
     consultationTargetPolicy,
     isPreparedId,
     loadPreparedConsultation,
-    PreparationError,
     verifyFollowUp,
 } from './consultation-preparation.ts';
 import { check } from './evidence-content.ts';
@@ -18,7 +17,6 @@ import { buildPack, importChat, evidenceInbox, loadPack } from './evidence-pack.
 import { collectJira, imageRecoveryStatus, jiraKey } from './evidence-jira.ts';
 import { evidenceClient, sourceSession } from './evidence-sources.ts';
 import { asciiJson } from './consultation-output.ts';
-import { browserSettings } from './consultation-browser-settings.ts';
 
 async function main([command, id, root, receipt, hash, consent, ...extra]: string[]) {
     if (command === 'init' && root === undefined) {
@@ -77,8 +75,6 @@ async function main([command, id, root, receipt, hash, consent, ...extra]: strin
         evidenceClient(),
     );
     if (command === 'cleanup') return session.cleanup();
-    // Reject invalid browser mode before publishing. Prepared consultations always use a fresh chat.
-    browserSettings(process.env, 'prepared');
     verifyFollowUp(base, id, summary, createDiagnosticSanitizer(env.secrets));
     return session.publish(loadPack(base, id, root, digest));
 }
@@ -87,11 +83,10 @@ workflowSession(projectRoot, () => main(process.argv.slice(2)))
     .then((result) => console.log(asciiJson(result)))
     .catch((error: unknown) => {
         // Neither remote diagnostics nor parser exceptions may echo content or credentials.
-        const modeError = error instanceof PreparationError && error.code === 'INVALID_BROWSER_MODE';
         const detail =
-            modeError || (error instanceof Error && error.name === 'EvidenceError')
+            error instanceof Error && error.name === 'EvidenceError'
                 ? error.message
                 : 'Falha local ou remota. Confira arquivos, permissões e sessão. Preserve recibos.';
-        console.log(asciiJson({ status: 'BLOCKED', detail, ...(modeError ? { code: error.code } : {}) }));
+        console.log(asciiJson({ status: 'BLOCKED', detail }));
         process.exitCode = 1;
     });

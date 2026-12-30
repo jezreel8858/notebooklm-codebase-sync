@@ -64,7 +64,7 @@ export async function validateMermaid(codes: readonly string[]): Promise<Mermaid
         if (pkg.version !== MERMAID_VERSION) return unavailable('PARSER_VERSION_MISMATCH');
         const require = createRequire(import.meta.url);
         const playwright = require(
-            path.join(projectRoot, '.pipeline-tools', 'notebooklm-browser', 'node_modules', 'playwright'),
+            path.join(projectRoot, '.pipeline-tools', 'notebooklm-validation', 'node_modules', 'playwright'),
         ) as ParserPlaywright;
         browser = await playwright.chromium.launch({
             channel: 'chrome',
