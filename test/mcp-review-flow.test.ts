@@ -376,7 +376,7 @@ test('a frozen mixed Git batch supplies the same physical lines to MAI, literal 
         ).excerpts;
     };
     assert.equal(verify('Utf8.java', undefined).length, 1);
-    for (const encoding of [undefined, null, 'auto', 'invalid-codec', 'utf-8'])
+    for (const encoding of [undefined, null, 'auto', 'auto:iso-8859-1', 'invalid-codec', 'utf-8'])
         assert.deepEqual(verify('ClienteEJB.java', encoding), []);
     assert.deepEqual(verify('Unicode.java', 'iso-8859-1'), []);
 });

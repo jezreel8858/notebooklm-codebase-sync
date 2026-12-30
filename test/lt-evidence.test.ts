@@ -142,6 +142,11 @@ test('local snapshot validates selected file bytes but never claims equivalence 
     const legacyCheck = { ...check, path: 'ClienteEJB.java', excerpt: 'Ação\nnão permitida' };
     configured.sourceEncoding = 'utf-8';
     assert.equal(verifyEvidence([repo], legacyCheck, noGit, identity).status, 'MATCHED');
+    const manifest = path.join(directory, 'manifest.json');
+    const saved = fs.readFileSync(manifest, 'utf8');
+    fs.writeFileSync(manifest, saved.replace('iso-8859-1', 'auto:iso-8859-1'));
+    assert.equal(verifyEvidence([repo], legacyCheck, noGit, identity).reason, 'SOURCE_ENCODING_NOT_SUPPORTED');
+    fs.writeFileSync(manifest, saved);
     fs.appendFileSync(path.join(clone, 'ClienteEJB.java'), 'changed');
     assert.equal(verifyEvidence([repo], legacyCheck, noGit, identity).reason, 'LOCAL_FILE_DIGEST_CHANGED');
     fs.appendFileSync(path.join(clone, 'service.ts'), 'changed');

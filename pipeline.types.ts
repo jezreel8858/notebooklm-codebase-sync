@@ -86,7 +86,7 @@ export interface PipelineDefaultsConfig<TProfile extends string = string> {
     gitShallowClone?: ConfigurableBoolean;
     includeBranchInSourceName?: ConfigurableBoolean;
     sourcePrefix?: string;
-    /** Detecção por arquivo (auto) ou nome da codificação dos arquivos sem BOM. */
+    /** auto, codec fixo ou auto:<codec> para priorizar BOM e UTF-8 antes do codec informado. */
     sourceEncoding?: ConfigurableString;
     repomixMaxOldSpaceMb?: ConfigurableNumber;
     uploadRetries?: ConfigurableNumber;

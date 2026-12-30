@@ -499,8 +499,11 @@ export function verifyEvidence(
     let lines: string[];
     try {
         // A pinned manifest describes the original bytes, even if configuration has changed.
-        const source = sourceBytes(bytes, sourceEncoding(encoding));
-        if (!source) return failure(check, 'UNAVAILABLE', 'SOURCE_ENCODING_NOT_SUPPORTED');
+        const requested = sourceEncoding(encoding);
+        const source = sourceBytes(bytes, requested);
+        const fromManifest = review !== undefined || basis === 'local_snapshot';
+        if (!source || (fromManifest && source.encoding !== requested))
+            return failure(check, 'UNAVAILABLE', 'SOURCE_ENCODING_NOT_SUPPORTED');
         lines = physicalLines(source.utf8);
     } catch {
         return failure(check, 'UNAVAILABLE', 'SOURCE_ENCODING_NOT_SUPPORTED');

@@ -45,6 +45,7 @@ test('sourceEncoding validates the codec and inherits repository, group and defa
                 repos: [
                     'https://example.invalid/group.git',
                     { url: 'https://example.invalid/override.git', sourceEncoding: 'auto' },
+                    { url: 'https://example.invalid/ejb.git', sourceEncoding: 'auto: iso-8859-1' },
                 ],
             },
         ],
@@ -53,9 +54,24 @@ test('sourceEncoding validates the codec and inherits repository, group and defa
     const { tasks } = await loadPipelineConfig(file);
     assert.deepEqual(
         tasks.map((task) => task.sourceEncoding),
-        ['iso-8859-1', 'windows-1252', 'auto'],
+        ['iso-8859-1', 'windows-1252', 'auto', 'auto:iso-8859-1'],
     );
-    for (const sourceEncoding of ['invalid-codec', 'hex', 'base64', '', 42]) {
+    for (const sourceEncoding of [
+        'invalid-codec',
+        'hex',
+        'base64',
+        '',
+        42,
+        'auto: ',
+        'auto::iso-8859-1',
+        'auto:auto',
+        'auto:auto:utf-8',
+        'auto:invalid-codec',
+        'auto: hex',
+        'auto:binary',
+        'auto:base64',
+        'auto:base64url',
+    ]) {
         fs.writeFileSync(file, JSON.stringify({ ...settings, defaults: { ...settings.defaults, sourceEncoding } }));
         await assert.rejects(loadPipelineConfig(file), /sourceEncoding/);
     }

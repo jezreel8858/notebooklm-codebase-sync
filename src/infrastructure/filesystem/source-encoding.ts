@@ -9,15 +9,26 @@ function codecs(): typeof Iconv {
     return load('iconv-lite');
 }
 
+function fallbackCodec(name: string): string | undefined {
+    return name.startsWith('auto:') ? name.slice('auto:'.length).trim() : undefined;
+}
+
 export function sourceEncoding(value: unknown): string {
     if (value === undefined) return 'auto';
     const name = typeof value === 'string' ? value.trim().toLowerCase() : '';
     if (name === 'auto') return name;
-    const key = name.replace(/:\d{4}$/, '').replace(/[^a-z0-9]/g, '');
-    if (!name || /^(?:hex|binary|base64|base64url)$/.test(key) || !codecs().encodingExists(name)) {
-        throw new Error('sourceEncoding deve ser "auto" ou uma codificação de texto suportada pelo iconv-lite.');
+    const fallback = fallbackCodec(name);
+    const codec = fallback ?? name;
+    const key = codec.replace(/:\d{4}$/, '').replace(/[^a-z0-9]/g, '');
+    if (
+        !codec ||
+        codec.startsWith(':') ||
+        /^(?:auto|hex|binary|base64|base64url)$/.test(key) ||
+        !codecs().encodingExists(codec)
+    ) {
+        throw new Error('sourceEncoding deve ser "auto", "auto:<codec>" ou uma codificação de texto do iconv-lite.');
     }
-    return name;
+    return fallback === undefined ? codec : `auto:${codec}`;
 }
 
 function signature(bytes: Buffer): string | undefined {
@@ -54,10 +65,13 @@ function detect(bytes: Buffer): string | undefined {
 
 /** Only the analysis copy is transcoded. Keep the BOM and every physical line intact. */
 export function sourceBytes(bytes: Buffer, configured = 'auto'): { encoding: string; utf8: Buffer } | null {
-    const requested = signature(bytes) ?? configured;
+    const mode = signature(bytes) ?? configured;
+    const fallback = fallbackCodec(mode);
+    const requested = fallback ?? mode;
     const key = requested.replace(/[^a-z0-9]/g, '');
-    if (bytes.includes(0) && !/^(?:utf(?:16|32)|ucs(?:2|4))/.test(key)) return null;
-    if (key === 'auto' || key === 'utf8') {
+    const hasNul = bytes.includes(0);
+    if (hasNul && !/^(?:utf(?:16|32)|ucs(?:2|4))/.test(key)) return null;
+    if (!hasNul && (key === 'auto' || key === 'utf8' || fallback !== undefined)) {
         if (isUtf8(bytes)) return { encoding: 'utf-8', utf8: bytes };
         if (key === 'utf8') return null;
     }
