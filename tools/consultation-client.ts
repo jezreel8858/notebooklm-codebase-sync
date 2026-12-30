@@ -216,6 +216,73 @@ export interface ConsultationProcess {
     prepared?: boolean;
 }
 
+export type NlmLauncher = Pick<ConsultationProcess, 'executable' | 'args'>;
+
+// Match the quoting used by spawn without a shell. JS string lengths count UTF-16 units.
+function windowsArgumentLength(value: string) {
+    if (value && !/[ \t"]/.test(value)) return value.length;
+    let length = value.length + 2;
+    let slashes = 0;
+    for (const c of value) {
+        if (c === '\\') slashes++;
+        else {
+            if (c === '"') length += slashes + 1;
+            slashes = 0;
+        }
+    }
+    return length + slashes;
+}
+
+export function nlmQuery(
+    request: ConsultationRequest,
+    options: NlmLauncher & { prepared?: boolean },
+    platform = process.platform,
+) {
+    const args = [...options.args, 'notebook', 'query', '--json', '--timeout', String(request.timeoutSeconds)];
+    if (options.prepared) args.push('--new-conversation');
+    if (request.sourcePlan) args.push('--source-ids', request.sourcePlan.selected.join(','));
+    // End options before user text, even if the question itself starts with --.
+    args.push('--', request.notebookId, request.question);
+    if (platform === 'win32') {
+        if (/\.(cmd|bat)$/i.test(options.executable)) return { problem: 'launcher' as const };
+        // One separator before each argument and a final NUL for CreateProcessW.
+        const length = args.reduce(
+            (n, arg) => n + 1 + windowsArgumentLength(arg),
+            windowsArgumentLength(options.executable) + 1,
+        );
+        if (length > 32767) return { problem: 'length' as const };
+    }
+    return { args };
+}
+
+function argumentFailure(problem: 'launcher' | 'length', phase: 'preparation' | 'initialize') {
+    const message =
+        problem === 'launcher'
+            ? 'No Windows, configure o executável nlm.exe diretamente. Arquivos .cmd e .bat não são aceitos.'
+            : 'O comando completo excede o limite do Windows. Revise as fontes. Para alterá-las, faça nova seleção e nova preparação.';
+    return blocked('NLM_ARGUMENTS', message, { phase, submission: 'not_sent' });
+}
+
+/** Resolve only for a new authorized send. Reuse that exact launcher at dispatch. */
+export function preparedNlm(resolve: () => Promise<NlmLauncher>, platform = process.platform) {
+    return async (request: ConsultationRequest) => {
+        let launcher: NlmLauncher;
+        try {
+            launcher = await resolve();
+        } catch {
+            return {
+                failure: blocked('NLM_START', 'Confira a instalação e o executável do nlm.', {
+                    phase: 'preparation',
+                    submission: 'not_sent',
+                }),
+            };
+        }
+        const { problem } = nlmQuery(request, { ...launcher, prepared: true }, platform);
+        if (problem) return { failure: argumentFailure(problem, 'preparation') };
+        return { launcher };
+    };
+}
+
 /** One invocation per reservation. Never split the selection or retry a dispatched question. */
 export async function consultNotebook(
     request: ConsultationRequest,
@@ -227,18 +294,9 @@ export async function consultNotebook(
             submission: 'not_sent',
         });
     }
-    const args = [...options.args, 'notebook', 'query', '--json', '--timeout', String(request.timeoutSeconds)];
-    if (options.prepared) args.push('--new-conversation');
-    if (request.sourcePlan) args.push('--source-ids', request.sourcePlan.selected.join(','));
-    // End options before user text, even if the question itself starts with --.
-    args.push('--', request.notebookId, request.question);
+    const { args, problem } = nlmQuery(request, options);
+    if (problem) return argumentFailure(problem, 'initialize');
     const notSent = { phase: 'initialize', submission: 'not_sent' } as const;
-    if (
-        process.platform === 'win32' &&
-        (/\.(cmd|bat)$/i.test(options.executable) ||
-            [options.executable, ...args].reduce((n, arg) => n + arg.replace(/["\\]/g, 'xx').length + 3, 1) > 32767)
-    )
-        return blocked('NLM_ARGUMENTS', 'Use o executável nlm diretamente e confira o tamanho da seleção.', notSent);
     let child;
     try {
         child = spawn(options.executable, args, {

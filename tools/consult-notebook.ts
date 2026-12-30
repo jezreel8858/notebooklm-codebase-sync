@@ -13,6 +13,8 @@ import { projectRoot } from '../src/shared/project-root.ts';
 import {
     blocked,
     consultNotebook,
+    preparedNlm,
+    type NlmLauncher,
     consultationOutput,
     parseRequest,
     type ConsultationResult,
@@ -70,9 +72,10 @@ function sanitizeReportQuestion(text: string) {
 /** Only the reserved execution path can send a question to nlm. */
 async function execute(
     input: () => unknown,
-    prepared = false,
+    launcher?: NlmLauncher,
     manual?: { directory: string; name: string },
 ): Promise<ConsultationResult> {
+    const prepared = !!launcher;
     const envResult = loadEnvFile(path.join(projectRoot, '.env'));
     const controller = new AbortController();
     const abort = (): void => controller.abort();
@@ -103,13 +106,12 @@ async function execute(
             request.notebookId = notebook;
             bindManualQuestion(manual.directory, manual.name, request);
         }
-        const executable = await resolveProjectNlmExecutable();
+        const command = launcher ?? { executable: await resolveProjectNlmExecutable(), args: [] };
         prepareNlmStorage(resolveNlmStorage({ projectRoot }));
         const env = commandEnvironment('nlm');
         transportInvoked = true;
         const result = await consultNotebook(request, {
-            executable,
-            args: [],
+            ...command,
             prepared,
             cwd: projectRoot,
             env,
@@ -348,8 +350,9 @@ async function main(): Promise<void> {
             directory,
             ref,
             rootAgent,
-            (request) => execute(() => request, true),
+            (request, launcher) => execute(() => request, launcher),
             {
+                preflight: preparedNlm(async () => ({ executable: await resolveProjectNlmExecutable(), args: [] })),
                 targetPolicy,
                 recoverOnly: parsed.command === 'recover-prepared',
                 retryNotSent: parsed.retryNotSent === true,
@@ -380,7 +383,7 @@ async function main(): Promise<void> {
     }
     const directory = consultationsDirectory(projectRoot);
     const result = await runConsultationOnce(directory, name, () =>
-        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024), false, { directory, name }),
+        execute(() => readLocalJson(path.join(directory, name + '.json'), 32 * 1024), undefined, { directory, name }),
     );
     if ('answer' in result && (result.provider === 'nlm' || result.provider === 'mcp')) {
         const { reviewMcp, reviewFailure } = await import('./mcp-review.ts');

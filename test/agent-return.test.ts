@@ -802,6 +802,26 @@ test('a correlated rejection before reservation permits only recovery, including
         observed: 'phase=preparation submission=not_sent\nFaltou --report',
     };
     assert.equal(assess({ result: rejected, diagnostic: details }), 'RECOVER_ONLY');
+    const refusal = { ...rejected, code: 'NLM_ARGUMENTS' };
+    const preflight = { ...details, code: 'NLM_ARGUMENTS' };
+    assert.equal(assess({ result: refusal, diagnostic: preflight }), 'RECOVER_ONLY');
+    assert.equal(
+        assess({ result: refusal, diagnostic: preflight }, { payload: { ...sent.payload, retry_not_sent: true } }),
+        'RECOVER_ONLY',
+    );
+    assert.equal(
+        assess({ result: { ...refusal, code: 'NLM_START' }, diagnostic: { ...preflight, code: 'NLM_START' } }),
+        'RECOVER_ONLY',
+    );
+    assert.equal(assess({ result: rejected, diagnostic: preflight }), 'STOP');
+    assert.equal(
+        assess({
+            result: refusal,
+            diagnostic: { ...preflight, observed: 'phase=initialize submission=not_sent\nAntes' },
+        }),
+        'STOP',
+    );
+    assert.equal(assess({ result: { ...refusal, sha256: 'b'.repeat(64) }, diagnostic: preflight }), 'STOP');
     for (const code of ['INVALID_PREPARATION', 'PREPARATION_NOT_SUBMITTED', 'PREPARATION_INTEGRITY', 'NLM_START'])
         assert.equal(assess({ result: rejected, diagnostic: { ...details, code } }), 'STOP');
     assert.equal(

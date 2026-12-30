@@ -292,7 +292,7 @@ export function retryable(result: ConsultationResult | null) {
         result?.status === 'BLOQUEADO' &&
         result.diagnostic?.submission === 'not_sent' &&
         ((result.diagnostic.phase === 'initialize' &&
-            ['CANCELLED', 'NLM_START', 'BROWSER_START'].includes(result.code)) ||
+            ['CANCELLED', 'NLM_START', 'NLM_ARGUMENTS', 'BROWSER_START'].includes(result.code)) ||
             (result.diagnostic.phase === 'query' &&
                 [
                     'BROWSER_AUTH_REQUIRED',

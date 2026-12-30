@@ -22,7 +22,8 @@ import {
     composeEvidence,
     reportEvidence,
 } from '../tools/evidence-pack.ts';
-import { runConsultationOnce } from '../tools/consultation-journal.ts';
+import { runConsultationOnce, readReservedConsultation } from '../tools/consultation-journal.ts';
+import { nlmQuery, preparedNlm } from '../tools/consultation-client.ts';
 import { sourceSession } from '../tools/evidence-sources.ts';
 import { saveCatalog, sourceCatalog } from '../tools/consultation-selection.ts';
 import { collectJira, imageRecoveryStatus, jiraConfigured } from '../tools/evidence-jira.ts';
@@ -580,6 +581,28 @@ test('large pack is verified, sent once and cleaned after durable result, includ
     all.push({ id: 'other', title: 'outro', status: 2 });
     await assert.rejects(run());
     all.pop();
+    // Only the two mandatory temporary IDs push this command past the Windows limit.
+    const refused = await runPreparedConsultation(base, ref, root, async () => assert.fail('oversized query'), {
+        ...options,
+        evidenceRemote: api,
+        evidenceEnv: env,
+        preflight: async (request) => {
+            const original = {
+                ...request,
+                sourcePlan: { available: ['original'], selected: ['original'], temporary: [] },
+            };
+            const command = (size: number) => ({ executable: 'nlm.exe', args: ['x'.repeat(size)], prepared: true });
+            let size = 32767;
+            while (size > 28000 && !nlmQuery(original, command(size), 'win32').args) size -= 4;
+            assert(nlmQuery(original, command(size), 'win32').args);
+            assert.deepEqual(request.sourcePlan?.selected, ['original', 'id0', 'id1']);
+            return preparedNlm(async () => command(size), 'win32')(request);
+        },
+    });
+    assert('code' in refused.result && refused.result.code === 'NLM_ARGUMENTS');
+    assert.equal(readReservedConsultation(base, ref.request_id, ref.sha256), null);
+    assert.equal(all.length, 3);
+    assert.equal(removed.length, 0);
     const result = await run();
     assert.equal(result.result.status, 'OK');
     assert.deepEqual(removed, ['id0', 'id1']);

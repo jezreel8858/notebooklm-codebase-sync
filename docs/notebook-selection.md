@@ -82,4 +82,6 @@ Cada atualização explícita gera uma nova leitura. O filtro de um termo admite
 
 O helper vincula os grupos e o UUID à preparação. Uma mudança no inventário exige escolha atualizada. O relatório confere a lista de IDs passada ao `nlm` contra o hash da seleção e a quantidade de fontes temporárias. Uma citação fora do conjunto limita o resultado. As citações indicam o que a resposta apontou. A seleção por si só não comprova uso efetivo de cada fonte pelo serviço.
 
+No Windows, o helper exige o executável direto do `nlm` e recusa arquivos `.cmd` e `.bat`. Antes de reservar, mede o comando completo em unidades UTF-16, incluindo aspas, escape, terminador e IDs temporários obrigatórios. Se ultrapassar 32.767 unidades, preserve o pedido e reveja a seleção com o desenvolvedor. Qualquer mudança de fontes exige nova seleção autorizada e nova preparação com hash próprio. O helper mantém a pergunta e todas as fontes em uma única consulta. Se a pergunta for recusada, preserve a sessão de fontes temporárias e siga a limpeza autorizada. A recusa não desfaz publicações anteriores. Siga a [recuperação da consulta](workflow-lifecycle.md) para conferir a reserva.
+
 A recuperação lê o resultado original sem consultar o catálogo remoto. Preparações históricas sem seleção mantêm as regras anteriores.

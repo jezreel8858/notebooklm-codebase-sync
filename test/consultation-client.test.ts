@@ -3,7 +3,13 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { consultNotebook, consultationOutput, normalizeReply, parseRequest } from '../tools/consultation-client.ts';
+import {
+    consultNotebook,
+    nlmQuery,
+    consultationOutput,
+    normalizeReply,
+    parseRequest,
+} from '../tools/consultation-client.ts';
 import type { ConsultationResult } from '../tools/consultation-client.ts';
 import { runConsultationOnce } from '../tools/consultation-journal.ts';
 
@@ -88,7 +94,7 @@ test('nlm receives a single literal question with the default manual history', a
             "console.log(JSON.stringify({question:process.argv.at(-1),answer:'resposta'},null,2));",
         ].join('\n'),
     );
-    const question = '--help ação "literal" & %PATH% $(ignored)';
+    const question = '--help ação "literal" & %PATH% $(ignored)\nsegunda linha 🚀';
     const result = await consultNotebook(
         { notebookId, question, timeoutSeconds: 30 },
         {
@@ -242,4 +248,66 @@ test('journal preserves new diagnostics, accepts legacy failures and never repla
         JSON.stringify({ ...result, diagnostic: { phase: 'query', submission: 'unknown', raw: 'private-token' } }),
     );
     await assert.rejects(runConsultationOnce(directory, 'denied', fail));
+});
+
+test('Windows validates the exact quoted nlm command including the final NUL without changing the question or selection', async () => {
+    const question = '--ação 🚀\n"caminho"\\';
+    const request = { notebookId, question, timeoutSeconds: 30 };
+    const launch = { executable: 'C:\\My Tools\\nlm.exe', args: ['a b\\', 'a\\"b', ''], prepared: true };
+    const valid = nlmQuery(request, launch, 'win32');
+    assert.deepEqual(valid.args, [
+        ...launch.args,
+        'notebook',
+        'query',
+        '--json',
+        '--timeout',
+        '30',
+        '--new-conversation',
+        '--',
+        notebookId,
+        question,
+    ]);
+    const base =
+        [
+            '"C:\\My Tools\\nlm.exe"',
+            '"a b\\\\"',
+            '"a' + '\\'.repeat(3) + '"b"',
+            '""',
+            'notebook',
+            'query',
+            '--json',
+            '--timeout',
+            '30',
+            '--new-conversation',
+            '--',
+            notebookId,
+            '"--ação 🚀\n\\"caminho\\"\\\\"',
+        ].join(' ').length + 1;
+    for (const delta of [-1, 0, 1]) {
+        const padding = 'x'.repeat(32767 - base - 1 + delta);
+        const result = nlmQuery(request, { ...launch, args: [...launch.args, padding] }, 'win32');
+        assert.equal(result.problem, delta > 0 ? 'length' : undefined);
+    }
+    for (const executable of ['nlm.cmd', 'NLM.BAT']) {
+        const options = { ...launch, executable };
+        assert.equal(nlmQuery(request, options, 'win32').problem, 'launcher');
+        assert.equal(nlmQuery(request, options, 'linux').problem, undefined);
+        if (process.platform === 'win32') {
+            const result = await consultNotebook(request, {
+                ...options,
+                cwd: os.tmpdir(),
+                env: {},
+                signal: new AbortController().signal,
+                sanitize: (s) => s,
+            });
+            assert('code' in result && result.code === 'NLM_ARGUMENTS');
+            assert.deepEqual(result.diagnostic, { phase: 'initialize', submission: 'not_sent' });
+        }
+    }
+    const selected = Array.from({ length: 900 }, (_, i) => '11111111-2222-4333-8444-' + String(i).padStart(12, '0'));
+    const large = { ...request, sourcePlan: { selected, available: selected, temporary: [] } };
+    assert.equal(nlmQuery(large, launch, 'win32').problem, 'length');
+    const { args } = nlmQuery(large, launch, 'linux');
+    assert.deepEqual(args?.slice(-5), ['--source-ids', selected.join(','), '--', notebookId, question]);
+    assert.equal(selected.length, 900);
 });

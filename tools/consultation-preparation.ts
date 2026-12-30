@@ -48,7 +48,7 @@ import { consultationReport } from './consultation-report.ts';
 import { isRecord } from '../src/shared/validation.ts';
 import { isInvestigationMode } from './consultation-mode-validation.ts';
 import { blocked, isConsultationNotebookId, parseRequest } from './consultation-client.ts';
-import type { ConsultationRequest, ConsultationResult } from './consultation-client.ts';
+import type { ConsultationRequest, ConsultationResult, NlmLauncher, preparedNlm } from './consultation-client.ts';
 import {
     publishLocalExclusive,
     readLocalBytes,
@@ -939,8 +939,9 @@ export async function runPreparedConsultation(
     directory: string,
     ref: PreparedReference,
     rootAgent: string,
-    run: (request: ConsultationRequest) => Promise<ConsultationResult>,
+    run: (request: ConsultationRequest, launcher?: NlmLauncher) => Promise<ConsultationResult>,
     options: {
+        preflight?: ReturnType<typeof preparedNlm>;
         targetPolicy: () => ConsultationTargetPolicy;
         recoverOnly?: boolean;
         retryNotSent?: boolean;
@@ -985,6 +986,9 @@ export async function runPreparedConsultation(
         );
     if (options.recoverOnly && !existing) return recoverPreparedState(state);
     if (existing && !(options.retryNotSent && retryable(existing))) return finish(existing);
+    // A historical argument refusal cannot spend the retry without validating the corrected launch.
+    if (existing && 'code' in existing && existing.code === 'NLM_ARGUMENTS' && !options.preflight)
+        return finish(existing);
     if (preparation.resolved_notebook_id === null) {
         throw new PreparationError(
             'PREPARATION_TARGET_UNBOUND',
@@ -1011,8 +1015,19 @@ export async function runPreparedConsultation(
             'Esta preparação exige --receipt-only --report. Preserve a referência e confira a reserva.',
         );
     const env = options.evidenceEnv ?? process.env;
-    const submit = (temporary: string[] = []) => {
+    const submit = async (temporary: string[] = []) => {
         // Inventory and evidence helpers may await. Recheck the current attempt before reserving an effect.
+        checkWorkflow();
+        const sourcePlan = selection
+            ? {
+                  available: [...selection.catalog.groups.flatMap((g) => g.ids), ...temporary],
+                  selected: [...selection.ids, ...temporary],
+                  temporary,
+              }
+            : undefined;
+        const query = { ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) };
+        const launch = options.preflight ? await options.preflight(query) : undefined;
+        if (launch?.failure) return launch.failure;
         checkWorkflow();
         const parent = preparation.investigation.parent_request_id;
         if (parent) {
@@ -1028,20 +1043,13 @@ export async function runPreparedConsultation(
                     'Retome a rodada vinculada a este pai antes de aprofundar.',
                 );
         }
-        const sourcePlan = selection
-            ? {
-                  available: [...selection.catalog.groups.flatMap((g) => g.ids), ...temporary],
-                  selected: [...selection.ids, ...temporary],
-                  temporary,
-              }
-            : undefined;
         return runConsultationOnce(
             directory,
             ref.request_id,
             () => {
                 checkWorkflow();
                 const start = performance.now();
-                return run({ ...request, notebookId: target, ...(sourcePlan ? { sourcePlan } : {}) }).then(
+                return run(query, launch?.launcher).then(
                     (result) => {
                         recordDuration(
                             directory,
