@@ -3,6 +3,7 @@ import path from 'node:path';
 import { privatePath } from '../src/application/local/blocks.ts';
 import { repoIdentity } from '../src/domain/paths.ts';
 import { sha256 } from '../src/shared/identity.ts';
+import { sourceBytes, sourceEncoding } from '../src/infrastructure/filesystem/source-encoding.ts';
 import { createDiagnosticSanitizer } from '../src/infrastructure/runtime/process-diagnostics.ts';
 import { contained, physicalLines, safeSourcePath, type GitRead } from './lt-evidence-core.ts';
 import type { Finding, Location } from './mcp-citations.ts';
@@ -27,7 +28,7 @@ export function checkedClone(root: string, pin: RepositoryPin, git: GitRead) {
     return dir;
 }
 
-function readSource(dir: string, target: Location, git: GitRead) {
+function readSource(dir: string, pin: RepositoryPin, target: Location, git: GitRead) {
     const file = safeSourcePath(target.path);
     if (privatePath(file)) return;
     const listing = git(dir, ['ls-tree', '-z', target.commit, '--', file]);
@@ -35,12 +36,25 @@ function readSource(dir: string, target: Location, git: GitRead) {
         listing && /^100(?:644|755) blob ([a-f0-9]{40}|[a-f0-9]{64})\t([^\0]+)\0$/.exec(listing.toString('utf8'));
     if (!match || match[2] !== file) return;
     const bytes = git(dir, ['cat-file', 'blob', match[1]!]);
-    return bytes && sourceRows(bytes);
+    return bytes && sourceRows(bytes, pin, file);
 }
 
-export function sourceRows(bytes: Buffer) {
+export function sourceRows(bytes: Buffer, pin: RepositoryPin, file: string) {
     if (bytes.length > 2 * 1024 * 1024) return;
-    const rows = physicalLines(bytes);
+    const entry = pin.sources?.get(file);
+    if (pin.sources && (!entry || entry.raw_sha256 !== sha256(bytes))) return;
+    let rows: string[];
+    try {
+        // Frozen batches pre-dating encoding metadata were strictly UTF-8. Never re-detect a blob.
+        const encoding = sourceEncoding(entry?.encoding === undefined ? 'utf-8' : entry.encoding);
+        if (encoding === 'auto') return;
+        const source = sourceBytes(bytes, encoding);
+        if (!source || source.encoding !== encoding) return;
+        rows = physicalLines(source.utf8);
+        if (entry && entry.line_count !== rows.length) return;
+    } catch {
+        return;
+    }
     if (
         rows.some((l) =>
             /-----BEGIN .*PRIVATE KEY-----|(?:gh[pousr]_|github_pat_|sk-)[\w-]{20,}|AKIA[A-Z0-9]{16}|:\/\/[^/\s]+:[^/\s]+@/i.test(
@@ -74,7 +88,7 @@ export function gitSources(root: string, pins: RepositoryPin[], withheld: Set<st
         if (!pin) return;
         if (!clones.has(pin)) clones.set(pin, checkedClone(root, pin, git));
         const directory = clones.get(pin);
-        const rows = directory && readSource(directory, target, git);
+        const rows = directory && readSource(directory, pin, target, git);
         if (!rows) return;
         const visible = (n: number, line: string) => permitted(target, n, line);
         return { rows, visible };
