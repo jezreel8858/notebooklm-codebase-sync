@@ -99,6 +99,8 @@ export default defineConfig<ExampleProfile>({
             defaultProfile: 'springboot',
             sourcePrefix: 'backend-',
             repos: [
+                // Para um EJB que mistura UTF-8 e ISO-8859-1, use esta opção apenas na entrada dele.
+                // { url: 'legado-ejb.git', sourceEncoding: 'auto: iso-8859-1' },
                 'sboot-servico-a.git',
                 {
                     url: 'sboot-servico-b.git',

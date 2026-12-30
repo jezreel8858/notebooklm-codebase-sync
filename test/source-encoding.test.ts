@@ -70,6 +70,27 @@ test('mixed EJB sources are normalized before analysis, with original digests an
     assert.throws(() => selectCode(snapshot, { files }), /Bytes do snapshot alterados/);
 });
 
+test('auto:<codec> keeps UTF-8 and BOMs and bypasses guesses on short legacy text', () => {
+    const configured = 'auto: iso-8859-1';
+    const short = Buffer.from('// mês', 'latin1');
+    assert.equal(sourceBytes(short), null);
+    for (const comment of ['// mês', '// é']) {
+        const bytes = Buffer.from(comment, 'latin1');
+        assert.deepEqual(sourceBytes(bytes, configured), { encoding: 'iso-8859-1', utf8: Buffer.from(comment) });
+    }
+    const utf8 = Buffer.from('Ação 漢字');
+    assert.deepEqual(sourceBytes(utf8, configured), { encoding: 'utf-8', utf8 });
+    for (const encoding of ['utf-8', 'utf-16le', 'utf-16be', 'utf-32le', 'utf-32be']) {
+        const text = '\uFEFFmês';
+        assert.deepEqual(sourceBytes(iconv.encode(text, encoding), configured), { encoding, utf8: Buffer.from(text) });
+    }
+    assert.equal(sourceBytes(Buffer.from([0x80]), 'auto:windows-1252')?.utf8.toString(), '€');
+    assert.equal(sourceBytes(Buffer.from('ABC', 'utf16le'), 'auto:utf-16le')?.utf8.toString(), 'ABC');
+    assert.equal(sourceBytes(Buffer.from([0xef, 0xbb, 0xbf, 0xe9]), configured), null);
+    assert.equal(sourceBytes(Buffer.from([0x82]), 'auto:shift_jis'), null);
+    assert.equal(sourceBytes(Buffer.from([0, 0xe9]), configured), null);
+});
+
 test('explicit encodings preserve nested UTF-8 exclusions and undecodable controls stop the snapshot', async (t) => {
     const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), 'source-ignore-'));
     t.after(() => fs.rmSync(baseDir, { recursive: true, force: true }));
@@ -89,8 +110,10 @@ test('explicit encodings preserve nested UTF-8 exclusions and undecodable contro
     }
     fs.writeFileSync(path.join(repoPath, '.gitignore'), Buffer.from('Ação.java\n', 'latin1'));
     await assert.rejects(capture('auto'), /exclusão.*\.gitignore/);
-    const snapshot = await capture('iso-8859-1');
-    assert.equal(fs.readFileSync(path.join(snapshot.root, '.gitignore'), 'utf8'), 'Ação.java\n');
+    for (const codec of ['iso-8859-1', 'auto:iso-8859-1']) {
+        const snapshot = await capture(codec);
+        assert.equal(fs.readFileSync(path.join(snapshot.root, '.gitignore'), 'utf8'), 'Ação.java\n');
+    }
 });
 
 test('BOM identifies UTF-8, UTF-16 and UTF-32 in both byte orders before a configured codec', () => {

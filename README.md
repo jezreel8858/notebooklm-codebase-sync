@@ -591,13 +591,15 @@ Ao comparar duas versões do gerador, mantenha as revisões, os perfis e as ferr
 
 O padrão `sourceEncoding: 'auto'` trata cada arquivo separadamente. O gerador reconhece BOM de UTF-8, UTF-16 e UTF-32, aceita UTF-8 válido e usa `chardet` para estimar outras codificações. A detecção pode errar, especialmente em textos curtos. Confira o campo `encoding` no inventário do manifesto e os acentos no Markdown.
 
-Se você conhece a codificação do projeto, defina `sourceEncoding` no repositório em `pipeline.config.ts`. Por exemplo, para um EJB legado, use uma entrada como esta em `repos`.
+Se um EJB mistura UTF-8 com ISO-8859-1, configure apenas a entrada dele em `repos` no `pipeline.config.ts`.
 
 ```ts
-{ url: 'https://example.org/equipe/legado-ejb.git', sourceEncoding: 'ISO-8859-1' }
+{ url: 'https://example.org/equipe/legado-ejb.git', sourceEncoding: 'auto: iso-8859-1' }
 ```
 
-A opção aceita nomes de codificações de texto do `iconv-lite`, como `windows-1252`, `Shift_JIS`, `GB18030` e `UTF-16LE`. O valor do repositório prevalece sobre o do grupo e o de `defaults`. O BOM tem prioridade. Uma codificação explícita vale para **todos** os arquivos sem BOM daquele escopo, inclusive os que também formariam UTF-8 válido. Prefira `auto` em repositórios mistos.
+Com `auto:<codec>`, o BOM tem prioridade. Sem BOM, o gerador preserva UTF-8 válido e usa o codec informado para os demais arquivos, sem consultar o `chardet`. Assim, até um comentário curto como `// mês` em ISO-8859-1 dispensa uma estimativa. O espaço depois de `auto:` é opcional.
+
+Se todos os arquivos sem BOM usam a mesma codificação, indique o nome diretamente, por exemplo `sourceEncoding: 'ISO-8859-1'`. Esse modo aplica o codec mesmo a bytes que formariam UTF-8 válido. Ambos os modos aceitam codificações de texto do `iconv-lite`, como `windows-1252`, `Shift_JIS`, `GB18030` e `UTF-16LE`. O valor do repositório prevalece sobre o do grupo e o de `defaults`.
 
 As regras de exclusão de `.gitignore`, `.ignore` e `.repomixignore` em UTF-8 são preservadas mesmo quando o código usa outro formato. Se o gerador não conseguir ler uma dessas regras por BOM, UTF-8 ou codificação explícita, ele interrompe a geração para evitar a inclusão indevida de arquivos.
 

@@ -49,13 +49,15 @@ test('real Repomix preserves target ignores under an ignored host directory', as
         'src/nested/Café.ts': 'excludedByUtf8Repomixignore',
         'src/nested/Serviço.ts': 'excludedByUtf8DotIgnore',
     };
-    const keep = '\n\nexport const keep = true;\n';
+    const keep = '\n\nexport const keep = true;\n// Ação\n';
+    const legacy = Buffer.from('// mês', 'latin1');
     const files = {
         '.gitignore': '/src/gitignored.ts\n/src/Ação.ts\n',
         'src/nested/.gitignore': 'gitignored.ts\n',
         'src/nested/.repomixignore': 'repomix.ts\nCafé.ts\n',
         'src/nested/.ignore': 'dot.ts\nServiço.ts\n',
         'src/keep.ts': keep,
+        'src/legacy.ts': legacy,
         ...Object.fromEntries(
             Object.entries(ignored).map(([name, symbol]) => [name, `export const ${symbol} = true;\n`]),
         ),
@@ -78,7 +80,12 @@ test('real Repomix preserves target ignores under an ignored host directory', as
     );
     const config: PipelineConfig<'angular'> = {
         baseDir: host,
-        defaults: { profile: 'angular', enableCodegraph: false, enableUpload: false },
+        defaults: {
+            profile: 'angular',
+            enableCodegraph: false,
+            enableUpload: false,
+            sourceEncoding: 'auto: iso-8859-1',
+        },
         profiles: { angular: { repomix: profilePath } },
         groups: [{ id: 'fixtures', repos: [{ name: 'sample', url: target, branch: 'develop' }] }],
     };
@@ -115,8 +122,11 @@ test('real Repomix preserves target ignores under an ignored host directory', as
             included
                 .filter(({ path: name }) => typeof name === 'string' && name.endsWith('.ts'))
                 .map(({ path: name }) => name),
-            ['src/keep.ts'],
+            ['src/keep.ts', 'src/legacy.ts'],
         );
+        const legacyEntry = included.find((entry) => entry.path === 'src/legacy.ts');
+        assert.equal(legacyEntry?.encoding, 'iso-8859-1');
+        assert.equal(legacyEntry?.raw_sha256, sha256(legacy));
         assert(isRecord(manifest.coverage) && isRecord(manifest.coverage.code));
         assert.equal(manifest.coverage.code.included, included.length);
         for (const name of Object.keys(ignored)) {
@@ -157,6 +167,10 @@ test('real Repomix preserves target ignores under an ignored host directory', as
     assert.equal(tracked.manifest.commit, git(target, 'rev-parse', 'HEAD'));
     assert.equal(tracked.manifest.tree, git(target, 'rev-parse', 'HEAD^{tree}'));
     assert.equal(tracked.file.raw_sha256, sha256(keep));
+    assert.equal(tracked.file.encoding, 'utf-8');
+    assert.match(tracked.code, /L000004 \| \/\/ Ação/);
+    assert.match(tracked.code, /L000001 \| \/\/ mês/);
+    assert.deepEqual(fs.readFileSync(path.join(target, 'src', 'legacy.ts')), legacy);
     assert.match(tracked.code, /L000001 \| \nL000002 \| \nL000003 \| export const keep = true;/);
 
     await t.test('--skip-git uses the existing local copy with no configured Git executable', () => {
